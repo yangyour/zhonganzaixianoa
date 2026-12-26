@@ -31,6 +31,35 @@ func ComputeDeliveryGrade(amount float64, isIronTriangle bool) string {
 var stages = []string{"启动", "执行", "收尾", "复核", "推送", "评价", "完成"}
 var gateBefore = map[string]string{"执行": "kcp1", "收尾": "kcp2", "复核": "kcp3", "完成": "kcp4"}
 
+func normalizeOrderType(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "delivery", "projectdelivery":
+		return "DELIVERY", true
+	case "poc_test", "projecttest", "poc":
+		return "POC_TEST", true
+	default:
+		return "", false
+	}
+}
+
+func isValidChecklistKey(orderType, key string) bool {
+	for _, keys := range required[orderType] {
+		if slices.Contains(keys, key) {
+			return true
+		}
+	}
+	return false
+}
+
+func isValidKcpKey(key string) bool {
+	switch key {
+	case "kcp1", "kcp2", "kcp3", "kcp4":
+		return true
+	default:
+		return false
+	}
+}
+
 // 按工作台的阶段定义必做项。校验时从模板取键，缺失的键按未完成处理。
 var required = map[string]map[string][]string{
 	"DELIVERY": {

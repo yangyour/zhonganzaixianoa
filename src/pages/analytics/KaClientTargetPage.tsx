@@ -235,7 +235,7 @@ export const KaClientTargetPage: React.FC = () => {
           value={keyword}
           onChange={setKeyword}
           placeholder="搜索客户、行业或负责人"
-          widthClass="w-52"
+          widthClass="w-60"
         />
       </FilterToolbar>
 

@@ -89,7 +89,12 @@ export const HrPerformancePage: React.FC = () => {
     openEmployee360,
     calibrateEmployeePerf,
     archiveCyclePerfToFiles,
+    refreshHrView,
   } = useHRStore();
+
+  useEffect(() => {
+    refreshHrView('performance');
+  }, [refreshHrView]);
 
   const [gradeFilter, setGradeFilter] = useState<'全部' | HrPerformanceGrade>('全部');
   const [keyword, setKeyword] = useState('');
@@ -228,8 +233,8 @@ export const HrPerformancePage: React.FC = () => {
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="搜索姓名、部门..."
-            widthClass="w-40"
+            placeholder="搜索姓名、部门"
+            widthClass="w-48"
           />
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -273,7 +278,7 @@ export const HrPerformancePage: React.FC = () => {
           label="2026 年度参评人数"
           value={activeEmployees.length}
           unit="人"
-          subLabel="校准结果实时联动九宫格横轴"
+          subLabel={`S 级 ${gradeCounts.S} 人 · A 级 ${gradeCounts.A} 人`}
           icon={<Award className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
@@ -283,7 +288,7 @@ export const HrPerformancePage: React.FC = () => {
           value={highPerfPct}
           unit="%"
           progress={highPerfPct}
-          subLabel={`共 ${highPerfCount} 人获评 S 或 A 级`}
+          subLabel={`共 ${highPerfCount} 人`}
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone="emerald"
         />
@@ -292,7 +297,7 @@ export const HrPerformancePage: React.FC = () => {
           value={avgScore}
           unit="分"
           sparkline={[84.2, 85.8, 87.5, 88.9, Number(avgScore)]}
-          subLabel="融合业务实绩与能力贡献综合核定"
+          subLabel="绩优基准 88 分"
           icon={<Target className="h-3.5 w-3.5" />}
           tone="teal"
         />
@@ -300,7 +305,7 @@ export const HrPerformancePage: React.FC = () => {
           label="调薪晋升资格达标"
           value={highPerfCount}
           unit="人"
-          subLabel="优先进入年度调薪与高潜晋升池"
+          subLabel={`占参评人数 ${highPerfPct}%`}
           icon={<Sparkles className="h-3.5 w-3.5" />}
           tone="amber"
         />
@@ -320,7 +325,7 @@ export const HrPerformancePage: React.FC = () => {
             selectedGrade={gradeFilter}
             onSelectGrade={setGradeFilter}
           />
-          <div className="mt-4 grid grid-cols-2 gap-2.5 border-t border-[#EDF2F7] pt-3.5 sm:grid-cols-4">
+          <div className="mt-4 grid grid-cols-2 border-t border-[#EDF2F7] pt-3 sm:grid-cols-4 sm:divide-x sm:divide-[#EDF2F7]">
             {[
               {
                 key: 'S' as HrPerformanceGrade,
@@ -367,10 +372,10 @@ export const HrPerformancePage: React.FC = () => {
                   key={item.grade}
                   type="button"
                   onClick={() => setGradeFilter((p) => (p === item.key ? '全部' : item.key))}
-                  className={`rounded-lg border px-3 py-2 text-left transition active:scale-[0.985] ${
+                  className={`px-3 py-1.5 text-left transition active:scale-[0.985] ${
                     active
-                      ? 'border-[#2356D8] bg-[#F4F7FF] ring-1 ring-[#2356D8]/25'
-                      : 'border-[#EDF2F7] bg-[#FAFBFD] hover:border-[#C7D8FE] hover:bg-white'
+                      ? 'bg-[#EEF3FF]/75 text-[#1D46B8]'
+                      : 'hover:bg-[#F8FAFC]'
                   }`}
                 >
                   <div className="flex items-center justify-between text-[11px]">
@@ -380,10 +385,8 @@ export const HrPerformancePage: React.FC = () => {
                   <div className="mt-1 flex items-baseline justify-between gap-1 tabular-nums">
                     <span className={`text-base font-bold ${item.tone}`}>{item.count} 人</span>
                     <span
-                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                        overQuota
-                          ? 'bg-amber-50 text-[#B45309]'
-                          : 'bg-white text-slate-500 ring-1 ring-inset ring-[#E2E8F0]'
+                      className={`text-[11px] font-semibold ${
+                        overQuota ? 'text-[#B45309]' : 'text-slate-400'
                       }`}
                     >
                       占 {actualPct}%
@@ -396,7 +399,7 @@ export const HrPerformancePage: React.FC = () => {
         </SurfaceCard>
 
         <SurfaceCard
-          title="绩效高分标杆榜（对比 88 分绩优线）"
+          title="绩效高分标杆榜"
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone="emerald"
           className="xl:col-span-5"
@@ -972,7 +975,12 @@ export const CompetencyAssessPage: React.FC = () => {
     saveCompetencyAssessment,
     addContributionItem,
     dismissAutoContrib,
+    refreshHrView,
   } = useHRStore();
+
+  useEffect(() => {
+    refreshHrView('competency');
+  }, [refreshHrView]);
 
   const [trackTab, setTrackTab] = useState<'全部序列' | HrRoleTrack>('全部序列');
   const [keyword, setKeyword] = useState('');
@@ -1162,7 +1170,7 @@ export const CompetencyAssessPage: React.FC = () => {
           value={highCompCount}
           unit="人"
           progress={Math.round((highCompCount / Math.max(1, activeList.length)) * 100)}
-          subLabel="直接驱动人才盘点九宫格纵轴"
+          subLabel={`占比 ${Math.round((highCompCount / Math.max(1, activeList.length)) * 100)}%`}
           icon={<Compass className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
@@ -1172,7 +1180,7 @@ export const CompetencyAssessPage: React.FC = () => {
           value={totalContribs}
           unit="项"
           sparkline={[6, 9, 11, 13, totalContribs]}
-          subLabel="新开渠道 / 新开客户 / 产品方案突破"
+          subLabel={`累计 +${activeList.reduce((s, e) => s + getLiveOaMetrics(e).contributionPoints, 0)} 贡献值`}
           icon={<Sparkles className="h-3.5 w-3.5" />}
           tone="emerald"
         />
@@ -1189,7 +1197,7 @@ export const CompetencyAssessPage: React.FC = () => {
           value={100}
           unit="%"
           progress={100}
-          subLabel="全员完成冰山能力与贡献核验"
+          subLabel={`${activeList.length} / ${activeList.length} 人已完成`}
           icon={<Check className="h-3.5 w-3.5" />}
           tone="teal"
         />
@@ -1198,24 +1206,24 @@ export const CompetencyAssessPage: React.FC = () => {
       <div className="grid grid-cols-1 gap-4 px-4 pb-6 lg:px-6 xl:grid-cols-12">
         {/* 左侧：按岗位序列差异化的多维能力与贡献台账 */}
         <SurfaceCard
-          title="员工多维能力与非纯业绩贡献台账"
+          title="员工多维能力与价值贡献台账"
           badge={`${filtered.length} 人`}
           noPadding
           className="xl:col-span-7"
         >
           <div className="overflow-x-auto">
-            <table className="oa-table min-w-[660px] text-xs">
+            <table className="oa-table w-full min-w-[580px] text-xs">
               <thead>
                 <tr>
-                  <th className="py-2.5 pl-4 pr-3">员工 / 序列</th>
-                  <th className="px-3 py-2.5">岗位多维价值贡献（非纯业绩）</th>
+                  <th className="py-2.5 pl-4 pr-2">员工 / 序列</th>
+                  <th className="px-2 py-2.5">岗位价值贡献</th>
                   <SortableTh
                     label="贡献值"
                     sortKey="contrib"
                     sortState={sortState}
                     onSort={(k) => setSortState((p) => cycleSort(p, k))}
                     align="right"
-                    className="px-3"
+                    className="px-2"
                   />
                   <SortableTh
                     label="综合能力"
@@ -1223,9 +1231,9 @@ export const CompetencyAssessPage: React.FC = () => {
                     sortState={sortState}
                     onSort={(k) => setSortState((p) => cycleSort(p, k))}
                     align="center"
-                    className="px-3"
+                    className="px-2"
                   />
-                  <th className="py-2.5 pl-3 pr-4 text-right">档案</th>
+                  <th className="py-2.5 pl-2 pr-4 text-right">档案</th>
                 </tr>
               </thead>
               <tbody>
@@ -1410,8 +1418,8 @@ export const CompetencyAssessPage: React.FC = () => {
                   </span>
                 </div>
               )}
-              {/* 顶部实时综合分预览条 */}
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5">
+              {/* 顶部实时综合分预览条（单层分割线，去套盒） */}
+              <div className="flex items-center justify-between gap-3 border-b border-[#EDF2F7] pb-3">
                 <div className="flex items-center gap-2.5">
                   <AvatarChip name={selectedEmp.name} size="md" />
                   <div>

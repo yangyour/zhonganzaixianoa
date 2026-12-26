@@ -52,10 +52,12 @@ import {
   batchConvertBrandCustomers,
   buildUpstreamVendorMatrixSnapshot,
   getUpstreamVendorMatrix,
+  toNullableNumber,
   type BrandBatchActionType,
   type BrandCustomerDetailItem,
   type BrandDetailSourceType,
   type UpstreamVendorMatrixData,
+  type UpstreamVendorName,
   type VendorMatrixSortKey,
 } from '@/services/api/operation.api';
 import { API_MODE } from '@/services/http';
@@ -197,7 +199,7 @@ export const ProductBrandOperationPage: React.FC = () => {
     const factor = tableSort.dir === 'asc' ? 1 : -1;
     list.sort((a, b) => {
       if (tableSort.key === 'amount') {
-        return ((a.amount || 0) - (b.amount || 0)) * factor;
+        return ((toNullableNumber(a.amount) ?? -1) - (toNullableNumber(b.amount) ?? -1)) * factor;
       }
       if (tableSort.key === 'date') {
         return a.date.localeCompare(b.date) * factor;
@@ -222,18 +224,65 @@ export const ProductBrandOperationPage: React.FC = () => {
     });
   }, [sortedDetailRows]);
 
-  // 仅当 hr.core 开启时计算原厂代理保级持证诊断
+  const totalContractWan = toNullableNumber(matrix.summary.totalContractWan);
+  const totalPipelineWan = toNullableNumber(matrix.summary.totalPipelineWan);
+  const amountMasked = useMemo(
+    () =>
+      totalContractWan === null ||
+      totalPipelineWan === null ||
+      matrix.vendors.some(
+        (v) =>
+          toNullableNumber(v.contractAmountWan) === null ||
+          toNullableNumber(v.pipelineAmountWan) === null
+      ),
+    [totalContractWan, totalPipelineWan, matrix.vendors]
+  );
+
+  // 仅当 hr.core 开启时计算原厂代理保级持证诊断（同步后端门槛并为 TOP-10 青藤云补齐保级口径）
   const vendorReadinessList = useMemo(() => {
     if (!hrCoreEnabled) return [];
-    return diagnoseVendorCertReadiness({
-      vendorStats: matrix.vendors,
+    const vendorByBrand = new Map(matrix.vendors.map((v) => [v.brand, v]));
+    const base = diagnoseVendorCertReadiness({
+      vendorStats: matrix.vendors.map((v) => ({
+        brand: v.brand,
+        contractAmountWan: toNullableNumber(v.contractAmountWan) ?? 0,
+        pipelineAmountWan: toNullableNumber(v.pipelineAmountWan) ?? 0,
+        customerCount: v.customerCount,
+      })),
       employees: hrEmployees,
+    });
+    return base.map((item) => {
+      const backendReq =
+        vendorByBrand.get(item.brand as UpstreamVendorName)?.requiredCertsCount ?? 0;
+      const minStrategicReq = item.brand === '青藤云' ? 2 : 0;
+      const requiredCertCount = Math.max(item.requiredCertCount, backendReq, minStrategicReq);
+      if (requiredCertCount === item.requiredCertCount) return item;
+      const status =
+        item.certifiedCount < requiredCertCount
+          ? ('持证缺口待补' as const)
+          : item.expiringCount > 0
+          ? ('证书临期预警' as const)
+          : ('金牌保级稳健' as const);
+      const advice =
+        status === '持证缺口待补'
+          ? `代理返点与投标建议至少 ${requiredCertCount} 人持证（现 ${item.certifiedCount} 人），需尽快安排补考`
+          : status === '证书临期预警'
+          ? `在岗持证 ${item.certifiedCount} 人达标，但有 ${item.expiringCount} 张证书 120 天内到期，请及时续证保级`
+          : `产值与在岗持证（${item.holderNames.join('、')}）双达标，返点与控标资质稳固`;
+      return { ...item, requiredCertCount, status, advice };
     });
   }, [hrCoreEnabled, matrix.vendors, hrEmployees]);
 
   const readinessMap = useMemo(
     () => new Map(vendorReadinessList.map((r) => [r.brand, r])),
     [vendorReadinessList]
+  );
+
+  const pageHasCertRow = useMemo(
+    () =>
+      hrCoreEnabled &&
+      matrix.pageVendors.some((pv) => (readinessMap.get(pv.brand)?.requiredCertCount ?? 0) > 0),
+    [hrCoreEnabled, matrix.pageVendors, readinessMap]
   );
 
   const certGapOrWarnCount = useMemo(
@@ -245,71 +294,135 @@ export const ProductBrandOperationPage: React.FC = () => {
   );
 
   const maxContractWan = useMemo(
-    () => Math.max(1, ...matrix.vendors.map((v) => v.contractAmountWan)),
+    () => Math.max(1, ...matrix.vendors.map((v) => toNullableNumber(v.contractAmountWan) ?? 0)),
     [matrix.vendors]
   );
 
   const vendorChartOption: EChartsOption = useMemo(
-    () => ({
-      tooltip: createRichAxisTooltip({
-        unit: '万',
-        pointerType: 'shadow',
-        valueFormatter: (v) => `¥${v.toLocaleString('zh-CN')}万`,
-      }),
-      legend: {
-        bottom: 0,
-        itemGap: 18,
-        textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted },
-      },
-      grid: { left: 10, right: 12, top: 18, bottom: 32, containLabel: true },
-      xAxis: {
-        type: 'category',
-        data: matrix.pageVendors.map((v) => v.brand),
-        axisLine: { show: false },
-        axisLabel: { fontSize: 11, color: '#475569', interval: 0 },
-      },
-      yAxis: {
-        type: 'value',
-        axisLabel: { formatter: '{value}万', fontSize: 11, color: OA_CHART_COLORS.muted },
-        splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
-      },
-      series: [
-        {
-          name: '生效合同',
-          type: 'bar',
-          barMaxWidth: 22,
-          barGap: '18%',
-          data: matrix.pageVendors.map((v) => ({
-            value: v.contractAmountWan,
-            itemStyle: {
-              color:
-                selectedBrand === '全部' || selectedBrand === v.brand
-                  ? vGradient('#2356D8', '#5280F5')
-                  : '#CBD5E1',
-              borderRadius: [5, 5, 0, 0],
+    () =>
+      amountMasked
+        ? {
+            tooltip: createRichAxisTooltip({
+              pointerType: 'shadow',
+              valueFormatter: (v) =>
+                typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('zh-CN') : '—',
+            }),
+            legend: {
+              bottom: 0,
+              itemGap: 18,
+              textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted },
             },
-          })),
-          emphasis: { focus: 'series' },
-        },
-        {
-          name: '在途商机',
-          type: 'bar',
-          barMaxWidth: 22,
-          data: matrix.pageVendors.map((v) => ({
-            value: v.pipelineAmountWan,
-            itemStyle: {
-              color:
-                selectedBrand === '全部' || selectedBrand === v.brand
-                  ? vGradient('#0F8A5F', '#2DB887')
-                  : '#E2E8F0',
-              borderRadius: [5, 5, 0, 0],
+            grid: { left: 10, right: 12, top: 18, bottom: 32, containLabel: true },
+            xAxis: {
+              type: 'category',
+              data: matrix.pageVendors.map((v) => v.brand),
+              axisLine: { show: false },
+              axisLabel: { fontSize: 11, color: '#475569', interval: 0 },
             },
-          })),
-          emphasis: { focus: 'series' },
-        },
-      ],
-    }),
-    [matrix.pageVendors, selectedBrand]
+            yAxis: {
+              type: 'value',
+              axisLabel: { fontSize: 11, color: OA_CHART_COLORS.muted },
+              splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
+            },
+            series: [
+              {
+                name: '覆盖客户数',
+                type: 'bar',
+                barMaxWidth: 22,
+                barGap: '18%',
+                data: matrix.pageVendors.map((v) => ({
+                  value: v.customerCount,
+                  itemStyle: {
+                    color:
+                      selectedBrand === '全部' || selectedBrand === v.brand
+                        ? vGradient('#2356D8', '#5280F5')
+                        : '#CBD5E1',
+                    borderRadius: [5, 5, 0, 0],
+                  },
+                })),
+                emphasis: { focus: 'series' },
+              },
+              {
+                name: '在保设备量',
+                type: 'bar',
+                barMaxWidth: 22,
+                data: matrix.pageVendors.map((v) => ({
+                  value: v.assetCount,
+                  itemStyle: {
+                    color:
+                      selectedBrand === '全部' || selectedBrand === v.brand
+                        ? vGradient('#0F8A5F', '#2DB887')
+                        : '#E2E8F0',
+                    borderRadius: [5, 5, 0, 0],
+                  },
+                })),
+                emphasis: { focus: 'series' },
+              },
+            ],
+          }
+        : {
+            tooltip: createRichAxisTooltip({
+              unit: '万',
+              pointerType: 'shadow',
+              valueFormatter: (v) =>
+                typeof v === 'number' && Number.isFinite(v)
+                  ? `¥${v.toLocaleString('zh-CN')}万`
+                  : '权限脱敏',
+            }),
+            legend: {
+              bottom: 0,
+              itemGap: 18,
+              textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted },
+            },
+            grid: { left: 10, right: 12, top: 18, bottom: 32, containLabel: true },
+            xAxis: {
+              type: 'category',
+              data: matrix.pageVendors.map((v) => v.brand),
+              axisLine: { show: false },
+              axisLabel: { fontSize: 11, color: '#475569', interval: 0 },
+            },
+            yAxis: {
+              type: 'value',
+              axisLabel: { formatter: '{value}万', fontSize: 11, color: OA_CHART_COLORS.muted },
+              splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
+            },
+            series: [
+              {
+                name: '生效合同',
+                type: 'bar',
+                barMaxWidth: 22,
+                barGap: '18%',
+                data: matrix.pageVendors.map((v) => ({
+                  value: toNullableNumber(v.contractAmountWan) ?? 0,
+                  itemStyle: {
+                    color:
+                      selectedBrand === '全部' || selectedBrand === v.brand
+                        ? vGradient('#2356D8', '#5280F5')
+                        : '#CBD5E1',
+                    borderRadius: [5, 5, 0, 0],
+                  },
+                })),
+                emphasis: { focus: 'series' },
+              },
+              {
+                name: '在途商机',
+                type: 'bar',
+                barMaxWidth: 22,
+                data: matrix.pageVendors.map((v) => ({
+                  value: toNullableNumber(v.pipelineAmountWan) ?? 0,
+                  itemStyle: {
+                    color:
+                      selectedBrand === '全部' || selectedBrand === v.brand
+                        ? vGradient('#0F8A5F', '#2DB887')
+                        : '#E2E8F0',
+                    borderRadius: [5, 5, 0, 0],
+                  },
+                })),
+                emphasis: { focus: 'series' },
+              },
+            ],
+          },
+    [amountMasked, matrix.pageVendors, selectedBrand]
   );
 
   const vendorChartEvents = useMemo(
@@ -420,12 +533,19 @@ export const ProductBrandOperationPage: React.FC = () => {
     }
   };
 
-  const filteredContractAmount = useMemo(
-    () =>
-      sortedDetailRows
-        .filter((r) => r.sourceType === 'contract')
-        .reduce((s, r) => s + r.amount, 0),
+  const contractDetailRows = useMemo(
+    () => sortedDetailRows.filter((r) => r.sourceType === 'contract'),
     [sortedDetailRows]
+  );
+
+  const hasMaskedContractDetail = useMemo(
+    () => contractDetailRows.some((r) => toNullableNumber(r.amount) === null),
+    [contractDetailRows]
+  );
+
+  const filteredContractAmount = useMemo(
+    () => contractDetailRows.reduce((s, r) => s + (toNullableNumber(r.amount) ?? 0), 0),
+    [contractDetailRows]
   );
 
   const filteredDeviceQty = useMemo(
@@ -453,15 +573,15 @@ export const ProductBrandOperationPage: React.FC = () => {
         />
         <MetricTile
           label="生效合同总额"
-          value={`¥${matrix.summary.totalContractWan.toFixed(1)}`}
-          unit="万元"
+          value={totalContractWan !== null ? `¥${totalContractWan.toFixed(1)}` : '—'}
+          unit={totalContractWan !== null ? '万元' : '权限脱敏'}
           icon={<ShieldCheck className="h-3.5 w-3.5" />}
           tone="emerald"
         />
         <MetricTile
           label="在途商机盘"
-          value={`¥${matrix.summary.totalPipelineWan.toFixed(1)}`}
-          unit="万元"
+          value={totalPipelineWan !== null ? `¥${totalPipelineWan.toFixed(1)}` : '—'}
+          unit={totalPipelineWan !== null ? '万元' : '权限脱敏'}
           icon={<Sparkles className="h-3.5 w-3.5" />}
           tone="amber"
         />
@@ -565,11 +685,35 @@ export const ProductBrandOperationPage: React.FC = () => {
                 {matrix.pageVendors.map((v, idx) => {
                   const active = selectedBrand === v.brand;
                   const rank = matrixPage * 10 + idx + 1;
+                  const contractWan = toNullableNumber(v.contractAmountWan);
+                  const pipelineWan = toNullableNumber(v.pipelineAmountWan);
                   const barPct =
-                    v.contractAmountWan > 0
-                      ? Math.max(8, Math.min(100, Math.round((v.contractAmountWan / maxContractWan) * 100)))
+                    contractWan !== null && contractWan > 0
+                      ? Math.max(8, Math.min(100, Math.round((contractWan / maxContractWan) * 100)))
                       : 0;
                   const rd = hrCoreEnabled ? readinessMap.get(v.brand) : undefined;
+                  const certBadge =
+                    rd && rd.requiredCertCount > 0
+                      ? rd.status === '金牌保级稳健'
+                        ? {
+                            label: '保级达标',
+                            cls: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80',
+                          }
+                        : rd.status === '证书临期预警'
+                        ? {
+                            label: '临期续证',
+                            cls: 'bg-amber-50 text-[#B45309] ring-amber-200/80',
+                          }
+                        : rd.certifiedCount === 0
+                        ? {
+                            label: '待补证',
+                            cls: 'bg-amber-50 text-[#B45309] ring-amber-200/80',
+                          }
+                        : {
+                            label: '缺证待补',
+                            cls: 'bg-rose-50 text-[#BE123C] ring-rose-200/80',
+                          }
+                      : null;
 
                   return (
                     <button
@@ -605,11 +749,15 @@ export const ProductBrandOperationPage: React.FC = () => {
 
                         <div className="mt-2.5 flex items-baseline justify-between gap-1">
                           <span
-                            className={`text-[15px] font-bold leading-none tabular-nums ${
-                              v.contractAmountWan > 0 ? 'text-[#2356D8]' : 'text-slate-400'
+                            className={`leading-none tabular-nums ${
+                              contractWan === null
+                                ? 'text-[12.5px] font-medium text-slate-400'
+                                : contractWan > 0
+                                ? 'text-[15px] font-bold text-[#2356D8]'
+                                : 'text-[15px] font-bold text-slate-400'
                             }`}
                           >
-                            ¥{v.contractAmountWan.toFixed(1)}万
+                            {contractWan !== null ? `¥${contractWan.toFixed(1)}万` : '权限脱敏'}
                           </span>
                           <span className="text-[10.5px] tabular-nums text-slate-400">
                             {v.contractCount} 合同
@@ -630,33 +778,30 @@ export const ProductBrandOperationPage: React.FC = () => {
                             {v.customerCount} 客户 · {v.assetCount} 台
                           </span>
                           <span className="text-slate-600">
-                            商机 ¥{v.pipelineAmountWan.toFixed(0)}万
+                            {pipelineWan !== null ? `商机 ¥${pipelineWan.toFixed(0)}万` : '商机 —'}
                           </span>
                         </div>
                       </div>
 
-                      {hrCoreEnabled && rd && rd.requiredCertCount > 0 && (
+                      {hrCoreEnabled && rd && rd.requiredCertCount > 0 && certBadge ? (
                         <div className="mt-2 flex items-center justify-between border-t border-[#EDF2F7] pt-1.5 text-[10.5px]">
                           <span className="tabular-nums text-slate-500">
                             持证 {rd.certifiedCount}/{rd.requiredCertCount}
                           </span>
                           <span
-                            className={`font-semibold ${
-                              rd.status === '金牌保级稳健'
-                                ? 'text-[#0F8A5F]'
-                                : rd.status === '证书临期预警'
-                                ? 'text-[#D97706]'
-                                : 'text-[#DC2626]'
-                            }`}
+                            className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none ring-1 ring-inset ${certBadge.cls}`}
                           >
-                            {rd.status === '金牌保级稳健'
-                              ? '保级达标'
-                              : rd.status === '证书临期预警'
-                              ? '临期续证'
-                              : '缺证待补'}
+                            {certBadge.label}
                           </span>
                         </div>
-                      )}
+                      ) : pageHasCertRow ? (
+                        <div className="mt-2 flex items-center justify-between border-t border-[#EDF2F7] pt-1.5 text-[10.5px]">
+                          <span className="tabular-nums text-slate-400">生态合作</span>
+                          <span className="inline-flex items-center rounded-full bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-slate-500 ring-1 ring-inset ring-slate-200/80">
+                            常规
+                          </span>
+                        </div>
+                      ) : null}
                     </button>
                   );
                 })}
@@ -881,8 +1026,10 @@ export const ProductBrandOperationPage: React.FC = () => {
                         <AvatarChip name={row.owner} showName size="sm" />
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 text-right">
-                        {row.amount > 0 ? (
-                          <AmountCell value={row.amount} />
+                        {row.sourceType === 'contract' && toNullableNumber(row.amount) === null ? (
+                          <span className="text-slate-400">权限脱敏</span>
+                        ) : (toNullableNumber(row.amount) ?? 0) > 0 ? (
+                          <AmountCell value={toNullableNumber(row.amount)} />
                         ) : row.qty ? (
                           <span className="font-semibold tabular-nums text-slate-700">
                             {row.qty} 台
@@ -910,7 +1057,10 @@ export const ProductBrandOperationPage: React.FC = () => {
           summaryMetrics={[
             {
               label: '筛选合同额',
-              value: `¥${(filteredContractAmount / 10000).toFixed(1)}万`,
+              value:
+                amountMasked || hasMaskedContractDetail
+                  ? '权限脱敏'
+                  : `¥${(filteredContractAmount / 10000).toFixed(1)}万`,
               tone: 'brand',
             },
             {
@@ -958,10 +1108,21 @@ export const ProductBrandOperationPage: React.FC = () => {
                             <VendorLogo brand={r.brand} size="xs" variant="pill" />
                           </td>
                           <td className="px-3 py-3 text-right tabular-nums">
-                            <div className="font-bold text-slate-900">¥{r.contractAmountWan}万</div>
-                            <div className="text-[11px] text-slate-400">
-                              商机 ¥{r.pipelineAmountWan}万
-                            </div>
+                            {amountMasked ? (
+                              <>
+                                <div className="font-semibold text-slate-400">—</div>
+                                <div className="text-[11px] text-slate-400">权限脱敏</div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="font-bold text-slate-900">
+                                  ¥{(toNullableNumber(r.contractAmountWan) ?? 0).toFixed(1)}万
+                                </div>
+                                <div className="text-[11px] text-slate-400">
+                                  商机 ¥{(toNullableNumber(r.pipelineAmountWan) ?? 0).toFixed(1)}万
+                                </div>
+                              </>
+                            )}
                           </td>
                           <td className="px-3 py-3 text-center font-bold tabular-nums">
                             <span

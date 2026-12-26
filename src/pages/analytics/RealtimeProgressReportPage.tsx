@@ -52,21 +52,48 @@ import { exportSafeCsv } from '@/utils/exportCsv';
 
 const MILESTONE_STEPS = ['立项启动', '方案/备货', '执行推进', '复核验收', '回款闭环'];
 
-function computeDueBadge(dueDate: string, done: boolean): { text: string; cls: string } {
-  if (done) return { text: '已闭环', cls: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80' };
+function computeDueBadge(
+  dueDate: string,
+  done: boolean
+): { text: string; cls: string; isOverdue: boolean } {
+  if (done) {
+    return {
+      text: '已闭环',
+      cls: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80',
+      isOverdue: false,
+    };
+  }
+  if (!dueDate) {
+    return { text: '—', cls: 'bg-[#F8FAFC] text-slate-400 ring-[#E2E8F0]', isOverdue: false };
+  }
   const today = new Date(getTodayStr());
   const due = new Date(dueDate);
   const diffDays = Math.round((due.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
   if (Number.isNaN(diffDays)) {
-    return { text: dueDate || '—', cls: 'bg-slate-100 text-slate-600 ring-slate-200' };
+    return { text: dueDate || '—', cls: 'bg-slate-100 text-slate-600 ring-slate-200', isOverdue: false };
   }
   if (diffDays < 0) {
-    return { text: `逾期 ${Math.abs(diffDays)} 天`, cls: 'bg-rose-50 text-[#DC2626] ring-rose-200/80' };
+    return {
+      text: `已超时 ${Math.abs(diffDays)} 天`,
+      cls: 'bg-rose-50 text-[#DC2626] ring-rose-200/80',
+      isOverdue: true,
+    };
+  }
+  if (diffDays === 0) {
+    return {
+      text: '今日到期',
+      cls: 'bg-amber-50 text-[#B45309] ring-amber-200/80',
+      isOverdue: false,
+    };
   }
   if (diffDays <= 7) {
-    return { text: `剩 ${diffDays} 天`, cls: 'bg-amber-50 text-[#B45309] ring-amber-200/80' };
+    return {
+      text: `剩 ${diffDays} 天`,
+      cls: 'bg-amber-50 text-[#B45309] ring-amber-200/80',
+      isOverdue: false,
+    };
   }
-  return { text: dueDate, cls: 'bg-[#F8FAFC] text-slate-500 ring-[#E2E8F0]' };
+  return { text: dueDate, cls: 'bg-[#F8FAFC] text-slate-500 ring-[#E2E8F0]', isOverdue: false };
 }
 
 export const RealtimeProgressReportPage: React.FC = () => {
@@ -97,6 +124,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
   const debouncedKw = useDebouncedValue(keyword, 180);
   const [liveMode, setLiveMode] = useState(true);
   const [lastSynced, setLastSynced] = useState(() => getNowDateTimeStr());
+  const [pollTick, setPollTick] = useState(0);
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
   const [remoteProgress, setRemoteProgress] = useState<RealtimeProgressData | null>(null);
 
@@ -104,7 +132,8 @@ export const RealtimeProgressReportPage: React.FC = () => {
     if (!liveMode) return;
     const timer = window.setInterval(() => {
       setLastSynced(getNowDateTimeStr());
-    }, 5000);
+      setPollTick((t) => t + 1);
+    }, 30000);
     return () => window.clearInterval(timer);
   }, [liveMode]);
 
@@ -165,7 +194,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
     visibleDeliveries,
     visibleSalesContracts,
     visibleChannels,
-    lastSynced,
+    pollTick,
     isFeatureEnabled,
   ]);
 
@@ -218,8 +247,23 @@ export const RealtimeProgressReportPage: React.FC = () => {
     const values = deptStats.map((d) => d.avgProgress);
     return {
       tooltip: createRichAxisTooltip({ unit: '%', pointerType: 'shadow' }),
-      grid: { left: 8, right: 16, top: 24, bottom: 16, containLabel: true },
-      xAxis: { type: 'category', data: depts },
+      grid: { left: 10, right: 16, top: 24, bottom: 20, containLabel: true },
+      xAxis: {
+        type: 'category',
+        data: depts,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: {
+          interval: 0,
+          fontSize: 11,
+          color: OA_CHART_COLORS.ink,
+          margin: 10,
+          formatter: (val: string) => {
+            const clean = val.replace(/（.*?）/g, '');
+            return clean.length > 7 ? `${clean.slice(0, 6)}…` : clean;
+          },
+        },
+      },
       yAxis: { type: 'value', max: 100, axisLabel: { formatter: '{value}%' } },
       series: [
         {
@@ -337,6 +381,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
               type="button"
               onClick={() => {
                 setLastSynced(getNowDateTimeStr());
+                setPollTick((t) => t + 1);
                 pushToast('已同步最新进度', 'info');
               }}
               className="oa-btn-ghost h-8 px-2.5 text-xs"
@@ -458,15 +503,15 @@ export const RealtimeProgressReportPage: React.FC = () => {
           <table className="oa-table min-w-[920px] text-xs">
             <thead>
               <tr>
-                <th className="pl-5 pr-3 py-2.5">编号</th>
-                <th className="px-3 py-2.5">业务事项</th>
-                <th className="px-3 py-2.5">条线</th>
-                <th className="px-3 py-2.5">部门 / 负责人</th>
-                <th className="px-3 py-2.5">当前阶段</th>
-                <th className="px-3 py-2.5 w-44 text-right">完成进度</th>
-                <th className="px-3 py-2.5 text-right">涉及金额</th>
-                <th className="px-3 py-2.5">状态</th>
-                <th className="pl-3 pr-5 py-2.5 text-right">截止时间</th>
+                <th className="whitespace-nowrap pl-5 pr-3 py-2.5">编号</th>
+                <th className="whitespace-nowrap px-3 py-2.5">业务事项</th>
+                <th className="whitespace-nowrap px-3 py-2.5">条线</th>
+                <th className="whitespace-nowrap px-3 py-2.5">部门 / 负责人</th>
+                <th className="whitespace-nowrap px-3 py-2.5">当前阶段</th>
+                <th className="whitespace-nowrap px-3 py-2.5 w-44 text-right">完成进度</th>
+                <th className="whitespace-nowrap px-3 py-2.5 text-right">涉及金额</th>
+                <th className="whitespace-nowrap px-3 py-2.5">状态</th>
+                <th className="whitespace-nowrap pl-3 pr-5 py-2.5 text-right">截止时间</th>
               </tr>
             </thead>
             <tbody>
@@ -484,39 +529,49 @@ export const RealtimeProgressReportPage: React.FC = () => {
               ) : (
                 filteredRows.map((row) => {
                   const due = computeDueBadge(row.dueDate, row.progress >= 100);
+                  const statusLabel =
+                    row.progress >= 100 || row.health === '已完成'
+                      ? '已完成'
+                      : due.isOverdue
+                      ? '已超时'
+                      : row.health === '风险预警'
+                      ? '高风险'
+                      : row.health === '临期关注'
+                      ? '待处理'
+                      : '进行中';
                   return (
                     <tr
                       key={row.id}
                       onClick={() => setActiveRowId(row.id)}
                       className={`group cursor-pointer ${
-                        row.health === '风险预警' ? 'oa-row-danger' : 'oa-row'
+                        due.isOverdue || row.health === '风险预警' ? 'oa-row-danger' : 'oa-row'
                       }`}
                     >
-                      <td className="pl-5 pr-3 py-3">
+                      <td className="whitespace-nowrap pl-5 pr-3 py-3">
                         <CodeChip value={row.code} />
                       </td>
                       <td className="px-3 py-3 font-semibold text-slate-900 group-hover:text-[#2356D8]">
                         {row.title}
                       </td>
-                      <td className="px-3 py-3">
-                        <span className="rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-medium text-[#1D46B8]">
+                      <td className="whitespace-nowrap px-3 py-3">
+                        <span className="inline-flex whitespace-nowrap rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-medium text-[#1D46B8]">
                           {row.category}
                         </span>
                       </td>
-                      <td className="px-3 py-3">
+                      <td className="whitespace-nowrap px-3 py-3">
                         <div className="flex items-center gap-2">
                           <AvatarChip name={row.owner} showName size="sm" />
                           <span className="text-slate-400">· {row.department}</span>
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-slate-700">{row.stage}</td>
-                      <td className="px-3 py-3 text-right">
+                      <td className="whitespace-nowrap px-3 py-3 text-slate-700">{row.stage}</td>
+                      <td className="whitespace-nowrap px-3 py-3 text-right">
                         <div className="inline-flex items-center justify-end gap-2">
                           <ProgressBar
                             value={row.progress}
                             showLabel={false}
                             tone={
-                              row.health === '风险预警'
+                              due.isOverdue || row.health === '风险预警'
                                 ? 'rose'
                                 : row.progress >= 90
                                 ? 'emerald'
@@ -528,25 +583,15 @@ export const RealtimeProgressReportPage: React.FC = () => {
                           </span>
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-right font-semibold tabular-nums text-slate-800">
+                      <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-slate-800">
                         {maskAmount(row.amount, canUnmaskAmount)}
                       </td>
-                      <td className="px-3 py-3">
-                        <StatusBadge
-                          value={
-                            row.health === '风险预警'
-                              ? '已超时'
-                              : row.health === '临期关注'
-                              ? '待处理'
-                              : row.health === '已完成'
-                              ? '已完成'
-                              : '进行中'
-                          }
-                        />
+                      <td className="whitespace-nowrap px-3 py-3">
+                        <StatusBadge value={statusLabel} />
                       </td>
-                      <td className="pl-3 pr-5 py-3 text-right">
+                      <td className="whitespace-nowrap pl-3 pr-5 py-3 text-right">
                         <span
-                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ring-1 ring-inset ${due.cls}`}
+                          className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ring-1 ring-inset ${due.cls}`}
                         >
                           {due.text}
                         </span>

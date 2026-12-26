@@ -106,6 +106,101 @@ func TestCustomerStages(t *testing.T) {
 	}
 }
 
+func TestBuildRenewalContractNo(t *testing.T) {
+	if got := buildRenewalContractNo("XF-202612-051"); got != "XSHT-XF-202612-051" {
+		t.Fatalf("unexpected contract no: %s", got)
+	}
+	if got := buildRenewalContractNo("  RN-998  "); got != "XSHT-XF-RN-998" {
+		t.Fatalf("unexpected contract no: %s", got)
+	}
+	if got := buildRenewalContractNo(""); !strings.HasPrefix(got, "XSHT-XF-") || len(got) <= len("XSHT-XF-") {
+		t.Fatalf("expected generated suffix, got %s", got)
+	}
+}
+
+func TestMatchesExpirySelection(t *testing.T) {
+	if !matchesExpirySelection(-3, "已过保", "") || matchesExpirySelection(0, "已过保", "") {
+		t.Fatal("已过保 filter mismatch")
+	}
+	if !matchesExpirySelection(15, "30天内", "") || matchesExpirySelection(-1, "30天内", "") || matchesExpirySelection(31, "30天内", "") {
+		t.Fatal("30天内 filter mismatch")
+	}
+	if !matchesExpirySelection(45, "60天内", "") || matchesExpirySelection(61, "60天内", "") {
+		t.Fatal("60天内 filter mismatch")
+	}
+	if !matchesExpirySelection(90, "90天内", "") || matchesExpirySelection(91, "90天内", "") {
+		t.Fatal("90天内 filter mismatch")
+	}
+	if !matchesExpirySelection(35, "", "60d") || matchesExpirySelection(20, "", "60d") {
+		t.Fatal("60d bucket mismatch")
+	}
+}
+
+func TestVendorMatrixNullAmountsSort(t *testing.T) {
+	rows := []vendor{
+		{Brand: "深信服", SortOrder: 1, AssetCount: 2, CustomerCount: 1},
+		{Brand: "华为", SortOrder: 2, AssetCount: 8, CustomerCount: 5},
+		{Brand: "文亭", SortOrder: 20, AssetCount: 0, CustomerCount: 0},
+	}
+	sortMatrix(rows, "contract")
+	if rows[0].Brand != "深信服" || rows[0].ContractAmountWan != nil || rows[0].PipelineAmountWan != nil {
+		t.Fatalf("masked contract sort should preserve order & nil amounts: %+v", rows[0])
+	}
+	sortMatrix(rows, "asset")
+	if rows[0].Brand != "华为" {
+		t.Fatalf("expected 华为 first by asset, got %s", rows[0].Brand)
+	}
+	sortMatrix(rows, "customer")
+	if rows[0].Brand != "华为" {
+		t.Fatalf("expected 华为 first by customer, got %s", rows[0].Brand)
+	}
+}
+
+func TestConfirmRenewalWinRouteAndValidation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	perm := testAccess{&rbac.Module{}}
+	deps := &shared.Deps{Features: perm, Perm: perm}
+
+	r := gin.New()
+	var currentUser *shared.AuthUser
+	r.Use(func(c *gin.Context) {
+		if currentUser != nil {
+			c.Set(shared.ContextUserKey, currentUser)
+		}
+	})
+	RegisterRoutes(r.Group("/api/v1"), deps)
+
+	call := func(path, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/v1/operations"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 未登录拦截 401
+	if rec := call("/renewals/rn-1/confirm-win", `{}`); rec.Code != 401 {
+		t.Fatalf("expected 401 unauthenticated, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	currentUser = &shared.AuthUser{ID: "u", Name: "负责人", DeptID: "d", DataScope: shared.ScopeBusinessRelated}
+
+	// 非法 JSON 拦截 400
+	if rec := call("/renewals/rn-1/confirm-win", `{invalid`); rec.Code != 400 {
+		t.Fatalf("expected 400 bad json, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 核验项数量非法拦截 400
+	if rec := call("/renewals/rn-1/confirm-win", `{"renewalChecks":[true]}`); rec.Code != 400 {
+		t.Fatalf("expected 400 invalid checks length, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 负数金额拦截 400
+	if rec := call("/renewals/rn-1/confirm-win", `{"renewalChecks":[true,true],"amount":-50}`); rec.Code != 400 {
+		t.Fatalf("expected 400 negative amount, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 type testAccess struct{ *rbac.Module }
 
 func (testAccess) IsEnabled(context.Context, string) bool { return true }
@@ -262,8 +357,26 @@ func TestOperationPostgres(t *testing.T) {
 	if call("GET", "/renewals?expiryBucket=expired", "", 200)["total"] != float64(1) {
 		t.Fatal("已过保未归类")
 	}
-	call("GET", "/renewals/board?expiryFilter=60天内", "", 200)
-	if got := call("GET", "/vendor-matrix?brand=ipg&sortBy=pipeline", "", 200)["detailRows"].([]any); len(got) != 9 {
+	boardResp := call("GET", "/renewals/board?expiryFilter=60天内", "", 200)
+	if _, ok := boardResp["items"].([]any); !ok {
+		t.Fatal("board items missing", boardResp)
+	}
+	if counts, ok := boardResp["expiryCounts"].(map[string]any); !ok || counts["expired"] != float64(1) {
+		t.Fatal("board expiryCounts invalid", boardResp)
+	}
+	// confirm-win：未完成双项核验拦截 400，补齐双项核验后落库 200 且幂等不重复生成合同
+	call("POST", "/renewals/"+id+"/confirm-win", `{"renewalChecks":[true,false]}`, 400)
+	winData := call("POST", "/renewals/"+id+"/confirm-win", `{"renewalChecks":[true,true],"amount":128000}`, 200)
+	if winData["progress"] != float64(100) || winData["winStatus"] != "必签" || winData["stage"] != "已签约" || winData["contractCode"] == "" {
+		t.Fatal("confirm-win response mismatch", winData)
+	}
+	// 幂等重复确认仍返回 200 且只存在一份续约合同
+	call("POST", "/renewals/"+id+"/confirm-win", `{"renewalChecks":[true,true]}`, 200)
+	var renewContractCount int64
+	if err := tx.Table("com_sales_contracts").Where("contract_no=?", winData["contractCode"]).Count(&renewContractCount).Error; err != nil || renewContractCount != 1 {
+		t.Fatalf("expected 1 renewal contract, got %d (%v)", renewContractCount, err)
+	}
+	if got := call("GET", "/vendor-matrix?brand=ipg&sortBy=pipeline", "", 200)["detailRows"].([]any); len(got) != 10 {
 		t.Fatal(got)
 	}
 	call("POST", "/brand-actions", `{"actionType":"lead","items":[{"id":"a0"},{"id":"unknown"}]}`, 404)
@@ -290,6 +403,7 @@ func TestOperationPostgres(t *testing.T) {
 		t.Fatal("越权读取")
 	}
 	call("PATCH", "/renewals/"+id, `{"winStatus":"可控"}`, 404)
+	call("POST", "/renewals/"+id+"/confirm-win", `{"renewalChecks":[true,true]}`, 404)
 	call("POST", "/brand-actions", `{"actionType":"ticket","items":[{"id":"a0"}]}`, 404)
 	masked := call("GET", "/vendor-matrix", "", 200)["vendors"].([]any)
 	for _, v := range masked {

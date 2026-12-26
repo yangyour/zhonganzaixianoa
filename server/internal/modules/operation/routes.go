@@ -39,9 +39,10 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	op.PATCH("/customer-ops/:id", access(matrixFeature, "update"), s.updateOp)
 	op.PATCH("/customer-ops", access(matrixFeature, "update"), s.updateOp)
 
-	// 兼容工作台服务层的行列表和阶段更新路径。
+	// 兼容工作台服务层的行列表、赢单确认和阶段更新路径。
 	op.GET("/renewals/board", access(renewalFeature, "view"), s.renewals)
 	op.POST("/renewals/scan-expiring", access(renewalFeature, "create"), s.generateRenewals)
+	op.POST("/renewals/:id/confirm-win", access(renewalFeature, "update"), s.confirmRenewalWin)
 	op.GET("/customer-operations", access(matrixFeature, "view"), s.customerOps)
 	op.PATCH("/customer-operations/:id/stage", access(matrixFeature, "update"), s.updateOp)
 }

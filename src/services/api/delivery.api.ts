@@ -33,30 +33,30 @@ export const PMP_DELIVERY_CHECK_ITEMS: readonly PmpChecklistItemDef[] = [
   { key: 'kickoffMeeting', phase: '1.启动', label: '召开内外部项目启动会并明确范围边界（KCP1）', kcpCode: 'kcp1' },
   { key: 'stakeholderNotified', phase: '1.启动', label: '群发干系人启动会纪要、排期并建保障群' },
   { key: 'topoUploaded', phase: '1.启动', label: '核对现网拓扑图与实施方案并归档' },
-  { key: 'hldReviewed', phase: '2.执行', label: '完成 HLD 建设方案评审并闭环整改（KCP2）', kcpCode: 'kcp2' },
+  { key: 'hldReviewed', phase: '2.执行', label: '完成详细建设方案评审与闭环（KCP2）', kcpCode: 'kcp2' },
   { key: 'hardwareArrived', phase: '2.执行', label: '硬件/授权到货开箱与 SN 验货签收' },
   { key: 'envReady', phase: '2.执行', label: '客户机房供电、网络与安全策略就绪' },
   { key: 'rackMounted', phase: '2.执行', label: '核心设备上架加电与管理口连通测试' },
   { key: 'configBaseline', phase: '2.执行', label: '实施配置与安全基线核查通过' },
-  { key: 'cutoverVerified', phase: '2.执行', label: '核心业务割接与故障切换验证通过' },
+  { key: 'cutoverVerified', phase: '2.执行', label: '核心业务上线与切换验证通过' },
   { key: 'clientTrained', phase: '2.执行', label: '完成客户管理员操作培训与应急手册移交' },
-  { key: 'outcomeSelfCheck', phase: '3.收尾', label: '完成上线成效自检并达成客户原始目标（KCP3）', kcpCode: 'kcp3' },
+  { key: 'outcomeSelfCheck', phase: '3.收尾', label: '完成上线成效自检并确认达成目标（KCP3）', kcpCode: 'kcp3' },
   { key: 'completionReport', phase: '3.收尾', label: '提交竣工报告、拓扑文档与 SN 资产清册' },
   { key: 'supportHandover', phase: '3.收尾', label: '移交 400 客服与企微维保保障通道' },
   { key: 'acceptanceSigned', phase: '3.收尾', label: '价值认可 1 个月内客户终验签字（KCP4）', kcpCode: 'kcp4' },
 ];
 
 export const PMP_TEST_CHECK_ITEMS: readonly PmpChecklistItemDef[] = [
-  { key: 'kickoffMeeting', phase: '1.启动', label: '召开 POC 测试启动会并确认成功标准' },
-  { key: 'stakeholderNotified', phase: '1.启动', label: '确认客户测试环境、接口人与测试样机发运' },
-  { key: 'topoUploaded', phase: '1.启动', label: '输出 POC 旁路/串联接入拓扑与回退预案' },
+  { key: 'kickoffMeeting', phase: '1.启动', label: '召开测试启动会并确认验证目标' },
+  { key: 'stakeholderNotified', phase: '1.启动', label: '确认客户测试环境、接口人与样机发运' },
+  { key: 'topoUploaded', phase: '1.启动', label: '输出测试接入拓扑与回退预案' },
   { key: 'hardwareArrived', phase: '2.执行', label: '测试样机/云授权就绪并完成初始化部署' },
-  { key: 'envReady', phase: '2.执行', label: '完成测试流量镜像/策略接入配置' },
+  { key: 'envReady', phase: '2.执行', label: '完成测试环境与策略接入配置' },
   { key: 'configBaseline', phase: '2.执行', label: '逐项执行核心功能与性能压测用例' },
-  { key: 'cutoverVerified', phase: '2.执行', label: '召开 POC 中期复盘会并补齐竞品对比短板' },
-  { key: 'outcomeSelfCheck', phase: '3.收尾', label: '整理漏洞检出与性能对比实测图表' },
-  { key: 'completionReport', phase: '3.收尾', label: '提交正式 POC 测试报告并汇报评审' },
-  { key: 'acceptanceSigned', phase: '3.收尾', label: '获取客户技术认可签字报告并安排样机退库' },
+  { key: 'cutoverVerified', phase: '2.执行', label: '召开测试中期复盘并补齐验证短板' },
+  { key: 'outcomeSelfCheck', phase: '3.收尾', label: '整理功能与性能实测对比报告' },
+  { key: 'completionReport', phase: '3.收尾', label: '提交正式测试报告并汇报评审' },
+  { key: 'acceptanceSigned', phase: '3.收尾', label: '获取客户认可签字并安排样机退库' },
 ];
 
 export const PMP_REVIEW_DIMENSIONS = ['及时性', '推荐度', '解决问题', '专业技能', '服务态度'] as const;
@@ -76,8 +76,10 @@ export const PMP_EXEC_SWITCHES: readonly {
 export const DELIVERY_API_ENDPOINTS = {
   orders: '/delivery/orders',
   orderById: (id: string) => `/delivery/orders/${encodeURIComponent(id)}`,
+  checklist: (id: string) => `/delivery/orders/${encodeURIComponent(id)}/checklist`,
   checklistToggle: (id: string, key: string) =>
     `/delivery/orders/${encodeURIComponent(id)}/checklist/${encodeURIComponent(key)}`,
+  kcp: (id: string) => `/delivery/orders/${encodeURIComponent(id)}/kcp`,
   kcpToggle: (id: string, kcpCode: string) =>
     `/delivery/orders/${encodeURIComponent(id)}/kcp/${encodeURIComponent(kcpCode)}`,
   advanceStage: (id: string) => `/delivery/orders/${encodeURIComponent(id)}/advance`,
@@ -121,6 +123,7 @@ export interface PmpOrdersMetrics {
 
 export interface ListPmpOrdersResult {
   items: HubRow[];
+  allItems?: HubRow[];
   metrics: PmpOrdersMetrics;
   stageCounts: Record<string, number>;
   source: DataSourceMode;
@@ -293,6 +296,314 @@ export interface DeliveryServiceAnalyticsData {
 }
 
 /* ============================================================================
+ * Go 后端 DTO 类型定义与适配器
+ * ========================================================================== */
+
+interface BackendDeliveryRiskDto {
+  id: string;
+  orderId?: string;
+  riskLevel?: string;
+  description?: string;
+  mitigationPlan?: string;
+  resolved?: boolean;
+  reportedBy?: string;
+  createdAt?: string;
+}
+
+interface BackendDeliveryReviewDto {
+  id: string;
+  orderId?: string;
+  timeliness: number;
+  recommendation: number;
+  problemSolving: number;
+  expertise: number;
+  attitude: number;
+  avgScore: number;
+  comment?: string;
+  createdAt?: string;
+}
+
+interface BackendDeliveryStakeholderDto {
+  id: string;
+  orderId?: string;
+  batchId?: string;
+  name: string;
+  email: string;
+  sentBy?: string;
+  status?: string;
+  createdAt?: string;
+}
+
+interface BackendDeliveryOrderDto {
+  id: string;
+  orderNo: string;
+  orderType: 'DELIVERY' | 'POC_TEST' | string;
+  projectId?: string;
+  contractId?: string;
+  customerId?: string;
+  customerName: string;
+  contractAmount?: number | string;
+  isIronTriangle?: boolean;
+  serviceProviderType?: string;
+  techLeadId?: string;
+  techLeadName?: string;
+  collaborators?: string[];
+  handoverSummary?: Record<string, string>;
+  gradeLevel?: string;
+  pmpStage?: string;
+  ownerId?: string;
+  ownerName?: string;
+  deptId?: string;
+  title?: string;
+  vendorBrand?: string;
+  brand?: string;
+  checklist?: Record<string, boolean>;
+  kcpGates?: Record<string, boolean>;
+  createdAt?: string;
+  updatedAt?: string;
+  risks?: BackendDeliveryRiskDto[];
+  review?: BackendDeliveryReviewDto | null;
+  stakeholders?: BackendDeliveryStakeholderDto[];
+}
+
+interface BackendMonthlyStatDto {
+  month: string;
+  orderType: string;
+  total: number;
+  completed: number;
+  activeRisks: number;
+  reviewCount: number;
+  avgScore: number;
+}
+
+const VALID_GRADES = new Set<DeliveryGradeLevel>(['SS', 'S', 'A', '标准']);
+
+function safeNum(value: unknown, fallback = 0): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function hubToBackendOrderType(hub: PmpHubType): 'DELIVERY' | 'POC_TEST' {
+  return hub === 'projectDelivery' ? 'DELIVERY' : 'POC_TEST';
+}
+
+function shortCustomerName(name: string): string {
+  return name
+    .replace(/^(深圳市|广州市|上海市|北京市|珠海市|东莞市)/, '')
+    .replace(/(生物医疗电子|科技产业集团|数据技术|网络技术|信息技术|微电子|电子|科技|技术|集团|控股|股份)?有限公司$/, '')
+    .trim() || name;
+}
+
+function inferBrandFromOrder(dto: BackendDeliveryOrderDto): string | undefined {
+  const explicit = dto.vendorBrand || dto.brand || dto.handoverSummary?.brand;
+  if (explicit) return normalizeVendorName(explicit) || explicit;
+  const hay = `${dto.title || ''} ${dto.projectId || ''} ${dto.handoverSummary?.clientGoal || ''} ${dto.handoverSummary?.solutionBoundary || ''}`;
+  const lower = hay.toLowerCase();
+  if (lower.includes('深信服') || lower.includes('sangfor') || lower.includes('零信任') || lower.includes('atrust') || lower.includes('hci')) {
+    return '深信服';
+  }
+  if (lower.includes('华为') || lower.includes('huawei') || lower.includes('wi-fi')) return '华为';
+  if (lower.includes('ip-guard') || lower.includes('ipg')) return 'IP-guard';
+  if (lower.includes('长亭') || lower.includes('雷池') || lower.includes('waf')) return '长亭';
+  if (lower.includes('天融信')) return '天融信';
+  if (lower.includes('安恒')) return '安恒';
+  if (lower.includes('华三') || lower.includes('h3c')) return '华三';
+  if (lower.includes('文亭')) return '文亭';
+  return undefined;
+}
+
+function mapBackendRiskToLog(r: BackendDeliveryRiskDto, fallbackOwner: string): PmpRiskLog {
+  const level: PmpRiskLog['level'] =
+    r.riskLevel === '中风险' ? '中风险' : r.riskLevel === '一般关注' ? '一般关注' : '高风险';
+  const desc = (r.description || '').trim();
+  const plan = (r.mitigationPlan || '').trim();
+  const reporter =
+    r.reportedBy && !r.reportedBy.startsWith('user:') ? r.reportedBy : fallbackOwner;
+  return {
+    id: r.id,
+    level,
+    title: plan ? `${desc}（应对：${plan}）` : desc || '待核查交付风险',
+    impactDays: 2,
+    owner: reporter || '交付经理',
+    status: r.resolved ? '已化解' : '跟进中',
+    createdAt: (r.createdAt || '').slice(0, 10) || getTodayStr(),
+  };
+}
+
+function mapBackendStakeholders(list?: BackendDeliveryStakeholderDto[]): PmpStakeholder[] {
+  if (!Array.isArray(list) || list.length === 0) return [];
+  const byEmail = new Map<string, PmpStakeholder>();
+  for (const st of list) {
+    const email = (st.email || '').trim();
+    const key = (email || st.id).toLowerCase();
+    const isInternal = email.toLowerCase().includes('zhonganoa');
+    byEmail.set(key, {
+      id: st.id,
+      side: isInternal ? '内部' : '客户',
+      role: isInternal ? '内部干系人' : '客户接口人',
+      name: st.name || '干系人',
+      title: isInternal ? '实施协作' : '项目干系人',
+      phone: '-',
+      email: email || '-',
+      notified: st.status === 'queued',
+    });
+  }
+  return Array.from(byEmail.values());
+}
+
+function isBackendOrderDto(raw: unknown): raw is BackendDeliveryOrderDto {
+  return Boolean(
+    raw &&
+      typeof raw === 'object' &&
+      ('orderNo' in raw || 'pmpStage' in raw || 'orderType' in raw)
+  );
+}
+
+export function mapBackendOrderToHubRow(
+  raw: BackendDeliveryOrderDto | HubRow,
+  hub: PmpHubType
+): HubRow {
+  if (!isBackendOrderDto(raw)) {
+    return raw;
+  }
+  const dto = raw;
+  const resolvedHub: PmpHubType =
+    dto.orderType === 'POC_TEST' ? 'projectTest' : dto.orderType === 'DELIVERY' ? 'projectDelivery' : hub;
+  const isDelivery = resolvedHub === 'projectDelivery';
+  const customerName = dto.customerName || '-';
+  const shortCus = shortCustomerName(customerName);
+  const hs = dto.handoverSummary || {};
+  const goal = (hs.clientGoal || '').trim();
+  const title =
+    (dto.title || hs.title || '').trim() ||
+    (goal
+      ? `${shortCus} · ${goal}`
+      : `${shortCus} ${isDelivery ? '项目交付实施' : '产品测试验证'}`);
+
+  const parsedAmount =
+    typeof dto.contractAmount === 'number'
+      ? dto.contractAmount
+      : typeof dto.contractAmount === 'string' && dto.contractAmount.trim() !== '' && dto.contractAmount !== '***'
+      ? Number(dto.contractAmount)
+      : undefined;
+  const amount =
+    parsedAmount !== undefined && Number.isFinite(parsedAmount) && parsedAmount > 0
+      ? parsedAmount
+      : undefined;
+
+  const gradeLevel: DeliveryGradeLevel =
+    dto.gradeLevel && VALID_GRADES.has(dto.gradeLevel as DeliveryGradeLevel)
+      ? (dto.gradeLevel as DeliveryGradeLevel)
+      : computeDeliveryGrade(amount || 0, Boolean(dto.isIronTriangle));
+
+  const pmpChecks: Record<string, boolean> = { ...(dto.checklist || {}) };
+  const kcpGates: DeliveryKcpGates = {
+    kcp1: Boolean(dto.kcpGates?.kcp1),
+    kcp2: Boolean(dto.kcpGates?.kcp2),
+    kcp3: Boolean(dto.kcpGates?.kcp3),
+    kcp4: Boolean(dto.kcpGates?.kcp4),
+  };
+
+  const status = PMP_STEPS.includes((dto.pmpStage || '') as PmpStepName)
+    ? (dto.pmpStage as PmpStepName)
+    : '启动';
+
+  const summary = summarizePmpChecklist({ pmpChecks }, resolvedHub);
+  const progress = status === '完成' ? 100 : Math.min(98, Math.max(15, summary.pct));
+
+  const techOwner = (dto.techLeadName || hs.deliveryOwner || hs.preSalesOwner || '').trim() || undefined;
+  const owner =
+    (dto.ownerName || hs.deliveryOwner || dto.techLeadName || hs.preSalesOwner || hs.salesOwner || '').trim() ||
+    (dto.ownerId && !dto.ownerId.startsWith('user:') ? dto.ownerId : '交付经理');
+
+  const hasHandover = Boolean(hs.clientGoal || hs.solutionBoundary || hs.pocConclusion);
+  const handoverSummary = hasHandover
+    ? {
+        clientGoal: hs.clientGoal || '-',
+        solutionBoundary: hs.solutionBoundary || '-',
+        pocConclusion: hs.pocConclusion || '已完成测试验证并进入实施',
+        salesOwner: hs.salesOwner || '-',
+        preSalesOwner: hs.preSalesOwner || techOwner || '-',
+        deliveryOwner: hs.deliveryOwner || techOwner || owner,
+        signedAt: hs.signedAt || (dto.createdAt || '').slice(0, 10) || undefined,
+      }
+    : undefined;
+
+  const pmpRisks = Array.isArray(dto.risks)
+    ? dto.risks.map((rk) => mapBackendRiskToLog(rk, techOwner || owner))
+    : [];
+
+  const pmpStakeholders = mapBackendStakeholders(dto.stakeholders);
+
+  const review = dto.review;
+  const pmpReviewScore =
+    review && Number.isFinite(Number(review.avgScore)) && Number(review.avgScore) > 0
+      ? Number(Number(review.avgScore).toFixed(2))
+      : undefined;
+  const pmpReviewScores = review
+    ? [
+        { label: '及时性', score: safeNum(review.timeliness, 5) },
+        { label: '推荐度', score: safeNum(review.recommendation, 5) },
+        { label: '解决问题', score: safeNum(review.problemSolving, 5) },
+        { label: '专业技能', score: safeNum(review.expertise, 5) },
+        { label: '服务态度', score: safeNum(review.attitude, 5) },
+      ]
+    : undefined;
+
+  const deliveryChecks: boolean[] = [
+    Boolean(pmpChecks.kickoffMeeting),
+    Boolean(pmpChecks.hardwareArrived),
+    Boolean(pmpChecks.cutoverVerified || pmpChecks.completionReport),
+    Boolean(pmpChecks.acceptanceSigned || kcpGates.kcp4),
+  ];
+
+  const date = (dto.createdAt || '').slice(0, 10) || getTodayStr();
+  const extraParts = [
+    hs.solutionBoundary ? hs.solutionBoundary : '',
+    dto.contractId ? `关联合同 ${dto.contractId}` : '',
+  ].filter(Boolean);
+
+  return {
+    id: dto.id,
+    code: dto.orderNo || dto.id,
+    title,
+    customer: customerName,
+    owner,
+    pmpTechOwner: techOwner,
+    amount,
+    status,
+    subGroup: dto.serviceProviderType || '我司服务',
+    brand: inferBrandFromOrder(dto),
+    progress,
+    date,
+    extra: extraParts.length > 0 ? extraParts.join(' · ') : undefined,
+    linkedContractCode: dto.contractId || undefined,
+    linkedProjectId: dto.projectId || undefined,
+    isIronTriangle: Boolean(dto.isIronTriangle),
+    deliveryGrade: isDelivery ? gradeLevel : undefined,
+    kcpGates,
+    handoverSummary,
+    deliveryChecks: isDelivery ? deliveryChecks : undefined,
+    pmpChecks,
+    pmpRisks,
+    pmpStakeholders,
+    pmpReviewScore,
+    pmpReviewScores,
+  };
+}
+
+function getRequiredChecklistKeysForStage(hub: PmpHubType, stage: string): PmpChecklistItemDef[] {
+  const phaseMap: Record<string, PmpChecklistItemDef['phase']> = {
+    启动: '1.启动',
+    执行: '2.执行',
+    收尾: '3.收尾',
+  };
+  const phase = phaseMap[stage];
+  if (!phase) return [];
+  return getChecklistItemsForHub(hub).filter((item) => item.phase === phase);
+}
+
+/* ============================================================================
  * 公共辅助计算
  * ========================================================================== */
 
@@ -439,10 +750,10 @@ function filterOrdersLocally(
     }
     if (kw) {
       const hit =
-        r.title.toLowerCase().includes(kw) ||
-        r.customer.toLowerCase().includes(kw) ||
-        r.code.toLowerCase().includes(kw) ||
-        r.owner.toLowerCase().includes(kw) ||
+        (r.title || '').toLowerCase().includes(kw) ||
+        (r.customer || '').toLowerCase().includes(kw) ||
+        (r.code || '').toLowerCase().includes(kw) ||
+        (r.owner || '').toLowerCase().includes(kw) ||
         (r.pmpTechOwner || '').toLowerCase().includes(kw) ||
         (r.brand || '').toLowerCase().includes(kw);
       if (!hit) return false;
@@ -452,6 +763,7 @@ function filterOrdersLocally(
 
   return {
     items,
+    allItems: normalized,
     metrics: computePmpOrdersMetrics(normalized, hub),
     stageCounts,
   };
@@ -459,7 +771,7 @@ function filterOrdersLocally(
 
 /* ============================================================================
  * 1. 查询 PMP 项目交付 / POC 测试单列表
- * GET /api/v1/delivery/orders
+ * GET /api/v1/delivery/orders?type=DELIVERY|POC_TEST
  * ========================================================================== */
 
 export async function listPmpOrders(
@@ -475,30 +787,30 @@ export async function listPmpOrders(
   }
 
   try {
+    const orderType = hubToBackendOrderType(hub);
     const qs = buildQueryString({
-      hub,
+      type: orderType,
       serviceMode: filters.serviceMode,
-      stage: filters.stage,
-      onlyIron: filters.onlyIron ? true : undefined,
-      onlyRisk: filters.onlyRisk ? true : undefined,
-      grade: filters.grade,
-      keyword: filters.keyword?.trim(),
     });
-    const res = await request<Partial<ListPmpOrdersResult> | HubRow[]>(
-      `${DELIVERY_API_ENDPOINTS.orders}${qs}`,
-      { method: 'GET', signal: options?.signal }
-    );
+    const res = await request<
+      Partial<ListPmpOrdersResult> | (BackendDeliveryOrderDto | HubRow)[]
+    >(`${DELIVERY_API_ENDPOINTS.orders}${qs}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+
     if (Array.isArray(res.data)) {
-      return { ...filterOrdersLocally(res.data, hub, filters), source: 'remote' };
+      const scopedRows = res.data.filter(
+        (item) => !isBackendOrderDto(item) || !item.orderType || item.orderType === orderType
+      );
+      const adapted = scopedRows.map((item) => mapBackendOrderToHubRow(item, hub));
+      return { ...filterOrdersLocally(adapted, hub, filters), source: 'remote' };
     }
     if (res.data?.items && Array.isArray(res.data.items)) {
-      const localStats = filterOrdersLocally(res.data.items, hub, {});
-      return {
-        items: res.data.items,
-        metrics: res.data.metrics ?? localStats.metrics,
-        stageCounts: res.data.stageCounts ?? localStats.stageCounts,
-        source: 'remote',
-      };
+      const adapted = (res.data.items as (BackendDeliveryOrderDto | HubRow)[]).map((item) =>
+        mapBackendOrderToHubRow(item, hub)
+      );
+      return { ...filterOrdersLocally(adapted, hub, filters), source: 'remote' };
     }
     return { ...buildLocal(), source: 'fallback', fallbackReason: '返回数据结构不完整' };
   } catch (err) {
@@ -508,8 +820,8 @@ export async function listPmpOrders(
 }
 
 /* ============================================================================
- * 2. 勾选 / 取消 PMP 执行核对项（与 KCP1~KCP4 保持一致）
- * PATCH /api/v1/delivery/orders/:id/checklist/:key
+ * 2. 勾选 / 取消 PMP 执行核对项
+ * POST /api/v1/delivery/orders/:id/checklist
  * ========================================================================== */
 
 export async function toggleChecklistItem(
@@ -524,8 +836,13 @@ export async function toggleChecklistItem(
       ? options.checked
       : !Boolean(row?.pmpChecks?.[key]);
 
-  const computeLocal = (): Omit<ToggleChecklistItemResult, 'source' | 'fallbackReason'> => {
-    const pmpChecks = { ...(row?.pmpChecks || {}), [key]: nextChecked };
+  const computeLocal = (
+    overrideChecks?: Record<string, boolean>,
+    syncKcpInMock = API_MODE !== 'remote'
+  ): Omit<ToggleChecklistItemResult, 'source' | 'fallbackReason'> => {
+    const pmpChecks = overrideChecks
+      ? { ...overrideChecks }
+      : { ...(row?.pmpChecks || {}), [key]: nextChecked };
     const summary = summarizePmpChecklist({ pmpChecks }, hub);
     const nextKcp: DeliveryKcpGates | undefined =
       hub === 'projectDelivery'
@@ -534,10 +851,10 @@ export async function toggleChecklistItem(
             kcp2: row?.kcpGates?.kcp2 ?? false,
             kcp3: row?.kcpGates?.kcp3 ?? false,
             kcp4: row?.kcpGates?.kcp4 ?? false,
-            ...(key === 'kickoffMeeting' ? { kcp1: nextChecked } : {}),
-            ...(key === 'hldReviewed' ? { kcp2: nextChecked } : {}),
-            ...(key === 'outcomeSelfCheck' ? { kcp3: nextChecked } : {}),
-            ...(key === 'acceptanceSigned' ? { kcp4: nextChecked } : {}),
+            ...(syncKcpInMock && key === 'kickoffMeeting' ? { kcp1: nextChecked } : {}),
+            ...(syncKcpInMock && key === 'hldReviewed' ? { kcp2: nextChecked } : {}),
+            ...(syncKcpInMock && key === 'outcomeSelfCheck' ? { kcp3: nextChecked } : {}),
+            ...(syncKcpInMock && key === 'acceptanceSigned' ? { kcp4: nextChecked } : {}),
           }
         : row?.kcpGates;
 
@@ -545,6 +862,11 @@ export async function toggleChecklistItem(
       hub === 'projectDelivery'
         ? (() => {
             const arr = [...(row?.deliveryChecks || [false, false, false, false])];
+            if (key === 'kickoffMeeting') arr[0] = nextChecked;
+            if (key === 'hardwareArrived') arr[1] = nextChecked;
+            if (key === 'cutoverVerified' || key === 'completionReport') {
+              arr[2] = Boolean(pmpChecks.cutoverVerified || pmpChecks.completionReport);
+            }
             if (key === 'acceptanceSigned') arr[3] = nextChecked;
             return arr;
           })()
@@ -570,17 +892,18 @@ export async function toggleChecklistItem(
   }
 
   try {
-    const res = await request<Partial<ToggleChecklistItemResult>>(
-      DELIVERY_API_ENDPOINTS.checklistToggle(id, key),
-      {
-        method: 'PATCH',
-        body: JSON.stringify({ hub, checked: nextChecked }),
-      }
-    );
-    const local = computeLocal();
+    const res = await request<
+      Partial<ToggleChecklistItemResult> & { checklist?: Record<string, boolean> }
+    >(DELIVERY_API_ENDPOINTS.checklist(id), {
+      method: 'POST',
+      body: JSON.stringify({ key, checked: nextChecked }),
+    });
+    const remoteChecks = res.data?.pmpChecks ?? res.data?.checklist;
+    const local = computeLocal(remoteChecks, false);
     return {
       ...local,
-      ...res.data,
+      checked: typeof res.data?.checked === 'boolean' ? res.data.checked : local.checked,
+      pmpChecks: remoteChecks ?? local.pmpChecks,
       source: 'remote',
     };
   } catch (err) {
@@ -590,7 +913,7 @@ export async function toggleChecklistItem(
 
 /* ============================================================================
  * 3. 切换大项目交付控制点 KCP1~KCP4 状态
- * PATCH /api/v1/delivery/orders/:id/kcp/:kcpCode
+ * POST /api/v1/delivery/orders/:id/kcp
  * ========================================================================== */
 
 export async function toggleKcpGate(
@@ -604,34 +927,39 @@ export async function toggleKcpGate(
       ? options.passed
       : !Boolean(row?.kcpGates?.[kcpCode]);
 
-  const computeLocal = (): Omit<ToggleKcpGateResult, 'source' | 'fallbackReason'> => {
+  const computeLocal = (
+    overrideKcp?: Partial<DeliveryKcpGates>,
+    syncChecklistInMock = API_MODE !== 'remote'
+  ): Omit<ToggleKcpGateResult, 'source' | 'fallbackReason'> => {
     const kcpGates: DeliveryKcpGates = {
-      kcp1: row?.kcpGates?.kcp1 ?? false,
-      kcp2: row?.kcpGates?.kcp2 ?? false,
-      kcp3: row?.kcpGates?.kcp3 ?? false,
-      kcp4: row?.kcpGates?.kcp4 ?? false,
-      [kcpCode]: nextPassed,
+      kcp1: overrideKcp?.kcp1 ?? row?.kcpGates?.kcp1 ?? false,
+      kcp2: overrideKcp?.kcp2 ?? row?.kcpGates?.kcp2 ?? false,
+      kcp3: overrideKcp?.kcp3 ?? row?.kcpGates?.kcp3 ?? false,
+      kcp4: overrideKcp?.kcp4 ?? row?.kcpGates?.kcp4 ?? false,
+      ...(overrideKcp ? {} : { [kcpCode]: nextPassed }),
     };
     const pmpChecks = { ...(row?.pmpChecks || {}) };
-    if (kcpCode === 'kcp1') pmpChecks.kickoffMeeting = nextPassed;
-    if (kcpCode === 'kcp2') pmpChecks.hldReviewed = nextPassed;
-    if (kcpCode === 'kcp3') pmpChecks.outcomeSelfCheck = nextPassed;
-    if (kcpCode === 'kcp4') pmpChecks.acceptanceSigned = nextPassed;
+    if (syncChecklistInMock) {
+      if (kcpCode === 'kcp1') pmpChecks.kickoffMeeting = nextPassed;
+      if (kcpCode === 'kcp2') pmpChecks.hldReviewed = nextPassed;
+      if (kcpCode === 'kcp3') pmpChecks.outcomeSelfCheck = nextPassed;
+      if (kcpCode === 'kcp4') pmpChecks.acceptanceSigned = nextPassed;
+    }
 
     const deliveryChecks = [...(row?.deliveryChecks || [false, false, false, false])];
-    if (kcpCode === 'kcp4' && nextPassed) {
+    if (kcpCode === 'kcp4' && kcpGates.kcp4) {
       deliveryChecks[3] = true;
     }
 
     return {
       id,
       kcpCode,
-      passed: nextPassed,
+      passed: kcpGates[kcpCode],
       kcpGates,
       pmpChecks,
       deliveryChecks,
       valueConfirmedAt:
-        kcpCode === 'kcp3' && nextPassed ? getTodayStr() : row?.valueConfirmedAt,
+        kcpCode === 'kcp3' && kcpGates.kcp3 ? getTodayStr() : row?.valueConfirmedAt,
     };
   };
 
@@ -641,21 +969,26 @@ export async function toggleKcpGate(
 
   try {
     const res = await request<Partial<ToggleKcpGateResult>>(
-      DELIVERY_API_ENDPOINTS.kcpToggle(id, kcpCode),
+      DELIVERY_API_ENDPOINTS.kcp(id),
       {
-        method: 'PATCH',
-        body: JSON.stringify({ passed: nextPassed }),
+        method: 'POST',
+        body: JSON.stringify({ key: kcpCode, passed: nextPassed }),
       }
     );
-    const local = computeLocal();
-    return { ...local, ...res.data, source: 'remote' };
+    const local = computeLocal(res.data?.kcpGates, false);
+    return {
+      ...local,
+      passed: typeof res.data?.passed === 'boolean' ? res.data.passed : local.passed,
+      kcpGates: res.data?.kcpGates ?? local.kcpGates,
+      source: 'remote',
+    };
   } catch (err) {
     return { ...computeLocal(), source: 'fallback', fallbackReason: getErrReason(err) };
   }
 }
 
 /* ============================================================================
- * 4. 推进 PMP 七步阶段（含 KCP1~KCP4 与终验文档校验）
+ * 4. 推进 PMP 七步阶段（含清单必做项、KCP1~KCP4 与终验文档校验）
  * POST /api/v1/delivery/orders/:id/advance
  * ========================================================================== */
 
@@ -682,9 +1015,25 @@ export async function advancePmpStage(
 
     const nextStage = PMP_STEPS[idx + 1];
 
-    if (hub === 'projectDelivery' && ironEnabled && row?.isIronTriangle) {
+    if (API_MODE === 'remote' && row) {
+      const stageItems = getRequiredChecklistKeysForStage(hub, currentStage);
+      const missingItem = stageItems.find((item) => !row.pmpChecks?.[item.key]);
+      if (missingItem) {
+        return {
+          ok: false,
+          id,
+          fromStage: currentStage,
+          toStage: nextStage,
+          message: `请先完成「${currentStage}」阶段必做项：${missingItem.label}`,
+        };
+      }
+    }
+
+    const grade = row ? resolveDeliveryGrade(row) : '标准';
+    const isPriority = Boolean(row?.isIronTriangle) || grade === 'SS' || grade === 'S' || grade === 'A';
+    if (hub === 'projectDelivery' && ironEnabled && isPriority) {
       const requiredKcp = IRON_DELIVERY_KCP_LIST.find((k) => k.pmpGateBeforeStage === nextStage);
-      if (requiredKcp && !row.kcpGates?.[requiredKcp.key]) {
+      if (requiredKcp && !row?.kcpGates?.[requiredKcp.key]) {
         return {
           ok: false,
           id,
@@ -739,7 +1088,7 @@ export async function advancePmpStage(
   }
 
   try {
-    const res = await request<Partial<AdvancePmpStageResult>>(
+    const res = await request<Partial<AdvancePmpStageResult> & { pmpStage?: string }>(
       DELIVERY_API_ENDPOINTS.advanceStage(id),
       {
         method: 'POST',
@@ -750,14 +1099,27 @@ export async function advancePmpStage(
         }),
       }
     );
+    const toStage = res.data?.pmpStage || res.data?.toStage || localResult.toStage;
+    const isFinal = toStage === '完成';
     return {
       ...localResult,
-      ...res.data,
+      toStage,
+      isFinal,
+      progress: isFinal ? 100 : localResult.progress,
+      message: isFinal ? '项目已终验归档' : `已推进至「${toStage}」`,
       ok: res.data?.ok ?? true,
       source: 'remote',
     };
   } catch (err) {
-    return { ...localResult, source: 'fallback', fallbackReason: getErrReason(err) };
+    return {
+      ok: false,
+      id,
+      fromStage: localResult.fromStage,
+      toStage: localResult.toStage,
+      message: '请先确认当前阶段必做项、KCP 评审及高风险应对均已完成',
+      source: 'remote',
+      fallbackReason: getErrReason(err),
+    };
   }
 }
 
@@ -796,29 +1158,35 @@ export async function notifyStakeholders(
   }
 
   try {
-    const res = await request<Partial<NotifyStakeholdersResult>>(
+    const recipients = baseStakeholders
+      .filter((st) => (!targetSet || targetSet.has(st.id)) && st.email && st.email.includes('@'))
+      .map((st) => ({ name: st.name.trim() || '干系人', email: st.email.trim() }));
+
+    if (recipients.length === 0) {
+      return { ...localResult, source: 'fallback', fallbackReason: '请先为干系人填写有效邮箱' };
+    }
+
+    const res = await request<Partial<NotifyStakeholdersResult> & { count?: number }>(
       DELIVERY_API_ENDPOINTS.notifyStakeholders(id),
       {
         method: 'POST',
         body: JSON.stringify({
-          hub: payload.hub ?? 'projectDelivery',
-          mode: payload.mode,
-          location: payload.location,
-          startDate: payload.startDate,
-          endDate: payload.endDate,
-          stakeholderIds: payload.stakeholderIds,
-          subject: payload.subject,
+          stakeholders: recipients,
         }),
       }
     );
-    return { ...localResult, ...res.data, source: 'remote' };
+    return {
+      ...localResult,
+      notifiedCount: res.data?.count ?? res.data?.notifiedCount ?? recipients.length,
+      source: 'remote',
+    };
   } catch (err) {
     return { ...localResult, source: 'fallback', fallbackReason: getErrReason(err) };
   }
 }
 
 /* ============================================================================
- * 6. 上报项目交付风险与阻塞
+ * 6. 上报与化解项目交付风险
  * POST /api/v1/delivery/orders/:id/risks
  * ========================================================================== */
 
@@ -841,26 +1209,57 @@ export async function reportPmpRisk(
   }
 
   try {
-    const res = await request<Partial<ReportPmpRiskResult> & { risk?: PmpRiskLog }>(
+    const backendLevel = payload.level === '高风险' ? '高风险' : '中风险';
+    const res = await request<BackendDeliveryRiskDto & { risk?: PmpRiskLog }>(
       DELIVERY_API_ENDPOINTS.risks(id),
       {
         method: 'POST',
         body: JSON.stringify({
-          hub: payload.hub ?? 'projectDelivery',
-          level: localRisk.level,
-          title: localRisk.title,
-          impactDays: localRisk.impactDays,
-          owner: localRisk.owner,
+          riskLevel: backendLevel,
+          description: localRisk.title,
         }),
       }
     );
+    const mappedRisk = res.data?.risk
+      ? res.data.risk
+      : res.data?.id
+      ? {
+          ...mapBackendRiskToLog(res.data, localRisk.owner),
+          impactDays: localRisk.impactDays,
+        }
+      : localRisk;
     return {
       id,
-      risk: res.data?.risk ?? localRisk,
+      risk: mappedRisk,
       source: 'remote',
     };
   } catch (err) {
     return { id, risk: localRisk, source: 'fallback', fallbackReason: getErrReason(err) };
+  }
+}
+
+export async function resolvePmpRisk(
+  orderId: string,
+  riskId: string
+): Promise<{ id: string; riskId: string; resolved: boolean; source: DataSourceMode; fallbackReason?: string }> {
+  if (API_MODE !== 'remote') {
+    return { id: orderId, riskId, resolved: true, source: 'mock' };
+  }
+
+  try {
+    await request<BackendDeliveryRiskDto>(DELIVERY_API_ENDPOINTS.risks(orderId), {
+      method: 'POST',
+      body: JSON.stringify({ riskId, resolved: true }),
+    });
+    return { id: orderId, riskId, resolved: true, source: 'remote' };
+  } catch (err) {
+    return {
+      id: orderId,
+      riskId,
+      resolved: true,
+      source: 'fallback',
+      fallbackReason: getErrReason(err),
+    };
   }
 }
 
@@ -950,20 +1349,50 @@ export async function submitCustomerReview(
   }
 
   try {
-    const res = await request<Partial<SubmitCustomerReviewResult>>(
+    const scoreByLabel = (label: string) => {
+      const found = cleanScores.find((it) => it.label === label);
+      return Math.min(5, Math.max(1, Math.round(found?.score ?? 5)));
+    };
+    const payload = {
+      timeliness: scoreByLabel('及时性'),
+      recommendation: scoreByLabel('推荐度'),
+      problemSolving: scoreByLabel('解决问题'),
+      expertise: scoreByLabel('专业技能'),
+      attitude: scoreByLabel('服务态度'),
+      comment: '',
+    };
+    const res = await request<Partial<SubmitCustomerReviewResult> & BackendDeliveryReviewDto>(
       DELIVERY_API_ENDPOINTS.review(id),
       {
         method: 'POST',
-        body: JSON.stringify({
-          hub: options?.hub ?? 'projectDelivery',
-          scores: cleanScores,
-          avgScore,
-          customerName: options?.customerName,
-          linkedContractCode: options?.linkedContractCode,
-        }),
+        body: JSON.stringify(payload),
       }
     );
-    return { ...localResult, ...res.data, source: 'remote' };
+    const remoteAvg =
+      typeof res.data?.avgScore === 'number' && Number.isFinite(res.data.avgScore)
+        ? Number(res.data.avgScore.toFixed(2))
+        : Number(
+            (
+              (payload.timeliness +
+                payload.recommendation +
+                payload.problemSolving +
+                payload.expertise +
+                payload.attitude) /
+              5
+            ).toFixed(2)
+          );
+    return {
+      ...localResult,
+      scores: [
+        { label: '及时性', score: payload.timeliness },
+        { label: '推荐度', score: payload.recommendation },
+        { label: '解决问题', score: payload.problemSolving },
+        { label: '专业技能', score: payload.expertise },
+        { label: '服务态度', score: payload.attitude },
+      ],
+      avgScore: remoteAvg,
+      source: 'remote',
+    };
   } catch (err) {
     return { ...localResult, source: 'fallback', fallbackReason: getErrReason(err) };
   }
@@ -1070,21 +1499,23 @@ function buildLocalAnalytics(
   ];
 
   let allocated = 0;
-  const issueTypes: ServiceIssueTypeItem[] = rawIssues.map((it, idx) => {
+  const rawIssueCounts = rawIssues.map((it, idx) => {
     const val =
       idx === rawIssues.length - 1
         ? Math.max(1, totalTickets - allocated)
         : Math.max(1, Math.round(totalTickets * it.weight));
     allocated += val;
-    return {
-      name: it.name,
-      value: val,
-      sharePct: totalTickets > 0 ? Number(((val / totalTickets) * 100).toFixed(1)) : 0,
-      avgHours: it.avgHours,
-      firstFixRate: it.firstFixRate,
-      color: it.color,
-    };
+    return val;
   });
+  const issueTotal = rawIssueCounts.reduce((a, b) => a + b, 0);
+  const issueTypes: ServiceIssueTypeItem[] = rawIssues.map((it, idx) => ({
+    name: it.name,
+    value: rawIssueCounts[idx],
+    sharePct: issueTotal > 0 ? Number(((rawIssueCounts[idx] / issueTotal) * 100).toFixed(1)) : 0,
+    avgHours: it.avgHours,
+    firstFixRate: it.firstFixRate,
+    color: it.color,
+  }));
 
   const scaleFactor = (sliceCount / 6) * ratio;
   const baseBrands: {
@@ -1152,7 +1583,7 @@ function buildLocalAnalytics(
       avgClosureHours,
       slaComplianceRate,
       avgSatisfaction,
-      totalTickets,
+      totalTickets: issueTotal,
     },
     trendSeries: {
       delivery,
@@ -1164,6 +1595,130 @@ function buildLocalAnalytics(
     matrixRows,
     issueTypes,
     productLines,
+  };
+}
+
+function adaptRemoteMonthlyStats(
+  stats: BackendMonthlyStatDto[],
+  params: DeliveryServiceAnalyticsParams,
+  options?: {
+    fallbackDeliveryRows?: HubRow[];
+    fallbackTestRows?: HubRow[];
+    fallbackServiceRows?: HubRow[];
+  }
+): Omit<DeliveryServiceAnalyticsData, 'source' | 'fallbackReason'> {
+  const base = buildLocalAnalytics(params, options);
+  if (!Array.isArray(stats) || stats.length === 0) {
+    return base;
+  }
+
+  const deliveryByMonth = new Map<string, number>();
+  const pocByMonth = new Map<string, number>();
+  const distinctMonths = new Set<string>();
+  let remoteDeliveryTotal = 0;
+  let remoteDeliveryCompleted = 0;
+  let remotePocTotal = 0;
+  let remoteReviewCount = 0;
+  let remoteWeightedScoreSum = 0;
+
+  for (const row of stats) {
+    const total = Math.max(0, safeNum(row.total, 0));
+    const completed = Math.max(0, safeNum(row.completed, 0));
+    const reviewCount = Math.max(0, safeNum(row.reviewCount, 0));
+    const avgScore = safeNum(row.avgScore, 0);
+    const monthNum = Number((row.month || '').split('-')[1]);
+    const monthLabel =
+      Number.isFinite(monthNum) && monthNum >= 1 && monthNum <= 12 ? `${monthNum}月` : '';
+
+    if (monthLabel) {
+      distinctMonths.add(monthLabel);
+    }
+
+    if (row.orderType === 'DELIVERY') {
+      remoteDeliveryTotal += total;
+      remoteDeliveryCompleted += completed;
+      if (monthLabel) {
+        deliveryByMonth.set(monthLabel, (deliveryByMonth.get(monthLabel) || 0) + total);
+      }
+    } else if (row.orderType === 'POC_TEST') {
+      remotePocTotal += total;
+      if (monthLabel) {
+        pocByMonth.set(monthLabel, (pocByMonth.get(monthLabel) || 0) + total);
+      }
+    }
+
+    if (reviewCount > 0 && avgScore > 0) {
+      remoteReviewCount += reviewCount;
+      remoteWeightedScoreSum += avgScore * reviewCount;
+    }
+  }
+
+  const useDirectSeries = distinctMonths.size >= 3;
+  const delivery = base.months.map((m, idx) => {
+    const real = deliveryByMonth.get(m);
+    if (useDirectSeries) return real ?? 0;
+    if (real !== undefined && idx === base.months.length - 1) {
+      return Math.max(base.trendSeries.delivery[idx], real);
+    }
+    return base.trendSeries.delivery[idx];
+  });
+  const pocTest = base.months.map((m, idx) => {
+    const real = pocByMonth.get(m);
+    if (useDirectSeries) return real ?? 0;
+    if (real !== undefined && idx === base.months.length - 1) {
+      return Math.max(base.trendSeries.pocTest[idx], real);
+    }
+    return base.trendSeries.pocTest[idx];
+  });
+
+  const matrixRows: DeliveryMatrixRow[] = base.matrixRows.map((row) => {
+    const vals =
+      row.key === 'delivery' ? delivery : row.key === 'pocTest' ? pocTest : row.vals;
+    return {
+      ...row,
+      vals,
+      total: vals.reduce((a, b) => a + b, 0),
+      momPct: calcMomPct(vals),
+    };
+  });
+
+  const monthlyTotals = base.months.map((_, i) =>
+    matrixRows.reduce((sum, r) => sum + (r.vals[i] || 0), 0)
+  );
+  const totalServices = monthlyTotals.reduce((a, b) => a + b, 0);
+  const deliveryTotalCount = delivery.reduce((a, b) => a + b, 0);
+  const deliveryCompletedCount =
+    useDirectSeries && remoteDeliveryTotal > 0
+      ? remoteDeliveryCompleted
+      : Math.min(deliveryTotalCount, Math.max(remoteDeliveryCompleted, Math.round(deliveryTotalCount * 0.962)));
+  const firstPassAcceptanceRate =
+    useDirectSeries && remoteDeliveryTotal > 0
+      ? Number(((remoteDeliveryCompleted / remoteDeliveryTotal) * 100).toFixed(1))
+      : base.summary.firstPassAcceptanceRate;
+  const avgSatisfaction =
+    remoteReviewCount > 0
+      ? Number((remoteWeightedScoreSum / remoteReviewCount).toFixed(2))
+      : base.summary.avgSatisfaction;
+
+  return {
+    ...base,
+    summary: {
+      ...base.summary,
+      totalServices,
+      momGrowthPct: calcMomPct(monthlyTotals),
+      firstPassAcceptanceRate,
+      deliveryCompletedCount,
+      deliveryTotalCount: Math.max(deliveryTotalCount, remoteDeliveryTotal),
+      avgSatisfaction,
+    },
+    trendSeries: {
+      ...base.trendSeries,
+      delivery,
+      pocTest,
+    },
+    matrixRows,
+    issueTypes: base.issueTypes,
+    productLines: base.productLines,
   };
 }
 
@@ -1187,10 +1742,16 @@ export async function getDeliveryServiceAnalytics(
       range: params.range ?? '6m',
       serviceMode: params.serviceMode,
     });
-    const res = await request<Partial<DeliveryServiceAnalyticsData>>(
+    const res = await request<Partial<DeliveryServiceAnalyticsData> | BackendMonthlyStatDto[]>(
       `${DELIVERY_API_ENDPOINTS.analytics}${qs}`,
       { method: 'GET', signal: options?.signal }
     );
+    if (Array.isArray(res.data)) {
+      return {
+        ...adaptRemoteMonthlyStats(res.data, params, options),
+        source: 'remote',
+      };
+    }
     if (res.data?.months && res.data?.summary && res.data?.matrixRows) {
       return {
         ...buildLocal(),

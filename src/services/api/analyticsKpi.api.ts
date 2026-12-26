@@ -30,8 +30,12 @@ import { getNowDateTimeStr, getTodayStr } from '@/utils/date';
 export const COVERAGE_ALERT_THRESHOLD = 1.5;
 
 export function isShapeCompatible<T>(remote: unknown, local: T): remote is T {
-  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return false;
-  if (!local || typeof local !== 'object' || Array.isArray(local)) return true;
+  if (remote === null || remote === undefined) return false;
+  if (Array.isArray(local)) {
+    return Array.isArray(remote);
+  }
+  if (typeof remote !== 'object' || Array.isArray(remote)) return false;
+  if (!local || typeof local !== 'object') return true;
   const r = remote as Record<string, unknown>;
   for (const [k, lv] of Object.entries(local as Record<string, unknown>)) {
     const rv = r[k];
@@ -54,10 +58,6 @@ export function isShapeCompatible<T>(remote: unknown, local: T): remote is T {
   return true;
 }
 
-function pickSafePayload<T>(remote: unknown, local: T): T {
-  return isShapeCompatible(remote, local) ? remote : local;
-}
-
 const ANALYTICS_KPI_ENDPOINTS = {
   targets: {
     salesSandbox: '/targets/sales-sandbox',
@@ -72,11 +72,11 @@ const ANALYTICS_KPI_ENDPOINTS = {
     commandScreen: '/analytics/command-screen',
   },
   kpi: {
-    metrics: '/kpi/metrics',
+    metrics: '/kpi/indicators',
     templates: '/kpi/templates',
     templateDispatch: (templateId: string) => `/kpi/templates/${encodeURIComponent(templateId)}/dispatch`,
     evaluations: '/kpi/evaluations',
-    evidence: '/kpi/evaluations/evidence',
+    evidence: (evaluationId: string) => `/kpi/evaluations/${encodeURIComponent(evaluationId)}/evidence`,
     calibrate: (evaluationId: string) => `/kpi/evaluations/${encodeURIComponent(evaluationId)}/calibrate`,
   },
 } as const;
@@ -404,6 +404,141 @@ export function computeSalesTargetSandbox(
   };
 }
 
+function adaptRemoteSalesSandbox(
+  remote: unknown,
+  params: SalesTargetSandboxParams,
+  ctx: SalesTargetSandboxContext,
+  local: SalesTargetSandboxData
+): SalesTargetSandboxData {
+  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return local;
+  const raw = remote as Record<string, unknown>;
+  if (!Array.isArray(raw.rows)) return local;
+
+  const period = (typeof raw.period === 'string' ? raw.period : params.period || 'YEAR') as SalesTargetPeriod;
+  const periodFactor = safeNumber(raw.periodFactor, resolvePeriodFactor(period, ctx.quarterRatios));
+  const deptFilter = params.dept || '全部部门';
+  const kw = (params.keyword || '').trim().toLowerCase();
+
+  const mappedAll: SalesTargetSandboxRow[] = raw.rows.map((entry, idx) => {
+    const rowObj = (entry || {}) as Record<string, unknown>;
+    const recRaw = (rowObj.record || {}) as Record<string, unknown>;
+    const progRaw = (rowObj.progress && typeof rowObj.progress === 'object'
+      ? rowObj.progress
+      : rowObj) as Record<string, unknown>;
+
+    const ownerName = String(recRaw.owner || '').trim() || `销售${idx + 1}`;
+    const matchedLocal = ctx.salesTargets.find((t) => t.owner === ownerName);
+    const brandTargetsRaw = Array.isArray(recRaw.brandTargets) ? recRaw.brandTargets : [];
+    const brandTargets = brandTargetsRaw.map((bt) => {
+      const b = (bt || {}) as Record<string, unknown>;
+      return {
+        brand: String(b.brand || '其他'),
+        targetWan: Math.max(0, safeNumber(b.targetWan)),
+        isStrategic: Boolean(b.isStrategic),
+      };
+    });
+
+    const record: SalesTargetRecord = {
+      id: String(recRaw.id || recRaw.ownerId || `remote-st-${idx}`),
+      owner: ownerName,
+      dept: String(recRaw.dept || matchedLocal?.dept || '销售部'),
+      leader: String(recRaw.leader || matchedLocal?.leader || '部门主管'),
+      year: safeNumber(recRaw.year, params.year || 2026),
+      productTargetWan: Math.max(0, safeNumber(recRaw.productTargetWan)),
+      renewTargetWan: Math.max(0, safeNumber(recRaw.renewTargetWan)),
+      strategicTargetWan: Math.max(0, safeNumber(recRaw.strategicTargetWan)),
+      brandTargets,
+    };
+
+    const productTargetWan = safeRound(record.productTargetWan * periodFactor, 1);
+    const renewTargetWan = safeRound(record.renewTargetWan * periodFactor, 1);
+    const totalTargetWan = safeRound(
+      safeNumber(progRaw.totalTargetWan, productTargetWan + renewTargetWan),
+      1
+    );
+    const signedWan = safeRound(safeNumber(progRaw.signedWan), 1);
+    const gapWan = safeRound(safeNumber(progRaw.gapWan, Math.max(0, totalTargetWan - signedWan)), 1);
+    const mustWinWan = safeRound(safeNumber(progRaw.mustWinWan), 1);
+    const pipelineWan = safeRound(safeNumber(progRaw.pipelineWan), 1);
+    const mustWinCoverage =
+      gapWan > 0
+        ? safeRound(safeNumber(progRaw.mustWinCoverage, safeDivide(mustWinWan, gapWan, 0, 2)), 2)
+        : null;
+    const pipelineCoverage = gapWan > 0 ? safeDivide(pipelineWan, gapWan, 0, 2) : null;
+    const isCoverageAlert =
+      typeof progRaw.isCoverageAlert === 'boolean'
+        ? progRaw.isCoverageAlert
+        : gapWan > 0 && (mustWinCoverage ?? 0) < COVERAGE_ALERT_THRESHOLD;
+    const achievePct = safeRound(
+      safeNumber(progRaw.achievePct, safePercent(signedWan, totalTargetWan, 1)),
+      1
+    );
+
+    return {
+      record,
+      totalTargetWan,
+      productTargetWan,
+      renewTargetWan,
+      signedWan,
+      gapWan,
+      mustWinWan,
+      pipelineWan,
+      mustWinCoverage,
+      pipelineCoverage,
+      isCoverageAlert,
+      achievePct,
+    };
+  });
+
+  const deptOptions = [
+    '全部部门',
+    ...Array.from(new Set(mappedAll.map((r) => r.record.dept).filter(Boolean))),
+  ];
+
+  const rows = mappedAll.filter((r) => {
+    if (deptFilter !== '全部部门' && r.record.dept !== deptFilter) return false;
+    if (
+      kw &&
+      !r.record.owner.toLowerCase().includes(kw) &&
+      !r.record.dept.toLowerCase().includes(kw) &&
+      !r.record.brandTargets.some((b) => b.brand.toLowerCase().includes(kw))
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const totalTargetWan = safeRound(rows.reduce((s, r) => s + r.totalTargetWan, 0), 1);
+  const totalSignedWan = safeRound(rows.reduce((s, r) => s + r.signedWan, 0), 1);
+  const totalGapWan = safeRound(Math.max(0, totalTargetWan - totalSignedWan), 1);
+  const totalMustWinWan = safeRound(rows.reduce((s, r) => s + r.mustWinWan, 0), 1);
+  const totalPipelineWan = safeRound(rows.reduce((s, r) => s + r.pipelineWan, 0), 1);
+  const mustWinCoverage = totalGapWan > 0 ? safeDivide(totalMustWinWan, totalGapWan, 0, 2) : null;
+  const pipelineCoverage = totalGapWan > 0 ? safeDivide(totalPipelineWan, totalGapWan, 0, 2) : null;
+  const isCoverageAlert = totalGapWan > 0 && (mustWinCoverage ?? 0) < COVERAGE_ALERT_THRESHOLD;
+  const alertOwnerCount = rows.filter((r) => r.isCoverageAlert).length;
+  const achievePct = safePercent(totalSignedWan, totalTargetWan, 1);
+
+  return {
+    period,
+    periodFactor,
+    rows,
+    summary: {
+      totalTargetWan,
+      totalSignedWan,
+      totalGapWan,
+      totalMustWinWan,
+      totalPipelineWan,
+      mustWinCoverage,
+      pipelineCoverage,
+      isCoverageAlert,
+      alertOwnerCount,
+      achievePct,
+    },
+    deptOptions,
+  };
+}
+
 /**
  * 获取销售目标倒推四联沙盘
  * GET /api/v1/targets/sales-sandbox
@@ -424,11 +559,11 @@ export async function getSalesTargetSandbox(
       keyword: params.keyword?.trim(),
       year: params.year,
     });
-    const res = await request<SalesTargetSandboxData>(
+    const res = await request<unknown>(
       `${ANALYTICS_KPI_ENDPOINTS.targets.salesSandbox}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: pickSafePayload(res.data, local), source: 'remote' };
+    return { data: adaptRemoteSalesSandbox(res.data, params, ctx, local), source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -635,6 +770,159 @@ export function computeKaClientTargets(
   };
 }
 
+function adaptRemoteKaClients(
+  remote: unknown,
+  params: ListKaClientTargetsParams,
+  ctx: KaClientTargetsContext,
+  local: KaClientTargetsData
+): KaClientTargetsData {
+  if (!remote) return local;
+  if (!Array.isArray(remote)) {
+    if (isShapeCompatible(remote, local)) return remote;
+    return local;
+  }
+
+  const tierFilter = params.tier || '全部';
+  const onlyIron = Boolean(params.onlyIron);
+  const kw = (params.keyword || '').trim().toLowerCase();
+
+  const mapped: KaClientTargetRow[] = remote.map((rawItem, idx) => {
+    const item = (rawItem || {}) as Record<string, unknown>;
+    const customerId = String(item.customerId || `ka-${idx}`);
+    const customerName = String(item.customerName || '重点客户');
+    const matched = ctx.customers.find((c) => c.id === customerId || c.name === customerName);
+
+    const rawAnnual = safeNumber(item.annualTarget);
+    const rawOutput = safeNumber(item.outputAmount);
+    const annualTargetWan = safeRound(rawAnnual / 10000, 1);
+    const signedWan = safeRound(rawOutput / 10000, 1);
+    const quarterTargetWan = matched?.quarterTargetWan
+      ? safeRound(safeNumber(matched.quarterTargetWan), 1)
+      : safeRound(annualTargetWan * 0.3, 1);
+
+    const customer: CustomerRecord = matched
+      ? {
+          ...matched,
+          annualTargetWan,
+          quarterTargetWan,
+        }
+      : {
+          id: customerId,
+          code: customerId,
+          name: customerName,
+          shortName: customerName.slice(0, 10),
+          industry1: String(item.industry || '政企客户'),
+          industry2: '',
+          tier: (String(item.tier || '常规客户') as CustomerRecord['tier']),
+          operationStatus: '经营中',
+          customerAgeType: '老客户',
+          salesOwner: String(item.ownerName || '客户经理'),
+          projectOwner: String(item.ownerName || '客户经理'),
+          preSalesOwner: '李嘉豪',
+          operationOwner: '吴思琪',
+          afterSalesOwner: '赵建国',
+          isIronTriangle: Boolean(item.isIronTriangle),
+          annualTargetWan,
+          quarterTargetWan,
+          projectCount: 0,
+          coopCount: 1,
+          visitCount: 0,
+          deliveryCount: 0,
+          isListed: '否',
+          totalAmount: rawOutput,
+          satisfaction: 4.7,
+          lastVisitAt: getTodayStr(),
+          revenueHistory: { y2024: 0, y2025: 0, y2026: signedWan, yoyRate: 0 },
+        };
+
+    const gapWan = safeRound(Math.max(0, annualTargetWan - signedWan), 1);
+    const activeProjects = ctx.projects.filter(
+      (p) => p.customerName === customer.name && p.projectStatus === '跟单中'
+    );
+    const pipelineWan = safeRound(
+      activeProjects.reduce((s, p) => s + safeNumber(p.expectedAmount) / 10000, 0),
+      1
+    );
+    const mustWinWan = safeRound(
+      activeProjects
+        .filter((p) => p.winStatus === '必签')
+        .reduce((s, p) => s + safeNumber(p.expectedAmount) / 10000, 0),
+      1
+    );
+    const mustWinCoverage = gapWan > 0 ? safeDivide(mustWinWan, gapWan, 0, 2) : null;
+    const isCoverageAlert = gapWan > 0 && (mustWinCoverage ?? 0) < COVERAGE_ALERT_THRESHOLD;
+    const achievePct = safeRound(
+      annualTargetWan > 0
+        ? safeNumber(item.achievePct, safePercent(signedWan, annualTargetWan, 1))
+        : 0,
+      1
+    );
+    const isLagging = annualTargetWan > 0 && achievePct < 60;
+    const ironProjectCount = activeProjects.filter((p) => p.operationMode === 'ironTriangle').length;
+    const activeDeliveryCount = ctx.deliveries.filter(
+      (d) => d.customer === customer.name && d.status !== '完成'
+    ).length;
+
+    return {
+      customer,
+      annualTargetWan,
+      quarterTargetWan,
+      signedWan,
+      gapWan,
+      mustWinWan,
+      pipelineWan,
+      mustWinCoverage,
+      isCoverageAlert,
+      achievePct,
+      isLagging,
+      ironProjectCount,
+      activeDeliveryCount,
+    };
+  });
+
+  const rows = mapped.filter((r) => {
+    const c = r.customer;
+    if (tierFilter !== '全部' && c.tier !== tierFilter) return false;
+    if (onlyIron && !c.isIronTriangle) return false;
+    if (
+      kw &&
+      !c.name.toLowerCase().includes(kw) &&
+      !c.salesOwner.toLowerCase().includes(kw) &&
+      !c.industry1.toLowerCase().includes(kw)
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const totalTargetWan = safeRound(rows.reduce((s, r) => s + r.annualTargetWan, 0), 1);
+  const totalQuarterTargetWan = safeRound(rows.reduce((s, r) => s + r.quarterTargetWan, 0), 1);
+  const totalSignedWan = safeRound(rows.reduce((s, r) => s + r.signedWan, 0), 1);
+  const totalGapWan = safeRound(Math.max(0, totalTargetWan - totalSignedWan), 1);
+  const totalMustWinWan = safeRound(rows.reduce((s, r) => s + r.mustWinWan, 0), 1);
+  const totalPipelineWan = safeRound(rows.reduce((s, r) => s + r.pipelineWan, 0), 1);
+  const mustWinCoverage = totalGapWan > 0 ? safeDivide(totalMustWinWan, totalGapWan, 0, 2) : null;
+  const isCoverageAlert = totalGapWan > 0 && (mustWinCoverage ?? 0) < COVERAGE_ALERT_THRESHOLD;
+
+  return {
+    rows,
+    summary: {
+      totalTargetWan,
+      totalQuarterTargetWan,
+      totalSignedWan,
+      totalGapWan,
+      totalMustWinWan,
+      totalPipelineWan,
+      mustWinCoverage,
+      isCoverageAlert,
+      achievePct: safePercent(totalSignedWan, totalTargetWan, 1),
+      ironCount: rows.filter((r) => r.customer.isIronTriangle).length,
+      lagCount: rows.filter((r) => r.isLagging).length,
+      alertCount: rows.filter((r) => r.isCoverageAlert).length,
+    },
+  };
+}
+
 /**
  * 查询 KA 客户年度/季度产出目标与覆盖倍数沙盘
  * GET /api/v1/targets/ka-clients
@@ -654,11 +942,11 @@ export async function listKaClientTargets(
       onlyIron: params.onlyIron ? true : undefined,
       keyword: params.keyword?.trim(),
     });
-    const res = await request<KaClientTargetsData>(
+    const res = await request<unknown>(
       `${ANALYTICS_KPI_ENDPOINTS.targets.kaClients}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: pickSafePayload(res.data, local), source: 'remote' };
+    return { data: adaptRemoteKaClients(res.data, params, ctx, local), source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -688,14 +976,20 @@ export async function upsertKaClientTarget(
     return { data: normalized, source: 'mock' };
   }
   try {
-    const res = await request<UpsertKaClientTargetPayload>(
+    await request<unknown>(
       ANALYTICS_KPI_ENDPOINTS.targets.kaClientUpsert(normalized.customerId),
       {
         method: 'PUT',
-        body: JSON.stringify(normalized),
+        body: JSON.stringify({
+          customerId: normalized.customerId,
+          year: 2026,
+          annualTarget: safeRound(normalized.annualTargetWan * 10000, 2),
+          annualTargetWan: normalized.annualTargetWan,
+          quarterTargetWan: normalized.quarterTargetWan,
+        }),
       }
     );
-    return { data: res.data || normalized, source: 'remote' };
+    return { data: normalized, source: 'remote' };
   } catch (err) {
     return { data: normalized, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -713,11 +1007,23 @@ export async function getQuarterRatios(
     return { data: fallback, source: 'mock' };
   }
   try {
-    const res = await request<QuarterRatioConfig>(ANALYTICS_KPI_ENDPOINTS.targets.quarterRatios, {
+    const res = await request<Record<string, unknown>>(ANALYTICS_KPI_ENDPOINTS.targets.quarterRatios, {
       method: 'GET',
       signal,
     });
-    return { data: res.data || fallback, source: 'remote' };
+    const d = res.data;
+    if (d && typeof d === 'object') {
+      const candidate: QuarterRatioConfig = {
+        q1: safeNumber(d.q1, fallback.q1),
+        q2: safeNumber(d.q2, fallback.q2),
+        q3: safeNumber(d.q3, fallback.q3),
+        q4: safeNumber(d.q4, fallback.q4),
+      };
+      if (validateQuarterRatios(candidate).ok) {
+        return { data: candidate, source: 'remote' };
+      }
+    }
+    return { data: fallback, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: fallback, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -736,21 +1042,21 @@ export async function saveQuarterRatios(
     throw new Error(check.message || '季度权重合计必须等于 100%');
   }
   const normalized: QuarterRatioConfig = {
-    q1: safeRound(ratios.q1, 2),
-    q2: safeRound(ratios.q2, 2),
-    q3: safeRound(ratios.q3, 2),
-    q4: safeRound(ratios.q4, 2),
+    q1: Math.round(ratios.q1),
+    q2: Math.round(ratios.q2),
+    q3: Math.round(ratios.q3),
+    q4: Math.round(ratios.q4),
   };
 
   if (API_MODE !== 'remote') {
     return { data: normalized, source: 'mock' };
   }
   try {
-    const res = await request<QuarterRatioConfig>(ANALYTICS_KPI_ENDPOINTS.targets.quarterRatios, {
+    await request<unknown>(ANALYTICS_KPI_ENDPOINTS.targets.quarterRatios, {
       method: 'PUT',
-      body: JSON.stringify(normalized),
+      body: JSON.stringify({ year: 2026, ...normalized }),
     });
-    return { data: res.data || normalized, source: 'remote' };
+    return { data: normalized, source: 'remote' };
   } catch (err) {
     return { data: normalized, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -811,6 +1117,8 @@ export interface BusinessAnalyticsMatrixData {
   nodes: AnalyticsPivotNode[];
   brands: AnalyticsBrandSummary[];
   visibleBrands: AnalyticsBrandSummary[];
+  uniqueCoveredClients: number;
+  totalCustomerBase: number;
   companyTotal: {
     target: number;
     actual: number;
@@ -835,6 +1143,110 @@ export function normalizeMatrixBrandKey(brand?: string): AnalyticsMatrixBrandKey
   return 'wenting';
 }
 
+function resolveStrategicBrandKey(brand?: string): AnalyticsMatrixBrandKey | null {
+  const s = (brand || '').toLowerCase();
+  if (s.includes('华为') || s.includes('huawei')) return 'huawei';
+  if (s.includes('深信服') || s.includes('sangfor')) return 'sangfor';
+  if (s.includes('ipg') || s.includes('ip-guard')) return 'ipg';
+  if (s.includes('文亭') || s.includes('wenting')) return 'wenting';
+  return null;
+}
+
+function finalizeBusinessMatrix(
+  nodes: AnalyticsPivotNode[],
+  params: BusinessAnalyticsMatrixParams,
+  ctx: BusinessAnalyticsMatrixContext,
+  multiplier: number,
+  qFactor: number
+): BusinessAnalyticsMatrixData {
+  const isStrategic = params.mode === 'strategicTarget';
+  const allCoveredClients = new Set<string>();
+
+  const rawBrands: AnalyticsBrandSummary[] = BRAND_LABELS.map(({ key, label }) => {
+    const target = safeRound(
+      nodes.reduce((s, n) => s + safeNumber(n[key]?.t), 0),
+      1
+    );
+    const actual = safeRound(
+      nodes.reduce((s, n) => s + safeNumber(n[key]?.a), 0),
+      1
+    );
+    const opp = Math.round(
+      ctx.projects
+        .filter((p) => {
+          if (p.projectStatus !== '跟单中') return false;
+          const bk = isStrategic ? resolveStrategicBrandKey(p.brand) : normalizeMatrixBrandKey(p.brand);
+          return bk === key;
+        })
+        .reduce((s, p) => s + safeNumber(p.expectedAmount) / 10000, 0) * qFactor
+    );
+    const clientSet = new Set<string>();
+    ctx.salesContracts
+      .filter((sc) => {
+        const bk = isStrategic ? resolveStrategicBrandKey(sc.brand) : normalizeMatrixBrandKey(sc.brand);
+        return bk === key;
+      })
+      .forEach((sc) => {
+        if (sc.customer) {
+          clientSet.add(sc.customer);
+          allCoveredClients.add(sc.customer);
+        }
+      });
+    ctx.projects
+      .filter((p) => {
+        const bk = isStrategic ? resolveStrategicBrandKey(p.brand) : normalizeMatrixBrandKey(p.brand);
+        return bk === key;
+      })
+      .forEach((p) => {
+        if (p.customerName) {
+          clientSet.add(p.customerName);
+          allCoveredClients.add(p.customerName);
+        }
+      });
+    const achievePct = safePercent(actual, target, 1);
+    return {
+      key,
+      label,
+      target,
+      actual,
+      opp,
+      achievePct,
+      clientCount: clientSet.size,
+      newAchievePct: safeRound(achievePct * 1.03, 1),
+      renewAchievePct: safeRound(achievePct * 0.94, 1),
+    };
+  });
+
+  // 战略产品模式仅展示具有战略目标或实绩的战略品牌，避免无目标品牌出现 0% 与 100% 冲突
+  const brands = isStrategic
+    ? rawBrands.filter((b) => b.target > 0 || b.actual > 0)
+    : rawBrands;
+  const effectiveBrands = brands.length > 0 ? brands : rawBrands;
+
+  const visibleBrands =
+    params.brandFilter === '全部品牌'
+      ? effectiveBrands
+      : effectiveBrands.filter((b) => b.label === params.brandFilter);
+
+  const totalTarget = safeRound(visibleBrands.reduce((s, b) => s + b.target, 0), 1);
+  const totalActual = safeRound(visibleBrands.reduce((s, b) => s + b.actual, 0), 1);
+
+  return {
+    nodes,
+    brands: effectiveBrands,
+    visibleBrands: visibleBrands.length > 0 ? visibleBrands : effectiveBrands,
+    uniqueCoveredClients: allCoveredClients.size,
+    totalCustomerBase: ctx.customers.length,
+    companyTotal: {
+      target: totalTarget,
+      actual: totalActual,
+      gap: safeRound(totalActual - totalTarget, 1),
+      achievePct: safePercent(totalActual, totalTarget, 1),
+    },
+    multiplier,
+  };
+}
+
 export function computeBusinessAnalyticsMatrix(
   params: BusinessAnalyticsMatrixParams,
   ctx: BusinessAnalyticsMatrixContext
@@ -850,6 +1262,7 @@ export function computeBusinessAnalyticsMatrix(
         ) / 100;
   const multiplier = qFactor * yearFactor * typeFactor;
   const modeScale = params.mode === 'originalTarget' ? 0.92 : params.mode === 'strategicTarget' ? 0.78 : 1;
+  const isStrategic = params.mode === 'strategicTarget';
 
   const emptyCells = (): Record<AnalyticsMatrixBrandKey, AnalyticsPivotCell> => ({
     huawei: { t: 0, a: 0 },
@@ -872,16 +1285,23 @@ export function computeBusinessAnalyticsMatrix(
 
   ctx.salesTargets.forEach((st) => {
     const cells = emptyCells();
+    const strategicKeys = new Set<AnalyticsMatrixBrandKey>();
     st.brandTargets.forEach((bt) => {
-      if (params.mode === 'strategicTarget' && !bt.isStrategic) return;
-      const bk = normalizeMatrixBrandKey(bt.brand);
+      if (isStrategic && !bt.isStrategic) return;
+      const bk = isStrategic ? resolveStrategicBrandKey(bt.brand) : normalizeMatrixBrandKey(bt.brand);
+      if (!bk) return;
+      if (bt.isStrategic) strategicKeys.add(bk);
       cells[bk].t += Math.round(safeNumber(bt.targetWan) * multiplier * modeScale);
     });
 
     ctx.salesContracts
       .filter((sc) => sc.owner === st.owner)
       .forEach((sc) => {
-        const bk = normalizeMatrixBrandKey(sc.brand);
+        const bk = isStrategic ? resolveStrategicBrandKey(sc.brand) : normalizeMatrixBrandKey(sc.brand);
+        if (!bk) return;
+        if (isStrategic && strategicKeys.size > 0 && !strategicKeys.has(bk) && cells[bk].t <= 0) {
+          return;
+        }
         cells[bk].a += Math.round((safeNumber(sc.amount) / 10000) * multiplier);
       });
 
@@ -889,7 +1309,11 @@ export function computeBusinessAnalyticsMatrix(
       ctx.projects
         .filter((p) => p.salesOwner === st.owner && p.projectStatus === '签约')
         .forEach((p) => {
-          const bk = normalizeMatrixBrandKey(p.brand);
+          const bk = isStrategic ? resolveStrategicBrandKey(p.brand) : normalizeMatrixBrandKey(p.brand);
+          if (!bk) return;
+          if (isStrategic && strategicKeys.size > 0 && !strategicKeys.has(bk) && cells[bk].t <= 0) {
+            return;
+          }
           cells[bk].a += Math.round((safeNumber(p.expectedAmount) / 10000) * multiplier);
         });
     }
@@ -938,60 +1362,81 @@ export function computeBusinessAnalyticsMatrix(
     dIdx += 1;
   });
 
-  const brands: AnalyticsBrandSummary[] = BRAND_LABELS.map(({ key, label }) => {
-    const target = nodes.reduce((s, n) => s + n[key].t, 0);
-    const actual = nodes.reduce((s, n) => s + n[key].a, 0);
-    const opp = Math.round(
-      ctx.projects
-        .filter((p) => p.projectStatus === '跟单中' && normalizeMatrixBrandKey(p.brand) === key)
-        .reduce((s, p) => s + safeNumber(p.expectedAmount) / 10000, 0) * qFactor
-    );
-    const clientSet = new Set<string>();
-    ctx.salesContracts
-      .filter((sc) => normalizeMatrixBrandKey(sc.brand) === key)
-      .forEach((sc) => clientSet.add(sc.customer));
-    ctx.projects
-      .filter((p) => normalizeMatrixBrandKey(p.brand) === key)
-      .forEach((p) => clientSet.add(p.customerName));
-    const achievePct = safePercent(actual, target, 1);
-    return {
-      key,
-      label,
-      target,
-      actual,
-      opp,
-      achievePct,
-      clientCount: clientSet.size,
-      newAchievePct: safeRound(achievePct * 1.03, 1),
-      renewAchievePct: safeRound(achievePct * 0.94, 1),
-    };
-  });
+  return finalizeBusinessMatrix(nodes, params, ctx, multiplier, qFactor);
+}
 
-  const visibleBrands =
-    params.brandFilter === '全部品牌'
-      ? brands
-      : brands.filter((b) => b.label === params.brandFilter);
+function adaptRemoteBusinessMatrix(
+  remote: unknown,
+  params: BusinessAnalyticsMatrixParams,
+  ctx: BusinessAnalyticsMatrixContext,
+  local: BusinessAnalyticsMatrixData
+): BusinessAnalyticsMatrixData {
+  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return local;
+  const raw = remote as Record<string, unknown>;
+  if (!Array.isArray(raw.rows)) return local;
 
-  const totalTarget = visibleBrands.reduce((s, b) => s + b.target, 0);
-  const totalActual = visibleBrands.reduce((s, b) => s + b.actual, 0);
+  const isStrategic = params.mode === 'strategicTarget';
+  const typeFactor = params.contractType === '全部' ? 1 : params.contractType === '新购' ? 0.74 : 0.26;
+  const modeScale = params.mode === 'originalTarget' ? 0.92 : isStrategic ? 0.78 : 1;
+  const qFactor =
+    params.quarter === 'ALL'
+      ? 1
+      : safeNumber(
+          ctx.quarterRatios[params.quarter.toLowerCase() as keyof QuarterRatioConfig],
+          25
+        ) / 100;
 
-  return {
-    nodes,
-    brands,
-    visibleBrands,
-    companyTotal: {
-      target: totalTarget,
-      actual: totalActual,
-      gap: totalActual - totalTarget,
-      achievePct: safePercent(totalActual, totalTarget, 1),
-    },
-    multiplier,
+  const mapLevel = (lvl: unknown): 'dept' | 'team' | 'rep' => {
+    const s = String(lvl || '').toLowerCase();
+    if (s === 'department' || s === 'dept') return 'dept';
+    if (s === 'team') return 'team';
+    return 'rep';
   };
+
+  const mapNode = (nodeRaw: unknown, idx: number): AnalyticsPivotNode => {
+    const n = (nodeRaw || {}) as Record<string, unknown>;
+    const cells: Record<AnalyticsMatrixBrandKey, AnalyticsPivotCell> = {
+      huawei: { t: 0, a: 0 },
+      sangfor: { t: 0, a: 0 },
+      ipg: { t: 0, a: 0 },
+      wenting: { t: 0, a: 0 },
+    };
+
+    const brandMap = (n.brands && typeof n.brands === 'object' ? n.brands : {}) as Record<
+      string,
+      Record<string, unknown>
+    >;
+    Object.entries(brandMap).forEach(([brandName, cell]) => {
+      const bk = isStrategic
+        ? resolveStrategicBrandKey(brandName)
+        : normalizeMatrixBrandKey(brandName);
+      if (!bk || !cell) return;
+      const tVal = safeRound(safeNumber(cell.targetWan) * typeFactor * modeScale, 1);
+      const aVal = safeRound(safeNumber(cell.signedWan) * typeFactor, 1);
+      cells[bk].t = safeRound(cells[bk].t + tVal, 1);
+      cells[bk].a = safeRound(cells[bk].a + aVal, 1);
+    });
+
+    const children = Array.isArray(n.children)
+      ? n.children.map((ch, cIdx) => mapNode(ch, cIdx))
+      : undefined;
+
+    return {
+      id: String(n.id || `remote-node-${idx}`),
+      name: String(n.name || '未命名组织'),
+      level: mapLevel(n.level),
+      ...cells,
+      children,
+    };
+  };
+
+  const nodes = raw.rows.map((r, i) => mapNode(r, i));
+  return finalizeBusinessMatrix(nodes, params, ctx, qFactor * typeFactor, qFactor);
 }
 
 /**
  * 查询三级折叠经营分析矩阵（部门 → 小组 → 个人 × 原厂品牌）
- * GET /api/v1/analytics/business-matrix
+ * GET /api/v1/analytics/bi-matrix
  */
 export async function getBusinessAnalyticsMatrix(
   params: BusinessAnalyticsMatrixParams,
@@ -1006,15 +1451,16 @@ export async function getBusinessAnalyticsMatrix(
     const qs = buildQueryString({
       mode: params.mode,
       year: params.year,
+      period: params.quarter === 'ALL' ? 'YEAR' : params.quarter,
       quarter: params.quarter,
       contractType: params.contractType,
       brand: params.brandFilter,
     });
-    const res = await request<BusinessAnalyticsMatrixData>(
+    const res = await request<unknown>(
       `${ANALYTICS_KPI_ENDPOINTS.analytics.businessMatrix}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: pickSafePayload(res.data, local), source: 'remote' };
+    return { data: adaptRemoteBusinessMatrix(res.data, params, ctx, local), source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -1092,12 +1538,13 @@ export function computeRealtimeProgress(ctx: RealtimeProgressContext): RealtimeP
       '丢单/取消': 0,
     };
     const pct = stageMap[p.stage] ?? 50;
+    const dueDiff = Math.round((new Date(p.expectedSignDate).getTime() - todayMs) / (1000 * 60 * 60 * 24));
     const health: RealtimeProgressRow['health'] =
       pct >= 100
         ? '已完成'
-        : p.riskType !== '无风险' || safeNumber(p.stagnantDays) > 15
+        : (Number.isFinite(dueDiff) && dueDiff < 0) || p.riskType !== '无风险' || safeNumber(p.stagnantDays) > 15
         ? '风险预警'
-        : safeNumber(p.stagnantDays) > 7
+        : (Number.isFinite(dueDiff) && dueDiff <= 7) || safeNumber(p.stagnantDays) > 7
         ? '临期关注'
         : '正常推进';
     return {
@@ -1251,6 +1698,129 @@ export function computeRealtimeProgress(ctx: RealtimeProgressContext): RealtimeP
   };
 }
 
+const PROJECT_STAGE_CODE_MAP: Record<string, string> = {
+  '1-1': '需求挖掘',
+  '1-2': '需求调研',
+  '2-1': '方案评估',
+  '2-2': '项目立项',
+  '3-1': '采购准备',
+  '3-2': '采购执行',
+  '3-3': '项目中标',
+  '4-1': '合同签约',
+};
+
+function formatRemoteDateTime(raw: unknown, fallback: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return fallback;
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return s;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function adaptRemoteRealtimeProgress(
+  remote: unknown,
+  local: RealtimeProgressData
+): RealtimeProgressData {
+  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return local;
+  const raw = remote as Record<string, unknown>;
+  if (!Array.isArray(raw.rows)) return local;
+
+  const syncedAt = formatRemoteDateTime(raw.syncedAt, local.syncedAt);
+  const rows: RealtimeProgressRow[] = raw.rows.map((item, idx) => {
+    const r = (item || {}) as Record<string, unknown>;
+    const sourceType = (String(r.sourceType || 'project') as RealtimeProgressRow['sourceType']);
+    const sourceId = String(r.sourceId || idx);
+    const rawStage = String(r.stage || '推进中');
+    const stage = PROJECT_STAGE_CODE_MAP[rawStage] || rawStage;
+    const progress = Math.max(0, Math.min(100, Math.round(safeNumber(r.progress))));
+    const updatedFull = formatRemoteDateTime(r.updatedAt, syncedAt);
+    const rawHealth = String(r.health || '正常推进');
+    const health: RealtimeProgressRow['health'] =
+      rawHealth === '已完成' || rawHealth === '临期关注' || rawHealth === '风险预警'
+        ? rawHealth
+        : '正常推进';
+    const rawCat = String(r.category || '销售商机');
+    const category: RealtimeProgressRow['category'] =
+      rawCat === '销售商机' || rawCat === '项目交付' || rawCat === '合同回款' || rawCat === '渠道合作'
+        ? rawCat
+        : '销售商机';
+
+    return {
+      id: String(r.id || `rp-${sourceType}-${sourceId}`),
+      sourceType,
+      sourceId,
+      code: String(r.code || sourceId),
+      title: String(r.title || '未命名事项'),
+      category,
+      department: String(r.department || '未分部门'),
+      owner: String(r.owner || '负责人'),
+      stage,
+      progress,
+      amount: safeNumber(r.amount),
+      health,
+      dueDate: String(r.dueDate || '').slice(0, 10),
+      updatedAt: updatedFull.slice(11) || syncedAt.slice(11),
+      milestoneNote: String(r.milestoneNote || `${category} · 当前处于「${stage}」阶段`),
+    };
+  });
+
+  const deptBuckets = new Map<string, number[]>();
+  rows.forEach((r) => {
+    const arr = deptBuckets.get(r.department) || [];
+    arr.push(r.progress);
+    deptBuckets.set(r.department, arr);
+  });
+
+  const deptStats: RealtimeProgressDeptStat[] =
+    Array.isArray(raw.deptStats) && raw.deptStats.length > 0
+      ? raw.deptStats.map((d) => {
+          const item = (d || {}) as Record<string, unknown>;
+          return {
+            department: String(item.department || '未分部门'),
+            avgProgress: Math.round(safeNumber(item.avgProgress)),
+            count: Math.round(safeNumber(item.count)),
+          };
+        })
+      : Array.from(deptBuckets.entries()).map(([department, list]) => ({
+          department,
+          count: list.length,
+          avgProgress: list.length ? Math.round(list.reduce((s, v) => s + v, 0) / list.length) : 0,
+        }));
+
+  const statsRaw = (raw.stats && typeof raw.stats === 'object' ? raw.stats : {}) as Record<
+    string,
+    unknown
+  >;
+  const avgProgress = Math.round(
+    safeNumber(
+      statsRaw.avgProgress,
+      rows.length ? rows.reduce((s, r) => s + r.progress, 0) / rows.length : 0
+    )
+  );
+
+  return {
+    rows,
+    stats: {
+      avgProgress,
+      doneCount: Math.round(
+        safeNumber(statsRaw.doneCount, rows.filter((r) => r.health === '已完成').length)
+      ),
+      warnCount: Math.round(
+        safeNumber(statsRaw.warnCount, rows.filter((r) => r.health === '临期关注').length)
+      ),
+      riskCount: Math.round(
+        safeNumber(statsRaw.riskCount, rows.filter((r) => r.health === '风险预警').length)
+      ),
+      normalCount: Math.round(
+        safeNumber(statsRaw.normalCount, rows.filter((r) => r.health === '正常推进').length)
+      ),
+    },
+    deptStats,
+    syncedAt,
+  };
+}
+
 /**
  * 获取实时经营进度快照
  * GET /api/v1/analytics/realtime-progress
@@ -1271,11 +1841,11 @@ export async function getRealtimeProgress(
       department: params.department,
       keyword: params.keyword?.trim(),
     });
-    const res = await request<RealtimeProgressData>(
+    const res = await request<unknown>(
       `${ANALYTICS_KPI_ENDPOINTS.analytics.realtimeProgress}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: pickSafePayload(res.data, local), source: 'remote' };
+    return { data: adaptRemoteRealtimeProgress(res.data, local), source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -1341,7 +1911,6 @@ const REGION_WEIGHTS: Record<string, { baseDirect: number; target: number; scale
 export function computeCommandScreenSnapshot(ctx: CommandScreenContext): CommandScreenSnapshot {
   const activeRegion = REGION_WEIGHTS[ctx.activeRegion] ? ctx.activeRegion : '全部大区';
   const regionConf = REGION_WEIGHTS[activeRegion];
-  const pulse = Math.max(0, safeNumber(ctx.pulseDelta));
   const check = ctx.isFeatureEnabled;
 
   const channelEnabled = !check || check('basics.channel');
@@ -1451,11 +2020,11 @@ export function computeCommandScreenSnapshot(ctx: CommandScreenContext): Command
     : 0;
 
   const s = regionConf.scale * (contractEnabled ? 1 : 0.48);
-  const monthlySigned = [620, 740, 910, 980, 1120, 1290, 1080, 1160, 1340, 1280, 1390, 1520 + pulse * 2].map(
+  const monthlySigned = [620, 740, 910, 980, 1120, 1290, 1080, 1160, 1340, 1280, 1390, 1520].map(
     (v) => Math.max(0, Math.round(v * s))
   );
   const monthlyCollected = contractEnabled
-    ? [510, 620, 780, 840, 930, 1090, 960, 1020, 1180, 1140, 1240, 1365 + pulse].map((v) =>
+    ? [510, 620, 780, 840, 930, 1090, 960, 1020, 1180, 1140, 1240, 1365].map((v) =>
         Math.max(0, Math.round(v * s))
       )
     : new Array(12).fill(0);
@@ -1551,6 +2120,97 @@ export function computeCommandScreenSnapshot(ctx: CommandScreenContext): Command
   };
 }
 
+function adaptRemoteCommandScreen(
+  remote: unknown,
+  ctx: CommandScreenContext,
+  local: CommandScreenSnapshot
+): CommandScreenSnapshot {
+  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return local;
+  const r = remote as Record<string, unknown>;
+  if (typeof r.grandTotalWan !== 'number' && !Array.isArray(r.monthlySigned)) return local;
+
+  const activeRegion = REGION_WEIGHTS[ctx.activeRegion] ? ctx.activeRegion : '全部大区';
+  const regionScale = REGION_WEIGHTS[activeRegion]?.scale ?? 1;
+  const contractEnabled = typeof r.contractEnabled === 'boolean' ? r.contractEnabled : local.contractEnabled;
+  const channelEnabled = typeof r.channelEnabled === 'boolean' ? r.channelEnabled : local.channelEnabled;
+
+  const monthlySignedRaw = Array.isArray(r.monthlySigned)
+    ? r.monthlySigned.slice(0, 12).map((v) => safeRound(safeNumber(v) * regionScale, 1))
+    : local.monthlySigned;
+  const monthlySigned =
+    monthlySignedRaw.length === 12
+      ? monthlySignedRaw
+      : [...monthlySignedRaw, ...new Array(Math.max(0, 12 - monthlySignedRaw.length)).fill(0)];
+
+  const monthlyCollectedRaw = Array.isArray(r.monthlyCollected)
+    ? r.monthlyCollected.slice(0, 12).map((v) => safeRound(safeNumber(v) * regionScale, 1))
+    : local.monthlyCollected;
+  const monthlyCollected =
+    monthlyCollectedRaw.length === 12
+      ? monthlyCollectedRaw
+      : [...monthlyCollectedRaw, ...new Array(Math.max(0, 12 - monthlyCollectedRaw.length)).fill(0)];
+
+  const directTotalWan = safeRound(safeNumber(r.directTotalWan) * regionScale, 1);
+  const channelTotalWan = channelEnabled ? safeRound(safeNumber(r.channelTotalWan) * regionScale, 1) : 0;
+  const grandTotalWan = safeRound(directTotalWan + channelTotalWan, 1);
+  const targetTotalWan = safeRound(safeNumber(r.targetTotalWan) * regionScale, 1);
+  const achieveRate = safePercent(grandTotalWan, targetTotalWan, 1);
+  const directRatio = grandTotalWan > 0 ? Math.round((directTotalWan / grandTotalWan) * 100) : 0;
+  const channelRatio = grandTotalWan > 0 ? Math.max(0, 100 - directRatio) : 0;
+  const collectRate = contractEnabled ? safeRound(safeNumber(r.collectRate), 1) : 0;
+  const uncollectedWan = contractEnabled ? safeRound(safeNumber(r.uncollectedWan) * regionScale, 1) : 0;
+
+  const quarterDirect = Array.isArray(r.quarterDirect)
+    ? r.quarterDirect.slice(0, 4).map((v) => safeRound(safeNumber(v), 1))
+    : [0, 1, 2, 3].map((q) =>
+        safeRound(
+          monthlySigned[q * 3] + monthlySigned[q * 3 + 1] + monthlySigned[q * 3 + 2],
+          1
+        )
+      );
+  const quarterChannel = Array.isArray(r.quarterChannel)
+    ? r.quarterChannel.slice(0, 4).map((v) => safeRound(safeNumber(v), 1))
+    : channelEnabled
+    ? [0.15, 0.2, 0.3, 0.35].map((w) => safeRound(channelTotalWan * w, 1))
+    : [0, 0, 0, 0];
+
+  const baseGrand = safeNumber(r.grandTotalWan);
+  const regionRanking = Array.isArray(r.regionRanking)
+    ? (r.regionRanking as { region: string; amountWan: number }[])
+    : baseGrand > 0
+    ? [
+        { region: '西南大区', amountWan: safeRound(baseGrand * 0.1, 1) },
+        { region: '华北大区', amountWan: safeRound(baseGrand * 0.17, 1) },
+        { region: '华东大区', amountWan: safeRound(baseGrand * 0.29, 1) },
+        { region: '华南大区', amountWan: safeRound(baseGrand * 0.44, 1) },
+      ]
+    : local.regionRanking;
+
+  return {
+    ...local,
+    activeRegion,
+    isEmptyData: typeof r.isEmptyData === 'boolean' ? r.isEmptyData : grandTotalWan === 0 && safeNumber(r.projectCount) === 0,
+    channelEnabled,
+    contractEnabled,
+    grandTotalWan,
+    directTotalWan,
+    channelTotalWan,
+    targetTotalWan,
+    achieveRate,
+    directRatio,
+    channelRatio,
+    collectRate,
+    uncollectedWan,
+    projectCount: Math.round(safeNumber(r.projectCount, local.projectCount)),
+    monthlySigned,
+    monthlyCollected,
+    quarterDirect,
+    quarterChannel,
+    regionRanking,
+    syncedAt: formatRemoteDateTime(r.asOf || r.syncedAt, local.syncedAt),
+  };
+}
+
 /**
  * 获取指挥大屏实时快照（支持空数据与低配版本零除零保护）
  * GET /api/v1/analytics/command-screen
@@ -1565,11 +2225,11 @@ export async function getCommandScreenSnapshot(
   }
   try {
     const qs = buildQueryString({ region: ctx.activeRegion });
-    const res = await request<CommandScreenSnapshot>(
+    const res = await request<unknown>(
       `${ANALYTICS_KPI_ENDPOINTS.analytics.commandScreen}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: pickSafePayload(res.data, local), source: 'remote' };
+    return { data: adaptRemoteCommandScreen(res.data, ctx, local), source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -1618,6 +2278,7 @@ export interface KpiEvidenceContext {
 }
 
 export interface KpiEvalMetricRow {
+  evaluationId?: string;
   item: KpiTemplateItem;
   def: KpiMetricDefinition;
   actual: number;
@@ -1625,6 +2286,85 @@ export interface KpiEvalMetricRow {
   rawRate: number;
   effectiveRate: number;
   score: number;
+}
+
+const KPI_GO_TO_FE_CODE: Record<string, string> = {
+  KPI_CONTRACT_SIGNED: 'KPI_SALES_SIGN',
+  KPI_STRATEGIC_SIGNED: 'KPI_STRATEGIC_SIGN',
+  KPI_RECEIPT_VERIFIED: 'KPI_CASH_COLLECT',
+  KPI_NET_MARGIN: 'KPI_GROSS_PROFIT',
+  KPI_ONSITE_VISITS: 'KPI_VISIT_ONSITE',
+  KPI_PROJECT_FOLLOWS: 'KPI_EFFECTIVE_FOLLOW',
+  KPI_PRESALES_WIN: 'KPI_PRESALES_TECH_OK',
+  KPI_PROPOSAL_ARCHIVED: 'KPI_PRESALES_DOC',
+  KPI_TRAINING_SESSIONS: 'KPI_PRESALES_TRAIN',
+  KPI_PMP_ONTIME: 'KPI_DELIVERY_ONTIME',
+  KPI_KA_ATTAINMENT: 'KPI_KA_OUTPUT',
+};
+
+const KPI_FE_TO_GO_CODE: Record<string, string> = Object.fromEntries(
+  Object.entries(KPI_GO_TO_FE_CODE).map(([goCode, feCode]) => [feCode, goCode])
+);
+
+const EVIDENCE_SOURCE_LABELS: Record<string, string> = {
+  com_sales_contracts: '销售合同',
+  fin_receipt_verifications: '收款核销',
+  sal_price_approvals: '价格审批',
+  syn_daily_reports: '工作日报',
+  sal_project_follow_logs: '商机跟进',
+  sal_projects: '商机立项',
+  sal_project_attachments: '方案归档',
+  syn_business_trainings: '业务培训',
+  del_pmp_orders: '项目交付',
+  srv_tickets_400: '400工单',
+  srv_msp_synced_tickets: 'MSP工单',
+  del_customer_reviews: '客户评价',
+  op_renewal_projects: '续费项目',
+  KA产值: 'KA产值',
+};
+
+export function resolveKpiMetricDefinition(
+  code: string,
+  library: KpiMetricDefinition[]
+): KpiMetricDefinition | undefined {
+  const direct = library.find((m) => m.code === code);
+  if (direct) return direct;
+  const feAlias = KPI_GO_TO_FE_CODE[code];
+  if (feAlias) {
+    const found = library.find((m) => m.code === feAlias);
+    if (found) return found;
+  }
+  const goAlias = KPI_FE_TO_GO_CODE[code];
+  if (goAlias) {
+    return library.find((m) => m.code === goAlias);
+  }
+  return undefined;
+}
+
+function enrichRemoteKpiMetric(raw: unknown): KpiMetricDefinition | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const m = raw as Record<string, unknown>;
+  const code = String(m.code || '').trim();
+  if (!code) return null;
+  const feCode = KPI_GO_TO_FE_CODE[code] || code;
+  const base = KPI_METRIC_LIBRARY.find((x) => x.code === code || x.code === feCode);
+  const unit = String(m.unit || base?.unit || '项');
+  const displayUnit = unit === '元' && base?.unit === '万' ? '万' : unit;
+  return {
+    code,
+    name: String(m.name || base?.name || code),
+    category: (String(m.category || base?.category || '过程行为类') as KpiCategory),
+    unit: displayUnit,
+    defaultWeight: safeNumber(m.defaultWeight, base?.defaultWeight ?? 15),
+    defaultBaseline: safeNumber(m.defaultBaseline, base?.defaultBaseline ?? 60),
+    defaultTarget: safeNumber(m.defaultTarget, base?.defaultTarget ?? 100),
+    defaultCapped: typeof m.defaultCapped === 'boolean' ? m.defaultCapped : (base?.defaultCapped ?? true),
+    behaviorSourceLabel: String(
+      m.behaviorSourceLabel || base?.behaviorSourceLabel || '取自系统业务单据'
+    ),
+    behaviorSourceTable: String(m.behaviorSourceTable || base?.behaviorSourceTable || 'dailyReports'),
+    desc: String(m.desc || base?.desc || '系统标准考核指标'),
+  };
 }
 
 export interface KpiEvaluationSnapshot {
@@ -1662,8 +2402,8 @@ function appendKpiCalibrationAudit(log: KpiCalibrationAuditLog): KpiCalibrationA
 }
 
 /**
- * 列出全量原子 KPI 指标库（内置 17 项 + 企业自定义项）
- * GET /api/v1/kpi/metrics
+ * 列出标准 KPI 指标库（内置标准项 + 企业自定义项）
+ * GET /api/v1/kpi/indicators
  */
 export async function listKpiMetrics(
   params: { category?: KpiCategory | '全部' } = {},
@@ -1681,11 +2421,21 @@ export async function listKpiMetrics(
   }
   try {
     const qs = buildQueryString({ category: params.category });
-    const res = await request<KpiMetricDefinition[]>(
+    const res = await request<unknown[]>(
       `${ANALYTICS_KPI_ENDPOINTS.kpi.metrics}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: Array.isArray(res.data) ? res.data : local, source: 'remote' };
+    if (Array.isArray(res.data) && res.data.length > 0) {
+      const adapted = res.data
+        .map((raw) => enrichRemoteKpiMetric(raw))
+        .filter((x): x is KpiMetricDefinition => Boolean(x));
+      const filtered =
+        params.category && params.category !== '全部'
+          ? adapted.filter((m) => m.category === params.category)
+          : adapted;
+      return { data: filtered, source: 'remote' };
+    }
+    return { data: local, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -1731,7 +2481,7 @@ export async function createKpiMetric(
     defaultCapped: payload.defaultCapped ?? true,
     behaviorSourceLabel: payload.behaviorSourceLabel?.trim() || '取自企业自定义行为规则',
     behaviorSourceTable: payload.behaviorSourceTable || 'dailyReports',
-    desc: payload.desc?.trim() || '企业自定义考核原子指标',
+    desc: payload.desc?.trim() || '企业自定义考核指标',
   };
 
   if (API_MODE !== 'remote') {
@@ -1760,11 +2510,45 @@ export async function listKpiTemplates(
     return { data: fallbackTemplates, source: 'mock' };
   }
   try {
-    const res = await request<KpiTemplateConfig[]>(ANALYTICS_KPI_ENDPOINTS.kpi.templates, {
+    const res = await request<unknown[]>(ANALYTICS_KPI_ENDPOINTS.kpi.templates, {
       method: 'GET',
       signal,
     });
-    return { data: Array.isArray(res.data) ? res.data : fallbackTemplates, source: 'remote' };
+    if (Array.isArray(res.data) && res.data.length > 0) {
+      const adapted: KpiTemplateConfig[] = res.data.map((raw, idx) => {
+        const t = (raw || {}) as Record<string, unknown>;
+        const rawItems = Array.isArray(t.items) ? t.items : [];
+        const items: KpiTemplateItem[] = rawItems.map((ri) => {
+          const it = (ri || {}) as Record<string, unknown>;
+          const metricCode = String(it.metricCode || '');
+          const target = Math.max(1, safeNumber(it.target, 100));
+          const baseline =
+            it.baseline !== undefined
+              ? Math.max(0, safeNumber(it.baseline))
+              : Math.round(target * 0.7);
+          return {
+            metricCode,
+            weight: Math.max(1, Math.round(safeNumber(it.weight, 10))),
+            baseline,
+            target,
+            capped: typeof it.capped === 'boolean' ? it.capped : true,
+          };
+        });
+        const rawCycle = String(t.cycle || '季度');
+        const cycle: KpiTemplateConfig['cycle'] =
+          rawCycle === '月度' || rawCycle === '年度' ? rawCycle : '季度';
+        return {
+          id: String(t.id || `remote-tpl-${idx}`),
+          name: String(t.name || '岗位考核模板'),
+          targetRole: String(t.targetRole || '通用岗位'),
+          cycle,
+          items,
+          updatedAt: String(t.updatedAt || getTodayStr()).slice(0, 10),
+        };
+      });
+      return { data: adapted, source: 'remote' };
+    }
+    return { data: fallbackTemplates, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: fallbackTemplates, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -1875,7 +2659,9 @@ export function computeKpiEvidence(
   );
   const empRenewals = ctx.renewals.filter((r) => r.owner === empName);
 
-  switch (def.code) {
+  const normalizedCode = KPI_GO_TO_FE_CODE[def.code] || def.code;
+
+  switch (normalizedCode) {
     case 'KPI_SALES_SIGN': {
       const totalWan = safeRound(
         empContracts.reduce((s, c) => s + safeNumber(c.amount) / 10000, 0),
@@ -2193,7 +2979,7 @@ export async function listKpiEvaluations(
   const rows: KpiEvalMetricRow[] = params.template
     ? params.template.items
         .map((item) => {
-          const def = params.allMetrics.find((m) => m.code === item.metricCode);
+          const def = resolveKpiMetricDefinition(item.metricCode, params.allMetrics);
           if (!def) return null;
           const { actual, evidences } = computeKpiEvidence(params.empName, def, evidenceCtx);
           const { rawRate, effectiveRate, score } = computeKpiItemScore({
@@ -2207,10 +2993,12 @@ export async function listKpiEvaluations(
         .filter((x): x is KpiEvalMetricRow => Boolean(x))
     : [];
 
+  const totalWeight = rows.reduce((s, r) => s + r.item.weight, 0);
   const autoScore = safeRound(rows.reduce((s, r) => s + r.score, 0), 1);
-  const avgAchieveRate = rows.length
-    ? Math.round(rows.reduce((s, r) => s + r.rawRate, 0) / rows.length)
-    : 0;
+  const avgAchieveRate =
+    totalWeight > 0
+      ? safeRound(rows.reduce((s, r) => s + r.rawRate * r.item.weight, 0) / totalWeight, 1)
+      : 0;
 
   const dispatchRecord =
     params.dispatches.find(
@@ -2243,11 +3031,67 @@ export async function listKpiEvaluations(
       templateId: params.template?.id,
       period,
     });
-    const res = await request<KpiEvaluationSnapshot>(
+    const res = await request<unknown>(
       `${ANALYTICS_KPI_ENDPOINTS.kpi.evaluations}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: pickSafePayload(res.data, local), source: 'remote' };
+    if (Array.isArray(res.data) && res.data.length > 0) {
+      const remoteRows: KpiEvalMetricRow[] = [];
+      res.data.forEach((rawEv) => {
+        const ev = (rawEv || {}) as Record<string, unknown>;
+        const rawCode = String(ev.metricCode || '');
+        const def = resolveKpiMetricDefinition(rawCode, params.allMetrics);
+        if (!def) return;
+        const tplItem = params.template?.items.find(
+          (it) =>
+            it.metricCode === rawCode ||
+            it.metricCode === def.code ||
+            KPI_FE_TO_GO_CODE[it.metricCode] === rawCode
+        );
+        const weight = safeNumber(ev.weight, tplItem?.weight ?? def.defaultWeight);
+        const rawTarget = safeNumber(ev.target, tplItem?.target ?? def.defaultTarget);
+        const rawActual = safeNumber(ev.actualValue, safeNumber(ev.systemActualValue));
+        const isWanMetric = def.unit === '万';
+        const target = isWanMetric && rawTarget >= 10000 ? safeRound(rawTarget / 10000, 1) : rawTarget;
+        const actual = isWanMetric && rawActual >= 10000 ? safeRound(rawActual / 10000, 1) : safeRound(rawActual, 2);
+        const capped = typeof ev.capped === 'boolean' ? ev.capped : (tplItem?.capped ?? def.defaultCapped);
+        const baseline = tplItem?.baseline ?? Math.round(target * 0.7);
+        const { rawRate, effectiveRate, score } = computeKpiItemScore({
+          actual,
+          target,
+          weight,
+          capped,
+        });
+        remoteRows.push({
+          evaluationId: String(ev.id || ''),
+          item: { metricCode: def.code, weight, baseline, target, capped },
+          def,
+          actual,
+          evidences: [],
+          rawRate,
+          effectiveRate,
+          score,
+        });
+      });
+      if (remoteRows.length > 0) {
+        const wSum = remoteRows.reduce((s, r) => s + r.item.weight, 0);
+        const rAuto = safeRound(remoteRows.reduce((s, r) => s + r.score, 0), 1);
+        const rAvg =
+          wSum > 0
+            ? safeRound(remoteRows.reduce((s, r) => s + r.rawRate * r.item.weight, 0) / wSum, 1)
+            : 0;
+        return {
+          data: {
+            ...local,
+            rows: remoteRows,
+            autoScore: rAuto,
+            avgAchieveRate: rAvg,
+          },
+          source: 'remote',
+        };
+      }
+    }
+    return { data: local, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -2255,11 +3099,16 @@ export async function listKpiEvaluations(
 }
 
 /**
- * 获取单项 KPI 指标穿透的原始单据证据链
- * GET /api/v1/kpi/evaluations/evidence
+ * 获取单项 KPI 指标穿透的原始单据明细
+ * GET /api/v1/kpi/evaluations/:id/evidence
  */
 export async function getKpiEvidenceRecords(
-  params: { empName: string; metric: KpiMetricDefinition; period?: string },
+  params: {
+    evaluationId?: string;
+    empName: string;
+    metric: KpiMetricDefinition;
+    period?: string;
+  },
   evidenceCtx: KpiEvidenceContext,
   signal?: AbortSignal
 ): Promise<AnalyticsApiResult<{ actual: number; evidences: KpiEvidenceRecord[] }>> {
@@ -2268,16 +3117,55 @@ export async function getKpiEvidenceRecords(
     return { data: local, source: 'mock' };
   }
   try {
+    const evalId = params.evaluationId || 'live';
     const qs = buildQueryString({
       empName: params.empName,
       metricCode: params.metric.code,
       period: params.period,
     });
-    const res = await request<{ actual: number; evidences: KpiEvidenceRecord[] }>(
-      `${ANALYTICS_KPI_ENDPOINTS.kpi.evidence}${qs}`,
+    const res = await request<Record<string, unknown>>(
+      `${ANALYTICS_KPI_ENDPOINTS.kpi.evidence(evalId)}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: res.data || local, source: 'remote' };
+    const d = res.data;
+    if (d && typeof d === 'object') {
+      const isWanMetric = params.metric.unit === '万';
+      const rawList = Array.isArray(d.evidenceRecords)
+        ? d.evidenceRecords
+        : Array.isArray(d.evidences)
+        ? d.evidences
+        : [];
+      const evidences: KpiEvidenceRecord[] = rawList.map((entry, idx) => {
+        const ev = (entry || {}) as Record<string, unknown>;
+        const rawSrc = String(ev.source || '');
+        const source = EVIDENCE_SOURCE_LABELS[rawSrc] || rawSrc || '业务单据';
+        const valNum = safeNumber(ev.value);
+        const formattedVal =
+          typeof ev.metricValue === 'string' && ev.metricValue
+            ? ev.metricValue
+            : isWanMetric
+            ? `¥${(valNum >= 1000 ? valNum / 10000 : valNum).toFixed(1)}万`
+            : `${safeRound(valNum, 1)}${params.metric.unit}`;
+        return {
+          id: String(ev.id || `ev-${idx}`),
+          source,
+          docCode: String(ev.docCode || ev.id || ''),
+          title: String(ev.title || source),
+          date: String(ev.date || '').slice(0, 10),
+          metricValue: formattedVal,
+        };
+      });
+      const rawActual = safeNumber(d.actualValue, safeNumber(d.actual, local.actual));
+      const actual =
+        isWanMetric && rawActual >= 1000
+          ? safeRound(rawActual / 10000, 1)
+          : safeRound(rawActual, 2);
+      if (evidences.length > 0 || params.evaluationId) {
+        return { data: { actual, evidences }, source: 'remote' };
+      }
+      return { data: local, source: 'remote' };
+    }
+    return { data: local, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -2339,6 +3227,8 @@ export async function calibrateKpiScore(
       {
         method: 'POST',
         body: JSON.stringify({
+          calibrated_score: scoreVal,
+          calibration_reason: cleanNote,
           calibratedScore: scoreVal,
           autoScore: autoVal,
           note: cleanNote,

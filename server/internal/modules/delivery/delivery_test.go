@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -129,6 +130,120 @@ func TestAverage(t *testing.T) {
 		if got := tc.scores.average(); got != tc.want {
 			t.Errorf("%+v: %v, want %v", tc.scores, got, tc.want)
 		}
+	}
+}
+
+func TestNormalizeOrderTypeAndRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want string
+		ok   bool
+	}{
+		{"DELIVERY", "DELIVERY", true},
+		{"projectDelivery", "DELIVERY", true},
+		{"POC_TEST", "POC_TEST", true},
+		{"projectTest", "POC_TEST", true},
+		{"invalid", "", false},
+	} {
+		got, ok := normalizeOrderType(tc.raw)
+		if got != tc.want || ok != tc.ok {
+			t.Fatalf("normalizeOrderType(%q) = (%q, %t), want (%q, %t)", tc.raw, got, ok, tc.want, tc.ok)
+		}
+	}
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&order{}, &risk{}, &review{}, &stakeholder{}); err != nil {
+		t.Fatal(err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	u := &shared.AuthUser{ID: "admin-1", DeptID: "dept-1", IsAdmin: true}
+	r := gin.New()
+	r.Use(func(c *gin.Context) { c.Set(shared.ContextUserKey, u) })
+	RegisterRoutes(r.Group("/api/v1"), &shared.Deps{DB: db, Features: &testFeatures{iron: true}})
+
+	call := func(method, path, body string, wantCode int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/api/v1/delivery"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != wantCode {
+			t.Fatalf("%s %s: status=%d body=%s", method, path, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+
+	delResp := call("POST", "/orders", `{"orderType":"DELIVERY","customerId":"c1","customerName":"思乐数据","serviceProviderType":"我司服务","contractAmount":1280000,"isIronTriangle":true}`, 200)
+	pocResp := call("POST", "/orders", `{"orderType":"POC_TEST","customerId":"c2","customerName":"华润微电子","serviceProviderType":"原厂服务","contractAmount":0,"isIronTriangle":false}`, 200)
+
+	var delOut, pocOut struct {
+		Data struct {
+			ID      string `json:"id"`
+			OrderNo string `json:"orderNo"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(delResp), &delOut); err != nil || delOut.Data.ID == "" {
+		t.Fatalf("decode delivery: %s %v", delResp, err)
+	}
+	if err := json.Unmarshal([]byte(pocResp), &pocOut); err != nil || pocOut.Data.ID == "" {
+		t.Fatalf("decode poc: %s %v", pocResp, err)
+	}
+
+	// Verify strict isolation via both ?type= and ?hub=
+	for _, q := range []string{"/orders?type=DELIVERY", "/orders?hub=projectDelivery"} {
+		body := call("GET", q, "", 200)
+		if !strings.Contains(body, delOut.Data.ID) || strings.Contains(body, pocOut.Data.ID) {
+			t.Fatalf("%s did not isolate DELIVERY: %s", q, body)
+		}
+	}
+	for _, q := range []string{"/orders?type=POC_TEST", "/orders?hub=projectTest"} {
+		body := call("GET", q, "", 200)
+		if !strings.Contains(body, pocOut.Data.ID) || strings.Contains(body, delOut.Data.ID) {
+			t.Fatalf("%s did not isolate POC_TEST: %s", q, body)
+		}
+	}
+	call("GET", "/orders?hub=unknown", "", 400)
+
+	// Verify both POST and PATCH routes for checklist and KCP 1-4 persist to DB
+	call("POST", "/orders/"+delOut.Data.ID+"/checklist", `{"key":"kickoffMeeting","checked":true}`, 200)
+	call("PATCH", "/orders/"+delOut.Data.ID+"/checklist/hldReviewed", `{"checked":true}`, 200)
+	call("POST", "/orders/"+delOut.Data.ID+"/checklist", `{"key":"unknown","checked":true}`, 400)
+
+	call("POST", "/orders/"+delOut.Data.ID+"/kcp", `{"key":"kcp1","passed":true}`, 200)
+	call("PATCH", "/orders/"+delOut.Data.ID+"/kcp/kcp2", `{"passed":true}`, 200)
+	call("POST", "/orders/"+delOut.Data.ID+"/kcp", `{"kcpCode":"kcp3","passed":true}`, 200)
+	call("PATCH", "/orders/"+delOut.Data.ID+"/kcp/kcp4", `{"passed":true}`, 200)
+	call("POST", "/orders/"+delOut.Data.ID+"/kcp", `{"key":"kcp9","passed":true}`, 400)
+
+	// Verify risk creation (including level/title aliases) and resolution
+	riskBody := call("POST", "/orders/"+delOut.Data.ID+"/risks", `{"level":"一般关注","title":"机房进场许可待确认"}`, 200)
+	var riskOut struct {
+		Data risk `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(riskBody), &riskOut); err != nil || riskOut.Data.ID == "" || riskOut.Data.RiskLevel != "中风险" {
+		t.Fatalf("risk create failed: %s", riskBody)
+	}
+	call("POST", "/orders/"+delOut.Data.ID+"/risks", fmt.Sprintf(`{"riskId":%q,"resolved":true}`, riskOut.Data.ID), 200)
+
+	// Verify persisted DB state
+	var saved order
+	if err := db.Preload("Risks").Where("id = ?", delOut.Data.ID).Take(&saved).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !saved.Checklist["kickoffMeeting"] || !saved.Checklist["hldReviewed"] {
+		t.Fatalf("checklist not persisted: %+v", saved.Checklist)
+	}
+	for _, k := range []string{"kcp1", "kcp2", "kcp3", "kcp4"} {
+		if !saved.KCPGates[k] {
+			t.Fatalf("kcp %s not persisted: %+v", k, saved.KCPGates)
+		}
+	}
+	if len(saved.Risks) != 1 || !saved.Risks[0].Resolved {
+		t.Fatalf("risk resolution not persisted: %+v", saved.Risks)
 	}
 }
 

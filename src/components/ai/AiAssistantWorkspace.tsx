@@ -21,6 +21,7 @@ import {
   Search,
   Send,
   Settings2,
+  ShieldAlert,
   Sparkles,
   ThumbsDown,
   ThumbsUp,
@@ -29,6 +30,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  INITIAL_AI_PLATFORM_CONFIG,
   type AiAgentProfile,
   type AiChatMessage,
   type AiReplyAction,
@@ -36,9 +38,16 @@ import {
 import { AiReplyWidgetRenderer } from '@/components/ai/AiRichWidgets';
 import { AiContextInspector } from '@/components/ai/AiContextInspector';
 import { isRemoteApiMode } from '@/services/api/auth.api';
-import { aiAssistantApi } from '@/services/api/aiAssistant.api';
+import {
+  aiAssistantApi,
+  filterMyPendingTodos,
+  isPermissionRestrictedMessage,
+  normalizeAiAgentsList,
+} from '@/services/api/aiAssistant.api';
+import { listTasks } from '@/services/api/workflow.api';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
+import type { WorkflowTaskItem } from '@/types/oa';
 import { getTodayStr } from '@/utils/date';
 
 const AGENT_ICON_MAP = {
@@ -357,11 +366,12 @@ const AssistantReplyCard: React.FC<{
 
   const isStreaming = visibleChars < msg.content.length;
   const shownText = isStreaming ? msg.content.slice(0, visibleChars) : msg.content;
+  const isRestricted = isPermissionRestrictedMessage(msg);
   const isLiveSource = Boolean(
     msg.sourceTag && /实时|待办|业绩|预警|查重|进度|云端/.test(msg.sourceTag)
   );
   const isAdvisoryReply = Boolean(
-    msg.sourceTag && /预警|巡检|人效|保留|调薪|画像|日报/.test(msg.sourceTag)
+    !isRestricted && msg.sourceTag && /预警|巡检|人效|保留|调薪|画像|日报/.test(msg.sourceTag)
   );
 
   const handleCopy = () => {
@@ -391,23 +401,45 @@ const AssistantReplyCard: React.FC<{
       initial={{ opacity: 0, y: 10, scale: 0.992 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ duration: 0.24, ease: EASE_OUT }}
-      className="group relative w-full overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_2px_10px_rgba(15,23,42,0.04)] transition-shadow hover:shadow-[0_6px_20px_rgba(15,23,42,0.06)]"
+      className={`group relative w-full overflow-hidden rounded-2xl border bg-white shadow-[0_2px_10px_rgba(15,23,42,0.04)] transition-shadow hover:shadow-[0_6px_20px_rgba(15,23,42,0.06)] ${
+        isRestricted ? 'border-rose-200/90' : 'border-[#E2E8F0]'
+      }`}
     >
       {/* 顶部细微语义色条 */}
-      <div className={`h-[2px] w-full bg-gradient-to-r ${activeStyle.gradient} opacity-80`} />
+      <div
+        className={`h-[2px] w-full bg-gradient-to-r opacity-85 ${
+          isRestricted ? 'from-[#DC2626] to-[#D97706]' : activeStyle.gradient
+        }`}
+      />
 
       <div className="p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span
-              className={`flex h-6 w-6 items-center justify-center rounded-lg ${activeStyle.bg} ${activeStyle.text} ring-1 ring-inset ${activeStyle.ring}`}
+              className={`flex h-6 w-6 items-center justify-center rounded-lg ring-1 ring-inset ${
+                isRestricted
+                  ? 'bg-rose-50 text-[#DC2626] ring-rose-200'
+                  : `${activeStyle.bg} ${activeStyle.text} ${activeStyle.ring}`
+              }`}
             >
-              <ActiveIcon className="h-3.5 w-3.5" />
+              {isRestricted ? (
+                <ShieldAlert className="h-3.5 w-3.5" />
+              ) : (
+                <ActiveIcon className="h-3.5 w-3.5" />
+              )}
             </span>
             <span className="text-xs font-bold text-slate-900">{displayAgentTitle}</span>
             {msg.sourceTag && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#F3F6FA] px-2 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-inset ring-[#E2E8F0]">
-                {isLiveSource ? (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset ${
+                  isRestricted
+                    ? 'bg-rose-50 text-[#DC2626] ring-rose-200'
+                    : 'bg-[#F3F6FA] text-slate-500 ring-[#E2E8F0]'
+                }`}
+              >
+                {isRestricted ? (
+                  <ShieldAlert className="h-2.5 w-2.5 text-[#DC2626]" />
+                ) : isLiveSource ? (
                   <Database className="h-2.5 w-2.5 text-[#2356D8]" />
                 ) : (
                   <BookOpen className="h-2.5 w-2.5 text-[#0F8A5F]" />
@@ -528,8 +560,8 @@ const AssistantReplyCard: React.FC<{
           </motion.div>
         )}
 
-        {/* 嵌入式可视化交互组件（薪酬试算 / 转正自检 / 业绩仪表 / 滞留商机 / 原厂资产 / 待办审批） */}
-        {msg.widget && (
+        {/* 嵌入式可视化交互组件（权限拦截消息绝不渲染业务/试算组件） */}
+        {!isRestricted && msg.widget && (
           <motion.div
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
@@ -549,12 +581,12 @@ const AssistantReplyCard: React.FC<{
         {/* 结构化排版正文 */}
         <StructuredAiContent
           text={shownText}
-          accentBar={activeStyle.bar}
-          accentSoft={activeStyle.bg}
-          accentText={activeStyle.text}
-          accentRing={activeStyle.ring}
+          accentBar={isRestricted ? 'bg-[#DC2626]' : activeStyle.bar}
+          accentSoft={isRestricted ? 'bg-rose-50' : activeStyle.bg}
+          accentText={isRestricted ? 'text-[#DC2626]' : activeStyle.text}
+          accentRing={isRestricted ? 'ring-rose-200' : activeStyle.ring}
           isStreaming={isStreaming}
-          onOpenConfig={onOpenConfig}
+          onOpenConfig={isRestricted ? undefined : onOpenConfig}
         />
 
         {/* 要点列表（随流式完成后柔和浮入） */}
@@ -723,9 +755,14 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     portraitMolds: hrPortraitMolds,
   } = useHRStore();
 
-  const enabledAgents = useMemo(
-    () => aiPlatformConfig.agents.filter((a) => a.enabled),
+  const normalizedAgents = useMemo(
+    () => normalizeAiAgentsList(aiPlatformConfig.agents, INITIAL_AI_PLATFORM_CONFIG.agents),
     [aiPlatformConfig.agents]
+  );
+
+  const enabledAgents = useMemo(
+    () => normalizedAgents.filter((a) => a.enabled),
+    [normalizedAgents]
   );
 
   const activeAgent = useMemo(
@@ -734,6 +771,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   );
 
   const [histories, setHistories] = useState<Record<string, AiChatMessage[]>>({});
+  const [remoteTodos, setRemoteTodos] = useState<WorkflowTaskItem[] | null>(null);
   const [latestStreamId, setLatestStreamId] = useState<string | null>(null);
   const [inputText, setInputText] = useState('');
   const [thinking, setThinking] = useState(false);
@@ -750,12 +788,12 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     if (!isRemoteApiMode()) return;
     const controller = new AbortController();
     void aiAssistantApi
-      .listAiAgents(aiPlatformConfig.agents, controller.signal)
+      .listAiAgents(normalizedAgents, controller.signal)
       .then((res) => {
         if (res.source === 'remote' && res.data.length > 0) {
           updateAiPlatformConfig((prev) => ({
             ...prev,
-            agents: res.data,
+            agents: normalizeAiAgentsList(res.data, prev.agents),
           }));
         }
       })
@@ -764,6 +802,28 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
       });
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    if (!isRemoteApiMode() || !user) {
+      setRemoteTodos(null);
+      return;
+    }
+    let cancelled = false;
+    void listTasks('todo', { pageSize: 20 }, { currentUserName: user.name })
+      .then((res) => {
+        if (!cancelled) {
+          setRemoteTodos(Array.isArray(res.items) ? res.items : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRemoteTodos([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, user?.username, user?.name]);
 
   useEffect(() => {
     return () => {
@@ -823,9 +883,14 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     ta.style.height = `${Math.min(112, Math.max(36, ta.scrollHeight))}px`;
   }, [inputText]);
 
-  // 实时个人状态微胶囊（用于个人助理零态快捷直达）
+  const myPendingTodos = useMemo(() => {
+    const source = isRemoteApiMode() && remoteTodos !== null ? remoteTodos : tasks;
+    return filterMyPendingTodos(source, user);
+  }, [remoteTodos, tasks, user]);
+
+  // 实时个人状态微胶囊（用于个人助理零态快捷直达，待办数严格按本人过滤）
   const livePersonalBadges = useMemo(() => {
-    const todoCnt = tasks.filter((t) => !t.isUnread && !t.isRead && t.result === '待处理').length;
+    const todoCnt = myPendingTodos.length;
     const activePrjCnt = visibleProjects.filter((p) => p.projectStatus === '跟单中').length;
     const warnDays = methodologyConfig.stageWarnDays || 14;
     const stagnantCnt = visibleProjects.filter(
@@ -836,7 +901,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
       { label: `在跟商机 ${activePrjCnt} 个`, prompt: '我的业绩目标达成怎么样？还差多少？' },
       { label: `滞留预警 ${stagnantCnt} 个`, prompt: '哪些项目停留超期需要提前预警？' },
     ];
-  }, [tasks, visibleProjects, methodologyConfig.stageWarnDays]);
+  }, [myPendingTodos.length, visibleProjects, methodologyConfig.stageWarnDays]);
 
   const sendQuestion = async (rawQuestion: string, targetAgentOverride?: AiAgentProfile) => {
     const q = rawQuestion.trim();
@@ -871,7 +936,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
 
     const liveContext = {
       user,
-      tasks,
+      tasks: myPendingTodos,
       customers,
       visibleCustomers,
       visibleProjects,
@@ -895,7 +960,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     try {
       const result = await aiAssistantApi.sendAiChat({
         agent: targetAgent,
-        allAgents: aiPlatformConfig.agents,
+        allAgents: normalizedAgents,
         question: q,
         history: prevHistory,
         liveContext,
@@ -1000,10 +1065,16 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   const hasConversation = currentMessages.length > 0;
 
   // 未提问过的追问胶囊（点击后平滑淡出并补位，零裁切）
+  const activeKnowledgeItems = Array.isArray(activeAgent.knowledgeItems)
+    ? activeAgent.knowledgeItems
+    : [];
+  const activeQuickPrompts = Array.isArray(activeAgent.quickPrompts)
+    ? activeAgent.quickPrompts
+    : [];
   const askedSet = new Set(
     currentMessages.filter((m) => m.role === 'user').map((m) => m.content.trim())
   );
-  const unaskedFollowUps = activeAgent.quickPrompts
+  const unaskedFollowUps = activeQuickPrompts
     .filter((p) => !askedSet.has(p.trim()))
     .slice(0, 2);
 
@@ -1108,9 +1179,9 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
           >
             <Settings2 className="h-3 w-3 text-[#2356D8]" />
             <span>自定义知识</span>
-            {activeAgent.knowledgeItems.length > 0 && (
+            {activeKnowledgeItems.length > 0 && (
               <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.2 text-[10px] font-semibold tabular-nums text-[#1D46B8]">
-                {activeAgent.knowledgeItems.length}
+                {activeKnowledgeItems.length}
               </span>
             )}
           </button>
@@ -1209,7 +1280,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                           <span className="tabular-nums">{b.label}</span>
                         </motion.button>
                       ))
-                    : activeAgent.knowledgeItems.map((entry, i) => (
+                    : activeKnowledgeItems.map((entry, i) => (
                         <motion.button
                           key={entry.id}
                           type="button"
@@ -1227,9 +1298,9 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                       ))}
                 </div>
 
-                {activeAgent.quickPrompts.length > 0 && (
+                {activeQuickPrompts.length > 0 && (
                   <div className="mt-5 grid w-full grid-cols-1 gap-2.5 text-left sm:grid-cols-2">
-                    {activeAgent.quickPrompts.map((prompt, idx) => (
+                    {activeQuickPrompts.map((prompt, idx) => (
                       <motion.button
                         key={prompt}
                         type="button"
@@ -1293,7 +1364,9 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                         }}
                         onOpenTask={(taskId) => {
                           onCloseDrawer?.();
-                          const found = tasks.find((t) => t.id === taskId);
+                          const found =
+                            myPendingTodos.find((t) => t.id === taskId) ||
+                            tasks.find((t) => t.id === taskId);
                           if (found) openTaskDetail(found);
                         }}
                         onLaunchConversion={() => launchHrConversionWorkflow()}
@@ -1491,7 +1564,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
               </span>
             ) : !isPersonal ? (
               <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[9.5px] font-medium tabular-nums text-slate-500">
-                {ag.knowledgeItems.length}条
+                {(Array.isArray(ag.knowledgeItems) ? ag.knowledgeItems : []).length}条
               </span>
             ) : null}
           </div>
@@ -1549,12 +1622,14 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   const matchedGlobalKnowledge = railQ
     ? enabledAgents
         .flatMap((ag) =>
-          ag.knowledgeItems
+          (Array.isArray(ag.knowledgeItems) ? ag.knowledgeItems : [])
             .filter(
               (k) =>
-                k.title.toLowerCase().includes(railQ) ||
-                k.category.toLowerCase().includes(railQ) ||
-                k.keywords.some((kw) => kw.toLowerCase().includes(railQ))
+                (k.title || '').toLowerCase().includes(railQ) ||
+                (k.category || '').toLowerCase().includes(railQ) ||
+                (Array.isArray(k.keywords) ? k.keywords : []).some((kw) =>
+                  kw.toLowerCase().includes(railQ)
+                )
             )
             .map((entry) => ({ agent: ag, entry }))
         )

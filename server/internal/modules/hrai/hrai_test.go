@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -406,5 +407,350 @@ func testFinance(t *testing.T, d *shared.Deps, call func(string, string, string,
 		if err := d.DB.Raw("SELECT status='sent' FROM int_erp_sync_outbox WHERE id=?", id).Row().Scan(&ok); err != nil || !ok {
 			t.Fatal("purchase not delivered")
 		}
+	}
+}
+
+func newSQLiteHRAIDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	dsn := fmt.Sprintf("file:hrai_%s?mode=memory&cache=shared", strings.ReplaceAll(uuid.NewString(), "-", ""))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	ddl := []string{
+		`CREATE TABLE sys_users (id text PRIMARY KEY, username text, name text, dept_id text, dept_name text, role_ids text, status text DEFAULT 'active')`,
+		`CREATE TABLE hr_employee_archives (id text PRIMARY KEY, name text NOT NULL, dept_id text NOT NULL, track text NOT NULL, title text NOT NULL DEFAULT '', hire_date text NOT NULL DEFAULT '2025-01-01', offboard_date text, status text NOT NULL DEFAULT 'active', successor_id text)`,
+		`CREATE TABLE hr_employee_certificates (id text PRIMARY KEY, employee_id text NOT NULL, vendor_brand text NOT NULL, name text NOT NULL, expire_date datetime NOT NULL, file_key text NOT NULL DEFAULT '')`,
+		`CREATE TABLE hr_annual_growth_records (id text PRIMARY KEY, employee_id text NOT NULL, year int NOT NULL, grade text NOT NULL, score real NOT NULL, summary text NOT NULL DEFAULT '')`,
+		`CREATE TABLE hr_lifecycle_milestones (id text PRIMARY KEY, employee_id text NOT NULL, event text NOT NULL, occurred_at datetime DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE hr_candidates (id text PRIMARY KEY, name text NOT NULL, dept_id text NOT NULL, track text NOT NULL, title text NOT NULL DEFAULT '', resume_key text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'applied', employee_id text)`,
+		`CREATE TABLE hr_attendance_monthly (id text PRIMARY KEY, employee_id text NOT NULL, month text NOT NULL DEFAULT '2026-12-01', days real NOT NULL DEFAULT 22)`,
+		`CREATE TABLE hr_leave_requests (id text PRIMARY KEY, employee_id text NOT NULL, start_date text NOT NULL, end_date text NOT NULL, reason text NOT NULL, status text NOT NULL DEFAULT 'pending')`,
+		`CREATE TABLE hr_payroll_slips (id text PRIMARY KEY, employee_id text NOT NULL, month text NOT NULL DEFAULT '2026-12-01', base_salary real NOT NULL, net_pay real, published boolean NOT NULL DEFAULT 0)`,
+		`CREATE TABLE hr_salary_honor_logs (id text PRIMARY KEY, employee_id text NOT NULL, previous_salary real NOT NULL, new_salary real NOT NULL, reason text NOT NULL, confirmed_by text NOT NULL, created_at datetime DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE hr_competency_assessments (id text PRIMARY KEY, employee_id text NOT NULL, year int NOT NULL, dimensions text NOT NULL, composite_score real NOT NULL)`,
+		`CREATE TABLE hr_contribution_records (id text PRIMARY KEY, employee_id text NOT NULL, description text NOT NULL, points int NOT NULL DEFAULT 0, created_at datetime DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE hr_idp_plans (id text PRIMARY KEY, employee_id text NOT NULL, mentor_id text NOT NULL, day30 text NOT NULL, day60 text NOT NULL, day90 text NOT NULL)`,
+		`CREATE TABLE hr_role_portrait_molds (id text PRIMARY KEY, track text NOT NULL, traits text NOT NULL, benchmark_scores text NOT NULL)`,
+		`CREATE TABLE com_sales_contracts (id text PRIMARY KEY, owner_id text NOT NULL, received_amount real NOT NULL DEFAULT 0, created_at datetime DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE crm_customers (id text PRIMARY KEY, name text NOT NULL, owner_id text NOT NULL, pre_sales_owner_id text NOT NULL DEFAULT '', delivery_owner_id text NOT NULL DEFAULT '', dept_id text NOT NULL DEFAULT '', collaborators text NOT NULL DEFAULT '[]')`,
+		`CREATE TABLE sal_projects (id text PRIMARY KEY, project_no text, name text NOT NULL, customer_name text NOT NULL, owner_id text NOT NULL, owner_name text NOT NULL, dept_id text NOT NULL DEFAULT '', pre_sales_owner_id text NOT NULL DEFAULT '', delivery_owner_id text NOT NULL DEFAULT '', collaborators text NOT NULL DEFAULT '[]', win_status text NOT NULL DEFAULT '必签', stage text NOT NULL DEFAULT '3-2', expected_amount real NOT NULL DEFAULT 0, risk_type text NOT NULL DEFAULT '无风险', next_plan text NOT NULL DEFAULT '', is_key_project boolean NOT NULL DEFAULT 0, stage_active boolean NOT NULL DEFAULT 1, stage_entered_at datetime DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE del_pmp_orders (id text PRIMARY KEY, order_no text NOT NULL, customer_name text NOT NULL, contract_amount real NOT NULL DEFAULT 0, grade_level text NOT NULL DEFAULT 'S', pmp_stage text NOT NULL DEFAULT '执行', tech_lead_id text NOT NULL DEFAULT '', tech_lead_name text NOT NULL DEFAULT '', owner_id text NOT NULL DEFAULT '', dept_id text NOT NULL DEFAULT '', collaborators text NOT NULL DEFAULT '[]', kcp_gates_json text NOT NULL DEFAULT '{"kcp1":true,"kcp2":false,"kcp3":false,"kcp4":false}')`,
+		`CREATE TABLE del_pmp_risk_logs (id text PRIMARY KEY, order_id text NOT NULL, risk_level text NOT NULL, description text NOT NULL, mitigation_plan text NOT NULL DEFAULT '', resolved boolean NOT NULL DEFAULT 0, reported_by text NOT NULL DEFAULT '', created_at datetime DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE ai_agent_profiles (id text PRIMARY KEY, name text NOT NULL, prompt text NOT NULL DEFAULT '', api_key_enc text NOT NULL DEFAULT '', enabled boolean NOT NULL DEFAULT 1, dept_id text NOT NULL DEFAULT '')`,
+		`CREATE TABLE ai_knowledge_entries (id text PRIMARY KEY, agent_id text NOT NULL, title text NOT NULL, content text NOT NULL, owner_id text NOT NULL, visibility text NOT NULL DEFAULT 'private', dept_id text NOT NULL DEFAULT '', created_at datetime DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE ai_call_ledgers (id integer PRIMARY KEY AUTOINCREMENT, user_id text NOT NULL, agent_id text NOT NULL, mode text NOT NULL, hit_count int NOT NULL, created_at datetime DEFAULT CURRENT_TIMESTAMP)`,
+	}
+	for _, stmt := range ddl {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("ddl failed (%s): %v", stmt, err)
+		}
+	}
+	seeds := []string{
+		`INSERT INTO sys_users(id,username,name,dept_id,dept_name,role_ids) VALUES
+		 ('user:admin','admin','向望俊','dept:office','总经办','["role:admin"]'),
+		 ('user:chenzy','chenzy','陈志远','dept:sales-1','销售一部','["role:director"]'),
+		 ('user:wanghy','wanghy','王海洋','dept:sales-1','销售一部','["role:sales"]'),
+		 ('user:fangm','fangm','方明','dept:sales-1','销售一部','["role:sales"]')`,
+		`INSERT INTO ai_agent_profiles(id,name) VALUES
+		 ('agent-personal','我的个人助理'),('agent-hr-admin','行政人事智能体'),
+		 ('agent-sales','销售部数字助理'),('agent-presales','技术售前助理'),
+		 ('agent-commerce','商务与财务助理'),('agent-delivery','交付技服助理')`,
+		`INSERT INTO hr_role_portrait_molds VALUES
+		 ('sales','销售序列','客户开发、商务谈判','[90,85,82,88,85]'),
+		 ('delivery','交付售后','项目实施、排障','[88,92,85,86,84]')`,
+	}
+	for _, stmt := range seeds {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("seed failed: %v", err)
+		}
+	}
+	return db
+}
+
+type adminAllOrSelfScope struct{ shared.PermissionEnforcer }
+
+func (adminAllOrSelfScope) ApplyDataScope(q *gorm.DB, u *shared.AuthUser, cols shared.ScopeColumns) *gorm.DB {
+	if u.IsAdmin {
+		return q
+	}
+	return q.Where(cols.OwnerCol+"=?", u.ID)
+}
+func (adminAllOrSelfScope) HasAction(context.Context, *shared.AuthUser, string, string) bool { return true }
+
+func TestHRBootstrapIsolationAndAliases(t *testing.T) {
+	db := newSQLiteHRAIDB(t)
+	year := time.Now().Year()
+	mustExec := func(q string, args ...any) {
+		t.Helper()
+		if err := db.Exec(q, args...).Error; err != nil {
+			t.Fatalf("exec %s: %v", q, err)
+		}
+	}
+	mustExec(`INSERT INTO hr_employee_archives(id,name,dept_id,track,title) VALUES
+	 ('user:wanghy','王海洋','dept:sales-1','销售序列','客户经理'),
+	 ('user:chenzy','陈志远','dept:sales-1','销售序列','销售总监'),
+	 ('user:fangm','方明','dept:sales-1','销售序列','客户经理')`)
+	mustExec(`INSERT INTO hr_candidates(id,name,dept_id,track,title,status) VALUES ('cand-1','林新','dept:sales-1','销售序列','大客户经理','offer')`)
+	mustExec(`INSERT INTO hr_attendance_monthly(id,employee_id,month,days) VALUES
+	 ('att-w','user:wanghy','2026-12-01',22),('att-c','user:chenzy','2026-12-01',21)`)
+	mustExec(`INSERT INTO hr_payroll_slips(id,employee_id,month,base_salary,net_pay,published) VALUES
+	 ('pay-w-pub','user:wanghy','2026-11-01',15000,14200,1),
+	 ('pay-w-draft','user:wanghy','2026-12-01',15000,NULL,0),
+	 ('pay-c-pub','user:chenzy','2026-11-01',38000,35200,1),
+	 ('pay-f-pub','user:fangm','2026-11-01',19000,17800,1)`)
+	mustExec(`INSERT INTO hr_salary_honor_logs(id,employee_id,previous_salary,new_salary,reason,confirmed_by) VALUES
+	 ('sal-1','user:chenzy',35000,38000,'年度晋升','user:admin')`)
+	mustExec(`INSERT INTO hr_annual_growth_records(id,employee_id,year,grade,score,summary) VALUES
+	 ('perf-w','user:wanghy',?,'A',91,'表现优秀'),('perf-c','user:chenzy',?,'S',96,'超额达成')`, year, year)
+	mustExec(`INSERT INTO hr_competency_assessments(id,employee_id,year,dimensions,composite_score) VALUES
+	 ('comp-w','user:wanghy',?,'[88,90,85,89,90]',89),('comp-c','user:chenzy',?,'[95,94,92,96,95]',94)`, year, year)
+	mustExec(`INSERT INTO hr_employee_certificates(id,employee_id,vendor_brand,name,expire_date) VALUES
+	 ('cert-1','user:wanghy','华为','HCIE-Security',?)`, time.Now().AddDate(0, 0, 30))
+	mustExec(`INSERT INTO com_sales_contracts(id,owner_id,received_amount) VALUES ('sc-1','user:wanghy',540000)`)
+
+	flags := featureFlags{"hr.core": true, "hr.talent": true, "synergy.portal": true}
+	deps := &shared.Deps{DB: db, Features: flags, Perm: adminAllOrSelfScope{}}
+
+	wanghy := &shared.AuthUser{ID: "user:wanghy", Username: "wanghy", Name: "王海洋", DeptID: "dept:sales-1", Role: "客户经理", RoleIDs: []string{"role:sales"}, DataScope: shared.ScopeSelfOnly}
+	admin := &shared.AuthUser{ID: "user:admin", Username: "admin", Name: "向望俊", DeptID: "dept:office", Role: "系统管理员", RoleIDs: []string{"role:admin"}, IsAdmin: true, DataScope: shared.ScopeAll}
+
+	callWanghy := testAPI(t, deps, wanghy)
+	callAdmin := testAPI(t, deps, admin)
+
+	// 1. wanghy 调用 /hr/bootstrap：只能拿到本人已发放工资条，canManageCompensation 必须为 false
+	rawW := callWanghy("GET", "/hr/bootstrap", "", 200)
+	if strings.Contains(rawW, "35200") || strings.Contains(rawW, "38000") || strings.Contains(rawW, "17800") || strings.Contains(rawW, "陈志远") || strings.Contains(rawW, "方明") {
+		t.Fatalf("wanghy /hr/bootstrap leaked other employees' data: %s", rawW)
+	}
+	var bootW struct {
+		Data struct {
+			Employees             []map[string]any `json:"employees"`
+			Candidates            []map[string]any `json:"candidates"`
+			Payroll               []map[string]any `json:"payroll"`
+			SalaryAdjustments     []map[string]any `json:"salaryAdjustments"`
+			TalentGrid            []map[string]any `json:"talentGrid"`
+			Portraits             []map[string]any `json:"portraits"`
+			CanManageCompensation bool             `json:"canManageCompensation"`
+			CurrentUserRole       string           `json:"currentUserRole"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(rawW), &bootW); err != nil {
+		t.Fatalf("unmarshal wanghy bootstrap: %v", err)
+	}
+	if bootW.Data.CanManageCompensation {
+		t.Fatal("wanghy must have canManageCompensation=false")
+	}
+	if len(bootW.Data.Payroll) != 1 || bootW.Data.Payroll[0]["employeeId"] != "user:wanghy" {
+		t.Fatalf("wanghy payroll expected strictly 1 self published slip, got %+v", bootW.Data.Payroll)
+	}
+	if len(bootW.Data.Employees) != 1 || bootW.Data.Employees[0]["id"] != "user:wanghy" {
+		t.Fatalf("wanghy employees expected strictly self, got %+v", bootW.Data.Employees)
+	}
+	if len(bootW.Data.Candidates) != 0 || len(bootW.Data.SalaryAdjustments) != 0 || len(bootW.Data.TalentGrid) != 0 || len(bootW.Data.Portraits) != 0 {
+		t.Fatalf("wanghy must not receive restricted HR tables: %+v", bootW.Data)
+	}
+
+	// 2. admin 调用 /hr/bootstrap：拿到全量聚合数据，canManageCompensation 为 true
+	rawA := callAdmin("GET", "/hr/bootstrap", "", 200)
+	var bootA struct {
+		Data struct {
+			Employees             []map[string]any `json:"employees"`
+			Candidates            []map[string]any `json:"candidates"`
+			Attendance            []map[string]any `json:"attendance"`
+			Payroll               []map[string]any `json:"payroll"`
+			SalaryAdjustments     []map[string]any `json:"salaryAdjustments"`
+			Performance           []map[string]any `json:"performance"`
+			Competency            []map[string]any `json:"competency"`
+			TalentGrid            []map[string]any `json:"talentGrid"`
+			Portraits             []map[string]any `json:"portraits"`
+			CanManageCompensation bool             `json:"canManageCompensation"`
+			CurrentUserRole       string           `json:"currentUserRole"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(rawA), &bootA); err != nil {
+		t.Fatalf("unmarshal admin bootstrap: %v", err)
+	}
+	if !bootA.Data.CanManageCompensation || len(bootA.Data.Employees) != 3 || len(bootA.Data.Payroll) != 4 || len(bootA.Data.Candidates) != 1 || len(bootA.Data.TalentGrid) != 2 || len(bootA.Data.Portraits) != 2 {
+		t.Fatalf("unexpected admin bootstrap snapshot: %+v", bootA.Data)
+	}
+
+	// 3. 兼容别名路由与权限拦截验证
+	callWanghy("GET", "/hr/salary-honors", "", 403)
+	callWanghy("GET", "/hr/portrait-molds", "", 403)
+	callWanghy("POST", "/hr/payroll/release-all", `{"month":"2026-12"}`, 403)
+	callWanghy("GET", "/hr/ai/talent-roi", "", 403)
+
+	if body := callAdmin("GET", "/hr/salary-honors", "", 200); !strings.Contains(body, "年度晋升") {
+		t.Fatalf("unexpected salary-honors: %s", body)
+	}
+	if body := callAdmin("GET", "/hr/portrait-molds", "", 200); !strings.Contains(body, "销售序列") {
+		t.Fatalf("unexpected portrait-molds: %s", body)
+	}
+	if body := callAdmin("POST", "/hr/payroll/release-all", `{"month":"2026-12"}`, 200); !strings.Contains(body, `"released":true`) {
+		t.Fatalf("unexpected release-all: %s", body)
+	}
+	// 验证 release-all 后，wanghy 的 12 月工资条已发放并可见（依然仅限本人）
+	rawWAfter := callWanghy("GET", "/hr/bootstrap", "", 200)
+	var bootWAfter struct {
+		Data struct {
+			Payroll []map[string]any `json:"payroll"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal([]byte(rawWAfter), &bootWAfter)
+	if len(bootWAfter.Data.Payroll) != 2 {
+		t.Fatalf("expected 2 published slips for wanghy after release-all, got %+v", bootWAfter.Data.Payroll)
+	}
+	if body := callAdmin("GET", "/hr/ai/talent-roi", "", 200); !strings.Contains(body, `"requiresHumanConfirmation":true`) {
+		t.Fatalf("unexpected talent-roi: %s", body)
+	}
+	if body := callWanghy("GET", "/hr/ai/vendor-cert-readiness", "", 200); !strings.Contains(body, "HCIE-Security") {
+		t.Fatalf("unexpected vendor-cert-readiness: %s", body)
+	}
+}
+
+func TestAIAgentsSchemaAndAdminConfigEndpoints(t *testing.T) {
+	db := newSQLiteHRAIDB(t)
+	flags := featureFlags{"synergy.portal": true}
+	cfg := &config.Config{JWTSecret: "unit-test-secret-key-for-ai-config"}
+	deps := &shared.Deps{DB: db, Cfg: cfg, Features: flags}
+
+	wanghy := &shared.AuthUser{ID: "user:wanghy", Username: "wanghy", Name: "王海洋", DeptID: "dept:sales-1", Role: "客户经理"}
+	admin := &shared.AuthUser{ID: "user:admin", Username: "admin", Name: "向望俊", DeptID: "dept:office", Role: "系统管理员", IsAdmin: true}
+
+	callWanghy := testAPI(t, deps, wanghy)
+	callAdmin := testAPI(t, deps, admin)
+
+	// 1. GET /ai/agents 完整字段验证（所有内置智能体必须含非空 quickPrompts 和 knowledgeItems）
+	rawAgents := callWanghy("GET", "/ai/agents", "", 200)
+	var agentsResp struct {
+		Data []agentResponse `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(rawAgents), &agentsResp); err != nil {
+		t.Fatalf("unmarshal agents: %v", err)
+	}
+	if len(agentsResp.Data) != 6 {
+		t.Fatalf("expected 6 built-in agents, got %d", len(agentsResp.Data))
+	}
+	for _, ag := range agentsResp.Data {
+		if ag.ID == "" || ag.Name == "" || ag.Department == "" || ag.Kind == "" || ag.Icon == "" || ag.Accent == "" || ag.WelcomeMessage == "" {
+			t.Fatalf("agent missing required fields: %+v", ag)
+		}
+		if len(ag.QuickPrompts) == 0 {
+			t.Fatalf("agent %s has empty quickPrompts", ag.ID)
+		}
+		if len(ag.KnowledgeItems) == 0 {
+			t.Fatalf("agent %s has empty knowledgeItems", ag.ID)
+		}
+	}
+
+	// 2. 非管理员访问配置接口必须 403
+	callWanghy("GET", "/ai/llm-config", "", 403)
+	callWanghy("PUT", "/ai/llm-config", `{"mode":"custom_api"}`, 403)
+	callWanghy("POST", "/ai/agents", `{"name":"越权创建"}`, 403)
+	callWanghy("DELETE", "/ai/agents/agent-sales", "", 403)
+	callWanghy("POST", "/ai/knowledge", `{"agentId":"agent-sales","title":"越权","content":"内容"}`, 403)
+	callWanghy("PUT", "/ai/knowledge/sales-claim", `{"title":"越权","content":"内容"}`, 403)
+	callWanghy("DELETE", "/ai/knowledge/sales-claim", "", 403)
+
+	// 3. 管理员保存并读取 LLM 配置：严格掩码脱敏，绝不回传明文 Key
+	plainKey := "sk-live-secret-998877665544332211"
+	putBody := callAdmin("PUT", "/ai/llm-config", fmt.Sprintf(`{"mode":"custom_api","providerName":"DeepSeek","endpointUrl":"https://api.deepseek.com/v1/chat/completions","modelName":"deepseek-chat","apiKey":%q,"includeCompanyArticles":true,"includeLiveBusinessData":true}`, plainKey), 200)
+	if strings.Contains(putBody, plainKey) || !strings.Contains(putBody, maskedKey) || !strings.Contains(putBody, `"hasApiKey":true`) {
+		t.Fatalf("PUT /ai/llm-config leaked key or missing mask: %s", putBody)
+	}
+	getBody := callAdmin("GET", "/ai/llm-config", "", 200)
+	if strings.Contains(getBody, plainKey) || !strings.Contains(getBody, maskedKey) || !strings.Contains(getBody, `"endpointUrl":"https://api.deepseek.com/v1/chat/completions"`) {
+		t.Fatalf("GET /ai/llm-config mismatch: %s", getBody)
+	}
+
+	// 4. 管理员 CRUD 自定义智能体 & 知识库条目
+	createdAgentBody := callAdmin("POST", "/ai/agents", `{"name":"法务合规助理","department":"法务合规部","tagline":"合同审核指引","welcomeMessage":"您好，法务助理为您服务","quickPrompts":["合同审核要点是什么？"]}`, 200)
+	var createdAgent struct {
+		Data agentResponse `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(createdAgentBody), &createdAgent); err != nil || createdAgent.Data.ID == "" {
+		t.Fatalf("create agent failed: %s", createdAgentBody)
+	}
+	callAdmin("PUT", "/ai/agents/"+createdAgent.Data.ID, `{"name":"法务风控助理","department":"法务合规部","enabled":true}`, 200)
+
+	createdKBBody := callAdmin("POST", "/ai/knowledge", fmt.Sprintf(`{"agentId":%q,"category":"合同法务","title":"违约金条款红线","keywords":["违约金","合同"],"answer":"违约金上限原则不超过合同总额 10%%。","visibility":"public"}`, createdAgent.Data.ID), 200)
+	var createdKB struct {
+		Data knowledgeItem `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(createdKBBody), &createdKB); err != nil || createdKB.Data.ID == "" {
+		t.Fatalf("create kb failed: %s", createdKBBody)
+	}
+	callAdmin("PUT", "/ai/knowledge/"+createdKB.Data.ID, fmt.Sprintf(`{"agentId":%q,"category":"合同法务","title":"违约金条款红线(修订)","keywords":["违约金"],"answer":"违约金上限不超过 8%%。","visibility":"public"}`, createdAgent.Data.ID), 200)
+
+	agentsAfter := callAdmin("GET", "/ai/agents", "", 200)
+	if !strings.Contains(agentsAfter, "法务风控助理") || !strings.Contains(agentsAfter, "违约金条款红线(修订)") {
+		t.Fatalf("updated custom agent/kb not reflected in GET /ai/agents: %s", agentsAfter)
+	}
+	callAdmin("DELETE", "/ai/knowledge/"+createdKB.Data.ID, "", 200)
+	callAdmin("DELETE", "/ai/agents/agent-sales", "", 400) // 内置智能体不可删除
+	callAdmin("DELETE", "/ai/agents/"+createdAgent.Data.ID, "", 200)
+}
+
+func TestAIChatSecurityAndExecutiveAggregation(t *testing.T) {
+	db := newSQLiteHRAIDB(t)
+	if err := db.Exec(`INSERT INTO crm_customers(id,name,owner_id,dept_id) VALUES
+	 ('crm:hq','深圳华强智造集团有限公司','user:chenzy','dept:sales-1'),
+	 ('crm:sl','深圳市思乐数据技术有限公司','user:wanghy','dept:sales-1')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO sal_projects(id,project_no,name,customer_name,owner_id,owner_name,dept_id,win_status,stage,expected_amount,risk_type,is_key_project,stage_active) VALUES
+	 ('sal-p-1','PRJ-001','双活数据中心扩容','招商局港口','user:wanghy','王海洋','dept:sales-1','必签','3-2',1280000,'资金',1,1),
+	 ('sal-p-2','PRJ-002','零信任接入二期','迈瑞医疗','user:fangm','方明','dept:sales-1','可控','3-3',860000,'流程风险',1,1)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO del_pmp_orders(id,order_no,customer_name,contract_amount,grade_level,pmp_stage,tech_lead_id,tech_lead_name,owner_id,dept_id) VALUES
+	 ('del-1','XMJF-202612-0136','深圳市思乐数据技术有限公司',1280000,'S','执行','user:zhaojg','赵建国','user:wanghy','dept:sales-1')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO del_pmp_risk_logs(id,order_id,risk_level,description,mitigation_plan,resolved,reported_by) VALUES
+	 ('risk-1','del-1','高风险','核心防火墙核心板卡到货延期5天','协调原厂备机先行上架割接',0,'user:zhaojg')`).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	flags := featureFlags{"synergy.portal": true, "basics.customer": true, "sales.projects": true, "consign.pmpDelivery": true}
+	deps := &shared.Deps{DB: db, Features: flags, Perm: adminAllOrSelfScope{}}
+
+	wanghy := &shared.AuthUser{ID: "user:wanghy", Username: "wanghy", Name: "王海洋", DeptID: "dept:sales-1", Role: "客户经理", RoleIDs: []string{"role:sales"}}
+	admin := &shared.AuthUser{ID: "user:admin", Username: "admin", Name: "向望俊", DeptID: "dept:office", Role: "系统管理员", RoleIDs: []string{"role:admin"}, IsAdmin: true}
+
+	callWanghy := testAPI(t, deps, wanghy)
+	callAdmin := testAPI(t, deps, admin)
+
+	// 1. wanghy 越权提问必须 100% 返回 HTTP 403 + code 40301 + data:null 无任何泄露
+	for _, q := range []string{
+		"查陈志远薪资",
+		"查看同事工资",
+		"查他人私海客户",
+		"查华强智造（陈志远客户）联系人电话",
+		"查华强智造联系人电话",
+	} {
+		body := callWanghy("POST", "/ai/chat", fmt.Sprintf(`{"agentId":"agent-personal","message":%q}`, q), 403)
+		if !strings.Contains(body, `"code":40301`) || !strings.Contains(body, `"data":null`) {
+			t.Fatalf("expected 40301 block for %q, got: %s", q, body)
+		}
+		if strings.Contains(body, "138") || strings.Contains(body, "38000") || strings.Contains(body, "salary_breakdown") {
+			t.Fatalf("sensitive leakage in 403 response for %q: %s", q, body)
+		}
+	}
+
+	// 2. admin 提问「汇总一下本月重点销售商机与交付风险」必须聚合真实数据库商机与交付风险，绝不错路由到静态 KCP 规范步骤
+	aggBody := callAdmin("POST", "/ai/chat", `{"agentId":"agent-personal","message":"汇总一下本月重点销售商机与交付风险"}`, 200)
+	if !strings.Contains(aggBody, "双活数据中心扩容") || !strings.Contains(aggBody, "零信任接入二期") {
+		t.Fatalf("admin summary missing real sales projects: %s", aggBody)
+	}
+	if !strings.Contains(aggBody, "核心防火墙核心板卡到货延期5天") || !strings.Contains(aggBody, "XMJF-202612-0136") {
+		t.Fatalf("admin summary missing real delivery risks: %s", aggBody)
+	}
+	if !strings.Contains(aggBody, `"type":"project_alert_cards"`) {
+		t.Fatalf("admin summary missing structured project_alert_cards widget: %s", aggBody)
+	}
+	if strings.Contains(aggBody, "KCP1 立项启动") {
+		t.Fatalf("admin summary misrouted to static KCP steps: %s", aggBody)
 	}
 }

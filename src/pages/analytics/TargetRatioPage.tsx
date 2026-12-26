@@ -153,7 +153,8 @@ export const TargetRatioPage: React.FC = () => {
             symbol: ['none', 'none'],
             silent: true,
             label: {
-              position: 'insideEndTop',
+              position: 'insideStartTop',
+              distance: [8, 4],
               formatter: '均衡线 25%',
               color: '#1D46B8',
               backgroundColor: '#EEF3FF',
@@ -222,6 +223,7 @@ export const TargetRatioPage: React.FC = () => {
             type="button"
             disabled={!validation.ok || saving}
             onClick={handleSave}
+            title={!validation.ok ? validation.message || '四个季度权重合计须为 100%' : undefined}
             className="oa-btn-brand h-8 px-4 text-xs disabled:cursor-not-allowed disabled:opacity-45"
           >
             {saving ? '保存中...' : '保存配置'}
@@ -237,15 +239,21 @@ export const TargetRatioPage: React.FC = () => {
           tone="brand"
           className="lg:col-span-5"
         >
+          {!validation.ok && (
+            <div className="mb-3 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50/80 px-3 py-2 text-xs text-[#BE123C]">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span>{validation.message}，调整至 100% 后方可保存。</span>
+            </div>
+          )}
           <CategoryBar
             className="mb-4"
             height={8}
             unit="%"
             segments={[
-              { label: 'Q1', value: draft.q1, color: '#5B87F6' },
-              { label: 'Q2', value: draft.q2, color: '#2356D8' },
-              { label: 'Q3', value: draft.q3, color: '#0F8A5F' },
-              { label: 'Q4', value: draft.q4, color: '#0E7490' },
+              { label: 'Q1', value: draft.q1, displayValue: `${draft.q1}%`, color: '#5B87F6' },
+              { label: 'Q2', value: draft.q2, displayValue: `${draft.q2}%`, color: '#2356D8' },
+              { label: 'Q3', value: draft.q3, displayValue: `${draft.q3}%`, color: '#0F8A5F' },
+              { label: 'Q4', value: draft.q4, displayValue: `${draft.q4}%`, color: '#0E7490' },
             ]}
           />
           <div className="divide-y divide-[#EDF2F7]">

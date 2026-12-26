@@ -33,9 +33,11 @@ import {
 import {
   MASKED_API_KEY,
   aiAssistantApi,
+  normalizeAiAgentsList,
   sanitizePlatformConfig,
   type RagSearchHit,
 } from '@/services/api/aiAssistant.api';
+import { isRemoteApiMode } from '@/services/api/auth.api';
 import { useOAStore } from '@/store/OAStoreContext';
 import { getTodayStr } from '@/utils/date';
 
@@ -102,12 +104,49 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
     setClearApiKeyFlag(false);
   }, [aiPlatformConfig]);
 
+  // Remote 模式下挂载即同步后端已持久化的智能体与脱敏后的大模型配置
+  useEffect(() => {
+    if (!isRemoteApiMode()) return;
+    const controller = new AbortController();
+    void Promise.all([
+      aiAssistantApi.listAiAgents(aiPlatformConfig.agents, controller.signal),
+      aiAssistantApi.getAiLlmConfig(aiPlatformConfig.llm, controller.signal),
+    ])
+      .then(([agentsRes, llmRes]) => {
+        if (controller.signal.aborted) return;
+        const nextAgents =
+          agentsRes.source === 'remote' && agentsRes.data.length > 0
+            ? normalizeAiAgentsList(agentsRes.data, aiPlatformConfig.agents)
+            : normalizeAiAgentsList(aiPlatformConfig.agents);
+        const nextLlm = llmRes.source === 'remote' ? llmRes.data : aiPlatformConfig.llm;
+        const merged = sanitizePlatformConfig({
+          ...cloneAiPlatformConfig(aiPlatformConfig),
+          agents: nextAgents,
+          llm: nextLlm,
+        });
+        setDraft(merged);
+        if (agentsRes.source === 'remote' || llmRes.source === 'remote') {
+          updateAiPlatformConfig(() => merged);
+        }
+      })
+      .catch(() => {
+        // 远端异常时保持本地配置
+      });
+    return () => controller.abort();
+  }, []);
+
   useEffect(() => {
     if (initialAgentId) setSelectedAgentId(initialAgentId);
   }, [initialAgentId]);
 
   const activeAgent =
     draft.agents.find((a) => a.id === selectedAgentId) || draft.agents[0];
+  const activeKnowledgeItems = Array.isArray(activeAgent?.knowledgeItems)
+    ? activeAgent.knowledgeItems
+    : [];
+  const activeQuickPrompts = Array.isArray(activeAgent?.quickPrompts)
+    ? activeAgent.quickPrompts
+    : [];
   const hasSavedApiKey = Boolean(draft.llm.apiKey) && !clearApiKeyFlag;
 
   const updateAgent = (agentId: string, patch: Partial<AiAgentProfile>) => {
@@ -148,10 +187,17 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
     setTab('profile');
   };
 
-  const removeAgent = (agentId: string) => {
+  const removeAgent = async (agentId: string) => {
+    const target = draft.agents.find((a) => a.id === agentId);
+    if (!target || target.builtIn) return;
+    const res = await aiAssistantApi.deleteAiAgentApi(agentId);
+    if (res.source === 'fallback' && res.fallbackReason) {
+      pushToast(`删除助理未同步至云端：${res.fallbackReason}`, 'warning');
+    } else {
+      pushToast(`已删除「${target.name}」`, 'success');
+    }
     const nextAgents = draft.agents.filter((a) => a.id !== agentId || a.builtIn);
     setDraft((prev) => ({ ...prev, agents: nextAgents }));
-    void aiAssistantApi.deleteAiAgentApi(agentId);
     if (selectedAgentId === agentId) {
       setSelectedAgentId(nextAgents[0]?.id || '');
     }
@@ -168,7 +214,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
       updatedAt: getTodayStr(),
     };
     updateAgent(activeAgent.id, {
-      knowledgeItems: [entry, ...activeAgent.knowledgeItems],
+      knowledgeItems: [entry, ...activeKnowledgeItems],
     });
     setEditingEntryId(entry.id);
   };
@@ -176,18 +222,21 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   const updateKnowledgeEntry = (entryId: string, patch: Partial<AiKnowledgeEntry>) => {
     if (!activeAgent) return;
     updateAgent(activeAgent.id, {
-      knowledgeItems: activeAgent.knowledgeItems.map((k) =>
+      knowledgeItems: activeKnowledgeItems.map((k) =>
         k.id === entryId ? { ...k, ...patch, updatedAt: getTodayStr() } : k
       ),
     });
   };
 
-  const deleteKnowledgeEntry = (entryId: string) => {
+  const deleteKnowledgeEntry = async (entryId: string) => {
     if (!activeAgent) return;
+    const res = await aiAssistantApi.deleteAiKnowledgeEntry(activeAgent.id, entryId);
+    if (res.source === 'fallback' && res.fallbackReason) {
+      pushToast(`删除词条未同步至云端：${res.fallbackReason}`, 'warning');
+    }
     updateAgent(activeAgent.id, {
-      knowledgeItems: activeAgent.knowledgeItems.filter((k) => k.id !== entryId),
+      knowledgeItems: activeKnowledgeItems.filter((k) => k.id !== entryId),
     });
-    void aiAssistantApi.deleteAiKnowledgeEntry(activeAgent.id, entryId);
     if (editingEntryId === entryId) setEditingEntryId(null);
   };
 
@@ -228,31 +277,58 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
       });
 
       const prevIds = new Set(aiPlatformConfig.agents.map((a) => a.id));
-      const syncJobs: Promise<unknown>[] = [];
+      const syncedAgents: AiAgentProfile[] = [];
+      let hadRemoteFailure = llmRes.source === 'fallback';
+
       for (const ag of draft.agents) {
-        syncJobs.push(aiAssistantApi.saveAiAgent(ag, !prevIds.has(ag.id)));
+        const isNewAgent = !prevIds.has(ag.id);
+        const savedAgRes = await aiAssistantApi.saveAiAgent(ag, isNewAgent);
+        if (savedAgRes.source === 'fallback') hadRemoteFailure = true;
+        const targetAgentId = savedAgRes.data.id || ag.id;
         const prevAg = aiPlatformConfig.agents.find((p) => p.id === ag.id);
-        const prevKbIds = new Set((prevAg?.knowledgeItems || []).map((k) => k.id));
-        for (const kb of ag.knowledgeItems) {
-          syncJobs.push(aiAssistantApi.saveAiKnowledgeEntry(ag.id, kb, !prevKbIds.has(kb.id)));
+        const prevKbIds = new Set(
+          (Array.isArray(prevAg?.knowledgeItems) ? prevAg.knowledgeItems : []).map((k) => k.id)
+        );
+        const items = Array.isArray(ag.knowledgeItems) ? ag.knowledgeItems : [];
+        const syncedKbs: AiKnowledgeEntry[] = [];
+        for (const kb of items) {
+          const kbRes = await aiAssistantApi.saveAiKnowledgeEntry(
+            targetAgentId,
+            kb,
+            isNewAgent || !prevKbIds.has(kb.id)
+          );
+          if (kbRes.source === 'fallback') hadRemoteFailure = true;
+          syncedKbs.push(kbRes.data);
         }
+        syncedAgents.push({
+          ...savedAgRes.data,
+          id: targetAgentId,
+          knowledgeItems: syncedKbs,
+        });
       }
-      await Promise.allSettled(syncJobs);
 
       const finalConfig = sanitizePlatformConfig({
         ...cloneAiPlatformConfig(draft),
+        agents: syncedAgents,
         llm: llmRes.data,
         updatedAt: getTodayStr(),
       });
 
       setDraft(finalConfig);
+      if (activeAgent && !finalConfig.agents.some((a) => a.id === selectedAgentId)) {
+        setSelectedAgentId(finalConfig.agents[0]?.id || '');
+      }
       setNewApiKeyInput('');
       setClearApiKeyFlag(false);
       updateAiPlatformConfig(() => finalConfig);
       setSavedFlash(true);
       window.setTimeout(() => setSavedFlash(false), 1600);
-      if (newApiKeyInput.trim()) {
+      if (hadRemoteFailure && isRemoteApiMode()) {
+        pushToast('部分配置未能写入云端，请检查管理员权限后重试', 'warning');
+      } else if (newApiKeyInput.trim()) {
         pushToast(`模型密钥已加密保存（掩码显示 ${MASKED_API_KEY}）`, 'success');
+      } else {
+        pushToast('AI 智能体与知识库配置已保存生效', 'success');
       }
       onSaved?.();
     } finally {
@@ -272,7 +348,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             {
               value: 'knowledge',
               label: '专属知识库 QA',
-              count: activeAgent?.knowledgeItems.length || 0,
+              count: activeKnowledgeItems.length,
             },
             { value: 'profile', label: '人设与快捷提问' },
             { value: 'llm', label: '模型与数据接入' },
@@ -381,7 +457,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
               <div className="relative mt-2 flex items-center justify-between text-[10.5px] text-slate-400">
                 <span className="truncate">{ag.department}</span>
                 <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.2 font-medium tabular-nums text-slate-500">
-                  {ag.knowledgeItems.length}条
+                  {(Array.isArray(ag.knowledgeItems) ? ag.knowledgeItems : []).length}条
                 </span>
               </div>
             </motion.button>
@@ -404,7 +480,8 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
           title={`${activeAgent.name} · 企业专属知识库`}
           icon={<BookOpen className="h-3.5 w-3.5" />}
           tone="brand"
-          badge={`${activeAgent.knowledgeItems.length} 条`}
+          badge={`${activeKnowledgeItems.length} 条`}
+          noPadding
           extra={
             <button
               type="button"
@@ -416,22 +493,23 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             </button>
           }
         >
-          {activeAgent.knowledgeItems.length === 0 ? (
-            <div className="py-8 text-center text-slate-400">
+          {activeKnowledgeItems.length === 0 ? (
+            <div className="px-5 py-8 text-center text-slate-400">
               {activeAgent.kind === 'personal'
                 ? '个人助理默认实时联动个人待办、客户与商机，可按需补充常用话术知识。'
                 : '暂无知识条目，点击右上角「新增知识问答」补充本部门制度。'}
             </div>
           ) : (
-            <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-              {activeAgent.knowledgeItems.map((entry) => {
-                const expanded = editingEntryId === entry.id || activeAgent.knowledgeItems.length <= 2;
+            <div className="divide-y divide-[#EDF2F7]">
+              {activeKnowledgeItems.map((entry) => {
+                const expanded = editingEntryId === entry.id || activeKnowledgeItems.length <= 2;
+                const entryKeywords = Array.isArray(entry.keywords) ? entry.keywords : [];
                 return (
                   <div
                     key={entry.id}
                     className={`transition-colors ${expanded ? 'bg-[#FAFBFD]/70' : 'hover:bg-[#FAFBFD]'}`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
                       <button
                         type="button"
                         onClick={() =>
@@ -454,7 +532,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
 
                       <div className="flex items-center gap-2">
                         <span className="hidden text-[10.5px] text-slate-400 tabular-nums sm:inline">
-                          {entry.keywords.length} 个关键词
+                          {entryKeywords.length} 个关键词
                         </span>
                         <button
                           type="button"
@@ -467,7 +545,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => deleteKnowledgeEntry(entry.id)}
+                          onClick={() => void deleteKnowledgeEntry(entry.id)}
                           className="rounded-md p-1 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
                           title="删除条目"
                         >
@@ -478,13 +556,13 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
 
                     {/* 收起态呈现一行规则摘要与触发关键词，方便一眼扫读 */}
                     {!expanded && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 px-9 pb-3 pt-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-11 pb-3 pt-0">
                         <p className="min-w-0 flex-1 truncate text-[11.5px] text-slate-500">
-                          {entry.answer.replace(/\n+/g, ' ')}
+                          {(entry.answer || '').replace(/\n+/g, ' ')}
                         </p>
-                        {entry.keywords.length > 0 && (
+                        {entryKeywords.length > 0 && (
                           <div className="hidden shrink-0 items-center gap-1 md:flex">
-                            {entry.keywords.slice(0, 4).map((kw) => (
+                            {entryKeywords.slice(0, 4).map((kw) => (
                               <span
                                 key={kw}
                                 className="rounded bg-[#F3F6FA] px-1.5 py-0.5 text-[10px] text-slate-500"
@@ -506,7 +584,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                           className="overflow-hidden"
                         >
-                          <div className="grid grid-cols-1 gap-3 border-t border-[#EDF2F7] bg-white px-4 py-3.5 sm:grid-cols-3">
+                          <div className="grid grid-cols-1 gap-3 border-t border-[#EDF2F7] bg-white px-5 py-4 sm:grid-cols-3">
                             <div>
                               <label className="mb-1 block text-[11px] font-medium text-slate-500">
                                 知识标题
@@ -536,7 +614,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                                 触发关键词（逗号分隔）
                               </label>
                               <input
-                                value={entry.keywords.join('，')}
+                                value={entryKeywords.join('，')}
                                 onChange={(e) =>
                                   updateKnowledgeEntry(entry.id, {
                                     keywords: e.target.value
@@ -658,15 +736,15 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
 
               {ragHits !== null && (
                 ragHits.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-[#DCE3EE] py-5 text-center text-xs text-slate-400">
+                  <div className="border-t border-[#EDF2F7] py-5 text-center text-xs text-slate-400">
                     未命中匹配制度条目，建议补充对应知识问答或关键词
                   </div>
                 ) : (
-                  <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+                  <div className="-mx-5 divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
                     {ragHits.map((hit) => (
                       <div
                         key={`${hit.sourceType}-${hit.id}`}
-                        className="flex items-start justify-between gap-3 px-3.5 py-2.5 transition hover:bg-[#FAFBFD]"
+                        className="flex items-start justify-between gap-3 px-5 py-2.5 transition hover:bg-[#FAFBFD]"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -755,7 +833,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
               {!activeAgent.builtIn && (
                 <button
                   type="button"
-                  onClick={() => removeAgent(activeAgent.id)}
+                  onClick={() => void removeAgent(activeAgent.id)}
                   className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-[#DC2626] transition hover:bg-rose-100"
                 >
                   删除助理
@@ -815,7 +893,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
               </label>
               <textarea
                 rows={4}
-                value={activeAgent.quickPrompts.join('\n')}
+                value={activeQuickPrompts.join('\n')}
                 onChange={(e) =>
                   updateAgent(activeAgent.id, {
                     quickPrompts: e.target.value
@@ -959,7 +1037,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
               )}
             </AnimatePresence>
 
-            <div className="divide-y divide-[#EDF2F7] rounded-xl border border-[#E2E8F0] px-4">
+            <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
               <div className="flex items-center justify-between py-3">
                 <div>
                   <div className="font-semibold text-slate-900">自动检索公司「公告与知识库」</div>

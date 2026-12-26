@@ -79,13 +79,17 @@ func (p *progress) calculate() {
 }
 
 type kaClient struct {
-	CustomerID   string  `json:"customerId"`
-	CustomerName string  `json:"customerName"`
-	OwnerID      string  `json:"ownerId"`
-	Year         int     `json:"year"`
-	AnnualTarget float64 `json:"annualTarget"`
-	OutputAmount float64 `json:"outputAmount"`
-	AchievePct   float64 `json:"achievePct"`
+	CustomerID     string  `json:"customerId"`
+	CustomerName   string  `json:"customerName"`
+	OwnerID        string  `json:"ownerId"`
+	OwnerName      string  `json:"ownerName,omitempty"`
+	Industry       string  `json:"industry,omitempty"`
+	Tier           string  `json:"tier,omitempty"`
+	IsIronTriangle bool    `json:"isIronTriangle,omitempty"`
+	Year           int     `json:"year"`
+	AnnualTarget   float64 `json:"annualTarget"`
+	OutputAmount   float64 `json:"outputAmount"`
+	AchievePct     float64 `json:"achievePct"`
 }
 
 type metric struct {
@@ -137,6 +141,7 @@ type evidence struct {
 type evaluation struct {
 	ID                string     `json:"id"`
 	UserID            string     `json:"userId"`
+	UserName          string     `json:"userName,omitempty" gorm:"->"`
 	TemplateID        string     `json:"templateId"`
 	MetricCode        string     `json:"metricCode"`
 	PeriodStart       string     `json:"periodStart"`

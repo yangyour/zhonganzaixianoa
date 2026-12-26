@@ -5,7 +5,6 @@ import (
 	"errors"
 	"math"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -68,12 +67,21 @@ func (h handler) view(u *shared.AuthUser, o order) orderView {
 
 func (h handler) visible(c *gin.Context) *gorm.DB {
 	q := scoped(h.DB.WithContext(c.Request.Context()), h.Perm, shared.CurrentUser(c))
-	if t := c.Query("type"); t != "" {
-		if required[t] == nil {
+	rawType := strings.TrimSpace(c.Query("type"))
+	if rawType == "" {
+		rawType = strings.TrimSpace(c.Query("hub"))
+	}
+	if rawType != "" {
+		normalized, ok := normalizeOrderType(rawType)
+		if !ok {
 			response.BadRequest(c, "请选择交付单或测试单")
 			return nil
 		}
-		q = q.Where("order_type = ?", t)
+		q = q.Where("order_type = ?", normalized)
+	}
+	mode := strings.TrimSpace(c.DefaultQuery("serviceMode", c.Query("serviceProviderType")))
+	if mode == "原厂服务" || mode == "我司服务" || mode == "第三方服务" {
+		q = q.Where("service_provider_type = ?", mode)
 	}
 	return q
 }
@@ -158,48 +166,87 @@ func (h handler) change(c *gin.Context, action string, fn func(*gorm.DB, *order)
 
 func (h handler) checklist(c *gin.Context) {
 	var in struct {
-		Key     string `json:"key" binding:"required"`
+		Key     string `json:"key"`
 		Checked *bool  `json:"checked" binding:"required"`
 	}
 	if !bind(c, &in) {
 		return
 	}
+	in.Key = strings.TrimSpace(in.Key)
+	if in.Key == "" {
+		in.Key = strings.TrimSpace(c.Param("key"))
+	}
+	if in.Key == "" {
+		response.BadRequest(c, "请选择检查项")
+		return
+	}
+	var updated map[string]bool
 	err := h.change(c, "checklist", func(tx *gorm.DB, o *order) error {
-		if !slices.Contains(required[o.OrderType][o.PMPStage], in.Key) {
-			return inputError("请选择当前阶段的检查项")
+		if !isValidChecklistKey(o.OrderType, in.Key) {
+			return inputError("请选择有效的检查项")
+		}
+		if o.Checklist == nil {
+			o.Checklist = map[string]bool{}
 		}
 		o.Checklist[in.Key] = *in.Checked
+		updated = o.Checklist
 		return tx.Model(o).Select("Checklist", "UpdatedAt").Updates(o).Error
 	})
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	response.OK(c, in)
+	response.OK(c, gin.H{
+		"key":       in.Key,
+		"checked":   *in.Checked,
+		"checklist": updated,
+		"pmpChecks": updated,
+	})
 }
 
 func (h handler) kcp(c *gin.Context) {
 	var in struct {
-		Key    string `json:"key" binding:"required"`
-		Passed *bool  `json:"passed" binding:"required"`
+		Key     string `json:"key"`
+		KcpCode string `json:"kcpCode"`
+		Passed  *bool  `json:"passed" binding:"required"`
 	}
 	if !bind(c, &in) {
 		return
 	}
-	in.Key = strings.ToLower(in.Key)
+	key := strings.TrimSpace(in.Key)
+	if key == "" {
+		key = strings.TrimSpace(in.KcpCode)
+	}
+	if key == "" {
+		key = strings.TrimSpace(c.Param("kcpCode"))
+	}
+	key = strings.ToLower(key)
+	if key == "" {
+		response.BadRequest(c, "请选择评审项")
+		return
+	}
+	var updated map[string]bool
 	err := h.change(c, "kcp", func(tx *gorm.DB, o *order) error {
-		index := slices.Index(stages, o.PMPStage)
-		if index < 0 || index+1 >= len(stages) || gateBefore[stages[index+1]] != in.Key {
-			return inputError("请选择当前阶段的评审项")
+		if !isValidKcpKey(key) {
+			return inputError("请选择有效的评审项")
 		}
-		o.KCPGates[in.Key] = *in.Passed
+		if o.KCPGates == nil {
+			o.KCPGates = map[string]bool{"kcp1": false, "kcp2": false, "kcp3": false, "kcp4": false}
+		}
+		o.KCPGates[key] = *in.Passed
+		updated = o.KCPGates
 		return tx.Model(o).Select("KCPGates", "UpdatedAt").Updates(o).Error
 	})
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	response.OK(c, in)
+	response.OK(c, gin.H{
+		"key":      key,
+		"kcpCode":  key,
+		"passed":   *in.Passed,
+		"kcpGates": updated,
+	})
 }
 
 func (h handler) advance(c *gin.Context) {
@@ -256,13 +303,24 @@ func (h handler) assign(c *gin.Context) {
 func (h handler) risks(c *gin.Context) {
 	var in struct {
 		RiskID         string  `json:"riskId"`
-		RiskLevel      string  `json:"riskLevel" binding:"omitempty,oneof=高风险 阻塞风险 中风险"`
+		RiskLevel      string  `json:"riskLevel"`
+		Level          string  `json:"level"`
 		Description    string  `json:"description"`
+		Title          string  `json:"title"`
 		MitigationPlan *string `json:"mitigationPlan"`
 		Resolved       *bool   `json:"resolved"`
 	}
 	if !bind(c, &in) {
 		return
+	}
+	if in.RiskLevel == "" {
+		in.RiskLevel = in.Level
+	}
+	if strings.TrimSpace(in.RiskLevel) == "一般关注" {
+		in.RiskLevel = "中风险"
+	}
+	if strings.TrimSpace(in.Description) == "" {
+		in.Description = in.Title
 	}
 	var r risk
 	err := h.change(c, "risk", func(tx *gorm.DB, o *order) error {
@@ -277,7 +335,10 @@ func (h handler) risks(c *gin.Context) {
 				r.Resolved = *in.Resolved
 			}
 		} else {
-			if in.RiskLevel == "" || strings.TrimSpace(in.Description) == "" {
+			if in.RiskLevel != "高风险" && in.RiskLevel != "阻塞风险" && in.RiskLevel != "中风险" {
+				return inputError("请选择有效的风险等级")
+			}
+			if strings.TrimSpace(in.Description) == "" {
 				return inputError("请填写风险等级和说明")
 			}
 			r = risk{ID: uuid.NewString(), OrderID: o.ID, RiskLevel: in.RiskLevel, Description: strings.TrimSpace(in.Description), ReportedBy: shared.CurrentUser(c).ID}

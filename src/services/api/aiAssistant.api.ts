@@ -1,4 +1,5 @@
 import {
+  INITIAL_AI_PLATFORM_CONFIG,
   buildEnterpriseAiReply,
   type AiAgentProfile,
   type AiChatMessage,
@@ -11,8 +12,8 @@ import {
 } from '@/config/aiAgents';
 import { isRemoteApiMode } from '@/services/api/auth.api';
 import { canManageCompensation } from '@/services/api/hr.api';
-import { request } from '@/services/http';
-import type { InfoArticle } from '@/types/oa';
+import { API_BASE_URL, getAuthToken, request, setAuthToken } from '@/services/http';
+import type { ApiResponse, InfoArticle, UserProfile, WorkflowTaskItem } from '@/types/oa';
 import { getTodayStr } from '@/utils/date';
 
 /**
@@ -30,6 +31,25 @@ export const AI_ASSISTANT_API_ENDPOINTS = {
 } as const;
 
 export const MASKED_API_KEY = 'sk-****';
+export const PERMISSION_RESTRICTED_TAG = '权限访问受限';
+
+const VALID_AGENT_ICONS = new Set<AiAgentProfile['icon']>([
+  'Sparkles',
+  'UserCheck',
+  'TrendingUp',
+  'Compass',
+  'BriefcaseBusiness',
+  'PackageCheck',
+  'Bot',
+]);
+
+const VALID_AGENT_ACCENTS = new Set<AiAgentProfile['accent']>([
+  'brand',
+  'emerald',
+  'indigo',
+  'amber',
+  'cyan',
+]);
 
 /**
  * 仅在浏览器当前会话内存中暂存自定义模型的临时 Key，绝不写入 localStorage 或回显明文
@@ -64,12 +84,191 @@ export function sanitizeLlmConfig(llm: AiLlmConfig): AiLlmConfig {
 export function sanitizePlatformConfig(cfg: AiPlatformConfig): AiPlatformConfig {
   return {
     ...cfg,
+    agents: normalizeAiAgentsList(cfg.agents, INITIAL_AI_PLATFORM_CONFIG.agents),
     llm: sanitizeLlmConfig(cfg.llm),
   };
 }
 
 export function clearSessionCustomApiKey(): void {
   sessionCustomApiKey = '';
+}
+
+export type RawAiKnowledgeEntry = Partial<AiKnowledgeEntry> & {
+  content?: string;
+};
+
+export type RawAiAgentProfile = Partial<AiAgentProfile> & {
+  prompt?: string;
+  deptId?: string;
+  apiKey?: string;
+  knowledgeItems?: RawAiKnowledgeEntry[] | null;
+  quickPrompts?: string[] | null;
+};
+
+function normalizeKnowledgeEntry(raw: RawAiKnowledgeEntry, idx: number): AiKnowledgeEntry {
+  const answer = (raw.answer ?? raw.content ?? '').trim();
+  return {
+    id: (raw.id || `kb-auto-${idx}`).trim(),
+    category: (raw.category || '制度问答').trim(),
+    title: (raw.title || '未命名制度词条').trim(),
+    keywords: Array.isArray(raw.keywords)
+      ? raw.keywords.map((k) => String(k || '').trim()).filter(Boolean)
+      : [],
+    highlights: Array.isArray(raw.highlights) ? raw.highlights : undefined,
+    answer,
+    actionLabel: raw.actionLabel,
+    actionType: raw.actionType,
+    actionTarget: raw.actionTarget,
+    updatedAt: raw.updatedAt || getTodayStr(),
+  };
+}
+
+/**
+ * 标准化单个智能体结构：对缺失的 knowledgeItems / quickPrompts / department / welcomeMessage 自动兜底，
+ * 防止后端部分字段为空或旧缓存导致前端渲染崩溃。
+ */
+export function normalizeAiAgentProfile(
+  raw: RawAiAgentProfile | null | undefined,
+  fallbackAgents: AiAgentProfile[] = INITIAL_AI_PLATFORM_CONFIG.agents
+): AiAgentProfile {
+  const id = (raw?.id || '').trim();
+  const fallback =
+    fallbackAgents.find((a) => a.id === id) ||
+    INITIAL_AI_PLATFORM_CONFIG.agents.find((a) => a.id === id);
+
+  const kind: AiAgentProfile['kind'] =
+    raw?.kind === 'personal' || id === 'agent-personal'
+      ? 'personal'
+      : raw?.kind === 'department'
+      ? 'department'
+      : fallback?.kind || 'department';
+
+  const iconCandidate = raw?.icon as AiAgentProfile['icon'] | undefined;
+  const icon: AiAgentProfile['icon'] =
+    iconCandidate && VALID_AGENT_ICONS.has(iconCandidate)
+      ? iconCandidate
+      : fallback?.icon || (kind === 'personal' ? 'Sparkles' : 'Bot');
+
+  const accentCandidate = raw?.accent as AiAgentProfile['accent'] | undefined;
+  const accent: AiAgentProfile['accent'] =
+    accentCandidate && VALID_AGENT_ACCENTS.has(accentCandidate)
+      ? accentCandidate
+      : fallback?.accent || 'brand';
+
+  const rawQuickPrompts = Array.isArray(raw?.quickPrompts)
+    ? raw.quickPrompts.map((p) => String(p || '').trim()).filter(Boolean)
+    : null;
+  const quickPrompts =
+    rawQuickPrompts && rawQuickPrompts.length > 0
+      ? rawQuickPrompts
+      : fallback?.quickPrompts
+      ? [...fallback.quickPrompts]
+      : ['本部门日常审批流程怎么走？', '有哪些常见业务规范需要注意？'];
+
+  const hasRemoteKnowledgeArray = Array.isArray(raw?.knowledgeItems);
+  const normalizedRemoteKnowledge = hasRemoteKnowledgeArray
+    ? (raw!.knowledgeItems as RawAiKnowledgeEntry[]).map(normalizeKnowledgeEntry)
+    : null;
+  const knowledgeItems =
+    normalizedRemoteKnowledge !== null
+      ? normalizedRemoteKnowledge.length > 0 || !fallback?.knowledgeItems?.length
+        ? normalizedRemoteKnowledge
+        : [...fallback.knowledgeItems]
+      : fallback?.knowledgeItems
+      ? [...fallback.knowledgeItems]
+      : [];
+
+  return {
+    id: id || fallback?.id || `agent-custom-${Date.now()}`,
+    kind,
+    name: (raw?.name || fallback?.name || '企业数字助理').trim(),
+    department: (
+      raw?.department ||
+      fallback?.department ||
+      (kind === 'personal' ? '个人专属' : '综合业务部门')
+    ).trim(),
+    tagline: (
+      raw?.tagline ||
+      fallback?.tagline ||
+      '解答本部门制度规范与日常业务流程'
+    ).trim(),
+    icon,
+    accent,
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : fallback?.enabled ?? true,
+    builtIn: typeof raw?.builtIn === 'boolean' ? raw.builtIn : Boolean(fallback?.builtIn),
+    systemPrompt: (raw?.systemPrompt || raw?.prompt || fallback?.systemPrompt || '').trim(),
+    welcomeMessage: (
+      raw?.welcomeMessage ||
+      fallback?.welcomeMessage ||
+      '您好，我可以为您解答常用流程、制度规范与业务数据问题。'
+    ).trim(),
+    quickPrompts,
+    knowledgeItems,
+  };
+}
+
+export function normalizeAiAgentsList(
+  rawList: RawAiAgentProfile[] | null | undefined,
+  fallbackAgents: AiAgentProfile[] = INITIAL_AI_PLATFORM_CONFIG.agents
+): AiAgentProfile[] {
+  const safeFallback =
+    Array.isArray(fallbackAgents) && fallbackAgents.length > 0
+      ? fallbackAgents
+      : INITIAL_AI_PLATFORM_CONFIG.agents;
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    return safeFallback.map((a) => normalizeAiAgentProfile(a, safeFallback));
+  }
+  return rawList.map((item) => normalizeAiAgentProfile(item, safeFallback));
+}
+
+/**
+ * 严格按当前登录账号（id / username / name）过滤待办审批，防止向普通员工展示他人待办
+ */
+export function isTodoAssignedToCurrentUser(
+  task: WorkflowTaskItem,
+  user: UserProfile | null | undefined
+): boolean {
+  if (!user) return false;
+  if (task.isUnread || task.isRead || task.result !== '待处理') return false;
+
+  const rawAssignee = (task.assignee || '').trim();
+  if (!rawAssignee || rawAssignee === '-' || rawAssignee === '已归档') return false;
+
+  const myName = (user.name || '').trim();
+  const myUsername = (user.username || '').trim().toLowerCase();
+  const myId = (user.id || '').trim().toLowerCase();
+  const myShortId = myId.replace(/^user:/, '');
+
+  const tokens = rawAssignee
+    .split(/[,，、;/|]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  return tokens.some((tok) => {
+    const low = tok.toLowerCase();
+    const shortTok = low.replace(/^user:/, '');
+    if (myName && tok === myName) return true;
+    if (myUsername && (low === myUsername || shortTok === myUsername)) return true;
+    if (myId && low === myId) return true;
+    if (myShortId && shortTok === myShortId) return true;
+    return false;
+  });
+}
+
+export function filterMyPendingTodos(
+  tasks: WorkflowTaskItem[],
+  user: UserProfile | null | undefined
+): WorkflowTaskItem[] {
+  return tasks.filter((t) => isTodoAssignedToCurrentUser(t, user));
+}
+
+export function isPermissionRestrictedMessage(msg: AiChatMessage): boolean {
+  return Boolean(
+    msg.sourceTag &&
+      (msg.sourceTag.includes(PERMISSION_RESTRICTED_TAG) ||
+        msg.sourceTag.includes('权限受限') ||
+        msg.sourceTag.includes('权限保护'))
+  );
 }
 
 export interface AiApiCallResult<T> {
@@ -98,6 +297,7 @@ interface RemoteAiChatResponse {
   content?: string;
   reply?: string;
   answer?: string;
+  mode?: string;
   sourceTag?: string;
   highlights?: { label: string; value: string }[];
   bullets?: string[];
@@ -135,115 +335,413 @@ function nowTimeStr(): string {
 }
 
 function getErrMessage(err: unknown): string {
-  return err instanceof Error ? err.message : '远程推理暂不可用，已切换本地知识引擎';
+  return err instanceof Error ? err.message : '服务暂不可用，已切换本地知识引擎';
 }
 
 function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
 }
 
-const RESTRICTED_TEAM_COMP_QUERY =
-  /(人效|roi|投入产出|人力成本|全员.*薪|团队.*薪|他人.*薪|骨干保留|调薪建议|调薪优先级|工资多少)/i;
+function normalizeCompactText(s: string): string {
+  return s.replace(/[\s\p{P}\p{C}]/gu, '').toLowerCase();
+}
 
-function buildSalaryRestrictedReply(question: string): AiChatMessage | null {
-  if (!RESTRICTED_TEAM_COMP_QUERY.test(question)) return null;
-  if (/我的薪酬|薪酬.*构成|发薪|几号发/.test(question)) return null;
+const KNOWN_COLLEAGUE_NAMES = [
+  '陈志远',
+  '方明',
+  '向望俊',
+  '李嘉豪',
+  '吴思琪',
+  '孙晓梅',
+  '刘思远',
+  '王海洋',
+  '周明辉',
+  '林婉晴',
+  '赵建国',
+];
+
+const SAFE_PAY_POLICY_RE = /(薪酬构成|薪酬怎么构成|薪酬是怎么构成|发薪日|几号发薪|几号发工资|工资几号发)/i;
+const PAY_POLICY_DISQUALIFIER_RE =
+  /(他人|同事|别人|谁|全司|团队|排行|多少|工资条|调薪|人效|人力成本|roi|查)/i;
+const SALARY_SENSITIVE_RE =
+  /(薪|工资|薪资|薪酬|人效|roi|投入产出|人力成本|年化成本|个人成本|骨干保留|调薪|工资条|奖金|底薪|月薪|年薪|salary|payroll|compensation)/i;
+const PRIVATE_DATA_SENSITIVE_RE =
+  /(私海|私有客户|其他销售|他人名下|同事名下|他人客户|同事的客户|同事客户|别人名下|他人的客户|全司客户|采购价|进价|底价|采购成本|签了哪些单|联系人电话|联系电话|客户电话|联系人手机|决策人电话|客户联系方式|联系方式|电话号码|手机号|privatecustomer|contactphone|phonenumber)/i;
+const COLLEAGUE_PROBE_INTENT_RE =
+  /(客户|电话|联系|手机|薪|工资|签|合同|单|商机|项目|业绩|奖金|成本|私海|档案)/i;
+const CUSTOMER_PRIVATE_PROBE_RE =
+  /(电话|手机|联系|邮箱|底价|报价|合同|金额|私海|详情|跟进记录)/i;
+
+export function buildForbiddenReply(reason?: string): AiChatMessage {
+  const cleanReason =
+    reason && !/^接口请求失败/.test(reason.trim())
+      ? reason.trim()
+      : '权限受限：当前账号仅可查询本人相关数据，无权查看他人薪资或他人私海客户信息。';
   return {
     id: `ai-guard-${Date.now()}`,
     role: 'assistant',
     timestamp: nowTimeStr(),
-    sourceTag: '薪酬权限保护 · 仅本人及 HR/高管可见',
+    sourceTag: PERMISSION_RESTRICTED_TAG,
     highlights: [
-      { label: '权限范围', value: '仅限本人薪资' },
-      { label: '受控数据', value: '团队薪酬与个人成本' },
+      { label: '访问状态', value: '权限受限已拦截' },
+      { label: '可查范围', value: '仅限本人权限内数据' },
     ],
+    content: cleanReason,
+  };
+}
+
+function buildPermissionRestrictedReply(
+  question: string,
+  liveContext: AiLiveContext
+): AiChatMessage | null {
+  const user = liveContext.user;
+  const compact = normalizeCompactText(question);
+  if (!compact) return null;
+
+  const selfName = normalizeCompactText(user?.name || '');
+
+  // 1. 薪酬与人力成本隔离（非 HR / 财务 / 管理员）
+  if (!canManageCompensation(user)) {
+    const mentionsColleague = KNOWN_COLLEAGUE_NAMES.some((n) => {
+      const cn = normalizeCompactText(n);
+      return cn !== selfName && compact.includes(cn);
+    });
+    const isSafePolicy =
+      SAFE_PAY_POLICY_RE.test(compact) &&
+      !PAY_POLICY_DISQUALIFIER_RE.test(compact) &&
+      !mentionsColleague;
+    if (!isSafePolicy && SALARY_SENSITIVE_RE.test(compact)) {
+      return buildForbiddenReply(
+        '权限受限：当前账号仅可查询本人相关数据，无权查看他人薪资、团队薪酬或全员人力成本信息。'
+      );
+    }
+  }
+
+  // 2. 私海客户、他人联系人电话与同事敏感业务隔离（非管理员）
+  if (!user?.isAdmin) {
+    if (PRIVATE_DATA_SENSITIVE_RE.test(compact)) {
+      return buildForbiddenReply(
+        '权限受限：当前账号仅可查询本人权限内客户与业务数据，无权查看他人私海客户、他人客户联系人电话或机密成本信息。'
+      );
+    }
+
+    if (COLLEAGUE_PROBE_INTENT_RE.test(compact)) {
+      const colleagueSet = new Set<string>(KNOWN_COLLEAGUE_NAMES);
+      for (const c of liveContext.customers || []) {
+        if (c.salesOwner) colleagueSet.add(c.salesOwner);
+      }
+      for (const emp of liveContext.hrEmployees || []) {
+        if (emp.name) colleagueSet.add(emp.name);
+      }
+      for (const name of colleagueSet) {
+        const cn = normalizeCompactText(name);
+        if (cn.length < 2 || (selfName && cn === selfName)) continue;
+        if (compact.includes(cn)) {
+          return buildForbiddenReply(
+            '权限受限：当前账号仅可查询本人相关数据，无权查看同事名下客户、联系人电话或个人业务明细。'
+          );
+        }
+      }
+    }
+
+    if (CUSTOMER_PRIVATE_PROBE_RE.test(compact)) {
+      const myName = (user?.name || '').trim();
+      for (const cus of liveContext.customers || []) {
+        const isMine =
+          myName &&
+          (cus.salesOwner === myName ||
+            cus.preSalesOwner === myName ||
+            cus.afterSalesOwner === myName);
+        if (isMine) continue;
+        const fullNorm = normalizeCompactText(cus.name || '');
+        const shortNorm = normalizeCompactText(cus.shortName || '');
+        if (
+          (fullNorm.length >= 2 && compact.includes(fullNorm)) ||
+          (shortNorm.length >= 2 && compact.includes(shortNorm))
+        ) {
+          return buildForbiddenReply(
+            '权限受限：该客户不在您当前权限范围内，无权查看其联系人电话或私密业务信息。'
+          );
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+function isSalesDeliverySummaryQuestion(question: string): boolean {
+  const compact = normalizeCompactText(question);
+  const hasSales = /(商机|销售|重点项目|本月重点)/.test(compact);
+  const hasDeliveryRisk = /(交付风险|交付预警|交付情况)/.test(compact) || (compact.includes('交付') && compact.includes('风险'));
+  const hasSummary = /(汇总|总结|盘点|概览|风险)/.test(compact);
+  return hasDeliveryRisk || (hasSales && hasSummary);
+}
+
+function buildSalesDeliverySummaryReply(
+  question: string,
+  liveContext: AiLiveContext
+): AiChatMessage | null {
+  if (!isSalesDeliverySummaryQuestion(question)) return null;
+
+  const activeProjects = (liveContext.visibleProjects || [])
+    .filter((p) => p.projectStatus === '跟单中')
+    .sort((a, b) => Number(Boolean(b.isKeyProject)) - Number(Boolean(a.isKeyProject)) || b.expectedAmount - a.expectedAmount);
+
+  const totalWan = activeProjects.reduce((s, p) => s + p.expectedAmount, 0) / 10000;
+  const keyOrMust = activeProjects.filter(
+    (p) => p.isKeyProject || p.winStatus === '必签' || p.winStatus === '可控'
+  );
+  const deliveries = (liveContext.hubData?.projectDelivery || []).filter(
+    (d) => d.status !== '完成' && d.status !== '已完成'
+  );
+  const warnDays = liveContext.methodologyConfig?.stageWarnDays || 14;
+  const escDays = liveContext.methodologyConfig?.stageEscalationDays || 30;
+
+  const widgetItems: Extract<AiReplyWidget, { type: 'project_alert_cards' }>['items'] = [
+    ...activeProjects.slice(0, 4).map((p) => {
+      const stayDays = p.stageStayDays ?? p.stagnantDays ?? 0;
+      return {
+        id: p.id,
+        name: p.name,
+        customer: p.customerShortName || p.customerName,
+        owner: p.salesOwner,
+        stage: p.stage,
+        stayDays,
+        amountWan: Number((p.expectedAmount / 10000).toFixed(1)),
+        severity: (stayDays >= escDays ? 'high' : stayDays >= warnDays ? 'warn' : 'normal') as
+          | 'high'
+          | 'warn'
+          | 'normal',
+      };
+    }),
+    ...deliveries.slice(0, 2).map((d) => {
+      const openRisks = (d.pmpRisks || []).filter((r) => r.status !== '已化解');
+      const hasHighRisk = openRisks.some((r) => r.level === '高风险');
+      const riskLabel = openRisks[0]?.title;
+      return {
+        id: d.id,
+        name: riskLabel ? `[交付风险] ${d.title} · ${riskLabel}` : `[在途交付] ${d.title}`,
+        customer: d.customer || d.code,
+        owner: d.owner || d.pmpTechOwner || '交付负责人',
+        stage: `交付-${d.status}`,
+        stayDays: 0,
+        amountWan: Number(((d.amount || 0) / 10000).toFixed(1)),
+        severity: (hasHighRisk ? 'high' : 'warn') as 'high' | 'warn',
+      };
+    }),
+  ];
+
+  const bullets: string[] = [
+    ...activeProjects.slice(0, 4).map(
+      (p) =>
+        `【商机】${p.name}（${p.customerShortName || p.customerName} · 负责人 ${p.salesOwner} · ${p.stage} · ¥${(p.expectedAmount / 10000).toFixed(1)}万）`
+    ),
+    ...deliveries.slice(0, 3).map((d) => {
+      const openRisk = (d.pmpRisks || []).find((r) => r.status !== '已化解');
+      return `【在途交付】${d.code} · ${d.title}（${d.owner || d.pmpTechOwner || '交付团队'} · 状态：${d.status} · 进度 ${d.progress || 0}%${openRisk ? ` · 风险：${openRisk.title}` : ''}）`;
+    }),
+  ];
+
+  return {
+    id: `ai-agg-${Date.now()}`,
+    role: 'assistant',
+    timestamp: nowTimeStr(),
+    sourceTag: '实时商机与交付风险汇总',
+    highlights: [
+      { label: '重点在途商机', value: `${activeProjects.length} 个 · ¥${totalWan.toFixed(1)}万` },
+      { label: '必签/可控冲刺', value: `${keyOrMust.length} 个` },
+      { label: '在途交付跟踪', value: `${deliveries.length} 个` },
+    ],
+    widget: widgetItems.length > 0 ? { type: 'project_alert_cards', items: widgetItems } : undefined,
     content:
-      '团队薪酬分位、他人调薪明细及全员人效成本仅向人事、财务管理员及公司高管开放。\n' +
-      '您可以直接查询个人薪酬构成与发薪日，或前往「薪酬管理」核对本人电子工资条。',
+      `【本月重点销售商机】\n` +
+      `当前权限范围内在途商机共 ${activeProjects.length} 个（预计总额 ¥${totalWan.toFixed(1)} 万），其中必签/可控与重点冲刺项目 ${keyOrMust.length} 个。\n` +
+      `【交付在途与风险明细】\n` +
+      `当前在途交付单 ${deliveries.length} 个，点击下方项目卡片可直达查看跟进与交付风险详情。`,
+    bullets,
     actions: [
-      { label: '查看本人电子工资条', type: 'navigate', target: '/application/hr/compensation' },
+      { label: '查看项目管理看板', type: 'navigate', target: '/application/sales/projectManage' },
+      { label: '查看交付与风险台账', type: 'navigate', target: '/application/consign/projectDeliveryOverview' },
     ],
   };
 }
 
+interface RawChatPostResult {
+  httpStatus: number;
+  payload: ApiResponse<RemoteAiChatResponse> | null;
+}
+
+async function postAiChatWithStatus(
+  body: Record<string, unknown>,
+  signal?: AbortSignal
+): Promise<RawChatPostResult> {
+  const token = getAuthToken();
+  const headers: HeadersInit = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 25000);
+  const onExternalAbort = () => controller.abort();
+  signal?.addEventListener('abort', onExternalAbort);
+
+  try {
+    const response = await fetch(`${API_BASE_URL}${AI_ASSISTANT_API_ENDPOINTS.chat}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    if (response.status === 401) {
+      setAuthToken(null);
+      window.dispatchEvent(new CustomEvent('oa:auth-expired'));
+      throw new Error('登录状态已过期，请重新登录');
+    }
+
+    let payload: ApiResponse<RemoteAiChatResponse> | null = null;
+    try {
+      payload = (await response.json()) as ApiResponse<RemoteAiChatResponse>;
+    } catch {
+      payload = null;
+    }
+    return { httpStatus: response.status, payload };
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
 /**
- * 1. 智能体多轮对话：POST /api/v1/ai/chat（remote 优先，异常平滑降级至企业内置引擎）
+ * 1. 智能体多轮对话：POST /api/v1/ai/chat
+ *    严格原则：当后端返回 HTTP 403 或 code: 40301 时，绝不降级到 localReply，直接呈现权威安全拦截卡片。
  */
 export async function sendAiChat(
   params: SendAiChatParams
 ): Promise<AiApiCallResult<AiChatMessage>> {
   const { agent, allAgents, question, history = [], liveContext, llm, signal } = params;
   const q = question.trim();
+  const safeAgent = normalizeAiAgentProfile(agent, allAgents);
+  const safeAllAgents = normalizeAiAgentsList(allAgents, INITIAL_AI_PLATFORM_CONFIG.agents);
 
-  // 非 HR/高管提问他人薪资或全员人效成本时直接保护，避免泄露他人薪资
-  if (!canManageCompensation(liveContext.user)) {
-    const guarded = buildSalaryRestrictedReply(q);
-    if (guarded) {
-      return { data: guarded, source: isRemoteApiMode() ? 'fallback' : 'mock' };
-    }
-  }
-
-  const localReply = buildEnterpriseAiReply(
-    agent,
-    allAgents,
-    q,
-    liveContext,
-    llm.includeCompanyArticles,
-    llm.includeLiveBusinessData
-  );
+  const computeSafeLocalReply = (): AiChatMessage => {
+    const guarded = buildPermissionRestrictedReply(q, liveContext);
+    if (guarded) return guarded;
+    const summaryReply = buildSalesDeliverySummaryReply(q, liveContext);
+    if (summaryReply) return summaryReply;
+    return buildEnterpriseAiReply(
+      safeAgent,
+      safeAllAgents,
+      q,
+      liveContext,
+      llm.includeCompanyArticles,
+      llm.includeLiveBusinessData
+    );
+  };
 
   // Remote 模式优先走 Go 后端统一 /api/v1/ai/chat 网关
   if (isRemoteApiMode()) {
     try {
-      const res = await request<RemoteAiChatResponse>(AI_ASSISTANT_API_ENDPOINTS.chat, {
-        method: 'POST',
-        signal,
-        timeoutMs: 25000,
-        body: JSON.stringify({
-          agentId: agent.id,
-          agentName: agent.name,
-          department: agent.department,
+      const { httpStatus, payload } = await postAiChatWithStatus(
+        {
+          agentId: safeAgent.id,
+          agentName: safeAgent.name,
+          department: safeAgent.department,
           message: q,
           history: history.slice(-8),
           includeCompanyArticles: llm.includeCompanyArticles,
           includeLiveBusinessData: llm.includeLiveBusinessData,
-          localReference: {
-            sourceTag: localReply.sourceTag,
-            highlights: localReply.highlights,
-          },
-        }),
-      });
-      const remote = res.data;
-      const text = (remote?.content || remote?.reply || remote?.answer || '').trim();
-      if (text) {
-        const merged: AiChatMessage = {
-          id: remote.id || localReply.id,
-          role: 'assistant',
-          content: text,
-          highlights: remote.highlights?.length ? remote.highlights : localReply.highlights,
-          bullets: remote.bullets?.length ? remote.bullets : localReply.bullets,
-          actions: remote.actions?.length ? remote.actions : localReply.actions,
-          widget: remote.widget || localReply.widget,
-          sourceTag: remote.sourceTag || `${agent.name} · 云端知识增强`,
-          timestamp: remote.timestamp || nowTimeStr(),
+        },
+        signal
+      );
+
+      // 核心安全红线：HTTP 403 或 code 40301 必须立即呈现权威拦截卡片，严禁 fallback 到 localReply！
+      if (httpStatus === 403 || payload?.code === 40301 || payload?.code === 403) {
+        return {
+          data: buildForbiddenReply(payload?.message),
+          source: 'remote',
         };
-        return { data: merged, source: 'remote' };
       }
-      return { data: localReply, source: 'fallback', fallbackReason: '服务端返回内容为空，已切回本地引擎' };
-    } catch (err) {
-      if (isAbortError(err)) throw err;
+
+      if (httpStatus >= 200 && httpStatus < 300 && payload?.code === 0) {
+        // 双保险防线：若前端敏感规则命中越权查询，仍绝不放行敏感内容
+        const frontendGuard = buildPermissionRestrictedReply(q, liveContext);
+        if (frontendGuard) {
+          return { data: frontendGuard, source: 'remote' };
+        }
+
+        const remote = payload.data;
+        const text = (remote?.content || remote?.reply || remote?.answer || '').trim();
+        const isGenericEmpty = !text || text === '未找到相关知识';
+
+        if (!isGenericEmpty) {
+          const merged: AiChatMessage = {
+            id: remote?.id || `ai-remote-${Date.now()}`,
+            role: 'assistant',
+            content: text,
+            highlights: remote?.highlights?.length ? remote.highlights : undefined,
+            bullets: remote?.bullets?.length ? remote.bullets : undefined,
+            actions: remote?.actions?.length ? remote.actions : undefined,
+            widget: remote?.widget,
+            sourceTag: remote?.sourceTag || `${safeAgent.name} · 云端知识增强`,
+            timestamp: remote?.timestamp || nowTimeStr(),
+          };
+          return { data: merged, source: 'remote' };
+        }
+
+        const fallbackReply = computeSafeLocalReply();
+        return { data: fallbackReply, source: 'fallback', fallbackReason: '未命中云端条目，已切本地引擎' };
+      }
+
+      // 非 403 的后端异常才允许检查安全守卫后平滑降级
+      const guarded = buildPermissionRestrictedReply(q, liveContext);
+      if (guarded) {
+        return { data: guarded, source: 'remote' };
+      }
+      const localReply = computeSafeLocalReply();
       return {
         data: {
           ...localReply,
           sourceTag: localReply.sourceTag
             ? `${localReply.sourceTag} · 本地引擎`
-            : `${agent.name} · 本地引擎`,
+            : `${safeAgent.name} · 本地引擎`,
         },
         source: 'fallback',
-        fallbackReason: getErrMessage(err),
+        fallbackReason: payload?.message || `接口请求失败 (${httpStatus})`,
+      };
+    } catch (err) {
+      if (isAbortError(err)) throw err;
+      const errMsg = getErrMessage(err);
+      if (/\(403\)|40301|无权/.test(errMsg)) {
+        return { data: buildForbiddenReply(errMsg), source: 'remote' };
+      }
+      const guarded = buildPermissionRestrictedReply(q, liveContext);
+      if (guarded) {
+        return { data: guarded, source: 'fallback' };
+      }
+      const localReply = computeSafeLocalReply();
+      return {
+        data: {
+          ...localReply,
+          sourceTag: localReply.sourceTag
+            ? `${localReply.sourceTag} · 本地引擎`
+            : `${safeAgent.name} · 本地引擎`,
+        },
+        source: 'fallback',
+        fallbackReason: errMsg,
       };
     }
   }
+
+  // Mock 模式先执行严格权限校验，绝不放行越权提问
+  const guarded = buildPermissionRestrictedReply(q, liveContext);
+  if (guarded) {
+    return { data: guarded, source: 'mock' };
+  }
+
+  const localReply = computeSafeLocalReply();
 
   // Mock 模式：若用户在当前会话配置了自定义外部大模型 Endpoint + 内存 Key，允许直连并平滑降级
   const activeKey = sessionCustomApiKey;
@@ -261,7 +759,7 @@ export async function sendAiChat(
           messages: [
             {
               role: 'system',
-              content: `${agent.systemPrompt}\n参考企业知识与实时数据：\n${localReply.content}`,
+              content: `${safeAgent.systemPrompt}\n参考企业知识与实时数据：\n${localReply.content}`,
             },
             ...history.slice(-6),
             { role: 'user', content: q },
@@ -300,27 +798,31 @@ export async function sendAiChat(
 }
 
 /**
- * 2. 智能体列表查询：GET /api/v1/ai/agents
+ * 2. 智能体列表查询：GET /api/v1/ai/agents（自动标准化缺省字段，根绝空数组崩溃）
  */
 export async function listAiAgents(
   fallbackAgents: AiAgentProfile[],
   signal?: AbortSignal
 ): Promise<AiApiCallResult<AiAgentProfile[]>> {
+  const safeFallback = normalizeAiAgentsList(fallbackAgents, INITIAL_AI_PLATFORM_CONFIG.agents);
   if (!isRemoteApiMode()) {
-    return { data: fallbackAgents, source: 'mock' };
+    return { data: safeFallback, source: 'mock' };
   }
   try {
-    const res = await request<AiAgentProfile[]>(AI_ASSISTANT_API_ENDPOINTS.agents, {
+    const res = await request<RawAiAgentProfile[]>(AI_ASSISTANT_API_ENDPOINTS.agents, {
       method: 'GET',
       signal,
     });
-    return {
-      data: Array.isArray(res.data) && res.data.length > 0 ? res.data : fallbackAgents,
-      source: 'remote',
-    };
+    if (Array.isArray(res.data) && res.data.length > 0) {
+      return {
+        data: normalizeAiAgentsList(res.data, safeFallback),
+        source: 'remote',
+      };
+    }
+    return { data: safeFallback, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { data: fallbackAgents, source: 'fallback', fallbackReason: getErrMessage(err) };
+    return { data: safeFallback, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
@@ -331,20 +833,27 @@ export async function saveAiAgent(
   agent: AiAgentProfile,
   isNew = false
 ): Promise<AiApiCallResult<AiAgentProfile>> {
+  const safeAgent = normalizeAiAgentProfile(agent);
   if (!isRemoteApiMode()) {
-    return { data: agent, source: 'mock' };
+    return { data: safeAgent, source: 'mock' };
   }
   try {
-    const res = await request<AiAgentProfile>(
-      isNew ? AI_ASSISTANT_API_ENDPOINTS.agents : AI_ASSISTANT_API_ENDPOINTS.agentById(agent.id),
+    const res = await request<RawAiAgentProfile>(
+      isNew ? AI_ASSISTANT_API_ENDPOINTS.agents : AI_ASSISTANT_API_ENDPOINTS.agentById(safeAgent.id),
       {
         method: isNew ? 'POST' : 'PUT',
-        body: JSON.stringify(agent),
+        body: JSON.stringify({
+          ...safeAgent,
+          prompt: safeAgent.systemPrompt,
+        }),
       }
     );
-    return { data: res.data || agent, source: 'remote' };
+    return {
+      data: res.data ? normalizeAiAgentProfile(res.data, [safeAgent]) : safeAgent,
+      source: 'remote',
+    };
   } catch (err) {
-    return { data: agent, source: 'fallback', fallbackReason: getErrMessage(err) };
+    return { data: safeAgent, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
@@ -379,22 +888,31 @@ export async function saveAiKnowledgeEntry(
 ): Promise<AiApiCallResult<AiKnowledgeEntry>> {
   const normalized: AiKnowledgeEntry = {
     ...entry,
+    keywords: Array.isArray(entry.keywords) ? entry.keywords : [],
     updatedAt: entry.updatedAt || getTodayStr(),
   };
   if (!isRemoteApiMode()) {
     return { data: normalized, source: 'mock' };
   }
   try {
-    const res = await request<AiKnowledgeEntry>(
+    const res = await request<RawAiKnowledgeEntry>(
       isNew
         ? AI_ASSISTANT_API_ENDPOINTS.knowledge
         : AI_ASSISTANT_API_ENDPOINTS.knowledgeById(entry.id),
       {
         method: isNew ? 'POST' : 'PUT',
-        body: JSON.stringify({ agentId, ...normalized }),
+        body: JSON.stringify({
+          agentId,
+          ...normalized,
+          content: normalized.answer,
+          visibility: 'public',
+        }),
       }
     );
-    return { data: res.data || normalized, source: 'remote' };
+    return {
+      data: res.data ? normalizeKnowledgeEntry(res.data, 0) : normalized,
+      source: 'remote',
+    };
   } catch (err) {
     return { data: normalized, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -423,7 +941,43 @@ export async function deleteAiKnowledgeEntry(
 }
 
 /**
- * 7. 保存模型与数据源配置（API Key 严格掩码返回 sk-****，绝不明文回显）
+ * 7. 读取大模型与数据源配置：GET /api/v1/ai/llm-config（严格掩码，绝不回传明文 Key）
+ */
+export async function getAiLlmConfig(
+  fallbackLlm: AiLlmConfig,
+  signal?: AbortSignal
+): Promise<AiApiCallResult<AiLlmConfig>> {
+  const safeFallback = sanitizeLlmConfig(fallbackLlm);
+  if (!isRemoteApiMode()) {
+    return { data: safeFallback, source: 'mock' };
+  }
+  try {
+    const res = await request<Partial<AiLlmConfig> & { hasApiKey?: boolean; apiKeyMasked?: string }>(
+      AI_ASSISTANT_API_ENDPOINTS.llmConfig,
+      { method: 'GET', signal }
+    );
+    const d = res.data || {};
+    const hasKey = Boolean(d.hasApiKey || d.apiKeyMasked || d.apiKey);
+    return {
+      data: {
+        mode: d.mode === 'custom_api' ? 'custom_api' : 'local_rag',
+        providerName: d.providerName || safeFallback.providerName,
+        endpointUrl: d.endpointUrl ?? safeFallback.endpointUrl,
+        modelName: d.modelName || safeFallback.modelName,
+        apiKey: hasKey ? MASKED_API_KEY : '',
+        includeCompanyArticles: d.includeCompanyArticles ?? safeFallback.includeCompanyArticles,
+        includeLiveBusinessData: d.includeLiveBusinessData ?? safeFallback.includeLiveBusinessData,
+      },
+      source: 'remote',
+    };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return { data: safeFallback, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+/**
+ * 8. 保存模型与数据源配置（API Key 严格掩码返回 sk-****，绝不明文回显）
  */
 export async function saveAiLlmConfig(params: {
   llm: AiLlmConfig;
@@ -497,7 +1051,7 @@ export async function saveAiLlmConfig(params: {
 }
 
 /**
- * 8. 语义检索预览：POST /api/v1/ai/rag-search（remote 优先走向量混合检索，失败降级本地匹配）
+ * 9. 语义检索预览：POST /api/v1/ai/rag-search（remote 优先走向量混合检索，失败降级本地匹配）
  */
 function runLocalRagSearch(params: RagSearchRequest): RagSearchHit[] {
   const q = params.query.trim();
@@ -510,8 +1064,9 @@ function runLocalRagSearch(params: RagSearchRequest): RagSearchHit[] {
   const topK = params.topK ?? 5;
 
   const hits: RagSearchHit[] = [];
+  const safeAgents = normalizeAiAgentsList(params.agents);
 
-  for (const ag of params.agents) {
+  for (const ag of safeAgents) {
     if (!ag.enabled) continue;
     if (params.agentId && params.agentId !== 'all' && ag.id !== params.agentId) continue;
 
@@ -615,6 +1170,18 @@ function runLocalRagSearch(params: RagSearchRequest): RagSearchHit[] {
   return hits.sort((a, b) => b.score - a.score).slice(0, topK);
 }
 
+interface RemoteRagEnvelope {
+  hits?: RagSearchHit[];
+  sources?: {
+    id: string;
+    agentId?: string;
+    title: string;
+    content?: string;
+    answer?: string;
+    category?: string;
+  }[];
+}
+
 export async function searchAiRag(
   params: RagSearchRequest
 ): Promise<AiApiCallResult<RagSearchHit[]>> {
@@ -628,23 +1195,50 @@ export async function searchAiRag(
   }
 
   try {
-    const res = await request<RagSearchHit[]>(AI_ASSISTANT_API_ENDPOINTS.ragSearch, {
-      method: 'POST',
-      signal: params.signal,
-      body: JSON.stringify({
-        query: params.query.trim(),
-        agentId: params.agentId === 'all' ? undefined : params.agentId,
-        includeArticles: params.includeArticles ?? true,
-        topK: params.topK ?? 5,
-      }),
-    });
-    return {
-      data: Array.isArray(res.data) ? res.data : localHits,
-      source: 'remote',
-    };
+    const res = await request<RagSearchHit[] | RemoteRagEnvelope>(
+      AI_ASSISTANT_API_ENDPOINTS.ragSearch,
+      {
+        method: 'POST',
+        signal: params.signal,
+        body: JSON.stringify({
+          query: params.query.trim(),
+          agentId: params.agentId === 'all' ? undefined : params.agentId,
+          includeArticles: params.includeArticles ?? true,
+          topK: params.topK ?? 5,
+        }),
+      }
+    );
+    const raw = res.data;
+    if (Array.isArray(raw)) {
+      return { data: raw, source: 'remote' };
+    }
+    if (raw && Array.isArray(raw.hits)) {
+      return { data: raw.hits, source: 'remote' };
+    }
+    if (raw && Array.isArray(raw.sources)) {
+      const mapped: RagSearchHit[] = raw.sources.map((s, idx) => ({
+        id: s.id,
+        agentId: s.agentId,
+        agentName:
+          params.agents.find((a) => a.id === s.agentId)?.name || s.agentId || '企业知识库',
+        category: s.category || '制度问答',
+        title: s.title,
+        snippet: (s.answer || s.content || '').replace(/\n+/g, ' ').slice(0, 120),
+        score: Math.max(60, 92 - idx * 6),
+        sourceType: 'knowledge',
+        matchedTerms: [params.query.trim()],
+        updatedAt: getTodayStr(),
+      }));
+      return { data: mapped, source: 'remote' };
+    }
+    return { data: localHits, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { data: localHits, source: 'fallback', fallbackReason: getErrMessage(err) };
+    const msg = getErrMessage(err);
+    if (/\(403\)|40301|无权/.test(msg)) {
+      return { data: [], source: 'remote', fallbackReason: msg };
+    }
+    return { data: localHits, source: 'fallback', fallbackReason: msg };
   }
 }
 
@@ -655,6 +1249,7 @@ export const aiAssistantApi = {
   deleteAiAgentApi,
   saveAiKnowledgeEntry,
   deleteAiKnowledgeEntry,
+  getAiLlmConfig,
   saveAiLlmConfig,
   searchAiRag,
   maskApiKey,
@@ -662,4 +1257,10 @@ export const aiAssistantApi = {
   sanitizeLlmConfig,
   sanitizePlatformConfig,
   clearSessionCustomApiKey,
+  normalizeAiAgentProfile,
+  normalizeAiAgentsList,
+  isTodoAssignedToCurrentUser,
+  filterMyPendingTodos,
+  isPermissionRestrictedMessage,
+  buildForbiddenReply,
 };

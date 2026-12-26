@@ -33,6 +33,7 @@ import {
 import {
   KPI_CATEGORIES,
   KPI_METRIC_LIBRARY,
+  computeKpiItemScore,
   type KpiCategory,
   type KpiMetricDefinition,
 } from '@/config/kpiLibrary';
@@ -47,6 +48,7 @@ import {
   listKpiTemplates,
   normalizeWeightsTo100,
   readKpiCalibrationAudits,
+  resolveKpiMetricDefinition,
   saveKpiTemplate as saveKpiTemplateApi,
   validateKpiTemplateWeights,
   type KpiCalibrationAuditLog,
@@ -176,9 +178,13 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
   const [selectedEmp, setSelectedEmp] = useState(visibleEvalEmployees[0].name);
   const [evalTemplateId, setEvalTemplateId] = useState<string>(effectiveTemplates[0]?.id || 'ktpl-sales');
   const [drillMetric, setDrillMetric] = useState<{
+    evaluationId?: string;
     def: KpiMetricDefinition;
+    item: KpiTemplateItem;
     target: number;
     actual: number;
+    rawRate: number;
+    score: number;
     evidences: KpiEvidenceRecord[];
     loading?: boolean;
   } | null>(null);
@@ -238,13 +244,15 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     if (!activeEvalTemplate) return [];
     return activeEvalTemplate.items
       .map((item) => {
-        const def = allMetricLibrary.find((m) => m.code === item.metricCode);
+        const def = resolveKpiMetricDefinition(item.metricCode, allMetricLibrary);
         if (!def) return null;
         const { actual, evidences } = computeKpiEvidence(effectiveSelectedEmp, def, evidenceCtx);
-        const rawRate = item.target > 0 ? Number(((actual / item.target) * 100).toFixed(1)) : 0;
-        const cap = item.capped ? 100 : 130;
-        const effectiveRate = Math.min(cap, rawRate);
-        const score = Number(((effectiveRate / 100) * item.weight).toFixed(2));
+        const { rawRate, effectiveRate, score } = computeKpiItemScore({
+          actual,
+          target: item.target,
+          weight: item.weight,
+          capped: item.capped,
+        });
         return { item, def, actual, evidences, rawRate, effectiveRate, score };
       })
       .filter((x): x is KpiEvalMetricRow => Boolean(x));
@@ -300,6 +308,10 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
   );
 
   const latestAuditLog = currentAuditLogs[0] || null;
+  const totalWeight = useMemo(
+    () => evalRows.reduce((s, r) => s + r.item.weight, 0),
+    [evalRows]
+  );
   const autoScore = useMemo(
     () => Number(evalRows.reduce((s, r) => s + r.score, 0).toFixed(1)),
     [evalRows]
@@ -308,9 +320,12 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     latestAuditLog?.calibratedScore ?? currentEmpDispatch?.calibratedScore ?? autoScore;
   const isCalibrated =
     latestAuditLog !== null || currentEmpDispatch?.calibratedScore !== undefined;
-  const avgRate = evalRows.length
-    ? Math.round(evalRows.reduce((s, r) => s + r.rawRate, 0) / evalRows.length)
-    : 0;
+  const avgRate = useMemo(() => {
+    if (totalWeight <= 0) return 0;
+    return Number(
+      (evalRows.reduce((s, r) => s + r.rawRate * r.item.weight, 0) / totalWeight).toFixed(1)
+    );
+  }, [evalRows, totalWeight]);
 
   const selectTemplateForBuilder = (tpl: KpiTemplateConfig) => {
     setEditingTplId(tpl.id);
@@ -385,9 +400,13 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
 
   const openEvidenceDrawer = async (row: KpiEvalMetricRow) => {
     setDrillMetric({
+      evaluationId: row.evaluationId,
       def: row.def,
+      item: row.item,
       target: row.item.target,
       actual: row.actual,
+      rawRate: row.rawRate,
+      score: row.score,
       evidences: row.evidences,
       loading: API_MODE === 'remote',
     });
@@ -395,14 +414,32 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     if (API_MODE === 'remote') {
       try {
         const res = await getKpiEvidenceRecords(
-          { empName: effectiveSelectedEmp, metric: row.def, period: '2026 Q4' },
+          {
+            evaluationId: row.evaluationId,
+            empName: effectiveSelectedEmp,
+            metric: row.def,
+            period: '2026 Q4',
+          },
           evidenceCtx
         );
-        setDrillMetric((prev) =>
-          prev && prev.def.code === row.def.code
-            ? { ...prev, actual: res.data.actual, evidences: res.data.evidences, loading: false }
-            : prev
-        );
+        setDrillMetric((prev) => {
+          if (!prev || prev.def.code !== row.def.code) return prev;
+          const nextActual = row.evaluationId ? res.data.actual : prev.actual;
+          const nextCalc = computeKpiItemScore({
+            actual: nextActual,
+            target: prev.target,
+            weight: prev.item.weight,
+            capped: prev.item.capped,
+          });
+          return {
+            ...prev,
+            actual: nextActual,
+            rawRate: row.evaluationId ? nextCalc.rawRate : prev.rawRate,
+            score: row.evaluationId ? nextCalc.score : prev.score,
+            evidences: res.data.evidences.length > 0 ? res.data.evidences : prev.evidences,
+            loading: false,
+          };
+        });
       } catch {
         setDrillMetric((prev) => (prev ? { ...prev, loading: false } : prev));
       }
@@ -418,7 +455,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       return;
     }
     if (noteText.length < 2) {
-      setCalibError('请填写校准依据说明（至少 2 个字）后方可留痕保存');
+      setCalibError('请填写校准说明（至少 2 个字）后方可保存');
       return;
     }
     if (!activeEvalTemplate) return;
@@ -445,7 +482,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         calibrateKpiEvaluation(currentEmpDispatch.id, scoreVal, noteText);
       } else {
         dispatchKpiEvaluations(activeEvalTemplate.id, [effectiveSelectedEmp], '2026 Q4');
-        pushToast(`已保存 ${effectiveSelectedEmp} 主管校准终评 ${scoreVal.toFixed(1)} 分并留痕`, 'success');
+        pushToast(`已保存 ${effectiveSelectedEmp} 主管校准终评 ${scoreVal.toFixed(1)} 分`, 'success');
       }
 
       setCalibScoreDraft('');
@@ -492,19 +529,19 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
 
   const renderCalibrationBox = () => (
     <DrawerSection
-      title="主管复核校准（须填说明留痕）"
+      title="主管复核校准"
       icon={<Award className="h-3.5 w-3.5" />}
       tone="amber"
     >
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#FAFBFD] px-3 py-2 text-[11px] ring-1 ring-[#E2E8F0]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-2.5 text-[11px]">
           <span className="inline-flex items-center gap-1.5 text-slate-600">
             <Lock className="h-3 w-3 text-[#2356D8]" />
-            系统原始自动得分锁定：<strong className="tabular-nums text-slate-900">{autoScore.toFixed(1)} 分</strong>
+            系统自动得分：<strong className="tabular-nums text-slate-900">{autoScore.toFixed(1)} 分</strong>
           </span>
           {isCalibrated && (
             <span className="font-semibold tabular-nums text-[#0F8A5F]">
-              当前生效终评：{finalScore.toFixed(1)} 分
+              当前终评：{finalScore.toFixed(1)} 分
             </span>
           )}
         </div>
@@ -521,7 +558,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 setCalibScoreDraft(e.target.value);
                 if (calibError) setCalibError('');
               }}
-              placeholder={`校准终评（0~150）`}
+              placeholder="校准终评（0~150）"
               className="oa-input h-8 py-1 text-right tabular-nums"
             />
           </div>
@@ -532,7 +569,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 setCalibNoteDraft(e.target.value);
                 if (calibError) setCalibError('');
               }}
-              placeholder="必填：填写校准依据说明"
+              placeholder="填写校准说明"
               className="oa-input h-8 py-1"
             />
           </div>
@@ -557,14 +594,11 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
           <div className="space-y-1.5 border-t border-[#EDF2F7] pt-2.5">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
               <History className="h-3 w-3 text-[#2356D8]" />
-              <span>校准留痕记录（{currentAuditLogs.length}）</span>
+              <span>校准记录（{currentAuditLogs.length}）</span>
             </div>
-            <div className="max-h-36 space-y-1.5 overflow-y-auto pr-0.5">
+            <div className="max-h-36 divide-y divide-[#EDF2F7] overflow-y-auto pr-0.5">
               {currentAuditLogs.map((log) => (
-                <div
-                  key={log.id}
-                  className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-[11px]"
-                >
+                <div key={log.id} className="py-2 text-[11px] first:pt-0.5 last:pb-0">
                   <div className="flex items-center justify-between gap-2 tabular-nums">
                     <span className="font-semibold text-slate-800">
                       {log.autoScore.toFixed(1)} →{' '}
@@ -596,10 +630,10 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
 
   return (
     <PageShell>
-      {/* 顶部三联 KPI 引擎指标带 */}
+      {/* 顶部三联 KPI 指标带 */}
       <MetricBand cols={3}>
         <MetricTile
-          label="原子 KPI 指标库"
+          label="标准 KPI 指标库"
           value={allMetricLibrary.length}
           unit={`项 · 自定义 ${customKpiMetrics.length} 项`}
           icon={<Database className="h-3.5 w-3.5" />}
@@ -608,15 +642,15 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         <MetricTile
           label={`${effectiveSelectedEmp} 考核终评得分`}
           value={finalScore.toFixed(1)}
-          unit={isCalibrated ? `分 · 原始 ${autoScore.toFixed(1)} 分已校准` : '分 · 系统自动取数'}
+          unit={isCalibrated ? `分 · 原始 ${autoScore.toFixed(1)} 分已校准` : '分 · 个人实绩取数'}
           icon={<Award className="h-3.5 w-3.5" />}
           tone="emerald"
           highlight
         />
         <MetricTile
-          label="岗位考核模板 / 已派发"
-          value={`${effectiveTemplates.length} / ${kpiDispatches.length}`}
-          unit={`套模板 · 均达成 ${avgRate}%`}
+          label="加权达成率 / 模板"
+          value={`${avgRate.toFixed(1)}%`}
+          unit={`${effectiveTemplates.length} 套模板 · 已派发 ${kpiDispatches.length} 人次`}
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone="amber"
           progress={Math.min(100, avgRate)}
@@ -630,8 +664,8 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
           value={activeTab}
           onChange={(v) => setActiveTab(v as typeof activeTab)}
           options={[
-            { value: 'execute', label: '行为自动考核台' },
-            { value: 'builder', label: '模板组装器' },
+            { value: 'execute', label: '绩效考核台' },
+            { value: 'builder', label: '考核模板配置' },
             { value: 'library', label: `指标库 (${allMetricLibrary.length})` },
           ]}
         />
@@ -642,7 +676,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               <select
                 value={effectiveSelectedEmp}
                 onChange={(e) => setSelectedEmp(e.target.value)}
-                className="oa-input h-8 w-[148px] truncate py-1 text-xs"
+                className="oa-input h-8 min-w-[168px] w-auto py-1 text-xs"
               >
                 {visibleEvalEmployees.map((e) => (
                   <option key={e.name} value={e.name}>
@@ -653,7 +687,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               <select
                 value={evalTemplateId}
                 onChange={(e) => setEvalTemplateId(e.target.value)}
-                className="oa-input h-8 w-[200px] truncate py-1 text-xs"
+                className="oa-input h-8 min-w-[260px] w-auto max-w-[340px] py-1 text-xs"
               >
                 {effectiveTemplates.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -776,7 +810,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                     <span className="font-semibold text-slate-800">{activeEvalTemplate?.name}</span>
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
                       <Lock className="h-3 w-3" />
-                      原始实绩自动取数 · 不可手改
+                      个人实绩取数
                     </span>
                     {latestAuditLog && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309] ring-1 ring-amber-200">
@@ -786,7 +820,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                     )}
                   </div>
                   <span className="font-bold tabular-nums text-[#2356D8]">
-                    综合达成 {avgRate}%
+                    加权达成 {avgRate.toFixed(1)}%
                   </span>
                 </div>
                 <CategoryBar
@@ -848,7 +882,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                       <button
                         type="button"
                         onClick={() => openEvidenceDrawer(row)}
-                        title="查看原始单据证据链"
+                        title="查看行为实绩原始明细"
                         className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 py-1 font-bold tabular-nums text-[#1D46B8] transition hover:bg-[#2356D8] hover:text-white"
                       >
                         <Lock className="h-2.5 w-2.5 shrink-0 opacity-75" />
@@ -885,15 +919,15 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               <tfoot>
                 <tr className="border-t border-[#DCE3EE] bg-[#F6F8FB]">
                   <td className="pl-4 pr-2 py-3 font-bold text-slate-900">
-                    综合绩效汇总（{evalRows.length} 项）
+                    考核汇总 · {evalRows.length} 项
                   </td>
                   <td className="px-2.5 py-3 text-right font-bold tabular-nums text-slate-900">
-                    {evalRows.reduce((s, r) => s + r.item.weight, 0)}%
+                    {totalWeight}%
                   </td>
                   <td colSpan={3} className="px-2.5 py-3 text-right text-[11px] text-slate-500">
                     {isCalibrated
-                      ? `系统原始 ${autoScore.toFixed(1)} 分 · 主管校准终评 ${finalScore.toFixed(1)} 分`
-                      : '点击实绩数字核验原始单据'}
+                      ? `系统得分 ${autoScore.toFixed(1)} 分 · 主管校准终评 ${finalScore.toFixed(1)} 分`
+                      : '点击实绩数字查看原始明细'}
                   </td>
                   <td className="pl-2 pr-4 py-3 text-right text-sm font-bold tabular-nums text-[#2356D8]">
                     {finalScore.toFixed(1)} 分
@@ -905,17 +939,18 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         </DataTableCard>
       )}
 
-      {/* 视图 2：权重 100% 模板勾选组装器 */}
+      {/* 视图 2：考核模板配置 */}
       {activeTab === 'builder' && (
         <div className="grid grid-cols-1 gap-4 px-4 pb-6 pt-3 lg:grid-cols-12 lg:px-6">
           <SurfaceCard
-            title="1. 选择原子指标"
+            title="1. 选择考核指标"
             badge={`已选 ${tplDraft.items.length} 项`}
             icon={<Database className="h-3.5 w-3.5" />}
             tone="brand"
+            noPadding
             className="lg:col-span-5"
           >
-            <div className="mb-3 flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5 border-b border-[#EDF2F7] px-4 py-2.5">
               {(['全部', ...KPI_CATEGORIES] as const).map((cat) => (
                 <button
                   key={cat}
@@ -931,7 +966,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 </button>
               ))}
             </div>
-            <div className="max-h-[490px] space-y-2 overflow-y-auto pr-1 text-xs">
+            <div className="max-h-[500px] divide-y divide-[#EDF2F7] overflow-y-auto text-xs">
               {allMetricLibrary
                 .filter((m) => builderCat === '全部' || m.category === builderCat)
                 .map((m) => {
@@ -941,10 +976,10 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                       key={m.code}
                       type="button"
                       onClick={() => toggleMetricInDraft(m)}
-                      className={`flex w-full items-start gap-2.5 rounded-xl border p-3 text-left transition ${
+                      className={`flex w-full items-start gap-2.5 border-l-[3px] px-4 py-3 text-left transition ${
                         picked
-                          ? 'border-[#2356D8] bg-[#EEF3FF]/70'
-                          : 'border-[#E2E8F0] bg-white hover:border-[#C7D8FE]'
+                          ? 'border-l-[#2356D8] bg-[#EEF3FF]/55'
+                          : 'border-l-transparent bg-white hover:bg-[#FAFBFD]'
                       }`}
                     >
                       <span
@@ -957,11 +992,11 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-slate-900">{m.name}</span>
-                          <span className="shrink-0 rounded bg-white px-1.5 py-0.5 text-[10px] text-slate-500 ring-1 ring-[#E2E8F0]">
+                          <span className="shrink-0 text-[10.5px] text-slate-400">
                             {m.category}
                           </span>
                         </div>
-                        <div className="mt-0.5 text-[10.5px] text-[#1D46B8]">
+                        <div className="mt-0.5 text-[11px] text-slate-500">
                           {m.behaviorSourceLabel}
                         </div>
                       </div>
@@ -972,7 +1007,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
           </SurfaceCard>
 
           <SurfaceCard
-            title="2. 组装模板与权重校验"
+            title="2. 模板指标与权重配置"
             icon={<Sliders className="h-3.5 w-3.5" />}
             tone="emerald"
             extra={
@@ -989,7 +1024,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                     className="inline-flex items-center gap-1 rounded-full border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#2356D8] hover:text-white"
                   >
                     <Sparkles className="h-3 w-3" />
-                    归一至 100%
+                    自动配平
                   </button>
                 )}
                 <span
@@ -1006,21 +1041,21 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                   )}
                   总权重 {weightValidation.sum}%
                   {!weightValidation.ok &&
-                    ` (${weightValidation.diff > 0 ? `差 ${weightValidation.diff}%` : `超 ${Math.abs(weightValidation.diff)}%`})`}
+                    ` · ${weightValidation.diff > 0 ? `差 ${weightValidation.diff}%` : `超 ${Math.abs(weightValidation.diff)}%`}`}
                 </span>
               </div>
             }
             className="lg:col-span-7"
           >
             <div className="space-y-4 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-slate-500">已有模板：</span>
+              <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                <span className="shrink-0 whitespace-nowrap text-slate-500">已有模板：</span>
                 {effectiveTemplates.map((t) => (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => selectTemplateForBuilder(t)}
-                    className={`rounded-full px-2.5 py-1 font-medium transition ${
+                    className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 font-medium transition ${
                       editingTplId === t.id
                         ? 'bg-[#2356D8] text-white'
                         : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#E7EDF5]'
@@ -1084,7 +1119,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                       </tr>
                     ) : (
                       tplDraft.items.map((it) => {
-                        const def = allMetricLibrary.find((m) => m.code === it.metricCode);
+                        const def = resolveKpiMetricDefinition(it.metricCode, allMetricLibrary);
                         if (!def) return null;
                         return (
                           <tr key={it.metricCode} className="oa-row">
@@ -1163,7 +1198,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                   {tplDraft.items.length > 0 && (
                     <tfoot>
                       <tr className="border-t border-[#DCE3EE] bg-[#F6F8FB] font-bold">
-                        <td className="pl-3 pr-2 py-2 text-slate-700">权重合计（须等于 100%）</td>
+                        <td className="pl-3 pr-2 py-2 text-slate-700">权重合计</td>
                         <td
                           className={`px-2 py-2 text-right tabular-nums ${
                             weightValidation.ok ? 'text-[#0F8A5F]' : 'text-[#DC2626]'
@@ -1182,7 +1217,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         </div>
       )}
 
-      {/* 视图 3：全量原子 KPI 指标库 */}
+      {/* 视图 3：标准 KPI 指标库 */}
       {activeTab === 'library' && (
         <div className="space-y-3 px-4 pb-6 pt-3 lg:px-6">
           <div className="flex flex-wrap gap-1.5">
@@ -1218,11 +1253,11 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                   </div>
                   <div className="mt-2 text-sm font-bold text-slate-900">{m.name}</div>
                   <p className="mt-1 leading-relaxed text-slate-500">{m.desc}</p>
-                  <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] font-medium text-[#0F8A5F] ring-1 ring-[#E2E8F0]">
+                  <div className="mt-3 flex items-center gap-1.5 border-t border-[#EDF2F7] pt-2.5 text-[11px] font-medium text-[#0F8A5F]">
                     <Target className="h-3.5 w-3.5 shrink-0" />
                     <span>{m.behaviorSourceLabel}</span>
                   </div>
-                  <div className="mt-2.5 flex items-center justify-between text-[11px] tabular-nums text-slate-500">
+                  <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums text-slate-500">
                     <span>建议权重 {m.defaultWeight}%</span>
                     <span>
                       基线 {m.defaultBaseline} / 目标 {m.defaultTarget}
@@ -1235,14 +1270,14 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         </div>
       )}
 
-      {/* 右侧证据链抽屉：点击行为实绩滑出原始合同/日报/工单证据链 + 原始实绩锁定 + 主管校准留痕 */}
+      {/* 右侧实绩明细抽屉：展示行为实绩原始明细与主管校准 */}
       <Drawer
         open={Boolean(drillMetric)}
         onClose={() => setDrillMetric(null)}
-        title={drillMetric ? `${drillMetric.def.name} · 原始证据链` : ''}
+        title={drillMetric ? `${drillMetric.def.name} · 行为实绩原始明细` : ''}
         subtitle={
           drillMetric
-            ? `${effectiveSelectedEmp} · 系统实绩 ${drillMetric.actual}${drillMetric.def.unit}（锁定只读）`
+            ? `${effectiveSelectedEmp} · 系统实绩 ${drillMetric.actual}${drillMetric.def.unit}`
             : ''
         }
         badge={
@@ -1257,103 +1292,113 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         tone="brand"
         widthClass="max-w-xl"
       >
-        {drillMetric &&
-          (() => {
-            const pct =
-              drillMetric.target > 0
-                ? Math.min(100, Math.round((drillMetric.actual / drillMetric.target) * 100))
-                : 0;
-            return (
-              <div className="space-y-4 text-xs">
-                <DrawerSection>
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                    <div className="flex shrink-0 items-center gap-3.5 sm:border-r sm:border-[#EDF2F7] sm:pr-4">
-                      <RingGauge
-                        value={pct}
-                        size={64}
-                        strokeWidth={6}
-                        color={pct >= 100 ? '#0F8A5F' : '#2356D8'}
-                        subLabel="达成"
-                      />
-                      <div>
-                        <div className="inline-flex items-center gap-1 font-semibold text-[#1D46B8]">
-                          <Lock className="h-3.5 w-3.5" />
-                          <span>原始实绩不可手改</span>
-                        </div>
-                        <div className="mt-1 text-[11px] leading-snug text-slate-500">
-                          {drillMetric.def.behaviorSourceLabel}
-                        </div>
-                      </div>
+        {drillMetric && (
+          <div className="space-y-4 text-xs">
+            <DrawerSection>
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                <div className="flex shrink-0 items-center gap-3.5 sm:border-r sm:border-[#EDF2F7] sm:pr-4">
+                  <RingGauge
+                    value={Math.min(100, drillMetric.rawRate)}
+                    size={64}
+                    strokeWidth={6}
+                    color={drillMetric.rawRate >= 100 ? '#0F8A5F' : '#2356D8'}
+                    label={`${drillMetric.rawRate.toFixed(1)}%`}
+                    subLabel="达成"
+                  />
+                  <div>
+                    <div className="inline-flex items-center gap-1 font-semibold text-[#1D46B8]">
+                      <Lock className="h-3.5 w-3.5" />
+                      <span>个人实绩取数</span>
                     </div>
-                    <DrawerKvGrid
-                      cols={2}
-                      className="flex-1"
-                      items={[
-                        { label: '被考核人', value: effectiveSelectedEmp },
-                        {
-                          label: '系统实绩 / 目标',
-                          value: (
-                            <span className="tabular-nums text-[#2356D8]">
-                              {drillMetric.actual} / {drillMetric.target}
-                              {drillMetric.def.unit}
-                            </span>
-                          ),
-                        },
-                      ]}
-                    />
+                    <div className="mt-1 text-[11px] leading-snug text-slate-500">
+                      {drillMetric.def.behaviorSourceLabel}
+                    </div>
                   </div>
-                </DrawerSection>
+                </div>
+                <DrawerKvGrid
+                  cols={2}
+                  className="flex-1"
+                  items={[
+                    { label: '被考核人', value: effectiveSelectedEmp },
+                    {
+                      label: '系统实绩 / 目标',
+                      value: (
+                        <span className="tabular-nums text-[#2356D8]">
+                          {drillMetric.actual} / {drillMetric.target}
+                          {drillMetric.def.unit}
+                        </span>
+                      ),
+                    },
+                    {
+                      label: '当前达成率',
+                      value: (
+                        <span className="font-bold tabular-nums text-slate-900">
+                          {drillMetric.rawRate.toFixed(1)}%
+                        </span>
+                      ),
+                    },
+                    {
+                      label: '核算得分',
+                      value: (
+                        <span className="font-bold tabular-nums text-[#0F8A5F]">
+                          {drillMetric.score.toFixed(1)} 分（权重 {drillMetric.item.weight}%）
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
+              </div>
+            </DrawerSection>
 
-                <DrawerSection
-                  title="原始业务单据证据链"
-                  icon={<Database className="h-3.5 w-3.5" />}
-                  tone="emerald"
-                  noPadding
-                  badge={
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
-                      {drillMetric.evidences.length} 条
-                    </span>
-                  }
-                >
-                  {drillMetric.loading ? (
-                    <div className="px-4 py-8 text-center text-slate-400">正在加载证据链...</div>
-                  ) : drillMetric.evidences.length === 0 ? (
-                    <div className="px-4 py-8 text-center text-slate-400">
-                      本周期暂无对应的原始业务单据
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-[#EDF2F7]">
-                      {drillMetric.evidences.map((ev) => (
-                        <div
-                          key={ev.id}
-                          className="flex items-center justify-between gap-3 px-4 py-3 transition hover:bg-[#FAFBFD]"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <StatusBadge value={ev.source} />
-                              <span className="truncate font-semibold text-slate-900">
-                                {ev.docCode && !ev.title.includes(ev.docCode)
-                                  ? `${ev.docCode} · ${ev.title}`
-                                  : ev.title}
-                              </span>
-                            </div>
-                            <div className="mt-1 tabular-nums text-[11px] text-slate-400">
-                              {ev.date}
-                            </div>
-                          </div>
-                          <span className="shrink-0 rounded-lg bg-[#EEF3FF] px-2.5 py-1 font-bold tabular-nums text-[#2356D8]">
-                            {ev.metricValue}
+            <DrawerSection
+              title="行为实绩原始明细"
+              icon={<Database className="h-3.5 w-3.5" />}
+              tone="emerald"
+              noPadding
+              badge={
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
+                  {drillMetric.evidences.length} 条
+                </span>
+              }
+            >
+              {drillMetric.loading ? (
+                <div className="px-4 py-8 text-center text-slate-400">正在加载实绩明细...</div>
+              ) : drillMetric.evidences.length === 0 ? (
+                <div className="px-4 py-8 text-center text-slate-400">
+                  本周期暂无对应的业务单据记录
+                </div>
+              ) : (
+                <div className="divide-y divide-[#EDF2F7]">
+                  {drillMetric.evidences.map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="flex items-center justify-between gap-3 px-4 py-3 transition hover:bg-[#FAFBFD]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <StatusBadge value={ev.source} />
+                          <span className="truncate font-semibold text-slate-900">
+                            {ev.docCode && !ev.title.includes(ev.docCode)
+                              ? `${ev.docCode} · ${ev.title}`
+                              : ev.title}
                           </span>
                         </div>
-                      ))}
+                        <div className="mt-1 tabular-nums text-[11px] text-slate-400">
+                          {ev.date}
+                        </div>
+                      </div>
+                      <span className="shrink-0 whitespace-nowrap rounded-lg bg-[#EEF3FF] px-2.5 py-1 font-bold tabular-nums text-[#2356D8]">
+                        {ev.metricValue}
+                      </span>
                     </div>
-                  )}
-                </DrawerSection>
+                  ))}
+                </div>
+              )}
+            </DrawerSection>
 
-                {renderCalibrationBox()}
-              </div>
-            );
-          })()}
+            {renderCalibrationBox()}
+          </div>
+        )}
       </Drawer>
 
       {/* 主管直接校准抽屉 */}
@@ -1368,11 +1413,11 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         <div className="space-y-4 text-xs">{renderCalibrationBox()}</div>
       </Drawer>
 
-      {/* 新增自定义原子 KPI 指标弹窗 */}
+      {/* 新增自定义 KPI 指标弹窗 */}
       <Modal
         open={addMetricOpen}
         onClose={() => setAddMetricOpen(false)}
-        title="新增自定义原子 KPI 指标"
+        title="新增自定义 KPI 指标"
         icon={<Database className="h-4 w-4" />}
         maxWidthClass="max-w-md"
         footer={

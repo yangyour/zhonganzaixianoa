@@ -43,6 +43,7 @@ func getRatios(db *gorm.DB, year int) (ratios, error) {
 type period struct {
 	Year       int       `form:"year" binding:"omitempty,min=1900,max=9999"`
 	Period     string    `form:"period" binding:"omitempty,oneof=YEAR Q1 Q2 Q3 Q4 MONTH"`
+	Quarter    string    `form:"quarter" binding:"omitempty,oneof=ALL YEAR Q1 Q2 Q3 Q4"`
 	Month      int       `form:"month" binding:"omitempty,min=1,max=12"`
 	Brand      string    `form:"brand"`
 	Dept       string    `form:"dept"`
@@ -95,6 +96,13 @@ func (m module) prepare(c *gin.Context) (report, bool) {
 	if c.ShouldBindQuery(&b.period) != nil {
 		response.BadRequest(c, "统计周期无效")
 		return b, false
+	}
+	if b.Period == "" && b.Quarter != "" {
+		if b.Quarter == "ALL" {
+			b.Period = "YEAR"
+		} else {
+			b.Period = b.Quarter
+		}
 	}
 	b.Year = defaultYear(b.Year)
 	db := m.db(c)
@@ -439,13 +447,39 @@ func (m module) realtime(c *gin.Context) {
 			return
 		}
 	}
+	type deptStat struct {
+		Department  string `json:"department"`
+		AvgProgress int    `json:"avgProgress"`
+		Count       int    `json:"count"`
+	}
 	count := map[string]int{}
+	deptSum := map[string]int{}
+	deptCount := map[string]int{}
+	deptOrder := []string{}
 	total := 0
 	for _, row := range rows {
 		count[row.Health]++
 		total += row.Progress
+		dept := strings.TrimSpace(row.Department)
+		if dept == "" {
+			dept = "未分部门"
+		}
+		if deptCount[dept] == 0 {
+			deptOrder = append(deptOrder, dept)
+		}
+		deptSum[dept] += row.Progress
+		deptCount[dept]++
 	}
-	response.OK(c, gin.H{"rows": rows, "syncedAt": time.Now(), "stats": gin.H{
+	deptStats := make([]deptStat, 0, len(deptOrder))
+	for _, d := range deptOrder {
+		c := deptCount[d]
+		avg := 0
+		if c > 0 {
+			avg = (deptSum[d] + c/2) / c
+		}
+		deptStats = append(deptStats, deptStat{Department: d, AvgProgress: avg, Count: c})
+	}
+	response.OK(c, gin.H{"rows": rows, "deptStats": deptStats, "syncedAt": time.Now(), "stats": gin.H{
 		"avgProgress": divide(float64(total), float64(len(rows))), "doneCount": count["已完成"], "warnCount": count["临期关注"],
 		"riskCount": count["风险预警"], "normalCount": count["正常推进"]}})
 }

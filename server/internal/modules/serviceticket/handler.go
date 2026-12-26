@@ -63,9 +63,47 @@ func list[T any](s service, order string) gin.HandlerFunc {
 			fail(c, err)
 			return
 		}
-		for i := range rows {
-			if t, ok := any(&rows[i]).(*Ticket); ok {
-				t.reminders()
+		if tickets, ok := any(rows).([]Ticket); ok && len(tickets) > 0 {
+			ids := make([]string, 0, len(tickets))
+			chatSet := make(map[string]struct{})
+			for i := range tickets {
+				tickets[i].reminders()
+				ids = append(ids, tickets[i].ID)
+				if tickets[i].WecomChatID != "" {
+					chatSet[tickets[i].WecomChatID] = struct{}{}
+				}
+			}
+			var replies []reply
+			if err := s.db(c).Where("ticket_id IN ?", ids).Order("created_at ASC, id ASC").Find(&replies).Error; err == nil {
+				byTicket := make(map[string][]reply, len(ids))
+				for _, rep := range replies {
+					byTicket[rep.TicketID] = append(byTicket[rep.TicketID], rep)
+				}
+				for i := range tickets {
+					if list := byTicket[tickets[i].ID]; len(list) > 0 {
+						tickets[i].WecomReplies = list
+					}
+				}
+			}
+			if len(chatSet) > 0 {
+				chatIDs := make([]string, 0, len(chatSet))
+				for cid := range chatSet {
+					chatIDs = append(chatIDs, cid)
+				}
+				var bindings []binding
+				if err := s.db(c).Where("chat_id IN ?", chatIDs).Find(&bindings).Error; err == nil {
+					groupByChat := make(map[string]string, len(bindings))
+					for _, b := range bindings {
+						if b.GroupName != "" {
+							groupByChat[b.ChatID] = b.GroupName
+						}
+					}
+					for i := range tickets {
+						if gn := groupByChat[tickets[i].WecomChatID]; gn != "" {
+							tickets[i].WecomGroupName = gn
+						}
+					}
+				}
 			}
 		}
 		response.OK(c, rows)

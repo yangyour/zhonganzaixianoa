@@ -149,22 +149,30 @@ func post(ctx context.Context, url, token, kind string, data []byte, out any) er
 func (s service) draft(db *gorm.DB, u *shared.AuthUser, in screenshot) (Ticket, error) {
 	var b binding
 	var t Ticket
-	if in.ChatID == "" {
+	hasBinding := false
+	if in.ChatID != "" {
+		err := s.scoped(db, u).Where("chat_id = ? AND active = ?", in.ChatID, true).Take(&b).Error
+		if err == nil {
+			hasBinding = true
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) || u == nil || (in.CustomerID == "" && strings.TrimSpace(in.CustomerName) == "") {
+			return t, err
+		}
+	} else if u == nil || (in.CustomerID == "" && strings.TrimSpace(in.CustomerName) == "") {
 		return t, inputError("请提供企微群标识")
 	}
-	if err := s.scoped(db, u).Where("chat_id = ? AND active = ?", in.ChatID, true).Take(&b).Error; err != nil {
-		return t, err
-	}
 	t.TicketInput = in.TicketInput
-	t.Source, t.WecomChatID, t.WecomMsgID = "企微群截图", b.ChatID, in.MsgID
-	t.Customer, t.ChannelName = b.Customer, b.ChannelName
-	if u == nil || t.AssigneeID == "" {
-		t.AssigneeID = b.DefaultAssigneeID
-		t.AssigneeName = ""
-	}
-	if u != nil && in.CustomerID != "" && in.CustomerID != b.CustomerID {
-		// 人工纠正客户后解除原群关联，避免把新客户的信息回推给旧群。
-		t.CustomerID, t.ChannelName, t.WecomChatID, t.AssigneeID = in.CustomerID, in.ChannelName, "", in.AssigneeID
+	t.Source, t.WecomMsgID = "企微群截图", in.MsgID
+	if hasBinding {
+		t.WecomChatID = b.ChatID
+		t.Customer, t.ChannelName = b.Customer, b.ChannelName
+		if u == nil || t.AssigneeID == "" {
+			t.AssigneeID = b.DefaultAssigneeID
+			t.AssigneeName = ""
+		}
+		if u != nil && in.CustomerID != "" && in.CustomerID != b.CustomerID {
+			// 人工纠正客户后解除原群关联，避免把新客户的信息回推给旧群。
+			t.CustomerID, t.ChannelName, t.WecomChatID, t.AssigneeID = in.CustomerID, in.ChannelName, "", in.AssigneeID
+		}
 	}
 	text := strings.TrimSpace(in.OCRText)
 	if text == "" {
@@ -206,7 +214,11 @@ func (s service) draft(db *gorm.DB, u *shared.AuthUser, in screenshot) (Ticket, 
 	if err := s.enrich(db, u, &t); err != nil {
 		return t, err
 	}
-	prefix := fmt.Sprintf("wecom/%x/", sha256.Sum256([]byte(b.ChatID+"\x00"+b.CustomerID)))
+	prefixKey := b.ChatID + "\x00" + b.CustomerID
+	if !hasBinding {
+		prefixKey = "manual\x00" + t.CustomerID
+	}
+	prefix := fmt.Sprintf("wecom/%x/", sha256.Sum256([]byte(prefixKey)))
 	if len(in.Image) > 0 {
 		if s.deps.MinIO == nil {
 			return t, errIntegration

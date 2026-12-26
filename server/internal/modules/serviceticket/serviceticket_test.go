@@ -229,6 +229,14 @@ func TestWecomWebhookIdempotency(t *testing.T) {
 	if stored.PushStatus != rep.PushStatus || stored.Content != "已受理" {
 		t.Fatal(stored)
 	}
+	listed := result[[]Ticket](t, request(r, "GET", "/400?id="+first.ID, "", ""))
+	if len(listed) != 1 || listed[0].WecomGroupName != "服务群" || len(listed[0].WecomReplies) != 1 || listed[0].WecomReplies[0].Content != "已受理" {
+		t.Fatalf("列表未回传企微群名与回复: %+v", listed)
+	}
+	manual := result[Ticket](t, request(r, "POST", "/400", `{"source":"企微群截图","customerName":"思乐数据","chatId":"unbound-chat","title":"人工截图补录","ocrText":"AF-2000-FH2130B 告警"}`, ""))
+	if manual.ID == "" || manual.CustomerID != "crm:002082" || manual.WecomChatID != "" {
+		t.Fatalf("人工企微截图建单异常: %+v", manual)
+	}
 	if d.Cfg != nil && os.Getenv("BE12_MIDDLEWARE") == "1" {
 		t.Run("MinIOAndRabbitMQ", func(t *testing.T) { checkMiddleware(t, d, rep) })
 	}

@@ -16,6 +16,9 @@ import (
 type module struct{ *shared.Deps }
 
 func (m module) db(c *gin.Context) *gorm.DB {
+	if m.DB == nil {
+		return nil
+	}
 	// Sensitive fields must not appear in interpolated SQL traces, even in development.
 	return m.DB.WithContext(c.Request.Context()).Session(&gorm.Session{Logger: logger.Discard})
 }
@@ -88,6 +91,14 @@ type certificate struct {
 	DaysLeft    int       `json:"daysLeft"`
 	Warning     bool      `json:"warning"`
 }
+type talentGridRow struct {
+	EmployeeID     string  `json:"employeeId"`
+	Name           string  `json:"name"`
+	Grade          string  `json:"grade"`
+	CompositeScore float64 `json:"compositeScore"`
+	CellID         string  `json:"cellId"`
+}
+
 type recommendation struct {
 	EmployeeID   string   `json:"employeeId"`
 	Name         string   `json:"name"`

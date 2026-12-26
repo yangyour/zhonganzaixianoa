@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   INITIAL_HR_ATTENDANCE,
   INITIAL_HR_CANDIDATES,
@@ -10,10 +10,14 @@ import {
   calcAvgCompetency,
 } from '@/mock/hrSeedData';
 import { isRemoteApiMode } from '@/services/api/auth.api';
+import { getAuthToken } from '@/services/http';
 import {
   canManageCompensation,
   canViewEmployeeSalary,
+  filterAuthorizedPayrolls,
+  filterAuthorizedSalaryLogs,
   hrApi,
+  type HrViewKey,
 } from '@/services/api/hr.api';
 import { useOAStore } from '@/store/OAStoreContext';
 import type {
@@ -75,6 +79,9 @@ interface HRStoreValue extends HrPersistedState {
   activeEmployee360: HrEmployeeArchive | null;
   discoveredContribs: DiscoveredContributionSuggestion[];
   canViewAllSalaries: boolean;
+  serverCanManageCompensation: boolean | null;
+  currentUserRole: string | null;
+  refreshHrView: (view: HrViewKey) => void;
   canViewSalaryOf: (target: { id?: string; empId?: string; name?: string; empName?: string; username?: string }) => boolean;
   openEmployee360: (idOrName: string) => void;
   closeEmployee360: () => void;
@@ -226,24 +233,96 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [state, setState] = useState<HrPersistedState>(() => loadInitialHrState());
   const [drawerEmpId, setDrawerEmpId] = useState<string | null>(null);
+  const [serverCanManageCompensation, setServerCanManageCompensation] = useState<boolean | null>(null);
+  const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
 
-  const canViewAllSalaries = useMemo(() => canManageCompensation(user), [user]);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const lastSyncRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
+  const activeSyncAbortRef = useRef<AbortController | null>(null);
+
+  const canViewAllSalaries = useMemo(
+    () => canManageCompensation(user, serverCanManageCompensation),
+    [user, serverCanManageCompensation]
+  );
   const canViewSalaryOf = useCallback(
     (target: { id?: string; empId?: string; name?: string; empName?: string; username?: string }) =>
-      canViewEmployeeSalary(user, target),
+      canViewEmployeeSalary(user, target, serverCanManageCompensation),
+    [user, serverCanManageCompensation]
+  );
+
+  const refreshHrView = useCallback(
+    (view: HrViewKey) => {
+      if (!isRemoteApiMode() || !user || !getAuthToken()) return;
+      const syncKey = `${user.id}:${user.username}:${view}`;
+      const now = Date.now();
+      if (lastSyncRef.current.key === syncKey && now - lastSyncRef.current.ts < 180) {
+        return;
+      }
+      lastSyncRef.current = { key: syncKey, ts: now };
+
+      activeSyncAbortRef.current?.abort();
+      const controller = new AbortController();
+      activeSyncAbortRef.current = controller;
+
+      void hrApi
+        .syncHrViewSnapshot(view, user, stateRef.current, controller.signal)
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          if (res.source === 'remote') {
+            if (typeof res.data.canManageCompensation === 'boolean') {
+              setServerCanManageCompensation(res.data.canManageCompensation);
+            }
+            if (res.data.currentUserRole) {
+              setCurrentUserRole(res.data.currentUserRole);
+            }
+            setState((prev) => ({
+              ...prev,
+              employees: res.data.employees,
+              candidates: res.data.candidates,
+              attendanceList: res.data.attendanceList,
+              leaveRequests: res.data.leaveRequests,
+              payrollSlips: res.data.payrollSlips,
+              salaryHonorLogs: res.data.salaryHonorLogs,
+              portraitMolds: res.data.portraitMolds,
+            }));
+          }
+        })
+        .catch(() => {
+          // 忽略中断或远端未就绪时的静默降级
+        });
+    },
     [user]
   );
 
+  // 登录账号或角色切换时立即重置后端权限标识，并拉取当前身份的真实 HR 快照
   useEffect(() => {
-    if (!isRemoteApiMode()) return;
+    setServerCanManageCompensation(null);
+    setCurrentUserRole(user?.role || null);
+    if (!isRemoteApiMode() || !user || !getAuthToken()) {
+      return;
+    }
     const controller = new AbortController();
     void hrApi
-      .bootstrapHrState(undefined, controller.signal)
+      .bootstrapHrState(stateRef.current, controller.signal, user)
       .then((res) => {
+        if (controller.signal.aborted) return;
         if (res.source === 'remote') {
+          if (typeof res.data.canManageCompensation === 'boolean') {
+            setServerCanManageCompensation(res.data.canManageCompensation);
+          }
+          if (res.data.currentUserRole) {
+            setCurrentUserRole(res.data.currentUserRole);
+          }
           setState((prev) => ({
             ...prev,
-            ...res.data,
+            employees: res.data.employees,
+            candidates: res.data.candidates,
+            attendanceList: res.data.attendanceList,
+            leaveRequests: res.data.leaveRequests,
+            payrollSlips: res.data.payrollSlips,
+            salaryHonorLogs: res.data.salaryHonorLogs,
+            portraitMolds: res.data.portraitMolds,
           }));
         }
       })
@@ -251,9 +330,17 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         // 忽略中断或远端未就绪时的静默降级
       });
     return () => controller.abort();
+  }, [user?.id, user?.username, user?.personaId]);
+
+  useEffect(() => {
+    return () => {
+      activeSyncAbortRef.current?.abort();
+    };
   }, []);
 
   useEffect(() => {
+    // 远程模式下避免将敏感薪资跨账号写入本地缓存
+    if (isRemoteApiMode()) return;
     try {
       localStorage.setItem(HR_STORAGE_KEY, JSON.stringify(state));
     } catch {
@@ -1184,12 +1271,27 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [pushToast]
   );
 
+  const authorizedPayrollSlips = useMemo(
+    () => filterAuthorizedPayrolls(state.payrollSlips, user, serverCanManageCompensation),
+    [state.payrollSlips, user, serverCanManageCompensation]
+  );
+
+  const authorizedSalaryHonorLogs = useMemo(
+    () => filterAuthorizedSalaryLogs(state.salaryHonorLogs, user, serverCanManageCompensation),
+    [state.salaryHonorLogs, user, serverCanManageCompensation]
+  );
+
   const value = useMemo<HRStoreValue>(
     () => ({
       ...state,
+      payrollSlips: authorizedPayrollSlips,
+      salaryHonorLogs: authorizedSalaryHonorLogs,
       activeEmployee360,
       discoveredContribs,
       canViewAllSalaries,
+      serverCanManageCompensation,
+      currentUserRole,
+      refreshHrView,
       canViewSalaryOf,
       openEmployee360,
       closeEmployee360,
@@ -1219,9 +1321,14 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }),
     [
       state,
+      authorizedPayrollSlips,
+      authorizedSalaryHonorLogs,
       activeEmployee360,
       discoveredContribs,
       canViewAllSalaries,
+      serverCanManageCompensation,
+      currentUserRole,
+      refreshHrView,
       canViewSalaryOf,
       openEmployee360,
       closeEmployee360,

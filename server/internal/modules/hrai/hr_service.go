@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -222,20 +223,35 @@ func gridPosition(grade string, score float64) string {
 	return perf + "-" + comp
 }
 
-func (m module) grid(c *gin.Context) {
-	var rows []struct {
-		EmployeeID     string  `json:"employeeId"`
-		Name           string  `json:"name"`
-		Grade          string  `json:"grade"`
-		CompositeScore float64 `json:"compositeScore"`
-		CellID         string  `json:"cellId"`
-	}
-	err := m.db(c).Raw(`SELECT a.id employee_id,a.name,g.grade,b.composite_score FROM hr_employee_archives a
+func (m module) loadTalentGrid(db *gorm.DB, yearParam string) ([]talentGridRow, error) {
+	var rows []talentGridRow
+	var err error
+	if db.Dialector.Name() == "postgres" {
+		err = db.Raw(`SELECT a.id employee_id,a.name,g.grade,b.composite_score FROM hr_employee_archives a
  JOIN hr_annual_growth_records g ON g.employee_id=a.id JOIN hr_competency_assessments b ON b.employee_id=a.id AND b.year=g.year
- WHERE a.status='active' AND g.year=coalesce(nullif(?,'')::int,extract(year FROM current_date)) ORDER BY a.id`, c.Query("year")).Scan(&rows).Error
+ WHERE a.status='active' AND g.year=coalesce(nullif(?,'')::int,extract(year FROM current_date)) ORDER BY a.id`, yearParam).Scan(&rows).Error
+	} else {
+		year := time.Now().Year()
+		if y := strings.TrimSpace(yearParam); y != "" {
+			if parsed, e := strconv.Atoi(y); e == nil {
+				year = parsed
+			}
+		}
+		err = db.Raw(`SELECT a.id AS employee_id,a.name,g.grade,b.composite_score FROM hr_employee_archives a
+ JOIN hr_annual_growth_records g ON g.employee_id=a.id JOIN hr_competency_assessments b ON b.employee_id=a.id AND b.year=g.year
+ WHERE a.status='active' AND g.year=? ORDER BY a.id`, year).Scan(&rows).Error
+	}
+	if rows == nil {
+		rows = make([]talentGridRow, 0)
+	}
 	for i, r := range rows {
 		rows[i].CellID = gridPosition(r.Grade, r.CompositeScore)
 	}
+	return rows, err
+}
+
+func (m module) grid(c *gin.Context) {
+	rows, err := m.loadTalentGrid(m.db(c), c.Query("year"))
 	result(c, rows, err)
 }
 
@@ -314,10 +330,29 @@ func (m module) roi(c *gin.Context) {
 		Received   float64  `json:"received"`
 		ROI        *float64 `json:"roi"`
 	}
-	err := m.db(c).Raw(`SELECT a.id employee_id,p.base_salary*12 annual_cost,
+	db := m.db(c)
+	var err error
+	if db.Dialector.Name() == "postgres" {
+		err = db.Raw(`SELECT a.id employee_id,p.base_salary*12 annual_cost,
  coalesce((SELECT sum(received_amount) FROM com_sales_contracts WHERE owner_id=a.id AND created_at>=date_trunc('year',current_date)),0) received
  FROM hr_employee_archives a JOIN LATERAL (SELECT base_salary FROM hr_payroll_slips WHERE employee_id=a.id AND month<=current_date ORDER BY month DESC LIMIT 1) p ON true
  WHERE a.status='active' ORDER BY a.id`).Scan(&rows).Error
+	} else {
+		err = db.Raw(`SELECT a.id AS employee_id,
+ coalesce((SELECT base_salary FROM hr_payroll_slips WHERE employee_id=a.id ORDER BY month DESC LIMIT 1), 0)*12 AS annual_cost,
+ coalesce((SELECT sum(received_amount) FROM com_sales_contracts WHERE owner_id=a.id), 0) AS received
+ FROM hr_employee_archives a
+ WHERE a.status='active' AND EXISTS (SELECT 1 FROM hr_payroll_slips WHERE employee_id=a.id)
+ ORDER BY a.id`).Scan(&rows).Error
+	}
+	if rows == nil {
+		rows = make([]struct {
+			EmployeeID string   `json:"employeeId"`
+			AnnualCost float64  `json:"annualCost"`
+			Received   float64  `json:"received"`
+			ROI        *float64 `json:"roi"`
+		}, 0)
+	}
 	for i, r := range rows {
 		if r.AnnualCost > 0 {
 			ratio := math.Round(r.Received/r.AnnualCost*100) / 100

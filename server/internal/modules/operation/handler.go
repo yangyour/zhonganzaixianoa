@@ -3,15 +3,58 @@ package operation
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
+
+var errChecksIncomplete = errors.New("请先完成两项续签核验，再确认赢单")
+
+func buildRenewalContractNo(renewalNo string) string {
+	trimmed := strings.TrimSpace(renewalNo)
+	trimmed = strings.TrimPrefix(trimmed, "XF-")
+	if trimmed == "" {
+		trimmed = uuid.NewString()[:8]
+	}
+	return "XSHT-XF-" + trimmed
+}
+
+func matchesExpirySelection(days int, expiryFilter, bucket string) bool {
+	if bucket != "" {
+		switch bucket {
+		case "expired":
+			return days < 0
+		case "30d":
+			return days >= 0 && days <= 30
+		case "60d":
+			return days >= 31 && days <= 60
+		case "90d":
+			return days >= 61 && days <= 90
+		default:
+			return true
+		}
+	}
+	switch expiryFilter {
+	case "已过保":
+		return days < 0
+	case "30天内":
+		return days >= 0 && days <= 30
+	case "60天内":
+		return days >= 0 && days <= 60
+	case "90天内":
+		return days >= 0 && days <= 90
+	default:
+		return true
+	}
+}
 
 func (s service) db(c *gin.Context) *gorm.DB { return s.deps.DB.WithContext(c.Request.Context()) }
 
@@ -65,32 +108,41 @@ func listFilters(c *gin.Context, q *gorm.DB, fields string) *gorm.DB {
 }
 
 func (s service) renewals(c *gin.Context) {
-	q := s.scoped(s.db(c), shared.CurrentUser(c), "op_renewal_projects")
-	q = listFilters(c, q, "customer_name,renewal_no,sn_code,orig_contract_no")
-	if pool := c.Query("pool"); pool != "" {
-		q = q.Where("win_status=?", pool)
-	}
+	u := shared.CurrentUser(c)
+	board := strings.HasSuffix(c.Request.URL.Path, "/board")
 	bucket := c.Query("expiryBucket")
+	expiryFilter := c.Query("expiryFilter")
 	switch bucket {
-	case "":
-		switch c.Query("expiryFilter") {
-		case "已过保":
-			bucket = "expired"
-		case "30天内", "60天内", "90天内":
-			days := map[string]int{"30天内": 30, "60天内": 60, "90天内": 90}[c.Query("expiryFilter")]
-			q = q.Where("service_end BETWEEN "+today+" AND "+today+"+?::integer", days)
-		}
-	case "expired", "30d", "60d", "90d":
+	case "", "expired", "30d", "60d", "90d":
 	default:
 		response.BadRequest(c, "到期区间无效")
 		return
 	}
-	if bucket == "expired" {
-		q = q.Where("service_end<" + today)
-	} else if bucket != "" {
-		limits := map[string][2]int{"30d": {0, 30}, "60d": {31, 60}, "90d": {61, 90}}[bucket]
-		q = q.Where("service_end BETWEEN "+today+"+?::integer AND "+today+"+?::integer", limits[0], limits[1])
+
+	q := s.scoped(s.db(c), u, "op_renewal_projects")
+	q = listFilters(c, q, "customer_name,renewal_no,sn_code,orig_contract_no")
+	if pool := c.Query("pool"); pool != "" {
+		q = q.Where("win_status=?", pool)
 	}
+	if !board {
+		switch bucket {
+		case "":
+			switch expiryFilter {
+			case "已过保":
+				bucket = "expired"
+			case "30天内", "60天内", "90天内":
+				days := map[string]int{"30天内": 30, "60天内": 60, "90天内": 90}[expiryFilter]
+				q = q.Where("service_end BETWEEN "+today+" AND "+today+"+?::integer", days)
+			}
+		}
+		if bucket == "expired" {
+			q = q.Where("service_end<" + today)
+		} else if bucket != "" {
+			limits := map[string][2]int{"30d": {0, 30}, "60d": {31, 60}, "90d": {61, 90}}[bucket]
+			q = q.Where("service_end BETWEEN "+today+"+?::integer AND "+today+"+?::integer", limits[0], limits[1])
+		}
+	}
+
 	rows := []renewal{}
 	err := q.Select(`id,renewal_no,asset_id,target_year,customer_id,customer_name,orig_contract_no,vendor_brand,
  progress,renewal_checks,extra,sn_code,service_end::text AS service_end,win_status,stage,estimated_amount,sum(estimated_amount) OVER (PARTITION BY win_status) AS pool_amount,owner_id,owner_name,dept_id,
@@ -99,6 +151,101 @@ func (s service) renewals(c *gin.Context) {
 		return
 	}
 	show := s.showAmount(c)
+	if board {
+		var metaRows []struct {
+			VendorBrand string
+			OwnerName   string
+		}
+		if err := s.scoped(s.db(c), u, "op_renewal_projects").
+			Select("DISTINCT vendor_brand, owner_name").
+			Find(&metaRows).Error; failed(c, err) {
+			return
+		}
+		brandSet := map[string]bool{}
+		ownerSet := map[string]bool{}
+		for _, m := range metaRows {
+			if b := NormalizeVendorBrand(m.VendorBrand); b != "" {
+				brandSet[b] = true
+			}
+			if o := strings.TrimSpace(m.OwnerName); o != "" {
+				ownerSet[o] = true
+			}
+		}
+		brands := make([]string, 0, len(brandSet))
+		for b := range brandSet {
+			brands = append(brands, b)
+		}
+		sort.Strings(brands)
+		owners := make([]string, 0, len(ownerSet))
+		for o := range ownerSet {
+			owners = append(owners, o)
+		}
+		sort.Strings(owners)
+
+		expiryCounts := gin.H{
+			"all":      len(rows),
+			"expired":  0,
+			"within30": 0,
+			"within60": 0,
+			"within90": 0,
+		}
+		items := make([]gin.H, 0, len(rows))
+		for _, row := range rows {
+			row.ExpiryBucket = expiryBucket(row.DaysToExpiry)
+			row.VendorBrand = NormalizeVendorBrand(row.VendorBrand)
+			if row.DaysToExpiry < 0 {
+				expiryCounts["expired"] = expiryCounts["expired"].(int) + 1
+			} else {
+				if row.DaysToExpiry <= 30 {
+					expiryCounts["within30"] = expiryCounts["within30"].(int) + 1
+				}
+				if row.DaysToExpiry <= 60 {
+					expiryCounts["within60"] = expiryCounts["within60"].(int) + 1
+				}
+				if row.DaysToExpiry <= 90 {
+					expiryCounts["within90"] = expiryCounts["within90"].(int) + 1
+				}
+			}
+			if !matchesExpirySelection(row.DaysToExpiry, expiryFilter, bucket) {
+				continue
+			}
+			if !show {
+				row.EstimatedAmount = nil
+			}
+			checks := row.RenewalChecks
+			if len(checks) != 2 {
+				checks = []bool{false, false}
+			}
+			items = append(items, gin.H{
+				"id":                 row.ID,
+				"code":               row.RenewalNo,
+				"customer":           row.CustomerName,
+				"owner":              row.OwnerName,
+				"title":              row.VendorBrand + " 维保续费",
+				"brand":              row.VendorBrand,
+				"status":             row.WinStatus,
+				"stage":              row.Stage,
+				"amount":             row.EstimatedAmount,
+				"date":               row.ServiceEnd,
+				"expiryDate":         row.ServiceEnd,
+				"daysToExpiry":       row.DaysToExpiry,
+				"snCode":             row.SNCode,
+				"linkedContractCode": row.OrigContractNo,
+				"progress":           row.Progress,
+				"renewalChecks":      checks,
+				"extra":              row.Extra,
+			})
+		}
+		response.OK(c, gin.H{
+			"items":        items,
+			"expiryCounts": expiryCounts,
+			"brands":       brands,
+			"owners":       owners,
+			"amountMasked": !show,
+		})
+		return
+	}
+
 	type pool struct {
 		Items  []renewal `json:"items"`
 		Count  int       `json:"count"`
@@ -112,8 +259,6 @@ func (s service) renewals(c *gin.Context) {
 		}
 		pools[name] = p
 	}
-	board := strings.HasSuffix(c.Request.URL.Path, "/board")
-	items := []gin.H{}
 	for _, row := range rows {
 		row.ExpiryBucket = expiryBucket(row.DaysToExpiry)
 		row.VendorBrand = NormalizeVendorBrand(row.VendorBrand)
@@ -123,20 +268,134 @@ func (s service) renewals(c *gin.Context) {
 		} else {
 			row.EstimatedAmount = nil
 		}
-		if board {
-			items = append(items, gin.H{"id": row.ID, "code": row.RenewalNo, "customer": row.CustomerName, "owner": row.OwnerName,
-				"title": row.VendorBrand + " 维保续费", "brand": row.VendorBrand, "status": row.WinStatus, "amount": row.EstimatedAmount,
-				"date": row.ServiceEnd, "expiryDate": row.ServiceEnd, "daysToExpiry": row.DaysToExpiry, "snCode": row.SNCode, "linkedContractCode": row.OrigContractNo, "progress": row.Progress, "renewalChecks": row.RenewalChecks, "extra": row.Extra})
-			continue
-		}
 		p.Count++
 		p.Items = append(p.Items, row)
 	}
-	if board {
-		response.OK(c, items)
+	response.OK(c, gin.H{"pools": pools, "total": len(rows)})
+}
+
+func (s service) confirmRenewalWin(c *gin.Context) {
+	var in struct {
+		RenewalChecks  []bool   `json:"renewalChecks"`
+		Amount         *float64 `json:"amount"`
+		IdempotencyKey string   `json:"idempotencyKey"`
+	}
+	if c.Request.Body != nil && c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&in); err != nil && !errors.Is(err, io.EOF) {
+			response.BadRequest(c, "请检查续费赢单确认参数")
+			return
+		}
+	}
+	if in.RenewalChecks != nil && len(in.RenewalChecks) != 2 {
+		response.BadRequest(c, "请检查续费核验项")
 		return
 	}
-	response.OK(c, gin.H{"pools": pools, "total": len(rows)})
+	if in.Amount != nil && (*in.Amount < 0 || *in.Amount >= 1e16) {
+		response.BadRequest(c, "请检查续费金额")
+		return
+	}
+
+	id := strings.TrimSpace(c.Param("id"))
+	if id == "" {
+		response.BadRequest(c, "续费项目 ID 不能为空")
+		return
+	}
+
+	u := shared.CurrentUser(c)
+	db := s.db(c)
+	now := time.Now()
+	var (
+		contractCode string
+		finalAmount  float64
+	)
+
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var row renewal
+		err := s.scoped(tx, u, "op_renewal_projects").
+			Select("id,renewal_no,asset_id,target_year,customer_id,customer_name,orig_contract_no,vendor_brand,sn_code,service_end::text AS service_end,win_status,stage,progress,renewal_checks,extra,estimated_amount,owner_id,owner_name,dept_id").
+			Where("id=?", id).
+			Take(&row).Error
+		if err != nil {
+			return err
+		}
+
+		checks := row.RenewalChecks
+		if in.RenewalChecks != nil {
+			checks = in.RenewalChecks
+		}
+		if len(checks) != 2 || !checks[0] || !checks[1] {
+			return errChecksIncomplete
+		}
+
+		if row.EstimatedAmount != nil {
+			finalAmount = *row.EstimatedAmount
+		}
+		if in.Amount != nil && *in.Amount > 0 {
+			finalAmount = *in.Amount
+		}
+
+		checksJSON, _ := json.Marshal([]bool{true, true})
+		extra := strings.TrimSpace(row.Extra)
+		if !strings.Contains(extra, "已确认续约成单") {
+			if extra == "" {
+				extra = "双项核验通过 · 已确认续约成单"
+			} else {
+				extra = extra + " · 已确认续约成单"
+			}
+		}
+
+		patch := map[string]any{
+			"win_status":     "必签",
+			"stage":          "已签约",
+			"progress":       100,
+			"renewal_checks": string(checksJSON),
+			"extra":          extra,
+			"updated_at":     now,
+		}
+		if in.Amount != nil && *in.Amount > 0 {
+			patch["estimated_amount"] = *in.Amount
+		}
+		res := s.scoped(tx, u, "op_renewal_projects").Where("id=?", id).Updates(patch)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+
+		if finalAmount > 0 {
+			contractCode = buildRenewalContractNo(row.RenewalNo)
+			brand := NormalizeVendorBrand(row.VendorBrand)
+			title := strings.TrimSpace(row.CustomerName + " " + brand + " 续约合同")
+			if err := tx.Exec(`INSERT INTO com_sales_contracts
+ (id,contract_no,title,project_id,customer_id,customer_name,owner_id,owner_name,dept_id,brand,contract_mode,total_amount,fulfillment_node,progress_pct,status)
+ VALUES (?,?,?,?,?,?,?,?,?,?,'自产',?,'待审批',15,'履约中')
+ ON CONFLICT (contract_no) DO NOTHING`,
+				uuid.NewString(), contractCode, title, row.ID, row.CustomerID, row.CustomerName,
+				row.OwnerID, row.OwnerName, row.DeptID, brand, finalAmount).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, errChecksIncomplete) {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	if failed(c, err) {
+		return
+	}
+
+	data := gin.H{
+		"id":           id,
+		"contractCode": contractCode,
+		"confirmedAt":  now.Format(time.RFC3339),
+		"winStatus":    "必签",
+		"stage":        "已签约",
+		"progress":     100,
+	}
+	s.audit(c, "renewals.confirm_win", id, data)
+	response.OK(c, data)
 }
 
 func (s service) updateRenewal(c *gin.Context) {
@@ -244,6 +503,8 @@ func (s service) vendorMatrix(c *gin.Context) {
 		expiring += v.ExpiringAssetCount
 		if v.ContractAmountWan != nil {
 			signed += *v.ContractAmountWan
+		}
+		if v.PipelineAmountWan != nil {
 			pipeline += *v.PipelineAmountWan
 		}
 		var list []brandDetail
@@ -274,6 +535,9 @@ func (s service) vendorMatrix(c *gin.Context) {
 	if s.showAmount(c) {
 		summary["totalContractWan"] = signed
 		summary["totalPipelineWan"] = pipeline
+	} else {
+		summary["totalContractWan"] = nil
+		summary["totalPipelineWan"] = nil
 	}
 	response.OK(c, gin.H{"vendors": rows, "detailRows": details, "sourceCounts": counts, "summary": summary})
 }

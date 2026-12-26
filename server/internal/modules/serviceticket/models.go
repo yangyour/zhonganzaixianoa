@@ -57,11 +57,13 @@ type Ticket struct {
 	WarrantyExpired  bool       `json:"warrantyExpired" gorm:"-"`
 	SuggestRenewal   bool       `json:"suggestRenewal" gorm:"-"`
 	WecomChatID      string     `json:"wecomChatId"`
+	WecomGroupName   string     `json:"wecomGroupName,omitempty" gorm:"-"`
 	WecomMsgID       string     `json:"wecomMsgId"`
 	ScreenshotKey    string     `json:"screenshotKey"`
 	OCRExtractedJSON extraction `json:"ocrExtractedJson" gorm:"column:ocr_extracted_json;serializer:json;type:jsonb"`
 	Status           string     `json:"status"`
 	WorkHours        float64    `json:"workHours"`
+	WecomReplies     []reply    `json:"wecomReplies,omitempty" gorm:"-"`
 	CreatedAt        time.Time  `json:"createdAt"`
 	ClosedAt         *time.Time `json:"closedAt"`
 }

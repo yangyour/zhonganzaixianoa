@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -14,6 +14,8 @@ import {
   Code2,
   Compass,
   Download,
+  Eye,
+  EyeOff,
   FileBadge2,
   GraduationCap,
   Lock,
@@ -95,8 +97,10 @@ import {
 } from '@/components/ui/TableKit';
 import { calcPortraitMatchScore } from '@/mock/hrSeedData';
 import {
+  canManageCompensation,
   filterAuthorizedPayrolls,
   filterAuthorizedSalaryLogs,
+  maskSalaryDisplay,
 } from '@/services/api/hr.api';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
@@ -137,7 +141,12 @@ export const EmployeeArchivePage: React.FC = () => {
     openEmployee360,
     getLiveOaMetrics,
     addEmployee,
+    refreshHrView,
   } = useHRStore();
+
+  useEffect(() => {
+    refreshHrView('employeeArchive');
+  }, [refreshHrView]);
 
   const [statusFilter, setStatusFilter] = useState<'active' | 'probation' | 'resigned' | 'all'>('all');
   const [empViewMode, setEmpViewMode] = useState<'table' | 'org' | 'certs'>('table');
@@ -334,8 +343,8 @@ export const EmployeeArchivePage: React.FC = () => {
               setKeyword(v);
               setPage(1);
             }}
-            placeholder="搜索姓名、工号、认证..."
-            widthClass="w-40"
+            placeholder="搜索姓名、工号、认证"
+            widthClass="w-52"
           />
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -437,7 +446,7 @@ export const EmployeeArchivePage: React.FC = () => {
           label="离职封存留底"
           value={stats.resigned}
           unit="份"
-          subLabel="全周期留痕供人才画像对照"
+          subLabel={`档案总数 ${employees.length} 份`}
           icon={<Briefcase className="h-3.5 w-3.5" />}
           tone="slate"
         />
@@ -459,7 +468,7 @@ export const EmployeeArchivePage: React.FC = () => {
       ) : (
       <DataTableCard>
         <div className="overflow-x-auto">
-          <table className="oa-table min-w-[1080px] text-xs">
+          <table className="oa-table w-full min-w-[960px] text-xs">
             <thead>
               <tr>
                 <SortableTh
@@ -467,33 +476,33 @@ export const EmployeeArchivePage: React.FC = () => {
                   sortKey="empCode"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="pl-5 pr-3"
+                  className="pl-4 pr-2"
                 />
-                <th className="whitespace-nowrap px-3 py-2.5">部门与岗位序列</th>
+                <th className="whitespace-nowrap px-2 py-2.5">部门与岗位</th>
                 <SortableTh
                   label="学历与司龄"
                   sortKey="workYears"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className="px-2"
                 />
-                <th className="whitespace-nowrap px-3 py-2.5">原厂与专业认证</th>
+                <th className="whitespace-nowrap px-2 py-2.5">原厂与专业认证</th>
                 <SortableTh
-                  label="绩效 / 调薪趋势"
+                  label="绩效 / 调薪"
                   sortKey="perf"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className="px-2"
                 />
                 <SortableTh
-                  label="能力与贡献（对比标杆）"
+                  label="能力与贡献"
                   sortKey="competency"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className="px-2"
                 />
-                <th className="whitespace-nowrap px-3 py-2.5">状态</th>
-                <th className="whitespace-nowrap py-2.5 pl-3 pr-5 text-right">操作</th>
+                <th className="whitespace-nowrap px-2 py-2.5">状态</th>
+                <th className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -536,9 +545,9 @@ export const EmployeeArchivePage: React.FC = () => {
                         emp.status === '已离职' ? 'opacity-75' : ''
                       }`}
                     >
-                      <td className={`min-w-[172px] whitespace-nowrap pl-5 pr-3 ${cellPy}`}>
-                        <div className="flex items-center gap-2.5">
-                          <AvatarChip name={emp.name} size="md" />
+                      <td className={`min-w-[152px] whitespace-nowrap pl-4 pr-2 ${cellPy}`}>
+                        <div className="flex items-center gap-2">
+                          <AvatarChip name={emp.name} size="sm" />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 whitespace-nowrap">
                               <span className="font-semibold text-slate-900">{emp.name}</span>
@@ -553,46 +562,56 @@ export const EmployeeArchivePage: React.FC = () => {
                           </div>
                         </div>
                       </td>
-                      <td className={`whitespace-nowrap px-3 ${cellPy}`}>
-                        <div className="font-semibold text-slate-800">{emp.title}</div>
+                      <td className={`max-w-[176px] px-2 ${cellPy}`}>
+                        <div className="truncate font-semibold text-slate-800" title={emp.title}>
+                          {emp.title}
+                        </div>
                         <div className="mt-1 flex items-center gap-1.5">
-                          <span className="text-[11px] text-slate-400">{emp.dept}</span>
+                          <span className="max-w-[104px] truncate text-[11px] text-slate-400" title={emp.dept}>
+                            {emp.dept}
+                          </span>
                           <TrackLevelChip track={emp.track} level={emp.level} compact />
                         </div>
                       </td>
-                      <td className={`px-3 ${cellPy}`}>
-                        <div className="font-medium text-slate-800">
+                      <td className={`max-w-[144px] px-2 ${cellPy}`}>
+                        <div className="truncate font-medium text-slate-800" title={`${emp.education} · ${emp.school}`}>
                           {emp.education} · {emp.school}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
-                          {emp.major} · {emp.workYears} 年
+                        <div className="mt-0.5 truncate text-[11px] text-slate-400 tabular-nums" title={`${emp.major} · ${emp.workYears} 年`}>
+                          {emp.major} · {emp.workYears}年
                         </div>
                       </td>
-                      <td className={`px-3 ${cellPy}`}>
+                      <td className={`max-w-[148px] px-2 ${cellPy}`}>
                         <div className="flex flex-wrap items-center gap-1">
-                          {vendorCerts.slice(0, 3).map((vc) => (
+                          {vendorCerts.slice(0, 2).map((vc) => (
                             <VendorLogo key={vc.id} brand={vc.vendor!} size="xs" variant="pill" />
                           ))}
-                          {industryCerts.slice(0, 1).map((ic) => (
-                            <span
-                              key={ic.id}
-                              className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200"
-                            >
-                              {ic.name.split(' ')[0]}
+                          {vendorCerts.length > 2 && (
+                            <span className="rounded-full bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 tabular-nums">
+                              +{vendorCerts.length - 2}
                             </span>
-                          ))}
+                          )}
+                          {vendorCerts.length < 2 &&
+                            industryCerts.slice(0, 1).map((ic) => (
+                              <span
+                                key={ic.id}
+                                className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200"
+                              >
+                                {ic.name.split(' ')[0]}
+                              </span>
+                            ))}
                           {vendorCerts.length === 0 && industryCerts.length === 0 && (
                             <span className="text-slate-400">基础学历在档</span>
                           )}
                         </div>
                       </td>
-                      <td className={`px-3 ${cellPy}`}>
+                      <td className={`px-2 ${cellPy}`}>
                         {(() => {
                           const showSalary = canViewSalaryOf(emp);
                           return (
-                            <div className="flex items-center gap-2.5">
+                            <div className="flex items-center gap-2">
                               <div className="space-y-0.5">
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-1">
                                   <StatusBadge value={emp.currentPerfGrade} />
                                   {showSalary && latestRec && latestRec.raisePercent > 0 && (
                                     <span className="text-[11px] font-semibold text-[#0F8A5F] tabular-nums">
@@ -603,7 +622,7 @@ export const EmployeeArchivePage: React.FC = () => {
                                 {latestRec && latestRec.honors.length > 0 && (
                                   <div className="flex items-center gap-1 text-[10.5px] font-medium text-[#B45309]">
                                     <Award className="h-3 w-3 shrink-0" />
-                                    <span className="max-w-[120px] truncate">{latestRec.honors[0]}</span>
+                                    <span className="max-w-[92px] truncate">{latestRec.honors[0]}</span>
                                   </div>
                                 )}
                               </div>
@@ -611,8 +630,8 @@ export const EmployeeArchivePage: React.FC = () => {
                                 <Sparkline
                                   data={salaryPoints}
                                   color={latestRec?.raisePercent ? '#0F8A5F' : '#94A3B8'}
-                                  width={48}
-                                  height={20}
+                                  width={38}
+                                  height={18}
                                   showEndDot={false}
                                 />
                               )}
@@ -620,13 +639,13 @@ export const EmployeeArchivePage: React.FC = () => {
                           );
                         })()}
                       </td>
-                      <td className={`px-3 ${cellPy}`}>
-                        <div className="w-32 space-y-1">
+                      <td className={`px-2 ${cellPy}`}>
+                        <div className="w-24 space-y-1">
                           <div className="flex items-center justify-between text-[11px] tabular-nums">
-                            <span className="font-bold text-slate-900">{live.competencyComposite} 分</span>
+                            <span className="font-bold text-slate-900">{live.competencyComposite}分</span>
                             {live.contributionPoints > 0 && (
                               <span className="font-semibold text-[#2356D8]">
-                                +{live.contributionPoints} 贡献
+                                +{live.contributionPoints}
                               </span>
                             )}
                           </div>
@@ -638,11 +657,11 @@ export const EmployeeArchivePage: React.FC = () => {
                           />
                         </div>
                       </td>
-                      <td className={`px-3 ${cellPy}`}>
+                      <td className={`whitespace-nowrap px-2 ${cellPy}`}>
                         <StatusBadge value={emp.status} />
                       </td>
                       <td
-                        className={`pl-3 pr-5 text-right ${cellPy}`}
+                        className={`whitespace-nowrap pl-2 pr-4 text-right ${cellPy}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           openEmployee360(emp.id);
@@ -914,7 +933,12 @@ export const RecruitmentPage: React.FC = () => {
     addCandidate,
     advanceCandidateStage,
     onboardCandidate,
+    refreshHrView,
   } = useHRStore();
+
+  useEffect(() => {
+    refreshHrView('recruitment');
+  }, [refreshHrView]);
 
   const [stageTab, setStageTab] = useState<'全部' | HrCandidateStage>('全部');
   const [recruitView, setRecruitView] = useState<'table' | 'kanban'>('table');
@@ -1079,8 +1103,8 @@ export const RecruitmentPage: React.FC = () => {
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="搜索候选人、资质..."
-            widthClass="w-40"
+            placeholder="搜索候选人、资质"
+            widthClass="w-48"
           />
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -1127,7 +1151,7 @@ export const RecruitmentPage: React.FC = () => {
           value={highMatchCount}
           unit="人"
           progress={Math.round((highMatchCount / Math.max(1, candidates.length)) * 100)}
-          subLabel="契合度 ≥ 85% 优先推进"
+          subLabel="契合度 ≥ 85%"
           icon={<Sparkles className="h-3.5 w-3.5" />}
           tone="emerald"
         />
@@ -1135,7 +1159,7 @@ export const RecruitmentPage: React.FC = () => {
           label="Offer 待入职"
           value={offerCount}
           unit="人"
-          subLabel="办理入职即刻转入全周期档案"
+          subLabel={`Offer 率 ${Math.round(((offerCount + candidates.filter((c) => c.stage === '已入职').length) / Math.max(1, candidates.length)) * 100)}%`}
           icon={<UserCheck className="h-3.5 w-3.5" />}
           tone="amber"
         />
@@ -1143,7 +1167,7 @@ export const RecruitmentPage: React.FC = () => {
           label="已入职转化"
           value={candidates.filter((c) => c.stage === '已入职').length}
           unit="人"
-          subLabel="入职后持续跟踪试用期表现"
+          subLabel={`共 ${candidates.length} 名候选人`}
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone="teal"
         />
@@ -1152,7 +1176,7 @@ export const RecruitmentPage: React.FC = () => {
       {/* 上半区：左 6 阶招聘漏斗 + 右当前选才标杆模具参考 */}
       <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 xl:grid-cols-12">
         <SurfaceCard
-          title="招聘转化漏斗（点击阶段直筛候选人）"
+          title="招聘转化漏斗"
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           extra={
             stageTab !== '全部' && (
@@ -1245,16 +1269,16 @@ export const RecruitmentPage: React.FC = () => {
           className="xl:col-span-5"
         >
           <div className="space-y-3 text-xs">
-            <div className="grid grid-cols-1 gap-2 rounded-lg border border-[#EDF2F7] bg-[#FAFBFD] p-3">
-              <div className="flex items-start justify-between gap-2">
+            <div className="divide-y divide-[#EDF2F7]">
+              <div className="flex items-start justify-between gap-2 pb-2">
                 <span className="shrink-0 text-slate-400">学历要求</span>
                 <span className="text-right font-medium text-slate-800">{previewMold.educationReq}</span>
               </div>
-              <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start justify-between gap-2 py-2">
                 <span className="shrink-0 text-slate-400">经验要求</span>
                 <span className="text-right font-medium text-slate-800">{previewMold.expReq}</span>
               </div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 pt-2">
                 <span className="shrink-0 text-slate-400">优先原厂资质</span>
                 <div className="flex flex-wrap justify-end gap-1">
                   {previewMold.coreVendors.map((v) => (
@@ -1263,7 +1287,7 @@ export const RecruitmentPage: React.FC = () => {
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5 border-t border-[#EDF2F7] pt-3">
               {previewMold.hiringTraits.map((t) => (
                 <span
                   key={t}
@@ -1289,30 +1313,30 @@ export const RecruitmentPage: React.FC = () => {
       ) : (
       <DataTableCard>
         <div className="overflow-x-auto">
-          <table className="oa-table min-w-[1100px] text-xs">
+          <table className="oa-table w-full min-w-[960px] text-xs">
             <thead>
               <tr>
-                <th className="whitespace-nowrap py-2.5 pl-5 pr-3">候选人 / 编号</th>
-                <th className="whitespace-nowrap px-3 py-2.5">应聘岗位 / 序列</th>
+                <th className="whitespace-nowrap py-2.5 pl-4 pr-2">候选人</th>
+                <th className="whitespace-nowrap px-2 py-2.5">应聘岗位</th>
                 <SortableTh
                   label="学历与履历"
                   sortKey="workYears"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className="px-2"
                 />
-                <th className="whitespace-nowrap px-3 py-2.5">原厂资质</th>
+                <th className="whitespace-nowrap px-2 py-2.5">原厂资质</th>
                 <SortableTh
-                  label="画像契合"
+                  label="契合度"
                   sortKey="matchScore"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
                   align="center"
-                  className="px-3"
+                  className="px-2"
                 />
-                <th className="whitespace-nowrap px-3 py-2.5">面试进度轨迹</th>
-                <th className="whitespace-nowrap px-3 py-2.5">面试结论</th>
-                <th className="whitespace-nowrap py-2.5 pl-3 pr-5 text-right">流转操作</th>
+                <th className="whitespace-nowrap px-2 py-2.5">面试进度</th>
+                <th className="whitespace-nowrap px-2 py-2.5">面试结论</th>
+                <th className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -1333,52 +1357,61 @@ export const RecruitmentPage: React.FC = () => {
                     onClick={() => setInterviewCandId(c.id)}
                     className="oa-row cursor-pointer"
                   >
-                    <td className={`min-w-[186px] whitespace-nowrap pl-5 pr-3 ${cellPy}`}>
-                      <div className="flex items-center gap-2.5">
-                        <AvatarChip name={c.name} size="md" />
-                        <div>
+                    <td className={`whitespace-nowrap pl-4 pr-2 ${cellPy}`}>
+                      <div className="flex items-center gap-2">
+                        <AvatarChip name={c.name} size="sm" />
+                        <div className="min-w-0">
                           <div className="flex items-center gap-1.5 whitespace-nowrap">
                             <span className="font-semibold text-slate-900">{c.name}</span>
+                            <span className="text-[11px] font-medium text-slate-400 tabular-nums">
+                              {c.expectedSalaryK}
+                            </span>
+                          </div>
+                          <div className="mt-0.5">
                             <CodeChip
                               value={c.code}
                               onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
                             />
                           </div>
-                          <div className="mt-0.5 whitespace-nowrap text-[11px] text-slate-400 tabular-nums">
-                            期望 {c.expectedSalaryK}
-                          </div>
                         </div>
                       </div>
                     </td>
-                    <td className={`px-3 ${cellPy}`}>
-                      <div className="font-medium text-slate-800">{c.applyTitle}</div>
+                    <td className={`max-w-[140px] px-2 ${cellPy}`}>
+                      <div className="truncate font-medium text-slate-800" title={c.applyTitle}>
+                        {c.applyTitle}
+                      </div>
                       <div className="mt-0.5">
                         <TrackLevelChip track={c.track} compact />
                       </div>
                     </td>
-                    <td className={`whitespace-nowrap px-3 ${cellPy}`}>
-                      <div className="font-medium text-slate-800">
+                    <td className={`max-w-[144px] px-2 ${cellPy}`}>
+                      <div className="truncate font-medium text-slate-800" title={`${c.education} · ${c.school}`}>
                         {c.education} · {c.school}
                       </div>
-                      <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
-                        {c.lastCompany} · {c.workYears} 年经验
+                      <div className="mt-0.5 truncate text-[11px] text-slate-400 tabular-nums" title={`${c.lastCompany} · ${c.workYears} 年经验`}>
+                        {c.lastCompany} · {c.workYears}年
                       </div>
                     </td>
-                    <td className={`px-3 ${cellPy}`}>
+                    <td className={`max-w-[132px] px-2 ${cellPy}`}>
                       <div className="flex flex-wrap items-center gap-1">
-                        {c.vendorCerts.map((v) => (
+                        {c.vendorCerts.slice(0, 2).map((v) => (
                           <VendorLogo key={v} brand={v} size="xs" variant="pill" />
                         ))}
+                        {c.vendorCerts.length > 2 && (
+                          <span className="rounded-full bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 tabular-nums">
+                            +{c.vendorCerts.length - 2}
+                          </span>
+                        )}
                         {c.vendorCerts.length === 0 && (
-                          <span className="text-slate-400">{c.certSummary}</span>
+                          <span className="truncate text-slate-400">{c.certSummary}</span>
                         )}
                       </div>
                     </td>
-                    <td className={`px-3 text-center ${cellPy}`}>
+                    <td className={`px-2 text-center ${cellPy}`}>
                       <RingGauge
                         value={c.matchScore}
-                        size={40}
-                        strokeWidth={4}
+                        size={36}
+                        strokeWidth={3.6}
                         color={
                           c.matchScore >= 85
                             ? '#0F8A5F'
@@ -1389,18 +1422,20 @@ export const RecruitmentPage: React.FC = () => {
                         label={`${c.matchScore}%`}
                       />
                     </td>
-                    <td className={`px-3 ${cellPy}`}>
+                    <td className={`whitespace-nowrap px-2 ${cellPy}`}>
                       <RecruitStageTrack stage={c.stage} />
                     </td>
-                    <td className={`max-w-[230px] px-3 ${cellPy}`}>
-                      <div className="line-clamp-2 text-slate-600">{c.interviewNote}</div>
-                      <div className="mt-0.5 text-[11px] text-slate-400">面试官：{c.interviewer}</div>
+                    <td className={`max-w-[144px] px-2 ${cellPy}`}>
+                      <div className="truncate text-slate-600" title={c.interviewNote}>
+                        {c.interviewNote}
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] text-slate-400">面试官：{c.interviewer}</div>
                     </td>
                     <td
-                      className={`pl-3 pr-5 text-right ${cellPy}`}
+                      className={`whitespace-nowrap pl-2 pr-4 text-right ${cellPy}`}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <div className="inline-flex items-center justify-end gap-1.5">
+                      <div className="inline-flex items-center justify-end gap-1">
                         <ActionPill
                           variant="neutral"
                           onClick={() => setInterviewCandId(c.id)}
@@ -1417,7 +1452,7 @@ export const RecruitmentPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => openEmployee360(c.name)}
-                            className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80 transition hover:bg-emerald-100"
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80 transition hover:bg-emerald-100"
                           >
                             <CheckCircle2 className="h-3 w-3" />
                             查看档案
@@ -1793,7 +1828,12 @@ export const AttendancePage: React.FC = () => {
     openEmployee360,
     submitLeaveRequest,
     decideLeaveRequest,
+    refreshHrView,
   } = useHRStore();
+
+  useEffect(() => {
+    refreshHrView('attendance');
+  }, [refreshHrView]);
 
   const [tab, setTab] = useState<'calendar' | 'monthly' | 'requests'>('calendar');
   const [keyword, setKeyword] = useState('');
@@ -1903,7 +1943,7 @@ export const AttendancePage: React.FC = () => {
           value={fullAttPct}
           unit="%"
           progress={fullAttPct}
-          subLabel={`${fullAttCount} / ${attendanceList.length} 人满勤（应出勤 23 天）`}
+          subLabel={`${fullAttCount} / ${attendanceList.length} 人 · 应出勤 23 天`}
           icon={<CalendarCheck2 className="h-3.5 w-3.5" />}
           tone="emerald"
           highlight
@@ -1913,7 +1953,7 @@ export const AttendancePage: React.FC = () => {
           value={totalOnsiteDays}
           unit="人天"
           sparkline={[62, 71, 79, 84, totalOnsiteDays]}
-          subLabel="本月上门拜访与现场驻点"
+          subLabel={`人均 ${(totalOnsiteDays / Math.max(1, attendanceList.length)).toFixed(1)} 天`}
           icon={<Briefcase className="h-3.5 w-3.5" />}
           tone="brand"
         />
@@ -1921,7 +1961,7 @@ export const AttendancePage: React.FC = () => {
           label="待审批假勤单"
           value={pendingCount}
           unit="单"
-          subLabel={`项目重保与加班累计 ${totalOvertimeHours} 小时`}
+          subLabel={`加班累计 ${totalOvertimeHours} 小时`}
           icon={<Clock3 className="h-3.5 w-3.5" />}
           tone="amber"
         />
@@ -1935,7 +1975,7 @@ export const AttendancePage: React.FC = () => {
               : '0'
           }
           unit="天"
-          subLabel="年假结转截止 2027-03-31"
+          subLabel="结转截止 2027-03-31"
           icon={<UsersRound className="h-3.5 w-3.5" />}
           tone="teal"
         />
@@ -2012,7 +2052,7 @@ export const AttendancePage: React.FC = () => {
         </SurfaceCard>
 
         <SurfaceCard
-          title="重保与加班负荷榜（对比 20h 预警线）"
+          title="重保与加班负荷榜"
           icon={<Clock3 className="h-3.5 w-3.5" />}
           tone="amber"
           className="xl:col-span-5"
@@ -2416,24 +2456,46 @@ export const CompensationPage: React.FC = () => {
     salaryHonorLogs,
     attendanceList,
     canViewAllSalaries,
+    serverCanManageCompensation,
     getLiveOaMetrics,
     openEmployee360,
     releaseAllPendingPayrolls,
     releaseSinglePayroll,
     recordSalaryOrHonor,
+    refreshHrView,
   } = useHRStore();
 
+  useEffect(() => {
+    refreshHrView('compensation');
+  }, [refreshHrView]);
+
+  // 薪酬管理双锁校验：非管理员 / 非 HRBP / 非人事经理 / 后端返回无权时彻底锁死个人视图
+  const hasCompManageAccess = useMemo(
+    () =>
+      Boolean(
+        canViewAllSalaries &&
+          canManageCompensation(user, serverCanManageCompensation) &&
+          (Boolean(user?.isAdmin) ||
+            user?.role === 'HRBP' ||
+            user?.role === '人事经理' ||
+            serverCanManageCompensation === true ||
+            canManageCompensation(user, serverCanManageCompensation))
+      ),
+    [canViewAllSalaries, user, serverCanManageCompensation]
+  );
+
   const visiblePayrolls = useMemo(
-    () => filterAuthorizedPayrolls(payrollSlips, user),
-    [payrollSlips, user]
+    () => filterAuthorizedPayrolls(payrollSlips, user, hasCompManageAccess),
+    [payrollSlips, user, hasCompManageAccess]
   );
   const visibleSalaryHonorLogs = useMemo(
-    () => filterAuthorizedSalaryLogs(salaryHonorLogs, user),
-    [salaryHonorLogs, user]
+    () => filterAuthorizedSalaryLogs(salaryHonorLogs, user, hasCompManageAccess),
+    [salaryHonorLogs, user, hasCompManageAccess]
   );
 
   const [tab, setTab] = useState<'payroll' | 'raises'>('payroll');
   const [keyword, setKeyword] = useState('');
+  const [privacyMasked, setPrivacyMasked] = useState(false);
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [density, setDensity] = useState<TableDensity>('comfortable');
 
@@ -2454,6 +2516,8 @@ export const CompensationPage: React.FC = () => {
   const [honorTitle, setHonorTitle] = useState('');
   const [reason, setReason] = useState('');
 
+  const isMaskedSelf = !hasCompManageAccess && privacyMasked;
+
   const totals = useMemo(() => {
     const base = visiblePayrolls.reduce((s, p) => s + p.basePay, 0);
     const perf = visiblePayrolls.reduce((s, p) => s + p.perfBonus, 0);
@@ -2471,29 +2535,35 @@ export const CompensationPage: React.FC = () => {
       {
         label: '固定基本薪资',
         value: totals.base,
-        displayValue: canViewAllSalaries
+        displayValue: hasCompManageAccess
           ? `¥${(totals.base / 10000).toFixed(2)}万`
+          : isMaskedSelf
+          ? maskSalaryDisplay()
           : `¥${totals.base.toLocaleString()}`,
         color: '#2356D8',
       },
       {
         label: '绩效浮动奖金',
         value: totals.perf,
-        displayValue: canViewAllSalaries
+        displayValue: hasCompManageAccess
           ? `¥${(totals.perf / 10000).toFixed(2)}万`
+          : isMaskedSelf
+          ? maskSalaryDisplay()
           : `¥${totals.perf.toLocaleString()}`,
         color: '#0F8A5F',
       },
       {
         label: '突出贡献激励',
         value: totals.contrib,
-        displayValue: canViewAllSalaries
+        displayValue: hasCompManageAccess
           ? `¥${(totals.contrib / 10000).toFixed(2)}万`
+          : isMaskedSelf
+          ? maskSalaryDisplay()
           : `¥${totals.contrib.toLocaleString()}`,
         color: '#D97706',
       },
     ],
-    [totals, canViewAllSalaries]
+    [totals, hasCompManageAccess, isMaskedSelf]
   );
 
   const filteredPayrolls = useMemo(() => {
@@ -2536,7 +2606,7 @@ export const CompensationPage: React.FC = () => {
   };
 
   const handleSaveAdjust = () => {
-    if (!reason.trim()) return;
+    if (!hasCompManageAccess || !reason.trim()) return;
     recordSalaryOrHonor({
       empId: selEmpId,
       changeType,
@@ -2561,27 +2631,29 @@ export const CompensationPage: React.FC = () => {
             options={[
               {
                 value: 'payroll',
-                label: canViewAllSalaries ? '12月工资条' : '我的电子工资条',
+                label: hasCompManageAccess ? '12月工资条' : '我的个人薪资明细',
                 count: visiblePayrolls.length,
               },
               {
                 value: 'raises',
-                label: canViewAllSalaries ? '调薪与荣誉' : '荣誉与本人调薪',
+                label: hasCompManageAccess ? '调薪与荣誉' : '个人调薪与荣誉',
                 count: visibleSalaryHonorLogs.length,
               },
             ]}
           />
-          <SearchPillInput
-            value={keyword}
-            onChange={setKeyword}
-            placeholder={canViewAllSalaries ? '搜索姓名、部门...' : '搜索记录...'}
-            widthClass="w-40"
-          />
+          {(hasCompManageAccess || tab === 'raises') && (
+            <SearchPillInput
+              value={keyword}
+              onChange={setKeyword}
+              placeholder={hasCompManageAccess ? '搜索姓名、部门' : '搜索记录'}
+              widthClass="w-48"
+            />
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <DensityToggle value={density} onChange={setDensity} />
-          {canViewAllSalaries ? (
+          {hasCompManageAccess ? (
             <>
+              <DensityToggle value={density} onChange={setDensity} />
               <button
                 type="button"
                 onClick={() => setRoiDrawerOpen(true)}
@@ -2618,16 +2690,35 @@ export const CompensationPage: React.FC = () => {
               </button>
             </>
           ) : (
-            <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-xs font-medium text-slate-600">
-              <Lock className="h-3.5 w-3.5 text-[#2356D8]" />
-              仅本人薪酬可见
-            </span>
+            <>
+              <button
+                type="button"
+                onClick={() => setPrivacyMasked((v) => !v)}
+                className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+              >
+                {privacyMasked ? (
+                  <>
+                    <Eye className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+                    显示金额
+                  </>
+                ) : (
+                  <>
+                    <EyeOff className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                    隐藏金额
+                  </>
+                )}
+              </button>
+              <span className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#C7D8FE] bg-[#EEF3FF]/70 px-3 text-xs font-medium text-[#1D46B8]">
+                <Lock className="h-3.5 w-3.5 shrink-0" />
+                个人薪资隐私保护
+              </span>
+            </>
           )}
         </div>
       </FilterToolbar>
 
       <MetricBand cols={4}>
-        {canViewAllSalaries ? (
+        {hasCompManageAccess ? (
           <>
             <MetricTile
               label="本月实发总额"
@@ -2644,7 +2735,7 @@ export const CompensationPage: React.FC = () => {
               value={`¥${(totals.incentive / 10000).toFixed(2)}`}
               unit="万"
               trend={`占比 ${Math.round((totals.incentive / Math.max(1, totals.base + totals.incentive)) * 100)}%`}
-              subLabel="与绩效等级及能力贡献值联动"
+              subLabel={`贡献激励 ¥${(totals.contrib / 10000).toFixed(2)}万`}
               icon={<TrendingUp className="h-3.5 w-3.5" />}
               tone="emerald"
             />
@@ -2652,7 +2743,7 @@ export const CompensationPage: React.FC = () => {
               label="本年调薪与荣誉"
               value={visibleSalaryHonorLogs.length}
               unit="笔"
-              subLabel="已归入员工年度成长档案"
+              subLabel="2026 年度累计"
               icon={<Award className="h-3.5 w-3.5" />}
               tone="amber"
             />
@@ -2661,7 +2752,7 @@ export const CompensationPage: React.FC = () => {
               value={totals.releasedPct}
               unit="%"
               progress={totals.releasedPct}
-              subLabel="支持单份核验与批量发放"
+              subLabel={`${visiblePayrolls.length - totals.pending} / ${visiblePayrolls.length} 份已发放`}
               icon={<UserCheck className="h-3.5 w-3.5" />}
               tone="teal"
             />
@@ -2670,22 +2761,22 @@ export const CompensationPage: React.FC = () => {
           <>
             <MetricTile
               label="本人本月实发"
-              value={`¥${totals.net.toLocaleString()}`}
-              subLabel={visiblePayrolls[0]?.status || '暂未生成工资条'}
+              value={isMaskedSelf ? maskSalaryDisplay() : `¥${totals.net.toLocaleString()}`}
+              subLabel={visiblePayrolls[0]?.status || '暂未生成'}
               icon={<Wallet className="h-3.5 w-3.5" />}
               tone="brand"
               highlight
             />
             <MetricTile
               label="固定基本薪资"
-              value={`¥${totals.base.toLocaleString()}`}
-              subLabel="按当前定级薪档计发"
+              value={isMaskedSelf ? maskSalaryDisplay() : `¥${totals.base.toLocaleString()}`}
+              subLabel={visiblePayrolls[0]?.month || '2026-12'}
               icon={<Briefcase className="h-3.5 w-3.5" />}
               tone="slate"
             />
             <MetricTile
               label="绩效与贡献激励"
-              value={`¥${totals.incentive.toLocaleString()}`}
+              value={isMaskedSelf ? maskSalaryDisplay() : `¥${totals.incentive.toLocaleString()}`}
               trend={`占比 ${Math.round((totals.incentive / Math.max(1, totals.base + totals.incentive)) * 100)}%`}
               icon={<TrendingUp className="h-3.5 w-3.5" />}
               tone="emerald"
@@ -2694,7 +2785,7 @@ export const CompensationPage: React.FC = () => {
               label="年度荣誉与调薪"
               value={visibleSalaryHonorLogs.length}
               unit="条"
-              subLabel="他人薪资严格保密"
+              subLabel="2026 年度"
               icon={<Award className="h-3.5 w-3.5" />}
               tone="amber"
             />
@@ -2702,11 +2793,11 @@ export const CompensationPage: React.FC = () => {
         )}
       </MetricBand>
 
-      {/* 上半区：HR/财务展示部门堆叠对比 + 全公司发薪环；普通员工展示本人薪酬构成 */}
-      {canViewAllSalaries ? (
+      {/* 上半区：管理员展示部门堆叠对比 + 发薪进度；普通员工仅展示个人薪资构成 */}
+      {hasCompManageAccess ? (
         <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 xl:grid-cols-12">
           <SurfaceCard
-            title="各部门薪酬构成堆叠对比（基本薪 / 绩效 / 贡献）"
+            title="各部门薪酬构成对比"
             icon={<Wallet className="h-3.5 w-3.5" />}
             tone="brand"
             className="xl:col-span-7"
@@ -2727,7 +2818,7 @@ export const CompensationPage: React.FC = () => {
           >
             <div className="space-y-4">
               <CategoryBar segments={paySegments} />
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-[#EDF2F7] bg-[#FAFBFD] px-4 py-3">
+              <div className="flex items-center justify-between gap-3 border-t border-[#EDF2F7] pt-4">
                 <div className="flex items-center gap-3">
                   <RingGauge
                     value={totals.releasedPct}
@@ -2753,7 +2844,8 @@ export const CompensationPage: React.FC = () => {
       ) : (
         <div className="px-4 lg:px-6">
           <SurfaceCard
-            title="本人本月应发薪酬结构"
+            title="我的个人薪资明细"
+            badge={visiblePayrolls[0]?.month || '2026-12'}
             icon={<Wallet className="h-3.5 w-3.5" />}
             tone="brand"
             extra={
@@ -2773,7 +2865,7 @@ export const CompensationPage: React.FC = () => {
       {tab === 'payroll' ? (
         <DataTableCard>
           <div className="overflow-x-auto">
-            <table className="oa-table min-w-[980px] text-xs">
+            <table className="oa-table w-full min-w-[920px] text-xs">
               <thead>
                 <tr>
                   <th className="py-2.5 pl-5 pr-3">员工</th>
@@ -2818,8 +2910,8 @@ export const CompensationPage: React.FC = () => {
                 {filteredPayrolls.length === 0 ? (
                   <TableEmptyState
                     colSpan={8}
-                    title="未找到匹配的工资条记录"
-                    onReset={() => setKeyword('')}
+                    title={hasCompManageAccess ? '未找到匹配的工资条记录' : '本月个人工资条待生成'}
+                    onReset={keyword ? () => setKeyword('') : undefined}
                   />
                 ) : (
                   filteredPayrolls.map((p) => (
@@ -2842,23 +2934,37 @@ export const CompensationPage: React.FC = () => {
                       <div className="text-[11px] text-slate-400">{p.dept}</div>
                     </td>
                     <td className={`whitespace-nowrap px-3 text-right ${cellPy}`}>
-                      <AmountCell value={p.basePay} tone="muted" />
+                      {isMaskedSelf ? (
+                        <span className="font-mono text-slate-400">{maskSalaryDisplay()}</span>
+                      ) : (
+                        <AmountCell value={p.basePay} tone="muted" />
+                      )}
                     </td>
                     <td className={`whitespace-nowrap px-3 text-right ${cellPy}`}>
-                      <AmountCell value={p.perfBonus} tone="emerald" />
+                      {isMaskedSelf ? (
+                        <span className="font-mono text-slate-400">{maskSalaryDisplay()}</span>
+                      ) : (
+                        <AmountCell value={p.perfBonus} tone="emerald" />
+                      )}
                     </td>
                     <td className={`whitespace-nowrap px-3 text-right ${cellPy}`}>
-                      {p.contributionBonus > 0 ? (
+                      {isMaskedSelf ? (
+                        <span className="font-mono text-slate-400">{maskSalaryDisplay()}</span>
+                      ) : p.contributionBonus > 0 ? (
                         <AmountCell value={p.contributionBonus} prefix="+¥" tone="brand" />
                       ) : (
                         <span className="text-slate-300">—</span>
                       )}
                     </td>
                     <td className={`whitespace-nowrap px-3 text-right text-slate-400 tabular-nums ${cellPy}`}>
-                      -¥{p.socialDeduction.toLocaleString()}
+                      {isMaskedSelf ? maskSalaryDisplay() : `-¥${p.socialDeduction.toLocaleString()}`}
                     </td>
                     <td className={`whitespace-nowrap px-3 text-right ${cellPy}`}>
-                      <AmountCell value={p.netPay} />
+                      {isMaskedSelf ? (
+                        <span className="font-mono font-semibold text-slate-500">{maskSalaryDisplay()}</span>
+                      ) : (
+                        <AmountCell value={p.netPay} />
+                      )}
                     </td>
                     <td
                       className={`whitespace-nowrap pl-3 pr-5 text-right ${cellPy}`}
@@ -2883,13 +2989,17 @@ export const CompensationPage: React.FC = () => {
             filteredTotal={filteredPayrolls.length}
             summaryMetrics={[
               {
-                label: '筛选实发合计',
-                value: `¥${filteredPayrolls.reduce((s, p) => s + p.netPay, 0).toLocaleString()}`,
+                label: hasCompManageAccess ? '筛选实发合计' : '本人实发金额',
+                value: isMaskedSelf
+                  ? maskSalaryDisplay()
+                  : `¥${filteredPayrolls.reduce((s, p) => s + p.netPay, 0).toLocaleString()}`,
                 tone: 'brand',
               },
               {
-                label: '贡献激励合计',
-                value: `¥${filteredPayrolls.reduce((s, p) => s + p.contributionBonus, 0).toLocaleString()}`,
+                label: hasCompManageAccess ? '贡献激励合计' : '贡献激励',
+                value: isMaskedSelf
+                  ? maskSalaryDisplay()
+                  : `¥${filteredPayrolls.reduce((s, p) => s + p.contributionBonus, 0).toLocaleString()}`,
                 tone: 'emerald',
               },
             ]}
@@ -2898,7 +3008,7 @@ export const CompensationPage: React.FC = () => {
       ) : (
         <DataTableCard>
           <div className="overflow-x-auto">
-            <table className="oa-table min-w-[920px] text-xs">
+            <table className="oa-table w-full min-w-[880px] text-xs">
               <thead>
                 <tr>
                   <th className="py-2.5 pl-5 pr-3">生效日期</th>
@@ -2939,16 +3049,20 @@ export const CompensationPage: React.FC = () => {
                       </td>
                       <td className={`px-3 text-right ${cellPy}`}>
                         {log.beforeSalary && log.afterSalary ? (
-                          <div className="inline-flex items-center gap-1.5">
-                            <AmountCell value={log.beforeSalary} tone="muted" />
-                            <span className="text-slate-300">→</span>
-                            <AmountCell value={log.afterSalary} tone="emerald" />
-                            {pct && (
-                              <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-bold text-[#0F8A5F] tabular-nums">
-                                +{pct}%
-                              </span>
-                            )}
-                          </div>
+                          isMaskedSelf ? (
+                            <span className="font-mono text-slate-400">{maskSalaryDisplay()}</span>
+                          ) : (
+                            <div className="inline-flex items-center gap-1.5">
+                              <AmountCell value={log.beforeSalary} tone="muted" />
+                              <span className="text-slate-300">→</span>
+                              <AmountCell value={log.afterSalary} tone="emerald" />
+                              {pct && (
+                                <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-bold text-[#0F8A5F] tabular-nums">
+                                  +{pct}%
+                                </span>
+                              )}
+                            </div>
+                          )
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
@@ -2976,7 +3090,7 @@ export const CompensationPage: React.FC = () => {
             filteredTotal={filteredSalaryHonorLogs.length}
             summaryMetrics={[
               {
-                label: canViewAllSalaries ? '已同步至员工 360° 档案' : '可见记录数',
+                label: hasCompManageAccess ? '年度记录数' : '个人可见记录',
                 value: `${visibleSalaryHonorLogs.length} 条`,
                 tone: 'emerald',
               },
@@ -2985,6 +3099,7 @@ export const CompensationPage: React.FC = () => {
         </DataTableCard>
       )}
 
+      {hasCompManageAccess && (
       <Modal
         open={adjustOpen}
         onClose={() => setAdjustOpen(false)}
@@ -2992,7 +3107,7 @@ export const CompensationPage: React.FC = () => {
         icon={<Award className="h-4 w-4" />}
         tone="amber"
         maxWidthClass="max-w-xl"
-        footerLeft="确认后即时同步至员工 360° 历年涨薪与荣誉档案"
+        footerLeft="保存后同步更新员工年度涨薪与荣誉档案"
         footer={
           <>
             <button type="button" onClick={() => setAdjustOpen(false)} className="oa-btn-ghost text-xs">
@@ -3170,6 +3285,7 @@ export const CompensationPage: React.FC = () => {
           );
         })()}
       </Modal>
+      )}
 
       <Modal
         open={Boolean(activePayslip)}
@@ -3180,7 +3296,7 @@ export const CompensationPage: React.FC = () => {
         badge={activePayslip ? <StatusBadge value={activePayslip.status} /> : undefined}
         tone={activePayslip?.status === '已发放' ? 'emerald' : 'brand'}
         maxWidthClass="max-w-lg"
-        footerLeft="加密电子凭证 · 仅本人及薪酬管理员可见"
+        footerLeft="个人加密电子凭证"
         footer={
           activePayslip ? (
             <>
@@ -3192,7 +3308,7 @@ export const CompensationPage: React.FC = () => {
                 <Printer className="h-3.5 w-3.5" />
                 打印凭证
               </button>
-              {canViewAllSalaries && activePayslip.status === '待发放' ? (
+              {hasCompManageAccess && activePayslip.status === '待发放' ? (
                 <button
                   type="button"
                   onClick={() => releaseSinglePayroll(activePayslip.id)}
@@ -3224,18 +3340,22 @@ export const CompensationPage: React.FC = () => {
               <div>
                 <div className="text-[11px] font-medium text-[#1D46B8]">本月实发金额（税后）</div>
                 <div className="mt-1 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
-                  ¥{activePayslip.netPay.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                  {isMaskedSelf
+                    ? maskSalaryDisplay()
+                    : `¥${activePayslip.netPay.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}`}
                 </div>
               </div>
               <div className="text-right text-xs">
                 <div className="font-semibold text-slate-800">{activePayslip.month} 薪资周期</div>
                 <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                  应发 ¥
-                  {(
-                    activePayslip.basePay +
-                    activePayslip.perfBonus +
-                    activePayslip.contributionBonus
-                  ).toLocaleString()}
+                  应发{' '}
+                  {isMaskedSelf
+                    ? maskSalaryDisplay()
+                    : `¥${(
+                        activePayslip.basePay +
+                        activePayslip.perfBonus +
+                        activePayslip.contributionBonus
+                      ).toLocaleString()}`}
                 </div>
               </div>
             </div>
@@ -3243,15 +3363,25 @@ export const CompensationPage: React.FC = () => {
             <div className="divide-y divide-[#EDF2F7] rounded-xl border border-[#E2E8F0] bg-white px-4 text-xs">
               <div className="flex items-center justify-between py-2.5">
                 <span className="text-slate-600">固定基本薪资</span>
-                <AmountCell value={activePayslip.basePay} />
+                {isMaskedSelf ? (
+                  <span className="font-mono text-slate-400">{maskSalaryDisplay()}</span>
+                ) : (
+                  <AmountCell value={activePayslip.basePay} />
+                )}
               </div>
               <div className="flex items-center justify-between py-2.5">
                 <span className="text-slate-600">绩效浮动奖金</span>
-                <AmountCell value={activePayslip.perfBonus} prefix="+¥" tone="emerald" />
+                {isMaskedSelf ? (
+                  <span className="font-mono text-slate-400">{maskSalaryDisplay()}</span>
+                ) : (
+                  <AmountCell value={activePayslip.perfBonus} prefix="+¥" tone="emerald" />
+                )}
               </div>
               <div className="flex items-center justify-between py-2.5">
                 <span className="text-slate-600">突出贡献专项激励</span>
-                {activePayslip.contributionBonus > 0 ? (
+                {isMaskedSelf ? (
+                  <span className="font-mono text-slate-400">{maskSalaryDisplay()}</span>
+                ) : activePayslip.contributionBonus > 0 ? (
                   <AmountCell value={activePayslip.contributionBonus} prefix="+¥" tone="brand" />
                 ) : (
                   <span className="text-slate-400">¥0</span>
@@ -3260,7 +3390,9 @@ export const CompensationPage: React.FC = () => {
               <div className="flex items-center justify-between py-2.5">
                 <span className="text-slate-600">五险一金个人代扣</span>
                 <span className="font-semibold text-slate-500 tabular-nums">
-                  -¥{activePayslip.socialDeduction.toLocaleString()}
+                  {isMaskedSelf
+                    ? maskSalaryDisplay()
+                    : `-¥${activePayslip.socialDeduction.toLocaleString()}`}
                 </span>
               </div>
             </div>
@@ -3268,7 +3400,7 @@ export const CompensationPage: React.FC = () => {
         )}
       </Modal>
 
-      {canViewAllSalaries && (
+      {hasCompManageAccess && (
         <>
           <TeamMeritMatrixDrawer
             open={meritDrawerOpen}

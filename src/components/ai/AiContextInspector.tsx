@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowUpRight,
@@ -16,7 +16,11 @@ import { BarList, BulletBar, CategoryBar, RingGauge } from '@/components/ui/Data
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import type { AiAgentProfile } from '@/config/aiAgents';
+import { isRemoteApiMode } from '@/services/api/auth.api';
+import { filterMyPendingTodos } from '@/services/api/aiAssistant.api';
+import { listTasks } from '@/services/api/workflow.api';
 import { useOAStore } from '@/store/OAStoreContext';
+import type { WorkflowTaskItem } from '@/types/oa';
 
 const HR_CHECK_ITEMS = [
   { id: 'c1', label: '培训与保密测验 ≥ 80 分' },
@@ -41,6 +45,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
   onOpenConfig,
 }) => {
   const {
+    user,
     tasks,
     visibleProjects,
     visibleAssets,
@@ -53,14 +58,37 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
 
   const [tab, setTab] = useState<'overview' | 'knowledge'>('overview');
   const [kbQuery, setKbQuery] = useState('');
+  const [remoteTodos, setRemoteTodos] = useState<WorkflowTaskItem[] | null>(null);
   const hrChecked = probationChecked;
   const toggleHrCheck = onToggleProbationCheck;
 
-  // 实时业务派生数据
-  const myTodos = useMemo(
-    () => tasks.filter((t) => !t.isUnread && !t.isRead && t.result === '待处理'),
-    [tasks]
-  );
+  useEffect(() => {
+    if (!isRemoteApiMode() || !user) {
+      setRemoteTodos(null);
+      return;
+    }
+    let cancelled = false;
+    void listTasks('todo', { pageSize: 20 }, { currentUserName: user.name })
+      .then((res) => {
+        if (!cancelled) {
+          setRemoteTodos(Array.isArray(res.items) ? res.items : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRemoteTodos([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, user?.username, user?.name]);
+
+  // 严格按当前登录账号（id / username / name）过滤本人待办，绝不展示他人审批单
+  const myTodos = useMemo(() => {
+    const source = isRemoteApiMode() && remoteTodos !== null ? remoteTodos : tasks;
+    return filterMyPendingTodos(source, user);
+  }, [remoteTodos, tasks, user]);
 
   const targetMetrics = useMemo(() => {
     const targetWan =
@@ -117,16 +145,21 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
     [hubData.priceApproval]
   );
 
+  const knowledgeItems = useMemo(
+    () => (Array.isArray(activeAgent.knowledgeItems) ? activeAgent.knowledgeItems : []),
+    [activeAgent.knowledgeItems]
+  );
+
   const filteredKnowledge = useMemo(() => {
     const q = kbQuery.trim().toLowerCase();
-    if (!q) return activeAgent.knowledgeItems;
-    return activeAgent.knowledgeItems.filter(
+    if (!q) return knowledgeItems;
+    return knowledgeItems.filter(
       (k) =>
-        k.title.toLowerCase().includes(q) ||
-        k.category.toLowerCase().includes(q) ||
-        k.keywords.some((kw) => kw.toLowerCase().includes(q))
+        (k.title || '').toLowerCase().includes(q) ||
+        (k.category || '').toLowerCase().includes(q) ||
+        (Array.isArray(k.keywords) ? k.keywords : []).some((kw) => kw.toLowerCase().includes(q))
     );
-  }, [activeAgent.knowledgeItems, kbQuery]);
+  }, [knowledgeItems, kbQuery]);
 
   const hrPct = Math.round((hrChecked.length / HR_CHECK_ITEMS.length) * 100);
 
@@ -149,7 +182,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
             {
               value: 'knowledge',
               label: '制度词条',
-              count: activeAgent.knowledgeItems.length,
+              count: knowledgeItems.length,
             },
           ]}
         />
@@ -591,7 +624,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
           <BookOpen className="h-3 w-3 text-[#2356D8]" />
           点击任意项即刻提问
         </span>
-        <span className="tabular-nums">{activeAgent.knowledgeItems.length} 条制度</span>
+        <span className="tabular-nums">{knowledgeItems.length} 条制度</span>
       </div>
     </motion.aside>
   );

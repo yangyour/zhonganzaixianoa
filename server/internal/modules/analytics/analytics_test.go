@@ -116,15 +116,46 @@ func TestCalibrationPreservesEvidence(t *testing.T) {
 	path := "/kpi/evaluations/e/calibrate"
 	request(t, r, "POST", path, `{"calibrated_score":80,"calibration_reason":" "}`, 400)
 	request(t, r, "POST", path, `{"calibrated_score":0,"calibration_reason":"复核","system_actual_value":999,"evidence_records":[]}`, 200)
+	request(t, r, "POST", path, `{"calibratedScore":85.5,"note":"主管复核确认"}`, 200)
 	var row evaluation
 	if err = db.Table("kpi_evaluations").Take(&row).Error; err != nil {
 		t.Fatal(err)
 	}
-	if row.SystemActualValue != 123.45 || row.Snapshot != "[1]" || row.CalibratedScore == nil || *row.CalibratedScore != 0 || *row.CalibrationReason != "复核" {
+	if row.SystemActualValue != 123.45 || row.Snapshot != "[1]" || row.CalibratedScore == nil || *row.CalibratedScore != 85.5 || *row.CalibrationReason != "主管复核确认" {
 		t.Fatalf("%+v", row)
 	}
 	u.IsAdmin = false
 	request(t, r, "POST", path, `{"calibrated_score":88,"calibration_reason":"复核"}`, 403)
+}
+
+func TestIndicatorsAliasAndCodeMapping(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, _ := db.DB()
+	defer conn.Close()
+	for _, sql := range []string{
+		"CREATE TABLE kpi_metric_definitions (code text PRIMARY KEY, name text, unit text, builtin boolean)",
+		"INSERT INTO kpi_metric_definitions VALUES ('KPI_CONTRACT_SIGNED','合同签约额','元',1)",
+	} {
+		if err = db.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := router(&shared.Deps{DB: db}, &shared.AuthUser{ID: "admin", IsAdmin: true})
+	m1 := decode[[]metric](t, request(t, r, "GET", "/kpi/metrics", "", 200))
+	m2 := decode[[]metric](t, request(t, r, "GET", "/kpi/indicators", "", 200))
+	if len(m1) != 1 || len(m2) != 1 || m1[0].Code != m2[0].Code {
+		t.Fatalf("metrics vs indicators mismatch: %+v / %+v", m1, m2)
+	}
+	if canonicalMetricCode("KPI_SALES_SIGN") != "KPI_CONTRACT_SIGNED" {
+		t.Fatal("alias mapping failed")
+	}
+	s, e := resolveEvidencePeriod("", "", "2026 Q4")
+	if s != "2026-10-01" || e != "2026-12-31" {
+		t.Fatalf("unexpected Q4 period: %s..%s", s, e)
+	}
 }
 
 type switches map[string]bool

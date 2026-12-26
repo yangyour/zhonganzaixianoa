@@ -170,6 +170,16 @@ export function safeRate(numerator: number, denominator: number, decimals = 0): 
   return Number(value.toFixed(decimals));
 }
 
+export function toNullableNumber(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  return null;
+}
+
+export function toSafeNumber(val: unknown, fallback = 0): number {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  return fallback;
+}
+
 function parseIsoDateMs(dateStr?: string): number | null {
   if (!dateStr) return null;
   const parts = dateStr.trim().split('-').map(Number);
@@ -220,6 +230,7 @@ export interface RenewalItemView {
   pool: RenewalPoolKey;
   brand: string;
   amount: number;
+  amountMasked?: boolean;
   lastYearPremium: number;
   retentionDeltaPct: number | null;
   renewCount: number;
@@ -251,6 +262,7 @@ export interface RenewalBoardMetrics {
   totalAmount: number;
   lastYearAmount: number;
   retainRatePct: number;
+  amountMasked?: boolean;
   urgentCount: number;
   expiredCount: number;
   within30Count: number;
@@ -309,6 +321,9 @@ export interface ConfirmRenewalWinResult {
   id: string;
   contractCode?: string;
   confirmedAt: string;
+  winStatus?: RenewalPoolKey;
+  stage?: string;
+  progress?: number;
 }
 
 function normalizeRenewalPool(status?: string): RenewalPoolKey {
@@ -353,13 +368,15 @@ function enrichRenewalRow(
     null;
 
   const brand = normalizeUpstreamBrand(row.brand || matchedAsset?.brand || matchedContract?.brand || '深信服');
-  const amount = Number.isFinite(row.amount) ? Number(row.amount) : 0;
+  const rawAmount = (row as { amount?: number | null }).amount;
+  const amountMasked = rawAmount === null;
+  const amount = typeof rawAmount === 'number' && Number.isFinite(rawAmount) ? rawAmount : 0;
   const lastYearPremium =
-    Number.isFinite(row.lastYearPremium) && (row.lastYearPremium || 0) > 0
+    !amountMasked && Number.isFinite(row.lastYearPremium) && (row.lastYearPremium || 0) > 0
       ? Number(row.lastYearPremium)
       : amount;
   const retentionDeltaPct =
-    lastYearPremium > 0 && amount > 0
+    !amountMasked && lastYearPremium > 0 && amount > 0
       ? Number((((amount - lastYearPremium) / lastYearPremium) * 100).toFixed(1))
       : null;
 
@@ -381,6 +398,7 @@ function enrichRenewalRow(
     pool: normalizeRenewalPool(row.status),
     brand,
     amount,
+    amountMasked,
     lastYearPremium,
     retentionDeltaPct,
     renewCount: row.renewCount || 1,
@@ -488,7 +506,9 @@ export function buildRenewalBoardSnapshot(
 
   const totalAmount = items.reduce((sum, i) => sum + i.amount, 0);
   const lastYearAmount = items.reduce((sum, i) => sum + i.lastYearPremium, 0);
-  const retainRatePct = lastYearAmount > 0 ? Math.round((totalAmount / lastYearAmount) * 100) : 0;
+  const amountMasked = items.some((i) => i.amountMasked);
+  const retainRatePct =
+    !amountMasked && lastYearAmount > 0 ? Math.round((totalAmount / lastYearAmount) * 100) : 0;
   const expiredCount = items.filter((i) => i.daysToExpiry < 0).length;
   const within30Count = items.filter((i) => i.daysToExpiry >= 0 && i.daysToExpiry <= 30).length;
   const urgentCount = expiredCount + within30Count;
@@ -503,7 +523,7 @@ export function buildRenewalBoardSnapshot(
       items: poolItems,
       count: poolItems.length,
       amount: poolAmount,
-      sharePct: safeRate(poolAmount, totalAmount, 0),
+      sharePct: amountMasked ? 0 : safeRate(poolAmount, totalAmount, 0),
       urgentCount: poolItems.filter((i) => i.daysToExpiry <= 30).length,
     };
   };
@@ -521,6 +541,7 @@ export function buildRenewalBoardSnapshot(
       totalAmount,
       lastYearAmount,
       retainRatePct,
+      amountMasked,
       urgentCount,
       expiredCount,
       within30Count,
@@ -560,7 +581,15 @@ export async function listRenewalBoard(
       pool: params.pool,
       keyword: params.keyword?.trim(),
     });
-    const res = await request<RenewalBoardData | HubRow[]>(
+    type RemoteRenewalBoardEnvelope = {
+      items?: HubRow[];
+      expiryCounts?: Partial<RenewalExpiryCounts>;
+      brands?: string[];
+      owners?: string[];
+      amountMasked?: boolean;
+      pools?: RenewalBoardData['pools'];
+    };
+    const res = await request<RenewalBoardData | RemoteRenewalBoardEnvelope | HubRow[]>(
       `${OPERATION_API_ENDPOINTS.renewalBoard}${qs}`,
       { method: 'GET', signal }
     );
@@ -570,8 +599,42 @@ export async function listRenewalBoard(
         source: 'remote',
       };
     }
-    if (res.data && res.data.pools && Array.isArray(res.data.items)) {
-      return { data: res.data, source: 'remote' };
+    if (res.data && 'pools' in res.data && res.data.pools && Array.isArray(res.data.items)) {
+      return { data: res.data as RenewalBoardData, source: 'remote' };
+    }
+    if (res.data && Array.isArray(res.data.items)) {
+      const env = res.data as RemoteRenewalBoardEnvelope;
+      const snap = buildRenewalBoardSnapshot(
+        {},
+        { ...fallbackContext, renewRows: env.items || [] }
+      );
+      const masked = Boolean(env.amountMasked) || Boolean(snap.metrics.amountMasked);
+      return {
+        data: {
+          ...snap,
+          items: masked ? snap.items.map((item) => ({ ...item, amountMasked: true })) : snap.items,
+          expiryCounts: env.expiryCounts
+            ? {
+                all: toSafeNumber(env.expiryCounts.all, snap.expiryCounts.all),
+                expired: toSafeNumber(env.expiryCounts.expired, snap.expiryCounts.expired),
+                within30: toSafeNumber(env.expiryCounts.within30, snap.expiryCounts.within30),
+                within60: toSafeNumber(env.expiryCounts.within60, snap.expiryCounts.within60),
+                within90: toSafeNumber(env.expiryCounts.within90, snap.expiryCounts.within90),
+              }
+            : snap.expiryCounts,
+          brands:
+            Array.isArray(env.brands) && env.brands.length > 0
+              ? Array.from(new Set(env.brands.map((b) => normalizeUpstreamBrand(b)).filter(Boolean)))
+              : snap.brands,
+          owners:
+            Array.isArray(env.owners) && env.owners.length > 0 ? env.owners : snap.owners,
+          metrics: {
+            ...snap.metrics,
+            amountMasked: masked,
+          },
+        },
+        source: 'remote',
+      };
     }
     return { data: local(), source: 'fallback', fallbackReason: '返回数据结构不完整' };
   } catch (err) {
@@ -686,9 +749,13 @@ export interface VendorMatrixQueryParams {
 
 export interface UpstreamVendorMatrixItem {
   brand: UpstreamVendorName;
-  contractAmountWan: number;
+  vendorCode?: string;
+  sortOrder?: number;
+  tierTargetAmount?: number | null;
+  requiredCertsCount?: number;
+  contractAmountWan: number | null;
   contractCount: number;
-  pipelineAmountWan: number;
+  pipelineAmountWan: number | null;
   pipelineCount: number;
   customerCount: number;
   assetCount: number;
@@ -702,7 +769,7 @@ export interface BrandCustomerDetailItem {
   customer: string;
   title: string;
   owner: string;
-  amount: number;
+  amount: number | null;
   qty?: number;
   spec?: string;
   snCode?: string;
@@ -716,8 +783,8 @@ export interface BrandCustomerDetailItem {
 export interface UpstreamVendorMatrixSummary {
   totalVendors: number;
   activeVendors: number;
-  totalContractWan: number;
-  totalPipelineWan: number;
+  totalContractWan: number | null;
+  totalPipelineWan: number | null;
   totalCustomers: number;
   totalAssetQty: number;
   expiringAssetCount: number;
@@ -848,20 +915,20 @@ export function buildUpstreamVendorMatrixSnapshot(
   });
 
   vendors.sort((a, b) => {
+    const aContract = a.contractAmountWan ?? 0;
+    const bContract = b.contractAmountWan ?? 0;
+    const aPipeline = a.pipelineAmountWan ?? 0;
+    const bPipeline = b.pipelineAmountWan ?? 0;
     if (sortBy === 'customer') {
-      return b.customerCount - a.customerCount || b.contractAmountWan - a.contractAmountWan;
+      return b.customerCount - a.customerCount || bContract - aContract;
     }
     if (sortBy === 'pipeline') {
-      return b.pipelineAmountWan - a.pipelineAmountWan || b.contractAmountWan - a.contractAmountWan;
+      return bPipeline - aPipeline || bContract - aContract;
     }
     if (sortBy === 'asset') {
-      return b.assetCount - a.assetCount || b.contractAmountWan - a.contractAmountWan;
+      return b.assetCount - a.assetCount || bContract - aContract;
     }
-    return (
-      b.contractAmountWan - a.contractAmountWan ||
-      b.pipelineAmountWan - a.pipelineAmountWan ||
-      b.assetCount - a.assetCount
-    );
+    return bContract - aContract || bPipeline - aPipeline || b.assetCount - a.assetCount;
   });
 
   const pageVendors = vendors.slice(page * 10, page * 10 + 10);
@@ -955,13 +1022,18 @@ export function buildUpstreamVendorMatrixSnapshot(
   const summary: UpstreamVendorMatrixSummary = {
     totalVendors: vendors.length,
     activeVendors: vendors.filter(
-      (v) => v.contractAmountWan > 0 || v.pipelineAmountWan > 0 || v.assetCount > 0
+      (v) =>
+        (v.contractAmountWan ?? 0) > 0 ||
+        (v.pipelineAmountWan ?? 0) > 0 ||
+        v.contractCount > 0 ||
+        v.pipelineCount > 0 ||
+        v.assetCount > 0
     ).length,
     totalContractWan: Number(
-      vendors.reduce((sum, v) => sum + v.contractAmountWan, 0).toFixed(1)
+      vendors.reduce((sum, v) => sum + (v.contractAmountWan ?? 0), 0).toFixed(1)
     ),
     totalPipelineWan: Number(
-      vendors.reduce((sum, v) => sum + v.pipelineAmountWan, 0).toFixed(1)
+      vendors.reduce((sum, v) => sum + (v.pipelineAmountWan ?? 0), 0).toFixed(1)
     ),
     totalCustomers: allDistinctCustomers.size,
     totalAssetQty: vendors.reduce((sum, v) => sum + v.assetCount, 0),
@@ -1008,26 +1080,65 @@ export async function getUpstreamVendorMatrix(
       { method: 'GET', signal }
     );
     if (res.data && Array.isArray(res.data.vendors) && Array.isArray(res.data.detailRows)) {
-      const normalizedVendors = res.data.vendors.map((v) => ({
+      const normalizeVendor = (v: UpstreamVendorMatrixItem): UpstreamVendorMatrixItem => ({
         ...v,
         brand: (normalizeUpstreamBrand(v.brand) || v.brand) as UpstreamVendorName,
-      }));
+        contractAmountWan: toNullableNumber(v.contractAmountWan),
+        pipelineAmountWan: toNullableNumber(v.pipelineAmountWan),
+        tierTargetAmount: toNullableNumber(v.tierTargetAmount),
+        requiredCertsCount: toSafeNumber(v.requiredCertsCount, 0),
+        contractCount: toSafeNumber(v.contractCount, 0),
+        pipelineCount: toSafeNumber(v.pipelineCount, 0),
+        customerCount: toSafeNumber(v.customerCount, 0),
+        assetCount: toSafeNumber(v.assetCount, 0),
+        expiringAssetCount: toSafeNumber(v.expiringAssetCount, 0),
+      });
+      const normalizedVendors = res.data.vendors.map(normalizeVendor);
       const pageIdx = params.page === 1 ? 1 : 0;
+      const rawSummary = (res.data.summary || {}) as Partial<UpstreamVendorMatrixSummary>;
+      const rawCounts = (res.data.sourceCounts || {}) as Partial<BrandDetailSourceCounts>;
       return {
         data: {
-          ...res.data,
           vendors: normalizedVendors,
           pageVendors:
-            res.data.pageVendors?.length > 0
-              ? res.data.pageVendors.map((v) => ({
-                  ...v,
-                  brand: (normalizeUpstreamBrand(v.brand) || v.brand) as UpstreamVendorName,
-                }))
+            res.data.pageVendors && res.data.pageVendors.length > 0
+              ? res.data.pageVendors.map(normalizeVendor)
               : normalizedVendors.slice(pageIdx * 10, pageIdx * 10 + 10),
           detailRows: res.data.detailRows.map((d) => ({
             ...d,
             brand: normalizeUpstreamBrand(d.brand) || d.brand,
+            amount: toNullableNumber(d.amount),
+            qty: d.qty !== undefined ? toSafeNumber(d.qty, 0) : undefined,
+            owner: d.owner || '—',
+            date: d.date || '',
+            status: d.status || '',
+            sourceType:
+              d.sourceType === 'contract' || d.sourceType === 'asset' || d.sourceType === 'productOp'
+                ? d.sourceType
+                : 'asset',
+            sourceLabel:
+              d.sourceLabel ||
+              (d.sourceType === 'contract'
+                ? '生效合同'
+                : d.sourceType === 'productOp'
+                ? '生态跟进'
+                : '在保设备'),
           })),
+          sourceCounts: {
+            all: toSafeNumber(rawCounts.all, res.data.detailRows.length),
+            contract: toSafeNumber(rawCounts.contract, 0),
+            asset: toSafeNumber(rawCounts.asset, 0),
+            productOp: toSafeNumber(rawCounts.productOp, 0),
+          },
+          summary: {
+            totalVendors: toSafeNumber(rawSummary.totalVendors, normalizedVendors.length),
+            activeVendors: toSafeNumber(rawSummary.activeVendors, 0),
+            totalContractWan: toNullableNumber(rawSummary.totalContractWan),
+            totalPipelineWan: toNullableNumber(rawSummary.totalPipelineWan),
+            totalCustomers: toSafeNumber(rawSummary.totalCustomers, 0),
+            totalAssetQty: toSafeNumber(rawSummary.totalAssetQty, 0),
+            expiringAssetCount: toSafeNumber(rawSummary.expiringAssetCount, 0),
+          },
         },
         source: 'remote',
       };
@@ -1145,13 +1256,52 @@ export interface CustomerOperationsData {
   totalAmount: number;
   wonAmount: number;
   conversionRatePct: number;
+  amountMasked?: boolean;
 }
 
+const CUSTOMER_OP_STAGE_PROGRESS: Record<CustomerOpStage, number> = {
+  机会分析: 25,
+  机会验证: 50,
+  机会跟进: 75,
+  机会成交: 100,
+  机会关闭: 0,
+};
+
 function normalizeCustomerOpStage(raw?: string): CustomerOpStage {
+  if (raw === '机会丢单') return '机会关闭';
   if (raw && (CUSTOMER_OP_STAGES as readonly string[]).includes(raw)) {
     return raw as CustomerOpStage;
   }
   return '机会分析';
+}
+
+function mapRemoteCustomerOpRow(raw: Record<string, unknown>): { row: HubRow; masked: boolean } {
+  const stage = normalizeCustomerOpStage(String(raw.status ?? raw.stage ?? ''));
+  const brand = normalizeUpstreamBrand(String(raw.brand ?? raw.vendorBrand ?? ''));
+  const rawAmt = 'amount' in raw ? raw.amount : raw.estimatedAmount;
+  const masked = rawAmt === null;
+  const amount = toNullableNumber(rawAmt);
+  const rawDate = String(raw.date ?? raw.createdAt ?? '').slice(0, 10) || getTodayStr();
+  const rawProgress = toNullableNumber(raw.progress);
+  const progress = rawProgress !== null ? rawProgress : CUSTOMER_OP_STAGE_PROGRESS[stage];
+  const extraRaw = typeof raw.extra === 'string' ? raw.extra.trim() : '';
+
+  return {
+    masked,
+    row: {
+      id: String(raw.id ?? ''),
+      code: String(raw.code ?? raw.operationNo ?? ''),
+      title: String(raw.title ?? ''),
+      customer: String(raw.customer ?? raw.customerName ?? ''),
+      owner: String(raw.owner ?? raw.ownerName ?? '—'),
+      brand: brand || undefined,
+      amount: amount ?? undefined,
+      status: stage,
+      progress,
+      date: rawDate,
+      extra: extraRaw || (brand ? `${brand} 存量经营` : ''),
+    },
+  };
 }
 
 function inferBrandFromRow(row: HubRow): string {
@@ -1167,22 +1317,40 @@ function inferBrandFromRow(row: HubRow): string {
 
 export function buildCustomerOperationsSnapshot(
   params: ListCustomerOperationsParams = {},
-  rows: HubRow[] = INITIAL_HUB_DATA.customerOp
+  rows: HubRow[] = INITIAL_HUB_DATA.customerOp,
+  amountMasked = false
 ): CustomerOperationsData {
-  const normalizedAll: CustomerOperationItem[] = rows.map((row) => ({
-    row,
-    id: row.id,
-    code: row.code,
-    title: row.title,
-    customer: row.customer,
-    owner: row.owner,
-    brand: inferBrandFromRow(row),
-    amount: row.amount || 0,
-    stage: normalizeCustomerOpStage(row.status),
-    progress: row.progress || 0,
-    date: row.date,
-    extra: row.extra || '',
-  }));
+  const normalizedAll: CustomerOperationItem[] = rows.map((rawRow) => {
+    const stage = normalizeCustomerOpStage(rawRow.status);
+    const brand = inferBrandFromRow(rawRow);
+    const progress =
+      typeof rawRow.progress === 'number' && Number.isFinite(rawRow.progress)
+        ? rawRow.progress
+        : CUSTOMER_OP_STAGE_PROGRESS[stage];
+    const amount = toSafeNumber(rawRow.amount, 0);
+    const extra = rawRow.extra || (brand ? `${brand} 存量经营` : '');
+    const row: HubRow = {
+      ...rawRow,
+      brand: brand || rawRow.brand,
+      status: stage,
+      progress,
+      extra,
+    };
+    return {
+      row,
+      id: row.id,
+      code: row.code,
+      title: row.title,
+      customer: row.customer,
+      owner: row.owner,
+      brand,
+      amount,
+      stage,
+      progress,
+      date: row.date,
+      extra,
+    };
+  });
 
   const kw = (params.keyword || '').trim().toLowerCase();
   const targetBrand =
@@ -1223,6 +1391,7 @@ export function buildCustomerOperationsSnapshot(
     totalAmount,
     wonAmount,
     conversionRatePct,
+    amountMasked,
   };
 }
 
@@ -1248,13 +1417,19 @@ export async function listCustomerOperations(
       brand: params.brand ? normalizeUpstreamBrand(params.brand) : undefined,
       keyword: params.keyword?.trim(),
     });
-    const res = await request<CustomerOperationsData | HubRow[]>(
+    const res = await request<CustomerOperationsData | Record<string, unknown>[]>(
       `${OPERATION_API_ENDPOINTS.customerOperations}${qs}`,
       { method: 'GET', signal }
     );
     if (Array.isArray(res.data)) {
+      const mapped = res.data.map((raw) => mapRemoteCustomerOpRow(raw));
+      const anyMasked = mapped.some((m) => m.masked);
       return {
-        data: buildCustomerOperationsSnapshot(params, res.data),
+        data: buildCustomerOperationsSnapshot(
+          params,
+          mapped.map((m) => m.row),
+          anyMasked
+        ),
         source: 'remote',
       };
     }

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import {
   BarChart3,
@@ -57,6 +57,9 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
   const testRows = getVisibleHubRows('projectTest');
   const serviceRows = getVisibleHubRows('serviceManage');
 
+  const fallbackRef = useRef({ deliveryRows, testRows, serviceRows });
+  fallbackRef.current = { deliveryRows, testRows, serviceRows };
+
   const [range, setRange] = useState<AnalyticsTimeRange>('6m');
   const [serviceMode, setServiceMode] = useState<AnalyticsServiceScope>('全部');
   const [data, setData] = useState<DeliveryServiceAnalyticsData | null>(null);
@@ -68,9 +71,9 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
     getDeliveryServiceAnalytics(
       { range, serviceMode },
       {
-        fallbackDeliveryRows: deliveryRows,
-        fallbackTestRows: testRows,
-        fallbackServiceRows: serviceRows,
+        fallbackDeliveryRows: fallbackRef.current.deliveryRows,
+        fallbackTestRows: fallbackRef.current.testRows,
+        fallbackServiceRows: fallbackRef.current.serviceRows,
         signal: controller.signal,
       }
     )
@@ -85,7 +88,7 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
       alive = false;
       controller.abort();
     };
-  }, [range, serviceMode, deliveryRows, testRows, serviceRows]);
+  }, [range, serviceMode, deliveryRows.length, testRows.length, serviceRows.length]);
 
   const monthlyTotals = useMemo(() => {
     if (!data) return [];
@@ -328,7 +331,11 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
         />
         <MetricTile
           label="客户五维满意度"
-          value={data.summary.avgSatisfaction.toFixed(2)}
+          value={
+            Number.isFinite(data.summary.avgSatisfaction)
+              ? data.summary.avgSatisfaction.toFixed(2)
+              : '0.00'
+          }
           unit="/ 5.0"
           icon={<Star className="h-3.5 w-3.5" />}
           tone="amber"
@@ -362,7 +369,7 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
             tone="brand"
             className="lg:col-span-7"
           >
-            <EChart option={trendChartOption} height={272} />
+            <EChart option={trendChartOption} height={312} />
           </SurfaceCard>
 
           <SurfaceCard
@@ -371,7 +378,7 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
             tone="teal"
             className="lg:col-span-5"
           >
-            <div className="flex flex-col justify-between gap-4">
+            <div className="flex flex-col justify-between gap-3">
               <div className="flex justify-center pt-1">
                 <DonutBreakdown
                   data={donutData}
@@ -379,19 +386,19 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
                   centerLabel="工单总数"
                   unit="单"
                   layout="side"
-                  ringSize={152}
+                  ringSize={148}
                   className="w-full justify-center"
                 />
               </div>
-              <div className="border-t border-[#EDF2F7] pt-2.5">
-                <div className="grid grid-cols-12 pb-1.5 text-[11px] font-medium text-slate-400">
+              <div className="border-t border-[#EDF2F7] pt-2">
+                <div className="grid grid-cols-12 pb-1 text-[11px] font-medium text-slate-400">
                   <span className="col-span-5">类型</span>
                   <span className="col-span-2 text-right">占比</span>
                   <span className="col-span-2 text-right">均耗</span>
                   <span className="col-span-3 text-right">一次解决</span>
                 </div>
                 <div className="divide-y divide-[#F1F5F9]">
-                  {data.issueTypes.slice(0, 4).map((it) => (
+                  {data.issueTypes.map((it) => (
                     <div
                       key={it.name}
                       className="grid grid-cols-12 items-center py-1.5 text-xs tabular-nums"
@@ -403,10 +410,14 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
                         />
                         <span className="truncate">{it.name}</span>
                       </span>
-                      <span className="col-span-2 text-right text-slate-500">{it.sharePct}%</span>
-                      <span className="col-span-2 text-right text-slate-600">{it.avgHours}h</span>
+                      <span className="col-span-2 text-right text-slate-500">
+                        {Number.isFinite(it.sharePct) ? it.sharePct : 0}%
+                      </span>
+                      <span className="col-span-2 text-right text-slate-600">
+                        {Number.isFinite(it.avgHours) ? it.avgHours : 0}h
+                      </span>
                       <span className="col-span-3 text-right font-semibold text-[#0F8A5F]">
-                        {it.firstFixRate}%
+                        {Number.isFinite(it.firstFixRate) ? it.firstFixRate : 0}%
                       </span>
                     </div>
                   ))}
@@ -487,8 +498,8 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
               </thead>
               <tbody>
                 {data.matrixRows.map((row) => {
-                  const rowMax = Math.max(...row.vals);
-                  const rowMin = Math.min(...row.vals);
+                  const rowMax = row.vals.length ? Math.max(...row.vals) : 0;
+                  const rowMin = row.vals.length ? Math.min(...row.vals) : 0;
                   return (
                     <tr key={row.key} className="oa-row">
                       <td className="px-5 py-2.5 font-semibold text-slate-800">

@@ -114,7 +114,10 @@ export const RenewProjectBoardPage: React.FC = () => {
   const [noteDraft, setNoteDraft] = useState('');
   const [noteDirty, setNoteDirty] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [confirmingWin, setConfirmingWin] = useState(false);
   const [remoteBoard, setRemoteBoard] = useState<RenewalBoardData | null>(null);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const [cachedActiveItem, setCachedActiveItem] = useState<RenewalItemView | null>(null);
 
   const localBoard = useMemo(
     () =>
@@ -146,6 +149,7 @@ export const RenewProjectBoardPage: React.FC = () => {
       controller.signal
     )
       .then((res) => {
+        if (controller.signal.aborted) return;
         if (res.source === 'remote') {
           setRemoteBoard(res.data);
         } else {
@@ -156,9 +160,10 @@ export const RenewProjectBoardPage: React.FC = () => {
         // 取消或异常时保持本地数据
       });
     return () => controller.abort();
-  }, [expiryFilter, brandFilter, keyword, renewRows, visibleAssets, salesContracts]);
+  }, [expiryFilter, brandFilter, keyword, refreshNonce, renewRows, visibleAssets, salesContracts]);
 
   const board = remoteBoard ?? localBoard;
+  const amountMasked = Boolean(board.metrics.amountMasked);
 
   // 清除筛选后不可见的勾选项
   useEffect(() => {
@@ -169,19 +174,71 @@ export const RenewProjectBoardPage: React.FC = () => {
     });
   }, [board.items]);
 
-  const fullItemMap = useMemo(() => {
-    const all = buildRenewalBoardSnapshot({}, { renewRows, assets: visibleAssets, salesContracts });
-    return new Map<string, RenewalItemView>(all.items.map((item) => [item.id, item]));
-  }, [renewRows, visibleAssets, salesContracts]);
+  const boardItemMap = useMemo(() => {
+    const map = new Map<string, RenewalItemView>();
+    localBoard.items.forEach((item) => map.set(item.id, item));
+    board.items.forEach((item) => map.set(item.id, item));
+    return map;
+  }, [board.items, localBoard.items]);
 
-  const activeItem = activeId ? fullItemMap.get(activeId) || null : null;
+  const activeItem = activeId
+    ? boardItemMap.get(activeId) || (cachedActiveItem?.id === activeId ? cachedActiveItem : null)
+    : null;
 
   useEffect(() => {
     if (activeItem) {
+      setCachedActiveItem(activeItem);
       setNoteDraft(activeItem.extra);
       setNoteDirty(false);
+    } else if (!activeId) {
+      setCachedActiveItem(null);
     }
-  }, [activeItem?.id, activeItem?.extra]);
+  }, [activeId, activeItem?.id, activeItem?.extra]);
+
+  const patchRemoteItem = (id: string, updater: (item: RenewalItemView) => RenewalItemView) => {
+    setRemoteBoard((prev) => {
+      if (!prev) return prev;
+      const nextItems = prev.items.map((it) => (it.id === id ? updater(it) : it));
+      const totalAmount = nextItems.reduce((sum, i) => sum + i.amount, 0);
+      const buildPool = (key: RenewalPoolKey) => {
+        const poolItems = nextItems.filter((i) => i.pool === key);
+        const poolAmount = poolItems.reduce((sum, i) => sum + i.amount, 0);
+        return {
+          key,
+          items: poolItems,
+          count: poolItems.length,
+          amount: poolAmount,
+          sharePct:
+            prev.metrics.amountMasked || totalAmount <= 0
+              ? 0
+              : Math.round((poolAmount / totalAmount) * 100),
+          urgentCount: poolItems.filter((i) => i.daysToExpiry <= 30).length,
+        };
+      };
+      return {
+        ...prev,
+        items: nextItems,
+        pools: {
+          必签: buildPool('必签'),
+          可控: buildPool('可控'),
+          参与: buildPool('参与'),
+        },
+        metrics: {
+          ...prev.metrics,
+          totalCount: nextItems.length,
+          totalAmount,
+          verifiedCount: nextItems.filter((i) => i.checksDone === 2).length,
+          wonCount: nextItems.filter((i) => i.isWon).length,
+        },
+      };
+    });
+  };
+
+  const copyInlineCode = (e: React.MouseEvent, value: string, label: string) => {
+    e.stopPropagation();
+    navigator.clipboard?.writeText(value).catch(() => {});
+    pushToast(`已复制${label} ${value}`, 'info');
+  };
 
   const hasActiveFilter = expiryFilter !== '全部' || brandFilter !== '全部' || keyword.trim() !== '';
 
@@ -199,30 +256,66 @@ export const RenewProjectBoardPage: React.FC = () => {
 
   const handleMovePool = async (item: RenewalItemView, nextPool: RenewalPoolKey) => {
     if (item.pool === nextPool) return;
-    updateHubRow('renewProject', item.id, { status: nextPool });
-    await updateRenewalPoolOrStage(item.id, { status: nextPool });
+    if (remoteBoard) {
+      patchRemoteItem(item.id, (cur) => ({ ...cur, pool: nextPool }));
+    }
+    if (renewRows.some((r) => r.id === item.id)) {
+      updateHubRow('renewProject', item.id, { status: nextPool });
+    }
+    const res = await updateRenewalPoolOrStage(item.id, { status: nextPool });
+    if (res.source === 'remote') {
+      setRefreshNonce((n) => n + 1);
+    }
     pushToast(`已将 ${item.code} 调入「${nextPool}」续费池`, 'info');
   };
 
   const handleStageProgress = async (item: RenewalItemView, progress: number, label: string) => {
     if (item.isWon) return;
-    updateHubRow('renewProject', item.id, { progress });
-    await updateRenewalPoolOrStage(item.id, { progress });
+    if (remoteBoard) {
+      patchRemoteItem(item.id, (cur) => ({ ...cur, progress }));
+    }
+    if (renewRows.some((r) => r.id === item.id)) {
+      updateHubRow('renewProject', item.id, { progress });
+    }
+    const res = await updateRenewalPoolOrStage(item.id, { progress });
+    if (res.source === 'remote') {
+      setRefreshNonce((n) => n + 1);
+    }
     pushToast(`${item.code} 阶段已更新为「${label}」(${progress}%)`, 'success');
   };
 
   const handleToggleCheck = async (item: RenewalItemView, idx: number) => {
     const nextChecks = [...item.renewalChecks];
     nextChecks[idx] = !nextChecks[idx];
-    toggleRenewalCheck(item.id, idx);
-    await updateRenewalPoolOrStage(item.id, { renewalChecks: nextChecks });
+    if (remoteBoard) {
+      patchRemoteItem(item.id, (cur) => ({
+        ...cur,
+        renewalChecks: nextChecks,
+        checksDone: nextChecks.filter(Boolean).length,
+      }));
+    }
+    if (renewRows.some((r) => r.id === item.id)) {
+      toggleRenewalCheck(item.id, idx);
+    }
+    const res = await updateRenewalPoolOrStage(item.id, { renewalChecks: nextChecks });
+    if (res.source === 'remote') {
+      setRefreshNonce((n) => n + 1);
+    }
   };
 
   const handleSaveNote = async () => {
     if (!activeItem) return;
     const clean = noteDraft.trim();
-    updateHubRow('renewProject', activeItem.id, { extra: clean });
-    await updateRenewalPoolOrStage(activeItem.id, { extra: clean });
+    if (remoteBoard) {
+      patchRemoteItem(activeItem.id, (cur) => ({ ...cur, extra: clean }));
+    }
+    if (renewRows.some((r) => r.id === activeItem.id)) {
+      updateHubRow('renewProject', activeItem.id, { extra: clean });
+    }
+    const res = await updateRenewalPoolOrStage(activeItem.id, { extra: clean });
+    if (res.source === 'remote') {
+      setRefreshNonce((n) => n + 1);
+    }
     setNoteDirty(false);
     pushToast('续费跟进备注已保存', 'success');
   };
@@ -231,14 +324,68 @@ export const RenewProjectBoardPage: React.FC = () => {
     if (scanning) return;
     setScanning(true);
     try {
-      await scanExpiringRenewals({ renewRows, assets: visibleAssets, salesContracts });
-      autoGenerateExpiringRenewals();
+      const res = await scanExpiringRenewals({
+        renewRows,
+        assets: visibleAssets,
+        salesContracts,
+      });
+      if (API_MODE === 'remote' && res.source === 'remote') {
+        const created = res.data.createdCount || 0;
+        pushToast(
+          created > 0
+            ? `已扫描并新增 ${created} 条 90 天到期续费单`
+            : '90 天内到期在保设备均已纳入续费池',
+          created > 0 ? 'success' : 'info'
+        );
+        setRefreshNonce((n) => n + 1);
+      } else {
+        autoGenerateExpiringRenewals();
+      }
     } finally {
       setScanning(false);
     }
   };
 
   const handleConfirmWin = async (item: RenewalItemView) => {
+    if (confirmingWin) return;
+    if (!item.renewalChecks.every(Boolean)) {
+      const missing = RENEWAL_CHECK_LABELS.filter((_, i) => !item.renewalChecks[i]);
+      pushToast(`请先核实「${missing[0]}」，再确认续签`, 'warning');
+      return;
+    }
+
+    if (API_MODE === 'remote' && remoteBoard) {
+      setConfirmingWin(true);
+      try {
+        const res = await confirmRenewalWinApi(item.id, {
+          renewalChecks: item.renewalChecks,
+          amount: item.amountMasked ? undefined : item.amount,
+        });
+        if (res.source === 'remote') {
+          patchRemoteItem(item.id, (cur) => ({
+            ...cur,
+            pool: '必签',
+            progress: 100,
+            isWon: true,
+            renewalChecks: [true, true],
+            checksDone: 2,
+          }));
+          setRefreshNonce((n) => n + 1);
+          pushToast(
+            res.data.contractCode
+              ? `续签确认成功，已生成续约合同 ${res.data.contractCode}`
+              : '续签核验通过，已确认续约成单',
+            'success'
+          );
+        } else {
+          pushToast(res.fallbackReason || '确认续签失败，请稍后重试', 'warning');
+        }
+      } finally {
+        setConfirmingWin(false);
+      }
+      return;
+    }
+
     const ok = confirmRenewalWin(item.id);
     if (ok) {
       await confirmRenewalWinApi(item.id, {
@@ -323,7 +470,7 @@ export const RenewProjectBoardPage: React.FC = () => {
   const renderExpiryChip = (days: number, compact = false) => {
     if (days < 0) {
       return (
-        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-bold tabular-nums text-[#DC2626] ring-1 ring-inset ring-rose-200">
+        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-bold tabular-nums text-[#DC2626]">
           {!compact && <AlertTriangle className="h-3 w-3 shrink-0" />}
           {compact ? `过保${Math.abs(days)}天` : `已过保 ${Math.abs(days)} 天`}
         </span>
@@ -331,7 +478,7 @@ export const RenewProjectBoardPage: React.FC = () => {
     }
     if (days <= 30) {
       return (
-        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-bold tabular-nums text-[#B45309] ring-1 ring-inset ring-amber-200">
+        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-bold tabular-nums text-[#B45309]">
           {!compact && <CalendarClock className="h-3 w-3 shrink-0" />}
           剩 {days} 天
         </span>
@@ -339,7 +486,7 @@ export const RenewProjectBoardPage: React.FC = () => {
     }
     if (days <= 60) {
       return (
-        <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
+        <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#1D46B8]">
           剩 {days} 天
         </span>
       );
@@ -362,8 +509,8 @@ export const RenewProjectBoardPage: React.FC = () => {
       <MetricBand cols={4}>
         <MetricTile
           label="在途续费总额"
-          value={`¥${(board.metrics.totalAmount / 10000).toFixed(1)}`}
-          unit={`万 · ${board.metrics.totalCount} 单`}
+          value={amountMasked ? '—' : `¥${(board.metrics.totalAmount / 10000).toFixed(1)}`}
+          unit={amountMasked ? `权限脱敏 · ${board.metrics.totalCount} 单` : `万 · ${board.metrics.totalCount} 单`}
           icon={<Wallet className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
@@ -382,11 +529,11 @@ export const RenewProjectBoardPage: React.FC = () => {
         />
         <MetricTile
           label="续费金额留存率"
-          value={`${board.metrics.retainRatePct}%`}
-          unit={`去年 ¥${(board.metrics.lastYearAmount / 10000).toFixed(1)}万`}
+          value={amountMasked ? '—' : `${board.metrics.retainRatePct}%`}
+          unit={amountMasked ? '权限脱敏' : `去年 ¥${(board.metrics.lastYearAmount / 10000).toFixed(1)}万`}
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone="emerald"
-          progress={Math.min(100, board.metrics.retainRatePct)}
+          progress={amountMasked ? undefined : Math.min(100, board.metrics.retainRatePct)}
         />
         <MetricTile
           label="续签核验齐备"
@@ -528,9 +675,9 @@ export const RenewProjectBoardPage: React.FC = () => {
                     </div>
                     <div className="mt-1 flex items-center gap-2 text-[11.5px] tabular-nums text-slate-600">
                       <span className="font-bold text-slate-900">
-                        ¥{(poolGroup.amount / 10000).toFixed(1)} 万
+                        {amountMasked ? '权限脱敏' : `¥${(poolGroup.amount / 10000).toFixed(1)} 万`}
                       </span>
-                      {poolGroup.sharePct > 0 && (
+                      {!amountMasked && poolGroup.sharePct > 0 && (
                         <span className="text-[10.5px] text-slate-400">占比 {poolGroup.sharePct}%</span>
                       )}
                       {poolGroup.urgentCount > 0 && (
@@ -563,7 +710,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                           key={item.id}
                           onClick={() => setActiveId(item.id)}
                           className={`group flex cursor-pointer items-start gap-3 px-4 py-3.5 text-xs transition-colors ${
-                            checked ? 'bg-[#EEF3FF]/50' : 'hover:bg-[#F8FAFC]'
+                            checked ? 'bg-[#EEF3FF]/45' : 'hover:bg-[#F8FAFC]'
                           }`}
                         >
                           <input
@@ -586,19 +733,21 @@ export const RenewProjectBoardPage: React.FC = () => {
                               </span>
                               {renderExpiryChip(item.daysToExpiry)}
                               {item.isWon && (
-                                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F]">
                                   <CheckCircle2 className="h-3 w-3" />
                                   已转续约合同
                                 </span>
                               )}
                             </div>
 
-                            {/* 第二行：客户 + 原厂矢量标 + 续签次数 */}
-                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11.5px] text-slate-500">
+                            {/* 第二行：客户 + 扁平原厂矢量标 + 续签次数与到期日 */}
+                            <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-slate-500">
                               <span className="truncate font-medium text-slate-700">
                                 {item.customer}
                               </span>
-                              <VendorLogo brand={item.brand} size="xs" variant="pill" />
+                              <span className="text-slate-300">·</span>
+                              <VendorLogo brand={item.brand} size="xs" showName />
+                              <span className="text-slate-300">·</span>
                               <span className="tabular-nums text-slate-400">
                                 第 {item.renewCount} 次续签
                               </span>
@@ -607,47 +756,76 @@ export const RenewProjectBoardPage: React.FC = () => {
                               </span>
                             </div>
 
-                            {/* 第三行：续费单号 + 设备 SN + 原合同号追溯 */}
-                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                              <CodeChip
-                                value={item.code}
-                                onCopied={(v) => pushToast(`已复制单号 ${v}`, 'info')}
-                              />
+                            {/* 第三行：扁平内联单号、设备 SN 与原合同追溯（杜绝嵌套灰框） */}
+                            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
+                              <button
+                                type="button"
+                                onClick={(e) => copyInlineCode(e, item.code, '单号')}
+                                title={`点击复制单号 ${item.code}`}
+                                className="font-mono text-slate-500 transition-colors hover:text-[#2356D8]"
+                              >
+                                {item.code}
+                              </button>
                               {item.snCode && (
-                                <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                                  <span className="text-slate-400">SN</span>
-                                  <CodeChip
-                                    value={item.snCode}
-                                    onCopied={(v) => pushToast(`已复制设备 SN ${v}`, 'info')}
-                                  />
-                                </span>
+                                <>
+                                  <span className="text-slate-300">·</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => copyInlineCode(e, item.snCode, '设备 SN')}
+                                    title={`点击复制 SN ${item.snCode}`}
+                                    className="font-mono text-slate-500 transition-colors hover:text-[#2356D8]"
+                                  >
+                                    SN {item.snCode}
+                                  </button>
+                                </>
                               )}
                               {item.originalContractCode && (
-                                <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                                  <span className="text-slate-400">原合同</span>
-                                  <CodeChip
-                                    value={item.originalContractCode}
-                                    onCopied={(v) => pushToast(`已复制原合同号 ${v}`, 'info')}
-                                  />
-                                </span>
+                                <>
+                                  <span className="text-slate-300">·</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) =>
+                                      copyInlineCode(e, item.originalContractCode, '原合同号')
+                                    }
+                                    title={`点击复制原合同号 ${item.originalContractCode}`}
+                                    className="font-mono text-slate-500 transition-colors hover:text-[#2356D8]"
+                                  >
+                                    原合同 {item.originalContractCode}
+                                  </button>
+                                </>
                               )}
                               {item.matchedAsset && (
-                                <span className="truncate text-[11px] text-slate-500">
-                                  {item.matchedAsset.spec} ×{item.matchedAsset.qty}
-                                </span>
+                                <>
+                                  <span className="text-slate-300">·</span>
+                                  <span className="truncate text-slate-400">
+                                    {item.matchedAsset.spec} ×{item.matchedAsset.qty}
+                                  </span>
+                                </>
                               )}
                             </div>
                           </div>
 
-                          {/* 右侧：金额 + 同比 + 负责人 + 核验进度 + 快捷发起变更 */}
+                          {/* 右侧：金额 + 同比 + 负责人 + 核验进度 + 轻量悬停动作 */}
                           <div className="flex shrink-0 flex-col items-end gap-2">
                             <div className="text-right">
-                              <div className="text-[15px] font-bold leading-none tabular-nums text-[#2356D8]">
-                                ¥{(item.amount / 10000).toFixed(1)}万
+                              <div
+                                className={`leading-none tabular-nums ${
+                                  item.amountMasked
+                                    ? 'text-[12.5px] font-medium text-slate-400'
+                                    : 'text-[15px] font-bold text-[#2356D8]'
+                                }`}
+                              >
+                                {item.amountMasked
+                                  ? '权限脱敏'
+                                  : `¥${(item.amount / 10000).toFixed(1)}万`}
                               </div>
                               <div className="mt-1 flex items-center justify-end gap-1 text-[10.5px] tabular-nums text-slate-400">
-                                <span>去年 ¥{(item.lastYearPremium / 10000).toFixed(1)}万</span>
-                                {item.retentionDeltaPct !== null && (
+                                <span>
+                                  {item.amountMasked
+                                    ? '金额受控'
+                                    : `去年 ¥${(item.lastYearPremium / 10000).toFixed(1)}万`}
+                                </span>
+                                {!item.amountMasked && item.retentionDeltaPct !== null && (
                                   <span
                                     className={`font-semibold ${
                                       item.retentionDeltaPct >= 0
@@ -678,13 +856,13 @@ export const RenewProjectBoardPage: React.FC = () => {
                             </div>
 
                             <div
-                              className="flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100"
+                              className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100"
                               onClick={(e) => e.stopPropagation()}
                             >
                               <button
                                 type="button"
                                 onClick={() => openRenewChangeWorkflow(item)}
-                                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-[#E2E8F0] transition hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
                               >
                                 <FileEdit className="h-3 w-3" />
                                 变更
@@ -697,7 +875,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                                   );
                                   openRenewMergeWorkflow(peers.length > 1 ? peers : [item]);
                                 }}
-                                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-[#E2E8F0] transition hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
                               >
                                 <GitMerge className="h-3 w-3" />
                                 合并
@@ -726,8 +904,14 @@ export const RenewProjectBoardPage: React.FC = () => {
                         </div>
                         <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
                           <span className="truncate text-slate-500">{item.customer}</span>
-                          <span className="shrink-0 font-bold tabular-nums text-[#2356D8]">
-                            ¥{(item.amount / 10000).toFixed(1)}万
+                          <span
+                            className={`shrink-0 tabular-nums ${
+                              item.amountMasked
+                                ? 'font-medium text-slate-400'
+                                : 'font-bold text-[#2356D8]'
+                            }`}
+                          >
+                            {item.amountMasked ? '—' : `¥${(item.amount / 10000).toFixed(1)}万`}
                           </span>
                         </div>
                         <div className="mt-1 flex items-center justify-between text-[10.5px] text-slate-400 tabular-nums">
@@ -828,11 +1012,12 @@ export const RenewProjectBoardPage: React.FC = () => {
                 {!activeItem.isWon ? (
                   <button
                     type="button"
+                    disabled={confirmingWin}
                     onClick={() => handleConfirmWin(activeItem)}
                     className="oa-btn-brand h-8 px-3 text-xs"
                   >
                     <ShieldCheck className="h-3.5 w-3.5" />
-                    确认续签
+                    {confirmingWin ? '确认中...' : '确认续签'}
                   </button>
                 ) : (
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F8A5F]">
@@ -861,11 +1046,17 @@ export const RenewProjectBoardPage: React.FC = () => {
                   <div>
                     <div className="text-[11px] font-medium text-slate-400">本次预估续费额</div>
                     <div className="mt-0.5 text-lg font-bold tabular-nums text-[#2356D8]">
-                      ¥{activeItem.amount.toLocaleString('zh-CN')}
+                      {activeItem.amountMasked
+                        ? '权限脱敏'
+                        : `¥${activeItem.amount.toLocaleString('zh-CN')}`}
                     </div>
                     <div className="mt-1 flex items-center gap-1.5 text-[11px] tabular-nums text-slate-500">
-                      <span>去年 ¥{activeItem.lastYearPremium.toLocaleString('zh-CN')}</span>
-                      {activeItem.retentionDeltaPct !== null && (
+                      <span>
+                        {activeItem.amountMasked
+                          ? '当前账号无金额查看权限'
+                          : `去年 ¥${activeItem.lastYearPremium.toLocaleString('zh-CN')}`}
+                      </span>
+                      {!activeItem.amountMasked && activeItem.retentionDeltaPct !== null && (
                         <span
                           className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
                             activeItem.retentionDeltaPct >= 0

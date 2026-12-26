@@ -37,13 +37,38 @@ var resources = []resourceSpec{
 func camel(s string) string {
 	parts := strings.Split(s, "_")
 	for i := 1; i < len(parts); i++ {
-		parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]
+		if len(parts[i]) > 0 {
+			parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]
+		}
 	}
 	return strings.Join(parts, "")
 }
 
 // Read through PostgreSQL JSON so dates, decimals and jsonb arrays retain their types.
+// Falls back cleanly to standard GORM scanning on non-Postgres test drivers.
 func records(db *gorm.DB) ([]gin.H, error) {
+	if db.Dialector.Name() != "postgres" {
+		var raw []map[string]any
+		err := db.Order("t.id").Find(&raw).Error
+		out := make([]gin.H, 0, len(raw))
+		for _, row := range raw {
+			item := gin.H{}
+			for k, v := range row {
+				if str, ok := v.(string); ok && (k == "dimensions" || k == "benchmark_scores") {
+					var parsed any
+					if json.Unmarshal([]byte(str), &parsed) == nil {
+						v = parsed
+					}
+				}
+				if b, ok := v.(int64); ok && k == "published" {
+					v = b != 0
+				}
+				item[camel(k)] = v
+			}
+			out = append(out, item)
+		}
+		return out, err
+	}
 	var rows []string
 	err := db.Select("to_jsonb(t)::text").Order("t.id").Find(&rows).Error
 	out := make([]gin.H, 0, len(rows))
@@ -299,4 +324,266 @@ func (m module) employee360(c *gin.Context) {
 		}
 	}
 	response.OK(c, data)
+}
+
+func (m module) hrBootstrap(c *gin.Context) {
+	u := shared.CurrentUser(c)
+	staff := isHR(u)
+	talentEnabled := m.Features != nil && m.Features.IsEnabled(c.Request.Context(), "hr.talent")
+	db := m.db(c)
+
+	queryScoped := func(table, ownerCol string) ([]gin.H, error) {
+		q := db.Table(table + " AS t")
+		if !staff {
+			q = q.Where("t."+ownerCol+"=?", u.ID)
+		}
+		return records(q)
+	}
+
+	employees, err := queryScoped("hr_employee_archives", "id")
+	if err != nil {
+		result(c, nil, err)
+		return
+	}
+
+	candidates := make([]gin.H, 0)
+	if staff {
+		candidates, err = records(db.Table("hr_candidates AS t"))
+		if err != nil {
+			result(c, nil, err)
+			return
+		}
+	}
+
+	attendance, err := queryScoped("hr_attendance_monthly", "employee_id")
+	if err != nil {
+		result(c, nil, err)
+		return
+	}
+
+	leaves, err := queryScoped("hr_leave_requests", "employee_id")
+	if err != nil {
+		result(c, nil, err)
+		return
+	}
+
+	certificates, err := queryScoped("hr_employee_certificates", "employee_id")
+	if err != nil {
+		result(c, nil, err)
+		return
+	}
+
+	milestones, err := queryScoped("hr_lifecycle_milestones", "employee_id")
+	if err != nil {
+		result(c, nil, err)
+		return
+	}
+
+	// 非管理员/非 HR（如 SELF_ONLY）严禁返回他人薪资，仅限当前用户本人已发放工资条。
+	var payroll []gin.H
+	if staff {
+		payroll, err = records(db.Table("hr_payroll_slips AS t"))
+	} else {
+		payroll, err = records(db.Table("hr_payroll_slips AS t").Where("t.employee_id=? AND t.published=?", u.ID, true))
+	}
+	if err != nil {
+		result(c, nil, err)
+		return
+	}
+
+	salaryAdjustments := make([]gin.H, 0)
+	if staff {
+		salaryAdjustments, err = records(db.Table("hr_salary_honor_logs AS t"))
+		if err != nil {
+			result(c, nil, err)
+			return
+		}
+	}
+
+	performance := make([]gin.H, 0)
+	competency := make([]gin.H, 0)
+	contributions := make([]gin.H, 0)
+	idp := make([]gin.H, 0)
+	talentGrid := make([]talentGridRow, 0)
+	portraits := make([]gin.H, 0)
+
+	if talentEnabled {
+		performance, err = queryScoped("hr_annual_growth_records", "employee_id")
+		if err != nil {
+			result(c, nil, err)
+			return
+		}
+		competency, err = queryScoped("hr_competency_assessments", "employee_id")
+		if err != nil {
+			result(c, nil, err)
+			return
+		}
+		contributions, err = queryScoped("hr_contribution_records", "employee_id")
+		if err != nil {
+			result(c, nil, err)
+			return
+		}
+		idp, err = queryScoped("hr_idp_plans", "employee_id")
+		if err != nil {
+			result(c, nil, err)
+			return
+		}
+		if staff {
+			talentGrid, err = m.loadTalentGrid(db, c.Query("year"))
+			if err != nil {
+				result(c, nil, err)
+				return
+			}
+			portraits, err = records(db.Table("hr_role_portrait_molds AS t"))
+			if err != nil {
+				result(c, nil, err)
+				return
+			}
+		}
+	}
+
+	roleName := strings.TrimSpace(u.Role)
+	if roleName == "" {
+		if u.IsAdmin {
+			roleName = "系统管理员"
+		} else if len(u.RoleIDs) > 0 {
+			roleName = u.RoleIDs[0]
+		} else {
+			roleName = "员工"
+		}
+	}
+
+	response.OK(c, gin.H{
+		"employees":             employees,
+		"candidates":            candidates,
+		"attendance":            attendance,
+		"leaves":                leaves,
+		"certificates":          certificates,
+		"milestones":            milestones,
+		"payroll":               payroll,
+		"salaryAdjustments":     salaryAdjustments,
+		"performance":           performance,
+		"competency":            competency,
+		"contributions":         contributions,
+		"idp":                   idp,
+		"talentGrid":            talentGrid,
+		"portraits":             portraits,
+		"canManageCompensation": staff,
+		"currentUserRole":       roleName,
+	})
+}
+
+func (m module) releaseAllPayrolls(c *gin.Context) {
+	var in struct {
+		Month string `json:"month"`
+	}
+	_ = c.ShouldBindJSON(&in)
+	db := m.db(c)
+	q := db.Table("hr_payroll_slips").Where("published = ?", false)
+	month := strings.TrimSpace(in.Month)
+	if month != "" {
+		if _, err := time.Parse("2006-01", month); err != nil {
+			response.BadRequest(c, "请检查月份格式")
+			return
+		}
+		q = q.Where("month = ?", month+"-01")
+	}
+	res := q.Updates(map[string]any{
+		"net_pay":   gorm.Expr("COALESCE(net_pay, base_salary)"),
+		"published": true,
+	})
+	if res.Error != nil {
+		result(c, nil, res.Error)
+		return
+	}
+	response.OK(c, gin.H{
+		"released":      true,
+		"month":         month,
+		"releasedCount": res.RowsAffected,
+	})
+}
+
+func (m module) releaseSinglePayroll(c *gin.Context) {
+	id := c.Param("id")
+	res := m.db(c).Table("hr_payroll_slips").Where("id = ?", id).Updates(map[string]any{
+		"net_pay":   gorm.Expr("COALESCE(net_pay, base_salary)"),
+		"published": true,
+	})
+	if err := changed(res); err != nil {
+		result(c, nil, err)
+		return
+	}
+	response.OK(c, gin.H{"id": id, "status": "已发放", "published": true})
+}
+
+func (m module) recordSalaryOrHonor(c *gin.Context) {
+	var in struct {
+		EmployeeID  string   `json:"employeeId"`
+		EmpID       string   `json:"empId"`
+		ChangeType  string   `json:"changeType"`
+		NewSalary   *float64 `json:"newSalary"`
+		AfterSalary *float64 `json:"afterSalary"`
+		HonorTitle  string   `json:"honorTitle"`
+		Reason      string   `json:"reason"`
+		Confirmed   bool     `json:"confirmed"`
+	}
+	if c.ShouldBindJSON(&in) != nil {
+		response.BadRequest(c, "请检查填写内容")
+		return
+	}
+	empID := strings.TrimSpace(in.EmployeeID)
+	if empID == "" {
+		empID = strings.TrimSpace(in.EmpID)
+	}
+	newSalary := in.NewSalary
+	if newSalary == nil {
+		newSalary = in.AfterSalary
+	}
+	reason := strings.TrimSpace(in.Reason)
+	if empID == "" || reason == "" {
+		response.BadRequest(c, "请填写员工和变动原因")
+		return
+	}
+	if newSalary != nil && *newSalary < 0 {
+		response.BadRequest(c, "薪资金额不能为负")
+		return
+	}
+	id := uuid.NewString()
+	err := m.db(c).Transaction(func(tx *gorm.DB) error {
+		var slip struct {
+			ID         string
+			BaseSalary float64
+			Published  bool
+		}
+		slipErr := tx.Table("hr_payroll_slips").Where("employee_id=?", empID).Order("month DESC").Take(&slip).Error
+		prevSalary := slip.BaseSalary
+		targetSalary := prevSalary
+		if newSalary != nil {
+			targetSalary = *newSalary
+		}
+		if slipErr != nil && !strings.Contains(in.ChangeType, "荣誉") {
+			return slipErr
+		}
+		logReason := reason
+		if title := strings.TrimSpace(in.HonorTitle); title != "" {
+			logReason = title + "：" + reason
+		}
+		if e := tx.Exec(
+			"INSERT INTO hr_salary_honor_logs(id,employee_id,previous_salary,new_salary,reason,confirmed_by) VALUES(?,?,?,?,?,?)",
+			id, empID, prevSalary, targetSalary, logReason, shared.CurrentUser(c).ID,
+		).Error; e != nil {
+			return e
+		}
+		if newSalary != nil && slipErr == nil && !slip.Published {
+			if e := changed(tx.Exec("UPDATE hr_payroll_slips SET base_salary=? WHERE id=?", *newSalary, slip.ID)); e != nil {
+				return e
+			}
+		}
+		ev := "薪酬调整"
+		if strings.Contains(in.ChangeType, "荣誉") {
+			ev = "年度表彰"
+		}
+		return milestone(tx, empID, ev)
+	})
+	result(c, gin.H{"id": id, "empId": empID, "changeType": in.ChangeType}, err)
 }

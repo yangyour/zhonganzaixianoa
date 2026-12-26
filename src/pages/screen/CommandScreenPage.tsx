@@ -15,6 +15,7 @@ import {
   Moon,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Sun,
@@ -33,6 +34,22 @@ import { getNowDateTimeStr } from '@/utils/date';
 
 const REGIONS = ['全部大区', '华南大区', '华东大区', '华北大区', '西南大区'] as const;
 
+const AMOUNT_SPLIT_RE = /(¥?\d[\d,.]*\s*(?:万元|万|元|%))/g;
+const AMOUNT_EXACT_RE = /^¥?\d[\d,.]*\s*(?:万元|万|元|%)$/;
+
+function renderEventText(text: string): React.ReactNode {
+  const parts = text.split(AMOUNT_SPLIT_RE);
+  return parts.map((part, i) =>
+    AMOUNT_EXACT_RE.test(part) ? (
+      <span key={i} className="whitespace-nowrap font-semibold tabular-nums">
+        {part}
+      </span>
+    ) : (
+      <React.Fragment key={i}>{part}</React.Fragment>
+    )
+  );
+}
+
 export const CommandScreenPage: React.FC = () => {
   const navigate = useNavigate();
   const {
@@ -50,9 +67,11 @@ export const CommandScreenPage: React.FC = () => {
   const [liveOn, setLiveOn] = useState(true);
   const [isFs, setIsFs] = useState(() => Boolean(document.fullscreenElement));
   const [pulseDelta, setPulseDelta] = useState(0);
+  const [pollTick, setPollTick] = useState(0);
   const [activeRegion, setActiveRegion] = useState<string>('全部大区');
   const [remoteSnapshot, setRemoteSnapshot] = useState<CommandScreenSnapshot | null>(null);
 
+  // 纯前端时钟与动态高亮节拍，与后端接口轮询彻底解耦
   useEffect(() => {
     const clock = window.setInterval(() => {
       setNowText(getNowDateTimeStr());
@@ -61,6 +80,15 @@ export const CommandScreenPage: React.FC = () => {
       }
     }, 1500);
     return () => window.clearInterval(clock);
+  }, [liveOn]);
+
+  // 合理的 45 秒静默数据轮询（非 1.5s 风暴）
+  useEffect(() => {
+    if (!liveOn || API_MODE !== 'remote') return;
+    const poller = window.setInterval(() => {
+      setPollTick((t) => t + 1);
+    }, 45000);
+    return () => window.clearInterval(poller);
   }, [liveOn]);
 
   useEffect(() => {
@@ -81,7 +109,6 @@ export const CommandScreenPage: React.FC = () => {
     () =>
       computeCommandScreenSnapshot({
         activeRegion,
-        pulseDelta,
         channels,
         projects,
         salesContracts: hubData.salesContracts || [],
@@ -93,7 +120,6 @@ export const CommandScreenPage: React.FC = () => {
       }),
     [
       activeRegion,
-      pulseDelta,
       channels,
       projects,
       hubData.salesContracts,
@@ -114,7 +140,6 @@ export const CommandScreenPage: React.FC = () => {
     getCommandScreenSnapshot(
       {
         activeRegion,
-        pulseDelta,
         channels,
         projects,
         salesContracts: hubData.salesContracts || [],
@@ -133,7 +158,7 @@ export const CommandScreenPage: React.FC = () => {
     return () => ac.abort();
   }, [
     activeRegion,
-    pulseDelta,
+    pollTick,
     channels,
     projects,
     hubData.salesContracts,
@@ -161,17 +186,17 @@ export const CommandScreenPage: React.FC = () => {
           min: 0,
           max: Math.max(140, Math.ceil(safeAchieve / 20) * 20),
           radius: '94%',
-          center: ['50%', '58%'],
+          center: ['50%', '59%'],
           progress: {
             show: true,
-            width: 15,
+            width: 14,
             roundCap: true,
             itemStyle: { color: vGradient('#38BDF8', '#2356D8') },
           },
           axisLine: {
             roundCap: true,
             lineStyle: {
-              width: 15,
+              width: 14,
               color: [[1, darkMode ? 'rgba(148,163,184,0.16)' : '#E2E8F0']],
             },
           },
@@ -183,13 +208,13 @@ export const CommandScreenPage: React.FC = () => {
             valueAnimation: true,
             offsetCenter: [0, '-6%'],
             formatter: '{value}%',
-            fontSize: 30,
+            fontSize: 28,
             fontWeight: 800,
             color: darkMode ? '#38BDF8' : '#2356D8',
           },
           title: {
             offsetCenter: [0, '26%'],
-            fontSize: 11.5,
+            fontSize: 11,
             color: inkMuted,
           },
           data: [{ value: safeAchieve, name: `${snap.activeRegion}目标达成率` }],
@@ -204,9 +229,9 @@ export const CommandScreenPage: React.FC = () => {
         name: snap.contractEnabled ? '累计签约' : '商机赢单',
         type: 'line',
         smooth: 0.36,
-        symbolSize: 6,
+        symbolSize: 5,
         data: snap.monthlySigned,
-        lineStyle: { width: 2.5, color: '#38BDF8' },
+        lineStyle: { width: 2.4, color: '#38BDF8' },
         itemStyle: { color: '#38BDF8' },
         areaStyle: { color: areaFade('56, 189, 248', darkMode ? 0.28 : 0.18, 0.01) },
       },
@@ -216,9 +241,9 @@ export const CommandScreenPage: React.FC = () => {
         name: '实际回款',
         type: 'line',
         smooth: 0.36,
-        symbolSize: 6,
+        symbolSize: 5,
         data: snap.monthlyCollected,
-        lineStyle: { width: 2.5, color: '#10B981' },
+        lineStyle: { width: 2.4, color: '#10B981' },
         itemStyle: { color: '#10B981' },
         areaStyle: { color: areaFade('16, 185, 129', darkMode ? 0.24 : 0.14, 0.01) },
       });
@@ -231,16 +256,16 @@ export const CommandScreenPage: React.FC = () => {
         textStyle: { color: inkPrimary, fontSize: 12 },
       },
       legend: { top: 0, right: 8, textStyle: { color: inkMuted, fontSize: 11 } },
-      grid: { left: 10, right: 16, top: 32, bottom: 14, containLabel: true },
+      grid: { left: 10, right: 16, top: 28, bottom: 10, containLabel: true },
       xAxis: {
         type: 'category',
         data: ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'],
-        axisLabel: { color: inkMuted, fontSize: 11 },
+        axisLabel: { color: inkMuted, fontSize: 10.5 },
         axisLine: { lineStyle: { color: gridLine } },
       },
       yAxis: {
         type: 'value',
-        axisLabel: { color: inkMuted, fontSize: 11, formatter: '{value}万' },
+        axisLabel: { color: inkMuted, fontSize: 10.5, formatter: '{value}万' },
         splitLine: { lineStyle: { color: gridLine, type: 'dashed' } },
       },
       series,
@@ -253,7 +278,7 @@ export const CommandScreenPage: React.FC = () => {
         name: '直签大客户',
         type: 'bar',
         stack: 'total',
-        barMaxWidth: 26,
+        barMaxWidth: 24,
         data: snap.quarterDirect,
         itemStyle: {
           color: '#2356D8',
@@ -266,7 +291,7 @@ export const CommandScreenPage: React.FC = () => {
         name: '渠道伙伴',
         type: 'bar',
         stack: 'total',
-        barMaxWidth: 26,
+        barMaxWidth: 24,
         data: snap.quarterChannel,
         itemStyle: { color: '#38BDF8', borderRadius: [4, 4, 0, 0] },
       });
@@ -279,16 +304,16 @@ export const CommandScreenPage: React.FC = () => {
         borderColor: darkMode ? '#1E3A6D' : '#DCE3EE',
         textStyle: { color: inkPrimary, fontSize: 12 },
       },
-      legend: { bottom: 0, textStyle: { color: inkMuted, fontSize: 11 } },
-      grid: { left: 8, right: 12, top: 14, bottom: 28, containLabel: true },
+      legend: { bottom: 0, textStyle: { color: inkMuted, fontSize: 10.5 } },
+      grid: { left: 8, right: 10, top: 10, bottom: 24, containLabel: true },
       xAxis: {
         type: 'category',
         data: ['Q1', 'Q2', 'Q3', 'Q4'],
-        axisLabel: { color: inkMuted, fontSize: 11 },
+        axisLabel: { color: inkMuted, fontSize: 10.5 },
       },
       yAxis: {
         type: 'value',
-        axisLabel: { color: inkMuted, fontSize: 11 },
+        axisLabel: { color: inkMuted, fontSize: 10.5 },
         splitLine: { lineStyle: { color: gridLine, type: 'dashed' } },
       },
       series,
@@ -305,8 +330,9 @@ export const CommandScreenPage: React.FC = () => {
         backgroundColor: darkMode ? 'rgba(9, 24, 51, 0.94)' : 'rgba(255, 255, 255, 0.96)',
         borderColor: darkMode ? '#1E3A6D' : '#DCE3EE',
         textStyle: { color: inkPrimary, fontSize: 12 },
+        valueFormatter: (v: unknown) => `¥${Math.round(Number(v ?? 0)).toLocaleString('zh-CN')}万`,
       },
-      grid: { left: 6, right: 56, top: 8, bottom: 8, containLabel: true },
+      grid: { left: 6, right: 72, top: 6, bottom: 6, containLabel: true },
       xAxis: { type: 'value', show: false },
       yAxis: {
         type: 'category',
@@ -335,7 +361,10 @@ export const CommandScreenPage: React.FC = () => {
           label: {
             show: true,
             position: 'right',
-            formatter: '¥{c}万',
+            formatter: (params: unknown) => {
+              const val = Number((params as { value?: unknown })?.value ?? 0);
+              return `¥${Math.round(val).toLocaleString('zh-CN')}万`;
+            },
             color: inkMuted,
             fontSize: 11,
             fontWeight: 700,
@@ -358,10 +387,10 @@ export const CommandScreenPage: React.FC = () => {
   );
 
   const panelShell = (extra = '') =>
-    `relative overflow-hidden rounded-2xl border p-4 transition-all duration-200 ${
+    `relative overflow-hidden rounded-xl border p-3.5 transition-all duration-200 ${
       darkMode
-        ? 'border-[#1E3A6D]/75 bg-[#0A1933]/85 backdrop-blur-md shadow-[0_12px_32px_rgba(2,6,23,0.48)] hover:border-sky-400/40'
-        : 'border-[#DCE3EE] bg-white/95 backdrop-blur-sm shadow-[0_2px_12px_rgba(15,23,42,0.04)] hover:border-[#B6CBFE]'
+        ? 'border-[#1E3A6D]/75 bg-[#0A1933]/85 backdrop-blur-md shadow-[0_10px_28px_rgba(2,6,23,0.45)] hover:border-sky-400/40'
+        : 'border-[#DCE3EE] bg-white/95 backdrop-blur-sm shadow-[0_2px_10px_rgba(15,23,42,0.04)] hover:border-[#B6CBFE]'
     } ${extra}`;
 
   const kpiCards = [
@@ -369,7 +398,10 @@ export const CommandScreenPage: React.FC = () => {
       label: `${snap.activeRegion}累计签约`,
       val: `¥${snap.grandTotalWan.toLocaleString('zh-CN')}万`,
       trend: snap.isEmptyData ? '0.0%' : `${snap.achieveRate.toFixed(1)}%`,
-      sub: snap.targetTotalWan > 0 ? `年度目标 ¥${snap.targetTotalWan.toLocaleString('zh-CN')}万` : '暂未设置目标',
+      sub:
+        snap.targetTotalWan > 0
+          ? `年度目标 ¥${snap.targetTotalWan.toLocaleString('zh-CN')}万`
+          : '暂未设置目标',
       pct: Math.min(100, Math.max(0, Math.round(snap.achieveRate))),
       accent: 'text-sky-300',
       bar: 'from-[#2356D8] to-[#38BDF8]',
@@ -410,7 +442,10 @@ export const CommandScreenPage: React.FC = () => {
       val: `${snap.projectCount} / ${snap.todoCount}`,
       trend: snap.todoCount > 0 ? `${snap.todoCount} 待办` : '已清零',
       sub: snap.isEmptyData ? '暂无业务单据' : '全流程实时监测',
-      pct: snap.projectCount > 0 ? Math.min(100, Math.round((snap.projectCount / (snap.projectCount + 4)) * 100)) : 0,
+      pct:
+        snap.projectCount > 0
+          ? Math.min(100, Math.round((snap.projectCount / (snap.projectCount + 4)) * 100))
+          : 0,
       accent: 'text-indigo-300',
       bar: 'from-[#4338CA] to-[#818CF8]',
     },
@@ -431,7 +466,7 @@ export const CommandScreenPage: React.FC = () => {
 
   return (
     <div
-      className={`relative flex min-h-screen w-full flex-col overflow-x-hidden transition-colors duration-300 ${
+      className={`relative flex min-h-screen w-full flex-col overflow-x-hidden transition-colors duration-300 lg:h-screen lg:overflow-hidden ${
         darkMode
           ? 'cockpit-grid-dark bg-[#050E1F] text-slate-100'
           : 'cockpit-grid-light bg-[#F3F6FA] text-slate-900'
@@ -440,7 +475,7 @@ export const CommandScreenPage: React.FC = () => {
       {darkMode && (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-x-0 top-0 h-72 opacity-55"
+          className="pointer-events-none fixed inset-x-0 top-0 h-64 opacity-55"
           style={{
             background:
               'radial-gradient(ellipse 65% 55% at 50% 0%, rgba(35, 86, 216, 0.34), transparent 72%)',
@@ -450,19 +485,19 @@ export const CommandScreenPage: React.FC = () => {
 
       {/* 大屏顶部指挥栏 */}
       <header
-        className={`relative z-20 flex h-14 shrink-0 items-center justify-between gap-4 border-b px-6 backdrop-blur-md ${
+        className={`relative z-20 flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4 backdrop-blur-md lg:px-5 ${
           darkMode ? 'border-[#1E3A6D]/80 bg-[#07142B]/88' : 'border-[#DCE3EE] bg-white/90'
         }`}
       >
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#2356D8] to-[#38BDF8] text-white shadow-[0_0_20px_rgba(56,189,248,0.35)]">
-            <TrendingUp className="h-4 w-4" />
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#2356D8] to-[#38BDF8] text-white shadow-[0_0_16px_rgba(56,189,248,0.35)]">
+            <TrendingUp className="h-3.5 w-3.5" />
           </div>
-          <div className="flex items-center gap-2.5">
-            <span className="text-[15.5px] font-bold tracking-wide">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-[14.5px] font-bold tracking-wide">
               {BRAND_CONFIG.shortName} · 企业经营实时指挥大屏
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10.5px] font-semibold text-emerald-400 ring-1 ring-emerald-500/35">
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-400 ring-1 ring-emerald-500/35">
               <span className={`h-1.5 w-1.5 rounded-full bg-emerald-400 ${liveOn ? 'animate-ping' : ''}`} />
               LIVE
             </span>
@@ -470,17 +505,17 @@ export const CommandScreenPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setActiveRegion('全部大区')}
-                className="inline-flex items-center gap-1 rounded-full bg-[#2356D8] px-2.5 py-0.5 text-[10.5px] font-semibold text-white transition hover:bg-[#1B44B0]"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#2356D8] px-2 py-0.5 text-[10px] font-semibold text-white transition hover:bg-[#1B44B0]"
               >
                 <span>{activeRegion}</span>
-                <RotateCcw className="h-3 w-3" />
+                <RotateCcw className="h-2.5 w-2.5" />
               </button>
             )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
-          <div className="mr-1 hidden items-center gap-1.5 xl:flex">
+        <div className="flex shrink-0 items-center gap-1.5 text-xs">
+          <div className="mr-1 hidden items-center gap-1.5 2xl:flex">
             {navShortcuts.map((item) => {
               const Icon = item.icon;
               return (
@@ -488,7 +523,7 @@ export const CommandScreenPage: React.FC = () => {
                   key={item.path}
                   type="button"
                   onClick={() => navigate(item.path)}
-                  className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition ${
+                  className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-medium transition ${
                     darkMode
                       ? 'border-[#1E3A6D] bg-[#0C1F40] text-slate-300 hover:border-sky-400/50 hover:text-sky-300'
                       : 'border-[#D8E0EB] bg-[#F8FAFC] text-slate-600 hover:border-[#2356D8] hover:text-[#2356D8]'
@@ -502,7 +537,7 @@ export const CommandScreenPage: React.FC = () => {
           </div>
 
           <span
-            className={`hidden rounded-lg border px-2.5 py-1 font-mono text-xs font-semibold tabular-nums md:inline ${
+            className={`hidden whitespace-nowrap rounded-lg border px-2.5 py-1 font-mono text-[11.5px] font-semibold tabular-nums md:inline ${
               darkMode
                 ? 'border-[#1E3A6D] bg-[#08162E] text-sky-300'
                 : 'border-[#DCE3EE] bg-[#F8FAFC] text-[#1D46B8]'
@@ -513,21 +548,34 @@ export const CommandScreenPage: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => setPollTick((t) => t + 1)}
+            className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition ${
+              darkMode
+                ? 'border-[#1E3A6D] bg-[#0F2347] text-slate-200 hover:border-sky-400/50'
+                : 'border-[#CBD5E1] bg-[#F8FAFC] text-slate-700 hover:bg-white'
+            }`}
+            title="立即刷新数据"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => setLiveOn((v) => !v)}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-medium transition ${
+            className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border px-2 font-medium transition ${
               darkMode
                 ? 'border-[#1E3A6D] bg-[#0F2347] text-slate-200 hover:border-sky-400/50'
                 : 'border-[#CBD5E1] bg-[#F8FAFC] text-slate-700 hover:bg-white'
             }`}
           >
-            {liveOn ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            {liveOn ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
             <span className="hidden sm:inline">{liveOn ? '暂停' : '恢复'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setDarkMode((v) => !v)}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-medium transition ${
+            className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border px-2 font-medium transition ${
               darkMode
                 ? 'border-[#1E3A6D] bg-[#0F2347] text-slate-200 hover:border-sky-400/50'
                 : 'border-[#CBD5E1] bg-[#F8FAFC] text-slate-700 hover:bg-white'
@@ -539,13 +587,13 @@ export const CommandScreenPage: React.FC = () => {
             ) : (
               <Moon className="h-3.5 w-3.5 text-[#2356D8]" />
             )}
-            <span className="hidden sm:inline">{darkMode ? '浅色投影' : '深蓝暗黑'}</span>
+            <span className="hidden xl:inline">{darkMode ? '浅色投影' : '深蓝暗黑'}</span>
           </button>
 
           <button
             type="button"
             onClick={toggleFullscreen}
-            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+            className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition ${
               darkMode
                 ? 'border-[#1E3A6D] bg-[#0F2347] text-slate-200 hover:border-sky-400/50'
                 : 'border-[#CBD5E1] bg-[#F8FAFC] text-slate-700 hover:bg-white'
@@ -558,7 +606,7 @@ export const CommandScreenPage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate('/application/synergy/enterprisePortal')}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2356D8] px-3 font-semibold text-white shadow-[0_2px_10px_rgba(35,86,216,0.35)] transition hover:bg-[#1B44B0]"
+            className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg bg-[#2356D8] px-2.5 font-semibold text-white shadow-[0_2px_10px_rgba(35,86,216,0.35)] transition hover:bg-[#1B44B0]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>返回工作台</span>
@@ -567,14 +615,14 @@ export const CommandScreenPage: React.FC = () => {
       </header>
 
       {/* 五联核心 KPI 指标顶带 */}
-      <div className="relative z-10 grid grid-cols-2 gap-3.5 px-6 pt-4 lg:grid-cols-5">
+      <div className="relative z-10 grid shrink-0 grid-cols-2 gap-3 px-4 pt-2.5 lg:grid-cols-5 lg:px-5">
         {kpiCards.map((k, idx) => (
           <motion.div
             key={k.label}
-            initial={{ opacity: 0, y: 8 }}
+            initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.25, delay: idx * 0.04 }}
-            className={panelShell()}
+            transition={{ duration: 0.22, delay: idx * 0.03 }}
+            className={panelShell('px-3.5 py-2.5')}
           >
             {darkMode && (
               <span
@@ -584,7 +632,7 @@ export const CommandScreenPage: React.FC = () => {
             )}
             <div className="flex items-center justify-between gap-2">
               <span
-                className={`truncate text-[11.5px] font-medium ${
+                className={`truncate text-[11px] font-medium ${
                   darkMode ? 'text-slate-400' : 'text-slate-500'
                 }`}
               >
@@ -602,30 +650,30 @@ export const CommandScreenPage: React.FC = () => {
               </span>
             </div>
             <div
-              className={`mt-1.5 text-2xl font-extrabold tracking-tight tabular-nums ${
+              className={`mt-1 text-[21px] font-extrabold leading-tight tracking-tight tabular-nums ${
                 darkMode ? k.accent : 'text-[#1D46B8]'
               }`}
             >
               {k.val}
             </div>
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-500/20">
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-500/20">
               <div
                 className={`h-full rounded-full bg-gradient-to-r ${k.bar} transition-all duration-500`}
                 style={{ width: `${Math.max(0, Math.min(100, k.pct))}%` }}
               />
             </div>
-            <div className={`mt-1.5 text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            <div className={`mt-1 truncate text-[10.5px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
               {k.sub}
             </div>
           </motion.div>
         ))}
       </div>
 
-      {/* 三列大屏主体 */}
-      <div className="relative z-10 grid flex-1 grid-cols-1 gap-4 px-6 py-4 lg:grid-cols-12">
+      {/* 三列大屏主体（严格适配 1440x900 整屏零纵向溢出 & 1280x720 零横向溢出） */}
+      <div className="relative z-10 grid min-h-0 flex-1 grid-cols-1 gap-3 px-4 py-3 lg:grid-cols-12 lg:px-5">
         {/* 左列：目标达成仪表盘 + 双轨季度对比 */}
-        <div className="flex flex-col gap-4 lg:col-span-3">
-          <div className={panelShell()}>
+        <div className="flex min-h-0 flex-col gap-3 lg:col-span-3">
+          <div className={panelShell('shrink-0')}>
             {darkMode && (
               <span className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-sky-400/50 to-transparent" />
             )}
@@ -637,11 +685,11 @@ export const CommandScreenPage: React.FC = () => {
             </div>
             <EChart
               option={gaugeOption}
-              height={206}
+              height={166}
               theme={darkMode ? 'dark-command' : 'commercial-oa-2026'}
             />
             <div
-              className={`mt-1 grid grid-cols-2 gap-2 border-t pt-2.5 text-[11px] ${
+              className={`mt-1 grid grid-cols-2 gap-2 border-t pt-2 text-[11px] ${
                 darkMode ? 'border-[#1E3A6D]/60' : 'border-[#E8EDF5]'
               }`}
             >
@@ -667,26 +715,28 @@ export const CommandScreenPage: React.FC = () => {
             </div>
           </div>
 
-          <div className={panelShell('flex-1')}>
-            <div className="mb-2 flex items-center justify-between text-xs font-semibold">
+          <div className={panelShell('flex min-h-0 flex-1 flex-col')}>
+            <div className="mb-1.5 flex shrink-0 items-center justify-between text-xs font-semibold">
               <span>{snap.channelEnabled ? '直签 × 渠道季度对比' : '直签季度产出对比'}</span>
               <span className={darkMode ? 'text-slate-400' : 'text-slate-500'}>万元</span>
             </div>
-            <EChart
-              option={dualTrackOption}
-              height={210}
-              theme={darkMode ? 'dark-command' : 'commercial-oa-2026'}
-            />
+            <div className="min-h-[172px] flex-1 lg:min-h-0">
+              <EChart
+                option={dualTrackOption}
+                height="100%"
+                theme={darkMode ? 'dark-command' : 'commercial-oa-2026'}
+              />
+            </div>
           </div>
         </div>
 
         {/* 中列：月度趋势曲线 + 大区排行 */}
-        <div className="flex flex-col gap-4 lg:col-span-6">
-          <div className={panelShell()}>
+        <div className="flex min-h-0 flex-col gap-3 lg:col-span-6">
+          <div className={panelShell('flex min-h-0 flex-[1.12] flex-col')}>
             {darkMode && (
               <span className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-sky-400/60 to-transparent" />
             )}
-            <div className="mb-2 flex items-center justify-between text-xs font-semibold">
+            <div className="mb-1.5 flex shrink-0 items-center justify-between text-xs font-semibold">
               <span className="flex items-center gap-1.5">
                 <Activity className="h-3.5 w-3.5 text-sky-400" />
                 2026 年度签约与回款趋势 · {snap.activeRegion}
@@ -699,23 +749,25 @@ export const CommandScreenPage: React.FC = () => {
                 进度明细 →
               </button>
             </div>
-            <EChart
-              option={trendOption}
-              height={252}
-              theme={darkMode ? 'dark-command' : 'commercial-oa-2026'}
-            />
+            <div className="min-h-[216px] flex-1 lg:min-h-0">
+              <EChart
+                option={trendOption}
+                height="100%"
+                theme={darkMode ? 'dark-command' : 'commercial-oa-2026'}
+              />
+            </div>
           </div>
 
-          <div className={panelShell('flex-1')}>
-            <div className="mb-2 flex items-center justify-between text-xs font-semibold">
-              <span>各大区签约排行</span>
-              <div className="flex items-center gap-1.5">
+          <div className={panelShell('flex min-h-0 flex-1 flex-col')}>
+            <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2 text-xs font-semibold">
+              <span className="whitespace-nowrap">各大区签约排行</span>
+              <div className="flex items-center gap-1">
                 {REGIONS.map((r) => (
                   <button
                     key={r}
                     type="button"
                     onClick={() => setActiveRegion(r)}
-                    className={`rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition ${
+                    className={`whitespace-nowrap rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition ${
                       activeRegion === r
                         ? 'bg-[#2356D8] text-white'
                         : darkMode
@@ -728,22 +780,24 @@ export const CommandScreenPage: React.FC = () => {
                 ))}
               </div>
             </div>
-            <EChart
-              option={regionBarOption}
-              height={186}
-              theme={darkMode ? 'dark-command' : 'commercial-oa-2026'}
-              onEvents={regionEvents}
-            />
+            <div className="min-h-[168px] flex-1 lg:min-h-0">
+              <EChart
+                option={regionBarOption}
+                height="100%"
+                theme={darkMode ? 'dark-command' : 'commercial-oa-2026'}
+                onEvents={regionEvents}
+              />
+            </div>
           </div>
         </div>
 
-        {/* 右列：实时播报 + 风险雷达 */}
-        <div className="flex flex-col gap-4 lg:col-span-3">
-          <div className={panelShell('flex-1')}>
+        {/* 右列：实时播报（自适应剩余空间） + 风险雷达（固定底部完整展示，绝不裁切） */}
+        <div className="flex min-h-0 flex-col gap-3 lg:col-span-3">
+          <div className={panelShell('flex min-h-0 flex-1 flex-col')}>
             {darkMode && (
               <span className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/50 to-transparent" />
             )}
-            <div className="mb-3 flex items-center justify-between text-xs font-semibold">
+            <div className="mb-2 flex shrink-0 items-center justify-between text-xs font-semibold">
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
                 实时经营动态
@@ -754,7 +808,7 @@ export const CommandScreenPage: React.FC = () => {
             </div>
             {snap.visibleEvents.length === 0 ? (
               <div
-                className={`flex h-44 items-center justify-center rounded-xl border border-dashed text-xs ${
+                className={`flex min-h-0 flex-1 items-center justify-center rounded-xl border border-dashed text-xs ${
                   darkMode
                     ? 'border-[#1E3A6D] text-slate-500'
                     : 'border-[#DCE3EE] text-slate-400'
@@ -763,24 +817,24 @@ export const CommandScreenPage: React.FC = () => {
                 暂无经营动态记录
               </div>
             ) : (
-              <div className="space-y-2 text-xs">
-                {snap.visibleEvents.slice(0, 6).map((ev, idx) => {
-                  const poolLen = Math.min(6, snap.visibleEvents.length);
+              <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5 text-xs">
+                {snap.visibleEvents.slice(0, 5).map((ev, idx) => {
+                  const poolLen = Math.min(5, snap.visibleEvents.length);
                   const highlight = poolLen > 0 && idx === pulseDelta % poolLen;
                   return (
                     <div
                       key={ev.id}
-                      className={`rounded-xl border p-2.5 transition-all duration-300 ${
+                      className={`rounded-lg border px-2.5 py-2 transition-all duration-300 ${
                         darkMode
                           ? highlight
-                            ? 'border-sky-400/60 bg-[#122952] shadow-[0_0_16px_rgba(56,189,248,0.14)]'
+                            ? 'border-sky-400/60 bg-[#122952] shadow-[0_0_14px_rgba(56,189,248,0.14)]'
                             : 'border-[#1E3A6D]/55 bg-[#08162E]/90'
                           : highlight
                           ? 'border-[#9BB8FD] bg-[#EEF3FF]'
                           : 'border-[#E8EDF5] bg-[#F8FAFC]'
                       }`}
                     >
-                      <div className="flex items-center justify-between text-[10.5px]">
+                      <div className="flex items-center justify-between text-[10px]">
                         <div className="flex items-center gap-1.5">
                           <span
                             className={`rounded px-1.5 py-0.5 font-semibold ${
@@ -799,8 +853,12 @@ export const CommandScreenPage: React.FC = () => {
                         </div>
                         <span className="font-mono text-slate-400">{ev.time}</span>
                       </div>
-                      <p className={`mt-1.5 leading-snug ${darkMode ? 'text-slate-200' : 'text-slate-700'}`}>
-                        {ev.text}
+                      <p
+                        className={`mt-1 text-[11.5px] leading-snug ${
+                          darkMode ? 'text-slate-200' : 'text-slate-700'
+                        }`}
+                      >
+                        {renderEventText(ev.text)}
                       </p>
                     </div>
                   );
@@ -809,18 +867,18 @@ export const CommandScreenPage: React.FC = () => {
             )}
           </div>
 
-          <div className={panelShell()}>
-            <div className="mb-2.5 flex items-center justify-between text-xs font-semibold">
+          <div className={panelShell('shrink-0')}>
+            <div className="mb-2 flex items-center justify-between text-xs font-semibold">
               <span className="flex items-center gap-1.5 text-amber-400">
                 <AlertTriangle className="h-3.5 w-3.5" />
                 风险预警雷达
               </span>
               <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-emerald-400">
                 <ShieldCheck className="h-3 w-3" />
-                运行正常
+                系统运行正常
               </span>
             </div>
-            <div className="space-y-2 text-[11.5px]">
+            <div className="space-y-1.5 text-[11px]">
               {(snap.riskAlerts.length > 0
                 ? snap.riskAlerts
                 : [
@@ -834,13 +892,15 @@ export const CommandScreenPage: React.FC = () => {
               ).map((item) => (
                 <div
                   key={item.id}
-                  className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${
+                  className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 ${
                     darkMode ? 'bg-[#08162E]/80' : 'bg-[#F8FAFC]'
                   }`}
                 >
-                  <span className={darkMode ? 'text-slate-300' : 'text-slate-700'}>{item.name}</span>
+                  <span className={`truncate ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                    {item.name}
+                  </span>
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ${riskToneClass(
+                    className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${riskToneClass(
                       item.tone
                     )}`}
                   >

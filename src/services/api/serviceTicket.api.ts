@@ -39,8 +39,8 @@ export const SERVICE_TICKET_ENDPOINTS = {
   renewalLeads: '/sales/leads',
 } as const;
 
-export const TICKET_400_STAGES = ['启动', '执行', '复核', '评价', '完成'] as const;
-export const INSPECTION_STAGES = ['启动', '执行', '复核', '完成'] as const;
+export const TICKET_400_STAGES = ['启动', '执行', '复核', '完成'] as const;
+export const INSPECTION_STAGES = ['启动', '执行', '完成'] as const;
 
 export const WARRANTY_EXPIRING_SOON_DAYS = 90;
 
@@ -168,7 +168,7 @@ interface BackendTicketDto {
   createdAt?: string;
   date?: string;
   extra?: string;
-  wecomReplies?: WecomReplyItem[];
+  wecomReplies?: BackendReplyDto[];
 }
 
 interface BackendBindingDto {
@@ -261,6 +261,7 @@ export interface Create400TicketPayload {
   snCode?: string;
   owner?: string;
   ticketSource?: HubRow['ticketSource'];
+  fromSnLookup?: boolean;
   priority?: '常规' | '高优' | '紧急';
   extra?: string;
   idempotencyKey?: string;
@@ -456,6 +457,23 @@ const LOCAL_PUSHED_RENEWAL_SNS_KEY = 'zhonganoa_m12_pushed_renewal_sns_v1';
 
 const inFlightRequests = new Map<string, Promise<unknown>>();
 const processedWecomMsgMap = new Map<string, HubRow>();
+const bindingChatIdById = new Map<string, string>();
+const bindingChatIdByGroup = new Map<string, string>();
+
+function rememberBindingChatId(id?: string, groupName?: string, chatId?: string): void {
+  const cleanChatId = chatId?.trim();
+  if (!cleanChatId) return;
+  if (id?.trim()) bindingChatIdById.set(id.trim(), cleanChatId);
+  if (groupName?.trim()) bindingChatIdByGroup.set(groupName.trim(), cleanChatId);
+}
+
+export function resolveStoredWecomChatId(groupName: string, id?: string): string | undefined {
+  if (id && bindingChatIdById.has(id)) return bindingChatIdById.get(id);
+  if (groupName && bindingChatIdByGroup.has(groupName.trim())) {
+    return bindingChatIdByGroup.get(groupName.trim());
+  }
+  return undefined;
+}
 
 function buildQuery(params: Record<string, string | number | boolean | undefined>): string {
   const sp = new URLSearchParams();
@@ -486,8 +504,10 @@ function stripDataUrlPrefix(dataUrl?: string): string | undefined {
   return idx >= 0 ? dataUrl.slice(idx + 7) : dataUrl;
 }
 
-function makeStableChatId(groupName: string, provided?: string): string {
+function makeStableChatId(groupName: string, provided?: string, bindingId?: string): string {
   if (provided?.trim()) return provided.trim();
+  const stored = resolveStoredWecomChatId(groupName, bindingId);
+  if (stored) return stored;
   const sample = WECOM_SCREENSHOT_SAMPLES.find((s) => s.groupName === groupName);
   if (sample) return sample.chatId;
   let hash = 0;
@@ -518,15 +538,14 @@ function mapTicketStatusFromBackend(raw: string): { status: string; progress: nu
   switch (raw) {
     case '待受理':
     case '启动':
-      return { status: '启动', progress: 20 };
+      return { status: '启动', progress: 25 };
     case '处理中':
     case '执行':
       return { status: '执行', progress: 50 };
     case '待客户确认':
     case '复核':
-      return { status: '复核', progress: 75 };
     case '评价':
-      return { status: '评价', progress: 90 };
+      return { status: '复核', progress: 75 };
     case '已关闭':
     case '完成':
     case '已完成':
@@ -609,12 +628,15 @@ function mapBackendTicketToHubRow(dto: BackendTicketDto): HubRow {
     wecomChannelName: dto.channelName || undefined,
     wecomIssuePoint: ocr?.fault || undefined,
     wecomScreenshotNote: noteParts.length > 0 ? noteParts.join(' / ') : undefined,
-    wecomReplies: dto.wecomReplies,
+    wecomReplies: Array.isArray(dto.wecomReplies)
+      ? dto.wecomReplies.map((rep) => mapBackendReply(rep, rep.sender || '工程师', rep.text || ''))
+      : undefined,
     extra: dto.extra || dto.description || undefined,
   };
 }
 
 function mapBackendBinding(dto: BackendBindingDto): WecomGroupBinding {
+  rememberBindingChatId(dto.id, dto.groupName, dto.chatId);
   return {
     id: dto.id,
     groupName: dto.groupName,
@@ -1067,11 +1089,12 @@ export async function create400Ticket(
     }
 
     try {
-      const backendSource = payload.snCode?.trim()
-        ? 'SN反查'
-        : payload.ticketSource === '400热线'
-        ? '400热线'
-        : '人工建单';
+      const backendSource =
+        payload.fromSnLookup && payload.snCode?.trim()
+          ? 'SN反查'
+          : payload.ticketSource === '400热线'
+          ? '400热线'
+          : '人工建单';
       const res = await request<BackendTicketDto>(SERVICE_TICKET_ENDPOINTS.tickets400, {
         method: 'POST',
         headers: { 'Idempotency-Key': key },
@@ -1433,7 +1456,7 @@ export async function upsertWecomBinding(
   }
 
   try {
-    const chatId = makeStableChatId(groupName, payload.chatId);
+    const chatId = makeStableChatId(groupName, payload.chatId, payload.id);
     const res = await request<BackendBindingDto>(SERVICE_TICKET_ENDPOINTS.wecomBindings, {
       method: 'POST',
       body: JSON.stringify({
@@ -1811,24 +1834,75 @@ export async function dispatchMspTicket(
  * 5. SN 码维保反查与过保续费线索推送
  * ========================================================================== */
 
+interface BackendAssetLookupDto {
+  id: string;
+  customerId?: string;
+  customerName: string;
+  contractNo?: string;
+  vendorBrand?: string;
+  productModel?: string;
+  snCode: string;
+  gatewayId?: string;
+  quantity?: number;
+  serviceStart?: string;
+  serviceEnd?: string;
+  remark?: string;
+  remainingDays?: number;
+  warrantyStatus?: 'active' | 'expiring90' | 'expired' | string;
+  inWarranty?: boolean;
+}
+
+function mapBackendAssetLookup(dto: BackendAssetLookupDto, query: string): SnWarrantyLookupResult {
+  const status: CustomerAssetItem['status'] =
+    dto.warrantyStatus === 'expired'
+      ? '已过保'
+      : dto.warrantyStatus === 'expiring90'
+      ? '即将过保'
+      : '在使用';
+  const asset: CustomerAssetItem = {
+    id: dto.id,
+    customerName: dto.customerName,
+    brand: normalizeVendorName(dto.vendorBrand || '') || dto.vendorBrand || '深信服',
+    productName: dto.productModel || '网络设备',
+    spec: dto.remark || dto.productModel || '-',
+    snCode: dto.snCode,
+    gatewayId: dto.gatewayId || '',
+    qty: Number(dto.quantity) > 0 ? Number(dto.quantity) : 1,
+    serviceStart: dto.serviceStart || '',
+    serviceEnd: dto.serviceEnd || '',
+    contractCode: dto.contractNo || '-',
+    status,
+  };
+  return {
+    query,
+    asset,
+    candidates: [asset],
+    warranty: evaluateAssetWarranty(asset),
+  };
+}
+
 export async function lookupSnWarranty(
   snQuery: string,
   fallbackAssets: CustomerAssetItem[] = INITIAL_CUSTOMER_ASSETS,
   signal?: AbortSignal
 ): Promise<ApiCallResult<SnWarrantyLookupResult>> {
   const local = matchAssetBySnLocal(snQuery, fallbackAssets);
+  const q = snQuery.trim();
 
-  if (API_MODE !== 'remote' || !snQuery.trim()) {
+  if (API_MODE !== 'remote' || !q) {
     return { data: local, source: 'mock' };
   }
 
   try {
-    const qs = buildQuery({ sn: snQuery.trim() });
-    const res = await request<SnWarrantyLookupResult>(
+    const qs = buildQuery({ q });
+    const res = await request<SnWarrantyLookupResult | BackendAssetLookupDto>(
       `${SERVICE_TICKET_ENDPOINTS.snLookup}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: res.data, source: 'remote' };
+    if (res.data && 'snCode' in res.data && !('asset' in res.data)) {
+      return { data: mapBackendAssetLookup(res.data, q), source: 'remote' };
+    }
+    return { data: res.data as SnWarrantyLookupResult, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -1862,21 +1936,26 @@ export async function pushWarrantyRenewalLead(
     }
 
     try {
-      const res = await request<RenewalLeadPushResult | { code?: string }>(
+      const res = await request<RenewalLeadPushResult | { code?: string; leadNo?: string }>(
         SERVICE_TICKET_ENDPOINTS.renewalLeads,
         {
           method: 'POST',
           headers: { 'Idempotency-Key': key },
           body: JSON.stringify({
+            title: `${payload.customerName} ${payload.brand} 维保续费提醒`,
+            customerName: payload.customerName,
             customer: payload.customerName,
             source: '售后过保续费提醒',
+            vendorBrand: payload.brand,
             note: `设备 ${payload.brand} ${payload.productName}（SN: ${snCode}）维保已于 ${payload.serviceEnd} 到期${payload.ticketRef ? `，关联工单 ${payload.ticketRef}` : ''}`,
           }),
         }
       );
       markRenewalSnPushed(snCode);
       const leadCode =
-        'leadCode' in res.data && res.data.leadCode
+        'leadNo' in res.data && res.data.leadNo
+          ? res.data.leadNo
+          : 'leadCode' in res.data && res.data.leadCode
           ? res.data.leadCode
           : 'code' in res.data && res.data.code
           ? res.data.code
@@ -1885,7 +1964,11 @@ export async function pushWarrantyRenewalLead(
     } catch (err) {
       if (isAbortError(err)) throw err;
       markRenewalSnPushed(snCode);
-      return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
+      return { data: localResult, source: 'fallback', fallbackReason: getErrReasonSafe(err) };
     }
   });
+}
+
+function getErrReasonSafe(err: unknown): string {
+  return getErrMessage(err);
 }

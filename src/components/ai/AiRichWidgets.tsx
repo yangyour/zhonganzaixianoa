@@ -289,46 +289,65 @@ const ProjectAlertCardsWidget: React.FC<{
   if (items.length === 0) return null;
   return (
     <div className="mb-3 divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-      {items.map((p) => (
-        <button
-          key={p.id}
-          type="button"
-          onClick={() => onNavigate?.('/application/sales/projectManage')}
-          className="group flex w-full items-center justify-between gap-2.5 px-3 py-2 text-left text-xs transition hover:bg-[#F8FAFC]"
-        >
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                {p.name}
-              </span>
-              <StatusBadge value={p.stage} />
+      {items.map((p) => {
+        const isDeliveryItem =
+          p.stage.startsWith('交付-') || p.name.includes('[交付风险]') || p.name.includes('[在途交付]');
+        const targetPath = isDeliveryItem
+          ? '/application/consign/projectDeliveryOverview'
+          : '/application/sales/projectManage';
+        return (
+          <button
+            key={p.id}
+            type="button"
+            onClick={() => onNavigate?.(targetPath)}
+            className="group flex w-full items-center justify-between gap-2.5 px-3 py-2 text-left text-xs transition hover:bg-[#F8FAFC]"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                  {p.name}
+                </span>
+                <StatusBadge value={p.stage} />
+              </div>
+              <div className="mt-0.5 flex items-center gap-2 text-[10.5px] text-slate-400">
+                <span className="truncate">{p.customer}</span>
+                <span>·</span>
+                <span>{p.owner}</span>
+              </div>
             </div>
-            <div className="mt-0.5 flex items-center gap-2 text-[10.5px] text-slate-400">
-              <span className="truncate">{p.customer}</span>
-              <span>·</span>
-              <span>{p.owner}</span>
+            <div className="flex shrink-0 items-center gap-2 tabular-nums">
+              {p.amountWan > 0 && (
+                <span className="font-bold text-slate-800">¥{p.amountWan.toFixed(1)}万</span>
+              )}
+              {p.stayDays > 0 ? (
+                <span
+                  className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    p.severity === 'high'
+                      ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                      : p.severity === 'warn'
+                      ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
+                      : 'bg-[#F1F5F9] text-slate-500'
+                  }`}
+                >
+                  <Clock3 className="h-2.5 w-2.5" />
+                  {p.stayDays}天
+                </span>
+              ) : isDeliveryItem ? (
+                <span
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    p.severity === 'high'
+                      ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                      : 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
+                  }`}
+                >
+                  {p.severity === 'high' ? '高风险' : '在途跟踪'}
+                </span>
+              ) : null}
+              <ArrowUpRight className="h-3.5 w-3.5 text-slate-300 transition group-hover:text-[#2356D8]" />
             </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-2 tabular-nums">
-            <span className="font-bold text-slate-800">¥{p.amountWan.toFixed(1)}万</span>
-            {p.stayDays > 0 && (
-              <span
-                className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                  p.severity === 'high'
-                    ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
-                    : p.severity === 'warn'
-                    ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
-                    : 'bg-[#F1F5F9] text-slate-500'
-                }`}
-              >
-                <Clock3 className="h-2.5 w-2.5" />
-                {p.stayDays}天
-              </span>
-            )}
-            <ArrowUpRight className="h-3.5 w-3.5 text-slate-300 transition group-hover:text-[#2356D8]" />
-          </div>
-        </button>
-      ))}
+          </button>
+        );
+      })}
     </div>
   );
 };

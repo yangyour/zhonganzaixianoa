@@ -172,7 +172,7 @@ export const SalesTargetBoardPage: React.FC = () => {
         itemGap: 18,
         textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted },
       },
-      grid: { left: 10, right: 14, top: 28, bottom: 34, containLabel: true },
+      grid: { left: 12, right: 24, top: 32, bottom: 34, containLabel: true },
       xAxis: { type: 'category', data: names, axisLine: { show: false } },
       yAxis: [
         {
@@ -233,10 +233,17 @@ export const SalesTargetBoardPage: React.FC = () => {
             silent: true,
             lineStyle: { color: '#DC2626', type: 'dashed', width: 1.2 },
             label: {
-              position: 'insideEndTop',
+              position: 'insideStartTop',
+              distance: [8, 4],
               formatter: `${COVERAGE_ALERT_THRESHOLD}x 预警线`,
-              fontSize: 10,
+              fontSize: 10.5,
+              fontWeight: 600,
               color: '#DC2626',
+              backgroundColor: '#FFF1F2',
+              borderColor: '#FECDD3',
+              borderWidth: 1,
+              borderRadius: 99,
+              padding: [2, 7],
             },
             data: [{ yAxis: COVERAGE_ALERT_THRESHOLD }],
           },
@@ -369,7 +376,7 @@ export const SalesTargetBoardPage: React.FC = () => {
             value={keyword}
             onChange={setKeyword}
             placeholder="搜索销售、部门或品牌"
-            widthClass="w-48"
+            widthClass="w-60"
           />
           <button type="button" onClick={openCreateModal} className="oa-btn-brand h-8 px-3.5 text-xs">
             <Plus className="h-3.5 w-3.5" />
