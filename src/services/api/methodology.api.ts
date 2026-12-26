@@ -526,9 +526,8 @@ export async function saveMethodologyConfig(
     version: (config.version || 1) + 1,
     updatedAt: getTodayStr(),
   });
-  writeCachedConfig(sanitized);
-
   if (API_MODE !== 'remote') {
+    writeCachedConfig(sanitized);
     return { data: sanitized, source: 'mock' };
   }
 
@@ -557,9 +556,8 @@ export async function resetMethodologyPreset(
     ...cloneMethodologyConfig(preset.config),
     updatedAt: getTodayStr(),
   });
-  writeCachedConfig(nextConfig);
-
   if (API_MODE !== 'remote') {
+    writeCachedConfig(nextConfig);
     return { data: nextConfig, source: 'mock' };
   }
 
@@ -774,7 +772,7 @@ export async function syncPriceFromQuotation(
     fallbackItems: options?.project?.items,
   });
 
-  const quotation = quoteRes.data;
+  const quotation = API_MODE === 'remote' && quoteRes.source !== 'remote' ? null : quoteRes.data;
   const itemsSum = (options?.project?.items || []).reduce(
     (s, it) => s + (it.isGift ? 0 : it.qty * it.unitPrice),
     0
@@ -810,6 +808,10 @@ export async function syncPriceFromQuotation(
     return { data: localResult, source: 'mock' };
   }
 
+  if (!quotation || quotation.linkedProjectId !== projectId) {
+    return { data: { ...localResult, matched: false }, source: 'fallback', fallbackReason: '暂无可同步的报价单' };
+  }
+
   try {
     const res = await request<Partial<SyncPriceFromQuotationResult>>(
       METHODOLOGY_API_ENDPOINTS.syncQuotation(projectId),
@@ -828,7 +830,7 @@ export async function syncPriceFromQuotation(
 }
 
 /**
- * 切换项目阶段启停开关（关闭冻结进入丢单态 / 重新开启恢复推进）
+ * 暂停或恢复项目跟进，保留当前销售阶段
  * POST /api/v1/sales/projects/:id/stage-switch
  */
 export async function toggleStageSwitch(

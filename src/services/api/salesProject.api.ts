@@ -43,7 +43,7 @@ export interface SalesApiResult<T> {
 }
 
 export type PoolType = '必签' | '可控' | '参与';
-export type ProjectStatusTab = '跟单中' | '签约' | '丢单' | '全部';
+export type ProjectStatusTab = '跟单中' | '已暂停' | '签约' | '丢单' | '全部';
 export type RhythmBucket = 'all' | 'thisWeek' | 'nextWeek' | 'thisMonth';
 export type EscalationLevel = 'platform' | 'analysis' | 'normal';
 
@@ -145,6 +145,7 @@ export interface ConvertLeadResult {
 
 export interface ProjectsBoardQueryParams {
   statusTab?: ProjectStatusTab;
+  includePaused?: boolean;
   keyword?: string;
   dept?: string;
   owner?: string;
@@ -638,7 +639,7 @@ export function normalizeProjectDto(raw: unknown): NormalizedProjectRecord {
     projectStatus = obj.projectStatus;
   } else if (stage === '合同签约') {
     projectStatus = '签约';
-  } else if (stage === '丢单/取消' || !stageActive) {
+  } else if (stage === '丢单/取消') {
     projectStatus = '丢单';
   }
 
@@ -766,11 +767,11 @@ export function getProjectStageStayDays(project: Pick<ProjectRecord, 'stageStayD
 }
 
 export function classifyEscalationLevel(
-  project: Pick<ProjectRecord, 'projectStatus' | 'stageStayDays' | 'stagnantDays'>,
+  project: Pick<ProjectRecord, 'projectStatus' | 'stageStayDays' | 'stagnantDays' | 'stageSwitchOpen'>,
   warnDays: number = STAGE_STAY_THRESHOLDS.analysisMeetingDays,
   escalationDays: number = STAGE_STAY_THRESHOLDS.regionalPlatformDays
 ): EscalationLevel {
-  if (project.projectStatus !== '跟单中') return 'normal';
+  if (project.projectStatus !== '跟单中' || project.stageSwitchOpen === false) return 'normal';
   const stay = getProjectStageStayDays(project);
   if (stay >= escalationDays) return 'platform';
   if (stay >= warnDays) return 'analysis';
@@ -1328,7 +1329,8 @@ export function filterProjectsForBoard(
   const kw = params.keyword?.trim().toLowerCase() || '';
 
   const list = projects.filter((p) => {
-    if (!options.ignoreStatus && params.statusTab && params.statusTab !== '全部' && p.projectStatus !== params.statusTab) {
+    const status = p.stageSwitchOpen === false && p.projectStatus === '跟单中' ? '已暂停' : p.projectStatus;
+    if (!options.ignoreStatus && params.statusTab && params.statusTab !== '全部' && status !== params.statusTab) {
       return false;
     }
     if (params.onlyKeyProject && !p.isKeyProject && p.operationMode !== 'ironTriangle') {
@@ -1494,7 +1496,7 @@ export function computeProjectsBoardSnapshot(
   );
   const weightedWan = Number(
     (
-      filtered.reduce(
+      filtered.filter((p) => p.stageSwitchOpen !== false).reduce(
         (s, p) =>
           s +
           toFiniteNumber(p.expectedAmount, 0) *
@@ -1507,7 +1509,7 @@ export function computeProjectsBoardSnapshot(
   // 2. 本周 / 下周 / 本月签约节奏（同源响应当前全部非节奏筛选项）
   const bucketMetrics = (start: string, end: string): RhythmWindowMetrics => {
     const matched = scopedForRhythm.filter(
-      (p) => p.expectedSignDate >= start && p.expectedSignDate <= end
+      (p) => p.stageSwitchOpen !== false && p.expectedSignDate >= start && p.expectedSignDate <= end
     );
     return {
       count: matched.length,
@@ -1544,7 +1546,7 @@ export function computeProjectsBoardSnapshot(
   const funnel = computeUnifiedFunnelStages(scopedForFunnel, options.methodologyConfig);
 
   // 6. 停滞预警与铁三角重点统计（基于当前视角跟单中项目）
-  const activeForEscalation = scopedForSigned.filter((p) => p.projectStatus === '跟单中');
+  const activeForEscalation = scopedForSigned.filter((p) => p.projectStatus === '跟单中' && p.stageSwitchOpen !== false);
   const over30 = activeForEscalation.filter((p) => getProjectStageStayDays(p) >= escalationDays);
   const over14 = activeForEscalation.filter((p) => {
     const stay = getProjectStageStayDays(p);
@@ -1710,6 +1712,7 @@ export async function queryProjectsBoard(
       brand: params.brand,
       keyword: params.keyword?.trim(),
       onlyKeyProject: params.onlyKeyProject,
+      includePaused: params.includePaused,
       onlyStagnant: params.onlyStagnantEscalation,
       dateStart: params.dateStart,
       dateEnd: params.dateEnd,
@@ -1872,7 +1875,7 @@ export function computeUnifiedFunnelStages(
   methodologyConfig?: SalesMethodologyConfig
 ): UnifiedFunnelStage[] {
   const activeList = projects.filter(
-    (p) => p.projectStatus !== '丢单' && p.stage !== '丢单/取消'
+    (p) => p.stageSwitchOpen !== false && p.projectStatus !== '丢单' && p.stage !== '丢单/取消'
   );
   return ACTIVE_PROJECT_STAGES.map((stage) => {
     const matched = activeList.filter((p) => p.stage === stage);

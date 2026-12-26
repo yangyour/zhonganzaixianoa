@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -253,6 +253,9 @@ const RemoteProjectAnalysisPanel: React.FC<{
 }) => {
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const pending = useRef(Promise.resolve());
+  const { pushToast } = useOAStore();
 
   const enabledItems = useMemo(
     () => methodologyConfig.analysisItems.filter((it) => it.enabled),
@@ -285,17 +288,21 @@ const RemoteProjectAnalysisPanel: React.FC<{
     Object.entries(nextEntries).forEach(([k, v]) => {
       if (validItemIds.has(k)) sanitized[k] = v;
     });
+    // 失焦和勾选会连续提交整张分析表，按编辑顺序写入。
     setSaving(true);
-    try {
-      await saveProjectAnalysis(project.id, {
+    const task = pending.current.then(async () => {
+      const result = await saveProjectAnalysis(project.id, {
         entries: sanitized,
         methodologyConfig,
         riskType: project.riskType,
         projectStatus: project.projectStatus,
       });
-    } finally {
-      setSaving(false);
-    }
+      setSaveFailed(result.source !== 'remote');
+      if (result.source !== 'remote') pushToast('分析未保存，请重试', 'warning');
+    });
+    pending.current = task;
+    await task;
+    if (pending.current === task) setSaving(false);
   };
 
   const scrollToRow = (id: string) => {
@@ -469,6 +476,11 @@ const RemoteProjectAnalysisPanel: React.FC<{
             <span className="text-[11px] tabular-nums text-slate-400">
               已达成 {scoreStats.totalDone}/{scoreStats.totalCount}
             </span>
+            {saveFailed && !saving && (
+              <button type="button" className="text-xs text-red-600" onClick={() => void persistToBackend(entries)}>
+                重新保存分析
+              </button>
+            )}
             {saving && <span className="text-[11px] text-[#2356D8]">保存中...</span>}
           </div>
           <div className="flex items-center gap-2">
@@ -606,25 +618,27 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     };
   }, [baseProject, localOverrides]);
 
+  const [analysisReady, setAnalysisReady] = useState('');
   // 远程项目打开时拉取真实 C631S 三环分析数据（GET /api/v1/sales/projects/:id/analysis）
   useEffect(() => {
     if (API_MODE !== 'remote' || !baseProject?.id) return;
     const ctrl = new AbortController();
+    setAnalysisReady('');
     void getProjectAnalysis(baseProject.id, ctrl.signal).then((res) => {
-      if (res.source === 'remote' && Object.keys(res.data).length > 0) {
+      if (ctrl.signal.aborted) return;
+      if (res.source === 'remote') {
+        setAnalysisReady(baseProject.id);
         setLocalOverrides((prev) => ({
           ...prev,
           [baseProject.id]: {
             ...(prev[baseProject.id] || {}),
-            analysisEntries: {
-              ...(baseProject.analysisEntries || {}),
-              ...(prev[baseProject.id]?.analysisEntries || {}),
-              ...res.data,
-            },
+            analysisEntries: res.data,
           },
         }));
+      } else {
+        pushToast('项目分析加载失败，请重新打开', 'warning');
       }
-    });
+    }).catch(() => {});
     return () => ctrl.abort();
   }, [baseProject?.id]);
 
@@ -700,6 +714,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
 
   // 丢单开关弹窗 & 销售预测弹窗
   const [lossOpen, setLossOpen] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [lossReason, setLossReason] = useState<string>(methodologyConfig.options.lossReasons[0] || '');
   const [lossRemark, setLossRemark] = useState('');
   const [forecastOpen, setForecastOpen] = useState(false);
@@ -714,6 +729,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       return;
     }
     const ctrl = new AbortController();
+    setRemoteProjectPrices(null);
     void listPriceApprovals(
       { linkedProjectId: baseProject.id },
       hubData.priceApproval || [],
@@ -837,15 +853,15 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
 
   // 关联业务数据（remote 模式下优先使用真实后端价格审批台账）
   const relatedPrices =
-    API_MODE === 'remote' && remoteProjectPrices !== null
-      ? remoteProjectPrices
+    API_MODE === 'remote'
+      ? remoteProjectPrices ?? []
       : (hubData.priceApproval || []).filter(
           (r) => r.linkedProjectId === project.id || r.customer === project.customerName
         );
   const priceApproved =
     Boolean((project as NormalizedProjectRecord).priceApproved) ||
-    relatedPrices.some((r) => r.status === '审批完成' || r.status === '已通过') ||
-    isProjectPriceApproved(project.id);
+    (API_MODE !== 'remote' && (relatedPrices.some((r) => r.status === '审批完成' || r.status === '已通过') ||
+      isProjectPriceApproved(project.id)));
   const filteredQuotes = relatedPrices.filter((r) => {
     const q = quoteSearch.trim().toLowerCase();
     if (!q) return true;
@@ -1279,7 +1295,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     if (isStoreProject) {
       syncProjectNextPlanToDailyReport(project.id, trimmed);
     }
-    await syncNextPlanToDailyReport(project.id, {
+    const sync = await syncNextPlanToDailyReport(project.id, {
       planText: trimmed,
       projectName: project.name,
       customerShort: project.customerShortName || project.customerName.slice(0, 6),
@@ -1287,6 +1303,10 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       owner: user?.name,
       dept: user?.department,
     });
+    if (sync.source === 'fallback') {
+      pushToast('日报未同步，请重试', 'warning');
+      return;
+    }
     if (!isStoreProject) {
       pushToast('已同步至今日工作日报', 'success');
     }
@@ -1295,6 +1315,24 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   };
 
   const handleToggleStageSwitch = async (active: boolean, reason?: string, remark?: string) => {
+    if (switching) return;
+    setSwitching(true);
+    const result = await toggleStageSwitch(project.id, active, {
+      lossReason: active ? undefined : reason,
+      remark,
+    });
+    setSwitching(false);
+    if (result.source === 'fallback' || result.data.active !== active) {
+      pushToast('跟进状态未更新，请刷新后重试', 'warning');
+      return;
+    }
+    if (result.source === 'remote') {
+      applyProjectPatch({ stageSwitchOpen: active });
+      pushToast(active ? '已恢复跟进' : '已暂停跟进', 'success');
+      setLossRemark('');
+      setLossOpen(false);
+      return;
+    }
     const patch: Partial<ProjectRecord> = active
       ? {
           stageSwitchOpen: true,
@@ -1321,16 +1359,14 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     } else {
       pushToast(active ? '已恢复项目跟进' : '已标记为丢单', active ? 'success' : 'warning');
     }
-    await toggleStageSwitch(project.id, active, {
-      lossReason: active ? undefined : reason || lossReason,
-      remark,
-    });
+    setLossRemark('');
+    setLossOpen(false);
   };
 
   const handleSubmitClosing = async () => {
     const res = await submitClosingSummary(project.id, closingDraft);
-    if (!res.data.ok) {
-      pushToast(res.data.message || '请完善结项信息', 'warning');
+    if (res.source === 'fallback' || !res.data.ok) {
+      pushToast(res.data.message || '结项信息未保存，请核对后重试', 'warning');
       return;
     }
     const closingPatch: Partial<ProjectRecord> = {
@@ -1499,6 +1535,10 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
         priceApprovals: hubData.priceApproval,
         productLines,
       });
+      if (res.source === 'fallback' || !res.data.matched) {
+        pushToast(res.fallbackReason || '暂无可同步的报价单', 'warning');
+        return;
+      }
       if (res.data.updatedProductLines && res.data.updatedProductLines.length > 0) {
         applyProjectPatch({
           productLines: res.data.updatedProductLines,
@@ -1623,7 +1663,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             <button
               type="button"
               onClick={() =>
-                pushToast(`已向售前 ${project.preSalesOwner} 与交付团队派发项目支持工单`, 'success')
+                API_MODE === 'remote' ? pushToast('请到服务工单页面派单', 'warning') : pushToast(`已向售前 ${project.preSalesOwner} 与交付团队派发项目支持工单`, 'success')
               }
               className="oa-btn-brand h-7 px-2.5 text-[11px]"
             >
@@ -1632,6 +1672,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             </button>
             <button
               type="button"
+              disabled={switching || (API_MODE === 'remote' && (project.stage === '丢单/取消' || project.stage === '合同签约'))}
               onClick={() => {
                 if (isClosed) {
                   void handleToggleStageSwitch(true);
@@ -1646,7 +1687,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               }`}
             >
               <Power className="h-3 w-3" />
-              {isClosed ? '已丢单' : '跟进中'}
+              {isClosed ? (API_MODE === 'remote' && project.stage !== '丢单/取消' ? '已暂停' : '已丢单') : '跟进中'}
             </button>
           </div>
         }
@@ -1931,10 +1972,11 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   <div className="mb-3 flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[#BE123C]">
                     <span className="flex items-center gap-1.5 font-semibold">
                       <Lock className="h-3.5 w-3.5" />
-                      项目已关闭（丢单/取消）：{project.lossReason || '客户取消预算'}
+                      {project.stage === '丢单/取消' ? project.lossReason || '已丢单' : '项目已暂停'}
                     </span>
                     <button
                       type="button"
+                      disabled={switching || (API_MODE === 'remote' && project.stage === '丢单/取消')}
                       onClick={() => void handleToggleStageSwitch(true)}
                       className="rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-[#DC2626] ring-1 ring-rose-200 hover:bg-rose-100"
                     >
@@ -3491,9 +3533,10 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               />
             ) : (
               <RemoteProjectAnalysisPanel
+                key={project.id}
                 project={project}
                 methodologyConfig={methodologyConfig}
-                isClosed={isClosed}
+                isClosed={isClosed || analysisReady !== project.id}
                 onUpdateEntries={(nextEntries, extraPatch) => {
                   applyProjectPatch({
                     analysisEntries: nextEntries,
@@ -3924,7 +3967,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       <Modal
         open={lossOpen}
         onClose={() => setLossOpen(false)}
-        title="标记丢单"
+        title={API_MODE === 'remote' ? '暂停跟进' : '标记丢单'}
         footer={
           <>
             <button type="button" onClick={() => setLossOpen(false)} className="oa-btn-ghost text-xs">
@@ -3932,20 +3975,17 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => {
-                void handleToggleStageSwitch(false, lossReason, lossRemark);
-                setLossRemark('');
-                setLossOpen(false);
-              }}
+              disabled={switching}
+              onClick={() => void handleToggleStageSwitch(false, API_MODE === 'remote' ? undefined : lossReason, lossRemark)}
               className="rounded-lg bg-[#DC2626] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
             >
-              确认丢单
+              {API_MODE === 'remote' ? '确认暂停' : '确认丢单'}
             </button>
           </>
         }
       >
         <div className="space-y-3 text-xs">
-          <div>
+          {API_MODE !== 'remote' && <div>
             <label className="mb-1.5 block font-medium text-slate-600">丢单原因 *</label>
             <select value={lossReason} onChange={(e) => setLossReason(e.target.value)} className="oa-input">
               {methodologyConfig.options.lossReasons.map((r) => (
@@ -3954,14 +3994,14 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 </option>
               ))}
             </select>
-          </div>
+          </div>}
           <div>
-            <label className="mb-1.5 block font-medium text-slate-600">复盘说明</label>
+            <label className="mb-1.5 block font-medium text-slate-600">{API_MODE === 'remote' ? '暂停原因' : '复盘说明'}</label>
             <textarea
               rows={3}
               value={lossRemark}
               onChange={(e) => setLossRemark(e.target.value)}
-              placeholder="简述丢单原因或竞品情况..."
+              placeholder={API_MODE === 'remote' ? '选填' : '简述丢单原因或竞品情况...'}
               className="oa-input"
             />
           </div>

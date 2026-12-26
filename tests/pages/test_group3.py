@@ -285,3 +285,71 @@ def test_m07_reject_out_of_scope_conversion(page, login, base_url):
     page.reload()
     page.get_by_text("我的线索", exact=True).first.click()
     expect(button(row, "转立项")).to_be_visible()
+
+
+def new_project(page, login, base_url):
+    login(page, "admin")
+    name = "联调" + uuid4().hex[:10]
+    create_customer(page, base_url, name)
+    lead_id = new_lead(page, base_url, name)
+    row = claim(page, name, lead_id)
+    return convert(page, row, lead_id, name)
+
+
+def test_m08_analysis_and_retry(page, login, base_url):
+    project = new_project(page, login, base_url)
+    project_id = project["projectId"]
+    path = f"/sales/projects/{project_id}"
+    with page.expect_response(api(path + "/analysis")) as initial:
+        page.goto(base_url + BOARD + "?open=" + project_id)
+    data(initial.value)
+    tab = page.get_by_text("项目分析 (", exact=False).first
+    tab.click()
+    row = page.locator('tr[id^="remote-analysis-row-"]').first
+    entry = row.locator("textarea")
+    note = "核实关键人" + uuid4().hex[:8]
+    entry.fill(note)
+    with page.expect_response(api(path + "/analysis", "PUT")) as update:
+        entry.press("Tab")
+    assert note in str(data(update.value))
+    with page.expect_response(api(path + "/analysis", "PUT")) as toggle:
+        row.locator('button[aria-label$="是否达成"]').click()
+    assert any(x["achieved"] for x in data(toggle.value)["entries"].values())
+    with page.expect_response(api(path + "/analysis")) as reread:
+        page.reload()
+    assert note in str(data(reread.value))
+    tab.click()
+    expect(entry).to_have_value(note)
+    capture(page, "M08-analysis")
+    interrupted = "**/api/v1" + path + "/analysis"
+    page.route(interrupted, lambda route: route.abort("failed"), times=1)
+    entry.fill(note + "重试")
+    entry.press("Tab")
+    with page.expect_response(api(path + "/analysis", "PUT")) as retried:
+        button(page, "重新保存分析").click()
+    assert note + "重试" in str(data(retried.value))
+
+
+def test_m08_pause_and_resume(page, login, base_url):
+    project = new_project(page, login, base_url)
+    project_id = project["projectId"]
+    path = f"/sales/projects/{project_id}"
+    page.goto(base_url + BOARD + "?open=" + project_id)
+    with page.expect_response(api(path + "/advance-stage", "POST")) as denied:
+        page.get_by_role("button", name="推进至").first.click()
+    assert denied.value.status in (400, 409, 422)
+    button(page, "跟进中").last.click()
+    with page.expect_response(api(path + "/stage-switch", "POST")) as paused:
+        button(page, "确认暂停").click()
+    assert data(paused.value)["active"] is False
+    with page.expect_response(api("/sales/projects/board")) as board:
+        page.reload()
+    rows = data(board.value)["pools"]["controllable"]["rows"]
+    assert next(p for p in rows if p["id"] == project_id)["stageActive"] is False
+    expect(button(page, "已暂停")).to_be_visible(timeout=12000)
+    expect(page.get_by_role("button", name="推进至")).to_have_count(0)
+    capture(page, "M08-pause")
+    with page.expect_response(api(path + "/stage-switch", "POST")) as resumed:
+        button(page, "已暂停").click()
+    assert data(resumed.value)["active"] is True
+    expect(page.get_by_role("button", name="推进至").first).to_be_visible()
