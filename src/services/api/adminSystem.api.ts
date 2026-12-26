@@ -5,7 +5,7 @@ import {
   INITIAL_LOGIN_LOGS,
   INITIAL_OAUTH_CLIENTS,
 } from '@/mock/adminData';
-import { API_MODE, request } from '@/services/http';
+import { API_MODE, downloadBlob, request } from '@/services/http';
 import { getNowDateTimeStr, getTodayStr } from '@/utils/date';
 
 /* ============================================================================
@@ -235,6 +235,7 @@ export interface AuditLogRecord {
   operator: string;
   username: string;
   module: string;
+  moduleCode?: string;
   action: string;
   target: string;
   time: string;
@@ -257,6 +258,8 @@ export interface AuditChainSummary {
 }
 
 export interface AuditLogsQuery {
+  page?: number;
+  pageSize?: number;
   startDate?: string;
   endDate?: string;
   module?: string;
@@ -1397,8 +1400,16 @@ function cloneSettings(s: SystemSettingsState): SystemSettingsState {
 }
 
 function normalizeSystemSettings(raw: Record<string, unknown> | null | undefined): SystemSettingsState {
-  const base = cloneSettings(mockSettings);
-  if (!raw || typeof raw !== 'object') return base;
+  if (!raw || typeof raw !== 'object') throw new Error('系统配置加载失败');
+  // 缺少已保存的外部配置时，不从演示数据带入地址、组织或开关。
+  const base: SystemSettingsState = {
+    orgSync: { mode: '', corpName: '', corpId: '', appSecretMasked: '', callbackUrl: '', syncEnabled: false, lastSyncAt: '' },
+    security: { watermarkEnabled: false, sessionTimeoutMinutes: 120, passwordMinLength: 10, loginLockThreshold: 5 },
+    storage: { protocol: 'MinIO / S3', endpoint: '', bucket: '', accessKeyMasked: '', secretKeyMasked: '', useSSL: false, maxFileSizeMb: 100 },
+    preview: { enabled: false, serviceUrl: '', watermarkOnPreview: false },
+    mail: { smtpHost: '', smtpPort: 465, useSsl: true, sender: '', authSecretMasked: '' },
+    notify: { dingtalk: false, wecom: false, email: false, sms: false, smsUrge: false },
+  };
   const rawOrgSync = (raw.orgSync && typeof raw.orgSync === 'object' ? raw.orgSync : {}) as Record<string, unknown>;
   const rawSecurity = (raw.security && typeof raw.security === 'object' ? raw.security : {}) as Record<string, unknown>;
   const rawStorage = (raw.storage && typeof raw.storage === 'object' ? raw.storage : {}) as Record<string, unknown>;
@@ -1551,20 +1562,11 @@ export async function testChannelConnection(
   channel: 'storage' | 'preview' | 'mail' | 'notify'
 ): Promise<{ ok: boolean; latencyMs: number; checkedAt: string; message: string }> {
   if (API_MODE === 'remote') {
-    if (channel === 'storage') {
-      const h = await getHealthStatus();
-      return {
-        ok: h.minio,
-        latencyMs: 5,
-        checkedAt: getNowDateTimeStr(),
-        message: h.minio ? 'MinIO zhonganoa-files 连通正常' : 'MinIO 存储服务不可达',
-      };
-    }
-    const res = await request<{ ok: boolean; latencyMs: number; message: string }>(
+    const res = await request<{ ok: boolean; latencyMs: number; checkedAt: string; message: string }>(
       `/admin/system/settings/test?channel=${channel}`,
       { method: 'POST' }
     );
-    return { ...res.data, checkedAt: getNowDateTimeStr() };
+    return res.data;
   }
 
   const map: Record<typeof channel, { latencyMs: number; message: string }> = {
@@ -1718,13 +1720,13 @@ export async function createOAuthClient(
   if (API_MODE === 'remote') {
     const res = await request<Record<string, unknown>>('/admin/system/oauth-clients', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ clientId: payload.clientId, scopes: payload.scopes, redirectUri: payload.redirectUri }),
     });
     const d = res.data || {};
     const clientRaw = (d.client && typeof d.client === 'object' ? d.client : d) as Record<string, unknown>;
     return {
       client: normalizeOAuthClient(clientRaw),
-      oneTimeSecret: String(d.oneTimeSecret || '已在服务端加密保存'),
+      oneTimeSecret: String(d.oneTimeSecret || ''),
     };
   }
 
@@ -1775,7 +1777,7 @@ export async function rotateOAuthClientSecret(id: string): Promise<OAuthClientSe
   if (API_MODE === 'remote') {
     const res = await request<Record<string, unknown>>(
       `/admin/system/oauth-clients/${encodeURIComponent(id)}/rotate-secret`,
-      { method: 'POST' }
+      { method: 'POST', body: '{}' }
     );
     const d = res.data || {};
     const clientRaw = (d.client && typeof d.client === 'object' ? d.client : d) as Record<string, unknown>;
@@ -1929,7 +1931,7 @@ function resolveAccountDisplayName(value: string): string {
   return KNOWN_ACCOUNT_DISPLAY_NAMES[key] || '';
 }
 
-const AUDIT_MODULE_LABELS: Record<string, string> = {
+export const AUDIT_MODULE_LABELS: Record<string, string> = {
   depts: '组织架构',
   users: '组织架构',
   org: '组织架构',
@@ -2428,6 +2430,7 @@ function normalizeAuditLogRecord(raw: Record<string, unknown>): AuditLogRecord {
     operator: resolvedOperator,
     username: username || 'system',
     module: moduleName,
+    moduleCode: rawModule,
     action: actionName,
     target: friendlyTarget,
     time: formatSafeDateTime(raw.time ?? raw.createdAt, true) || getNowDateTimeStr(),
@@ -2500,46 +2503,36 @@ function normalizeLoginLogRecord(raw: Record<string, unknown>): LoginLogRecord {
   };
 }
 
+function auditParams(query?: AuditLogsQuery) {
+  const qs = new URLSearchParams();
+  if (query?.startDate) qs.set('startDate', query.startDate);
+  if (query?.endDate) qs.set('endDate', query.endDate);
+  if (query?.operator?.trim()) qs.set('operator', query.operator.trim());
+  if (query?.keyword?.trim()) qs.set('keyword', query.keyword.trim());
+  if (query?.module && query.module !== '全部') qs.set('module', query.module);
+  return qs;
+}
+
+export async function exportAuditLogs(query: AuditLogsQuery): Promise<void> {
+  const qs = auditParams(query).toString();
+  await downloadBlob(`/admin/system/audit-logs/export${qs ? '?' + qs : ''}`, 'audit-logs.csv');
+}
+
 export async function listAuditLogs(query?: AuditLogsQuery): Promise<{
   items: AuditLogRecord[];
   summary: AuditChainSummary;
+  total?: number;
 }> {
   if (API_MODE === 'remote') {
-    const qs = new URLSearchParams();
-    if (query?.startDate) qs.set('startDate', query.startDate);
-    if (query?.endDate) qs.set('endDate', query.endDate);
-    if (query?.operator) qs.set('operator', query.operator);
-    if (query?.keyword || (query?.module && query.module !== '全部')) {
-      qs.set('pageSize', '200');
-    }
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    const res = await request<
-      Record<string, unknown>[] | { items: Record<string, unknown>[]; summary?: AuditChainSummary }
-    >(`/admin/system/audit-logs${suffix}`);
-    const rawItems = Array.isArray(res.data) ? res.data : res.data?.items || [];
-    const normalized = rawItems.map(normalizeAuditLogRecord);
-    const kw = query?.keyword?.trim().toLowerCase() || '';
-    const filtered = normalized.filter((rec) => {
-      if (query?.module && query.module !== '全部' && rec.module !== query.module) return false;
-      if (kw) {
-        return (
-          rec.operator.toLowerCase().includes(kw) ||
-          rec.username.toLowerCase().includes(kw) ||
-          rec.module.toLowerCase().includes(kw) ||
-          rec.action.toLowerCase().includes(kw) ||
-          rec.target.toLowerCase().includes(kw) ||
-          rec.ip.toLowerCase().includes(kw) ||
-          rec.detail.toLowerCase().includes(kw)
-        );
-      }
-      return true;
-    });
-    const remoteSummary = !Array.isArray(res.data) ? res.data?.summary : undefined;
-    if (remoteSummary) {
-      return { items: filtered, summary: remoteSummary };
-    }
-    const verified = verifyAuditLogsChain(filtered);
-    return { items: verified.records, summary: verified.summary };
+    const qs = auditParams(query);
+    qs.set('page', String(query?.page ?? 1));
+    qs.set('pageSize', String(query?.pageSize ?? 12));
+    const { data } = await request<{
+      items: Record<string, unknown>[];
+      summary: AuditChainSummary;
+      total: number;
+    }>(`/admin/system/audit-logs?${qs}`);
+    return { items: data.items.map(normalizeAuditLogRecord), summary: data.summary, total: data.total };
   }
 
   const { records, summary } = verifyAuditLogsChain(mockAuditLogs);
@@ -2784,14 +2777,8 @@ export async function getSystemRuntime(): Promise<SystemRuntimeSnapshot> {
 
 export async function listExternalIntegrations(): Promise<ExternalIntegrationItem[]> {
   if (API_MODE === 'remote') {
-    try {
-      const res = await request<ExternalIntegrationItem[] | { items: ExternalIntegrationItem[] }>(
-        '/admin/system/external-configs'
-      );
-      return Array.isArray(res.data) ? res.data : res.data?.items || [];
-    } catch {
-      return mockExternalIntegrations.map((i) => ({ ...i }));
-    }
+    const { data } = await request<ExternalIntegrationItem[]>('/admin/system/external-configs');
+    return data;
   }
   return mockExternalIntegrations.map((i) => ({ ...i }));
 }
@@ -2861,6 +2848,7 @@ export async function testExternalIntegration(
       `/admin/system/external-configs/${encodeURIComponent(id)}/test`,
       { method: 'POST' }
     );
+    if (res.data?.ok !== true) throw new Error('连接测试失败');
     return res.data;
   }
 

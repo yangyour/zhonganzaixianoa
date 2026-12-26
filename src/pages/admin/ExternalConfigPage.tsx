@@ -21,6 +21,7 @@ import {
   SearchPillInput,
 } from '@/components/ui/StripeKit';
 import { CodeChip } from '@/components/ui/TableKit';
+import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 
 const SERVICE_TYPE_OPTIONS: ExternalServiceType[] = [
@@ -58,9 +59,18 @@ export const ExternalConfigPage: React.FC = () => {
   const [formApiKeyPlain, setFormApiKeyPlain] = useState('');
   const [formApiSecretPlain, setFormApiSecretPlain] = useState('');
   const [showSecretInput, setShowSecretInput] = useState(false);
-  const [formEnabled, setFormEnabled] = useState(true);
+  const [formEnabled, setFormEnabled] = useState(false);
   const [formRemark, setFormRemark] = useState('');
   const [saving, setSaving] = useState(false);
+  const [updating, setUpdating] = useState(false);
+
+  const closeEditor = () => {
+    setDrawerOpen(false);
+    setFormApiKeyPlain('');
+    setFormApiSecretPlain('');
+    setShowSecretInput(false);
+    setEditingItem(null);
+  };
 
   const [oneTimeSecretModal, setOneTimeSecretModal] = useState<{
     name: string;
@@ -111,13 +121,15 @@ export const ExternalConfigPage: React.FC = () => {
     setFormApiKeyPlain('');
     setFormApiSecretPlain('');
     setShowSecretInput(false);
-    setFormEnabled(item ? item.enabled : true);
+    setFormEnabled(item?.enabled ?? false);
     setFormRemark(item?.remark || '');
     setDrawerOpen(true);
   }, []);
 
   const handleToggleEnabled = useCallback(
     async (record: ExternalIntegrationItem, enabled: boolean) => {
+      if (updating) return;
+      setUpdating(true);
       try {
         const saved = await saveExternalIntegration({
           id: record.id,
@@ -134,17 +146,25 @@ export const ExternalConfigPage: React.FC = () => {
         pushToast(`${record.name}已${enabled ? '启用' : '停用'}`, 'success');
       } catch (e) {
         pushToast(e instanceof Error ? e.message : '状态切换失败', 'error');
+      } finally {
+        setUpdating(false);
       }
     },
-    [pushToast]
+    [pushToast, updating]
   );
 
   const handleTest = useCallback(
     async (record: ExternalIntegrationItem) => {
+      if (testingId || updating) return;
+      if (!record.enabled) {
+        pushToast('服务已停用', 'warning');
+        return;
+      }
       setTestingId(record.id);
       try {
         const res = await testExternalIntegration(record.id);
         setItems((prev) => prev.map((i) => (i.id === res.item.id ? res.item : i)));
+        setEditingItem(prev => prev?.id === record.id ? res.item : prev);
         pushToast(`${record.name}连接正常（${res.latencyMs} ms）`, 'success');
       } catch (e) {
         pushToast(e instanceof Error ? e.message : '连接探测失败', 'error');
@@ -152,13 +172,24 @@ export const ExternalConfigPage: React.FC = () => {
         setTestingId(null);
       }
     },
-    [pushToast]
+    [pushToast, testingId, updating]
   );
 
   const handleSave = async () => {
-    if (!formCode.trim() || !formName.trim() || !formEndpoint.trim()) {
-      pushToast('请填写编码、服务名称与接口地址', 'warning');
+    if (saving || updating) return;
+    if (!formCode.trim() || !formName.trim() || !formProvider.trim() || !formEndpoint.trim()) {
+      pushToast('请填写编码、名称、服务商和接口地址', 'warning');
       return;
+    }
+    if (API_MODE === 'remote') {
+      try {
+        const endpoint = new URL(formEndpoint.trim());
+        if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.port ||
+            /[?#]/.test(formEndpoint)) throw new Error();
+      } catch {
+        pushToast('请输入不含凭据和参数的 HTTPS 地址', 'warning');
+        return;
+      }
     }
     setSaving(true);
     try {
@@ -166,7 +197,7 @@ export const ExternalConfigPage: React.FC = () => {
         id: editingItem?.id,
         code: formCode.trim(),
         name: formName.trim(),
-        provider: formProvider.trim() || '自定义服务商',
+        provider: formProvider.trim(),
         serviceType: formServiceType,
         authType: formAuthType,
         endpoint: formEndpoint.trim(),
@@ -178,7 +209,7 @@ export const ExternalConfigPage: React.FC = () => {
       setItems((prev) =>
         editingItem ? prev.map((i) => (i.id === saved.id ? saved : i)) : [saved, ...prev]
       );
-      setDrawerOpen(false);
+      closeEditor();
       pushToast('对接配置已保存', 'success');
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '保存失败', 'error');
@@ -188,12 +219,16 @@ export const ExternalConfigPage: React.FC = () => {
   };
 
   const handleResetSecret = async (record: ExternalIntegrationItem) => {
+    if (updating || saving || testingId) return;
+    setUpdating(true);
     try {
       const res = await resetExternalIntegrationSecret(record.id);
       setItems((prev) => prev.map((i) => (i.id === res.item.id ? res.item : i)));
       if (editingItem?.id === res.item.id) {
         setEditingItem(res.item);
       }
+      setFormApiSecretPlain('');
+      setShowSecretInput(false);
       setOneTimeSecretModal({
         name: res.item.name,
         code: res.item.code,
@@ -202,6 +237,8 @@ export const ExternalConfigPage: React.FC = () => {
       pushToast('密钥已重置', 'success');
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '重置失败', 'error');
+    } finally {
+      setUpdating(false);
     }
   };
 
@@ -268,7 +305,7 @@ export const ExternalConfigPage: React.FC = () => {
         ),
       },
       {
-        title: '连通状态',
+        title: '状态',
         key: 'status',
         width: 130,
         render: (_, rec) => (
@@ -291,6 +328,7 @@ export const ExternalConfigPage: React.FC = () => {
           <Switch
             size="small"
             checked={val}
+            disabled={updating || !!testingId}
             onChange={(checked) => void handleToggleEnabled(rec, checked)}
           />
         ),
@@ -302,16 +340,16 @@ export const ExternalConfigPage: React.FC = () => {
         align: 'right',
         render: (_, rec) => (
           <div className="inline-flex items-center gap-1.5">
-            <ActionPill variant="neutral" onClick={() => void handleTest(rec)}>
+            <ActionPill variant="neutral" disabled={!rec.enabled || !!testingId || updating} onClick={() => void handleTest(rec)}>
               <RefreshCw className={`h-3 w-3 ${testingId === rec.id ? 'animate-spin' : ''}`} />
               测试
             </ActionPill>
-            <ActionPill onClick={() => openEditor(rec)}>配置</ActionPill>
+            <ActionPill disabled={updating || !!testingId} onClick={() => openEditor(rec)}>配置</ActionPill>
           </div>
         ),
       },
     ],
-    [handleTest, handleToggleEnabled, openEditor, pushToast, testingId]
+    [handleTest, handleToggleEnabled, openEditor, pushToast, testingId, updating]
   );
 
   return (
@@ -366,9 +404,9 @@ export const ExternalConfigPage: React.FC = () => {
 
       <Drawer
         open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
+        onClose={() => { if (!saving && !updating) closeEditor(); }}
         title={editingItem ? `${editingItem.name} (${editingItem.code})` : '新增外部服务对接'}
-        subtitle={editingItem ? `最近测试 ${editingItem.lastTestedAt}` : undefined}
+        subtitle={editingItem ? `${editingItem.lastTestedAt}` : undefined}
         badge={
           editingItem ? <StatusBadge value={editingItem.enabled ? '生效中' : '已停用'} /> : undefined
         }
@@ -379,7 +417,15 @@ export const ExternalConfigPage: React.FC = () => {
             {editingItem ? (
               <button
                 type="button"
-                onClick={() => void handleTest(editingItem)}
+                disabled={!editingItem.enabled || saving || updating || !!testingId}
+                onClick={() => {
+                  if (formEndpoint.trim() !== editingItem.endpoint || formApiKeyPlain || formApiSecretPlain ||
+                      formAuthType !== editingItem.authType || !formEnabled) {
+                    pushToast('请先保存配置再测试', 'warning');
+                    return;
+                  }
+                  void handleTest(editingItem);
+                }}
                 className="oa-btn-ghost text-xs"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${testingId === editingItem.id ? 'animate-spin' : ''}`} />
@@ -389,12 +435,12 @@ export const ExternalConfigPage: React.FC = () => {
               <span />
             )}
             <div className="flex items-center gap-2">
-              <button type="button" onClick={() => setDrawerOpen(false)} className="oa-btn-ghost text-xs">
+              <button type="button" disabled={saving || updating} onClick={closeEditor} className="oa-btn-ghost text-xs">
                 取消
               </button>
               <button
                 type="button"
-                disabled={saving}
+                disabled={saving || updating || !!testingId}
                 onClick={() => void handleSave()}
                 className="oa-btn-brand text-xs"
               >
@@ -428,7 +474,7 @@ export const ExternalConfigPage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-600">服务商</label>
+                <label className="mb-1 block font-medium text-slate-600">服务商 *</label>
                 <input
                   value={formProvider}
                   onChange={(e) => setFormProvider(e.target.value)}
@@ -480,7 +526,7 @@ export const ExternalConfigPage: React.FC = () => {
           </DrawerSection>
 
           <DrawerSection
-            title="安全凭证（密文托管）"
+            title="安全凭证"
             icon={<KeyRound className="h-3.5 w-3.5" />}
             tone="indigo"
             extra={
@@ -490,10 +536,11 @@ export const ExternalConfigPage: React.FC = () => {
                   description="旧密钥将立即失效。"
                   okText="重置"
                   cancelText="取消"
-                  onConfirm={() => void handleResetSecret(editingItem)}
+                  onConfirm={() => handleResetSecret(editingItem)}
                 >
                   <button
                     type="button"
+                    disabled={saving || updating || !!testingId}
                     className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2356D8] hover:underline"
                   >
                     <RotateCcw className="h-3 w-3" />
@@ -507,13 +554,13 @@ export const ExternalConfigPage: React.FC = () => {
               <div>
                 <label className="mb-1 flex items-center justify-between font-medium text-slate-600">
                   <span>API Key{editingItem ? `（${editingItem.apiKeyMasked}）` : ''}</span>
-                  <button
+                  {API_MODE === 'mock' && <button
                     type="button"
                     onClick={() => setShowSecretInput((v) => !v)}
                     className="text-slate-400 hover:text-slate-800"
                   >
                     {showSecretInput ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  </button>
+                  </button>}
                 </label>
                 <input
                   type={showSecretInput ? 'text' : 'password'}
@@ -561,7 +608,7 @@ export const ExternalConfigPage: React.FC = () => {
         {oneTimeSecretModal && (
           <div className="space-y-3 text-xs">
             <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-amber-900">
-              新密钥仅展示这一次，关闭后仅保留脱敏指纹。
+              请复制新密钥，关闭后无法再次获取。
             </div>
             <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3.5">
               <div className="flex items-center justify-between text-[11px] text-slate-400">
@@ -570,9 +617,13 @@ export const ExternalConfigPage: React.FC = () => {
                 </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(oneTimeSecretModal.secret).catch(() => {});
-                    pushToast('已复制新密钥', 'info');
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(oneTimeSecretModal.secret);
+                      pushToast('已复制新密钥', 'info');
+                    } catch {
+                      pushToast('复制失败，请检查剪贴板权限', 'error');
+                    }
                   }}
                   className="inline-flex items-center gap-1 font-medium text-[#2356D8] hover:underline"
                 >
@@ -581,7 +632,7 @@ export const ExternalConfigPage: React.FC = () => {
                 </button>
               </div>
               <div className="mt-1.5 break-all rounded-md border border-[#C7D8FE] bg-white px-2.5 py-2 font-mono text-xs font-semibold text-[#1D46B8]">
-                {oneTimeSecretModal.secret}
+                ••••••••
               </div>
             </div>
           </div>
