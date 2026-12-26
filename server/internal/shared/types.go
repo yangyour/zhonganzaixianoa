@@ -74,14 +74,16 @@ type AuditWriter interface {
 }
 
 type Deps struct {
-	Cfg      *config.Config
-	DB       *gorm.DB
-	Redis    *redis.Client
-	MinIO    *minio.Client
-	RabbitMQ *amqp.Connection
-	Features FeatureChecker
-	Perm     PermissionEnforcer
-	Audit    AuditWriter
+	// The workflow and delivery modules share the final approval transaction.
+	DispatchDelivery func(tx *gorm.DB, contractID string) error
+	Cfg              *config.Config
+	DB               *gorm.DB
+	Redis            *redis.Client
+	MinIO            *minio.Client
+	RabbitMQ         *amqp.Connection
+	Features         FeatureChecker
+	Perm             PermissionEnforcer
+	Audit            AuditWriter
 }
 
 func (d *Deps) RedisKey(suffix string) string {

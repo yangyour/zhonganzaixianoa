@@ -224,8 +224,11 @@ func TestPostgres(t *testing.T) {
 		request(t, r, "GET", path, "", 403)
 	}
 	request(t, r, "POST", "/channels", "{}", 403)
-	// Only the rollback-only schema enables the historical channel cases below.
+	// A stale database flag must not reopen frozen routes.
 	exec("UPDATE sys_edition_config SET enabled_features=jsonb_set(enabled_features,'{basics.channel}','true')")
+	request(t, r, "GET", "/channels", "", 403)
+	// Exercise legacy handlers in this isolated fixture only. Production gates stay closed.
+	deps.Features = enabledFeatures{deps.Features}
 	t.Run("渠道列表与导出脱敏", func(t *testing.T) {
 		for _, path := range []string{"/channels", "/channels/export"} {
 			body := get(path)

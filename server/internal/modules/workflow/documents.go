@@ -134,6 +134,9 @@ func (s *Service) finishDocument(tx *gorm.DB, i *Instance) error {
 	if result.RowsAffected != 1 {
 		return errConflict
 	}
+	if approved && i.RelatedBizType == "salesContract" && s.deps.DispatchDelivery != nil {
+		return s.deps.DispatchDelivery(tx, i.RelatedBizID)
+	}
 	return nil
 }
 

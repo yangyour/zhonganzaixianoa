@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"zhonganoa-server/internal/config"
 	"zhonganoa-server/internal/database"
 	"zhonganoa-server/internal/infra"
@@ -106,6 +107,7 @@ func main() {
 	}
 	rbacModule.RegisterRoutes(authed)
 
+	bindDelivery(deps)
 	workflow.NewModule(deps).RegisterRoutes(authed)
 	synergy.NewModule(deps).RegisterRoutes(authed)
 
@@ -118,7 +120,7 @@ func main() {
 
 	// Wave 3 Delivery / 400+MSP / Renewal+20-Vendors / BI+KPI+Screen / Light HR + AI RAG + ERP Outbox
 	delivery.RegisterRoutes(authed, deps)
-	serviceticket.RegisterRoutes(authed, deps)
+	serviceticket.RegisterRoutesWithWebhooks(authed, public, deps)
 	operation.RegisterRoutes(authed, deps)
 	analytics.RegisterRoutes(authed, deps)
 	hrai.RegisterRoutes(authed, deps)
@@ -146,4 +148,10 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)
+}
+
+func bindDelivery(deps *shared.Deps) {
+	deps.DispatchDelivery = func(tx *gorm.DB, contractID string) error {
+		return delivery.DispatchApprovedContract(tx, deps, contractID)
+	}
 }
