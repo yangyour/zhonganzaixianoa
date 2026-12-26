@@ -1,77 +1,382 @@
-import React, { useState } from 'react';
-import { Building2, Plus, SearchCheck, Trash2, UploadCloud, Users } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Input, Select } from 'antd';
+import {
+  AlertTriangle,
+  Building2,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  Plus,
+  SearchCheck,
+  Send,
+  Trash2,
+  UploadCloud,
+  Users,
+  X,
+} from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
+import { AvatarChip } from '@/components/ui/StripeKit';
 import { useOAStore } from '@/store/OAStoreContext';
+import { ORG_EMPLOYEES } from '@/mock/businessData';
+import {
+  customerApi,
+  findCustomerCollision,
+  isValidCreditCode,
+  maskCreditCode,
+  normalizeCreditCode,
+  registerCustomerCreditCode,
+  type QixinBusinessInfo,
+} from '@/services/api/customer.api';
+import { getTodayStr } from '@/utils/date';
+import type { CustomerClaimRequest, CustomerRecord } from '@/types/oa';
 
 interface CustomerFormDrawerProps {
   open: boolean;
   onClose: () => void;
+  onRequestTransfer?: (existingCustomer: CustomerRecord) => void;
+  onCreated?: (customer: CustomerRecord) => void;
 }
 
-export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, onClose }) => {
-  const { addCustomer, methodologyConfig, pushToast } = useOAStore();
+const INDUSTRY_OPTIONS = [
+  '先进制造',
+  '医疗健康',
+  '新能源与汽车',
+  '金融证券',
+  '能源电力',
+  '现代物流',
+  '信息服务',
+  '政企事业',
+];
+
+const SCALE_OPTIONS = [
+  '500人以下',
+  '500-2000人',
+  '2000-5000人',
+  '5000人以上',
+  '10000人以上',
+];
+
+const AUTHORITY_OPTIONS = ['最终决策', '商务决策', '选型决策', '商务评估', '选型评估', '普通参与'];
+const STANCE_OPTIONS = ['教练', '支持者', '中立者', '反对者'];
+
+const CLAIM_REASON_OPTIONS: CustomerClaimRequest['reasonType'][] = [
+  '已有关键人关系',
+  '原负责人长期未跟进',
+  '客户主动指定对接',
+  '区域/行业协同划分',
+];
+
+export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
+  open,
+  onClose,
+  onRequestTransfer,
+  onCreated,
+}) => {
+  const {
+    user,
+    customers,
+    addCustomer,
+    requestCustomerClaim,
+    methodologyConfig,
+    pushToast,
+  } = useOAStore();
+
   const sourceOptions = methodologyConfig.options.customerSources;
   const tierLabels = methodologyConfig.tierLabels;
+  const meName = user?.name || '向望俊';
+
   const [name, setName] = useState('');
+  const [shortName, setShortName] = useState('');
+  const [creditCode, setCreditCode] = useState('');
+  const [qixinMeta, setQixinMeta] = useState<QixinBusinessInfo | null>(null);
+  const [qixinLoading, setQixinLoading] = useState(false);
+
   const [isListed, setIsListed] = useState<'是' | '否'>('是');
   const [source, setSource] = useState(sourceOptions[0] || '原厂生态协同');
   const [tier, setTier] = useState<'明星客户' | '金牛客户' | '潜力客户' | '常规客户'>('潜力客户');
   const [scale, setScale] = useState('2000-5000人');
   const [industry1, setIndustry1] = useState('先进制造');
   const [industry2, setIndustry2] = useState('智能装备与电子');
-  const [salesOwner, setSalesOwner] = useState('向望俊');
+  const [salesOwner, setSalesOwner] = useState(meName);
   const [preSalesOwner, setPreSalesOwner] = useState('李嘉豪');
   const [afterSalesOwner, setAfterSalesOwner] = useState('何志伟');
   const [operationOwner, setOperationOwner] = useState('吴思琪');
   const [address, setAddress] = useState('');
-  const [contacts, setContacts] = useState([
-    { id: 'nc-1', name: '', gender: '男', dept: '信息中心', title: 'IT经理', tendency: '支持合作', authority: '技术决策人', phone: '', email: '' },
+  const [attachments, setAttachments] = useState<{ id: string; name: string; size: string }[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+
+  // 撞单后内联划转申请状态（当父组件未传 onRequestTransfer 时原地闭环）
+  const [inlineClaimOpen, setInlineClaimOpen] = useState(false);
+  const [inlineClaimReason, setInlineClaimReason] =
+    useState<CustomerClaimRequest['reasonType']>('已有关键人关系');
+  const [inlineClaimDesc, setInlineClaimDesc] = useState('');
+  const [claimSubmitting, setClaimSubmitting] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [contacts, setContacts] = useState<
+    {
+      id: string;
+      name: string;
+      gender: string;
+      dept: string;
+      title: string;
+      tendency: string;
+      stance: '教练' | '支持者' | '中立者' | '反对者';
+      authority: string;
+      decisionRole: '最终决策' | '商务决策' | '选型决策' | '商务评估' | '选型评估' | '普通参与';
+      phone: string;
+      email: string;
+    }[]
+  >([
+    {
+      id: 'nc-1',
+      name: '',
+      gender: '男',
+      dept: '信息中心',
+      title: 'IT经理',
+      tendency: '支持者',
+      stance: '支持者',
+      authority: '选型决策',
+      decisionRole: '选型决策',
+      phone: '',
+      email: '',
+    },
   ]);
 
-  const lookupQixin = () => {
-    if (!name.trim()) {
-      pushToast('请先输入客户名称', 'warning');
-      return;
+  const activeEmployees = useMemo(
+    () => ORG_EMPLOYEES.filter((e) => e.status === '在职'),
+    []
+  );
+
+  const empMap = useMemo(() => {
+    const map = new Map<string, (typeof ORG_EMPLOYEES)[number]>();
+    ORG_EMPLOYEES.forEach((e) => map.set(e.name, e));
+    return map;
+  }, []);
+
+  // 实时企业全称 & 统一社会信用代码防撞单检测
+  const collision = useMemo(
+    () => findCustomerCollision({ name, creditCode }, customers),
+    [name, creditCode, customers]
+  );
+
+  const collisionOwnerEmp = collision ? empMap.get(collision.customer.salesOwner) : undefined;
+  const collisionIsMine = collision ? collision.customer.salesOwner === meName : false;
+  const collisionOwnerResigned = collisionOwnerEmp?.status === '已离职';
+  const normalizedCredit = normalizeCreditCode(creditCode);
+  const creditFormatValid = normalizedCredit.length === 18 && isValidCreditCode(normalizedCredit);
+
+  const buildOwnerOptions = (preferredDeptKeyword?: string, currentVal?: string) => {
+    const sorted = [...activeEmployees].sort((a, b) => {
+      if (!preferredDeptKeyword) return 0;
+      const aHit = a.dept.includes(preferredDeptKeyword) || a.role.includes(preferredDeptKeyword) ? 0 : 1;
+      const bHit = b.dept.includes(preferredDeptKeyword) || b.role.includes(preferredDeptKeyword) ? 0 : 1;
+      return aHit - bHit;
+    });
+    const list = sorted.map((e) => ({
+      value: e.name,
+      label: e.name,
+      dept: e.dept.replace(/（.*?）/, ''),
+      role: e.role,
+    }));
+    if (currentVal && !list.some((item) => item.value === currentVal)) {
+      list.unshift({ value: currentVal, label: currentVal, dept: '', role: '' });
     }
-    setAddress('深圳市南山区高新技术产业园区科技中二路 A 栋 18F');
-    setScale('5000人以上');
-    setIsListed('是');
-    pushToast('已自动补全工商信息', 'success');
+    return list;
   };
 
-  const handleSave = () => {
-    if (!name.trim()) {
-      pushToast('请输入客户名称', 'warning');
+  const renderEmployeeOption = (oriOption: { data: { label?: string; dept?: string; role?: string } }) => {
+    const { label = '', dept = '', role = '' } = oriOption.data;
+    return (
+      <div className="flex items-center justify-between gap-2 py-0.5">
+        <AvatarChip name={label} showName size="sm" />
+        <span className="truncate text-[11px] text-slate-400">
+          {[dept, role].filter(Boolean).join(' · ')}
+        </span>
+      </div>
+    );
+  };
+
+  const resetForm = () => {
+    setName('');
+    setShortName('');
+    setCreditCode('');
+    setQixinMeta(null);
+    setAddress('');
+    setAttachments([]);
+    setInlineClaimOpen(false);
+    setInlineClaimDesc('');
+    setContacts([
+      {
+        id: `nc-${Date.now()}`,
+        name: '',
+        gender: '男',
+        dept: '信息中心',
+        title: 'IT经理',
+        tendency: '支持者',
+        stance: '支持者',
+        authority: '选型决策',
+        decisionRole: '选型决策',
+        phone: '',
+        email: '',
+      },
+    ]);
+  };
+
+  const lookupQixin = async () => {
+    const query = name.trim() || normalizedCredit;
+    if (!query) {
+      pushToast('请先输入客户名称或统一社会信用代码', 'warning');
       return;
     }
-    addCustomer({
-      name: name.trim(),
-      tier,
-      industry1,
-      industry2,
-      salesOwner,
-      projectOwner: '赵建国',
-      preSalesOwner,
-      afterSalesOwner,
-      operationOwner,
-      coopCount: 0,
-      visitCount: 1,
-      deliveryCount: 0,
-      operationStatus: '待经营',
-      satisfaction: 5.0,
-      isListed,
-      lastVisitAt: '2026-12-22',
-      projectCount: 0,
-      source,
-      scale,
-      address: address || '深圳市南山区科技园',
-      activeStatus: '高活跃',
-      totalAmount: 0,
-      contacts: contacts.filter((c) => c.name.trim()),
-    });
-    setName('');
-    setAddress('');
-    onClose();
+    setQixinLoading(true);
+    try {
+      const res = await customerApi.queryQixinBusinessInfo(query, {
+        existingCustomers: customers,
+      });
+      const info = res.data;
+      setQixinMeta(info);
+      setName(info.name);
+      setShortName(info.shortName);
+      setCreditCode(info.creditCode);
+      setAddress(info.address);
+      setScale(info.scale);
+      setIsListed(info.isListed);
+      setIndustry1(info.industry1);
+      setIndustry2(info.industry2);
+
+      const hit = findCustomerCollision(
+        { name: info.name, creditCode: info.creditCode },
+        customers
+      );
+      if (hit) {
+        pushToast(`客户库已存在「${hit.customer.name}」，可发起归属划转`, 'warning');
+      } else {
+        pushToast('已补全工商登记信息', 'success');
+      }
+    } finally {
+      setQixinLoading(false);
+    }
+  };
+
+  const handleSubmitInlineClaim = async () => {
+    if (!collision) return;
+    if (!inlineClaimDesc.trim()) {
+      pushToast('请填写客户关系或跟进计划', 'warning');
+      return;
+    }
+    setClaimSubmitting(true);
+    try {
+      await customerApi.submitClaimOrTransferRequest({
+        customerId: collision.customer.id,
+        customerName: collision.customer.name,
+        currentOwner: collision.customer.salesOwner,
+        reasonType: inlineClaimReason,
+        relationDesc: inlineClaimDesc.trim(),
+      });
+      requestCustomerClaim({
+        customerId: collision.customer.id,
+        reasonType: inlineClaimReason,
+        relationDesc: inlineClaimDesc.trim(),
+      });
+      resetForm();
+      onClose();
+    } finally {
+      setClaimSubmitting(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!name.trim()) {
+      pushToast('请输入客户全称', 'warning');
+      return;
+    }
+    if (collision) {
+      pushToast(
+        collisionIsMine
+          ? `「${collision.customer.name}」已在您名下`
+          : `「${collision.customer.name}」已有归属人，请发起划转申请`,
+        'warning'
+      );
+      return;
+    }
+    if (normalizedCredit && !isValidCreditCode(normalizedCredit)) {
+      pushToast('统一社会信用代码格式不正确，请核对 18 位代码', 'warning');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const today = getTodayStr();
+      const baseCustomer: Omit<CustomerRecord, 'id'> = {
+        name: name.trim(),
+        shortName: shortName.trim() || undefined,
+        tier,
+        industry1,
+        industry2,
+        salesOwner,
+        projectOwner: '赵建国',
+        preSalesOwner,
+        afterSalesOwner,
+        operationOwner,
+        coopCount: 0,
+        visitCount: 1,
+        deliveryCount: 0,
+        operationStatus: '待经营',
+        satisfaction: 5.0,
+        isListed,
+        lastVisitAt: today,
+        unfollowedDays: 0,
+        profileCompleteness: normalizedCredit ? 86 : 74,
+        projectCount: 0,
+        source,
+        scale,
+        address: address || '深圳市南山区科技园',
+        activeStatus: '高活跃',
+        totalAmount: 0,
+        contacts: contacts
+          .filter((c) => c.name.trim())
+          .map((c) => ({
+            ...c,
+            status: '在职' as const,
+          })),
+      };
+
+      const res = await customerApi.createCustomer({
+        ...baseCustomer,
+        creditCode: normalizedCredit || undefined,
+      });
+
+      if (normalizedCredit) {
+        registerCustomerCreditCode(baseCustomer.name, normalizedCredit);
+      }
+
+      addCustomer({
+        ...baseCustomer,
+        code: res.data.code,
+      });
+      onCreated?.(res.data);
+      resetForm();
+      onClose();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handlePickFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    const next = files.map((f) => ({
+      id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: f.name,
+      size:
+        f.size >= 1024 * 1024
+          ? `${(f.size / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(f.size / 1024))} KB`,
+    }));
+    setAttachments((prev) => [...prev, ...next]);
+    e.target.value = '';
   };
 
   return (
@@ -79,10 +384,9 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, on
       open={open}
       onClose={onClose}
       title="新建客户"
-      subtitle="支持工商信息一键补全 · 自动建立销/售前/售后铁三角归属"
       badge={
         <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
-          {tier}
+          {tierLabels?.[tier] || tier}
         </span>
       }
       tone="brand"
@@ -92,26 +396,44 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, on
           <button type="button" onClick={onClose} className="oa-btn-ghost text-xs">
             取消
           </button>
-          <button type="button" onClick={handleSave} className="oa-btn-brand text-xs">
-            保存客户档案
+          <button
+            type="button"
+            disabled={submitting || Boolean(collision)}
+            onClick={handleSave}
+            className="oa-btn-brand text-xs disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {submitting ? '保存中...' : '保存客户档案'}
           </button>
         </div>
       }
     >
       <div className="space-y-4">
-        <DrawerSection title="企业基础档案与归属" icon={<Building2 className="h-3.5 w-3.5" />} tone="brand">
+        <DrawerSection title="企业档案与归属" icon={<Building2 className="h-3.5 w-3.5" />} tone="brand">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <div className="sm:col-span-2">
-              <label className="mb-1.5 block text-xs font-medium text-slate-600">客户名称 *</label>
+              <label className="mb-1.5 block text-xs font-medium text-slate-600">客户全称 *</label>
               <div className="flex gap-2">
-                <input
+                <Input
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="企业工商全称"
-                  className="oa-input flex-1"
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    setInlineClaimOpen(false);
+                  }}
+                  placeholder="输入企业工商全称或简称"
+                  status={collision ? 'warning' : undefined}
+                  className="flex-1"
                 />
-                <button type="button" onClick={lookupQixin} className="oa-btn-subtle shrink-0 text-xs">
-                  <SearchCheck className="h-3.5 w-3.5" />
+                <button
+                  type="button"
+                  disabled={qixinLoading}
+                  onClick={lookupQixin}
+                  className="oa-btn-subtle shrink-0 text-xs"
+                >
+                  {qixinLoading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <SearchCheck className="h-3.5 w-3.5" />
+                  )}
                   工商补全
                 </button>
               </div>
@@ -119,93 +441,313 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, on
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-600">客户等级 *</label>
-              <select value={tier} onChange={(e) => setTier(e.target.value as typeof tier)} className="oa-input">
-                <option value="明星客户">{tierLabels?.明星客户 || '明星客户'}</option>
-                <option value="金牛客户">{tierLabels?.金牛客户 || '金牛客户'}</option>
-                <option value="潜力客户">{tierLabels?.潜力客户 || '潜力客户'}</option>
-                <option value="常规客户">{tierLabels?.常规客户 || '常规客户'}</option>
-              </select>
+              <Select
+                className="w-full"
+                value={tier}
+                onChange={(v) => setTier(v)}
+                options={[
+                  { value: '明星客户', label: tierLabels?.明星客户 || '明星客户' },
+                  { value: '金牛客户', label: tierLabels?.金牛客户 || '金牛客户' },
+                  { value: '潜力客户', label: tierLabels?.潜力客户 || '潜力客户' },
+                  { value: '常规客户', label: tierLabels?.常规客户 || '常规客户' },
+                ]}
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-600">
+                <span>统一社会信用代码</span>
+                {normalizedCredit.length > 0 && (
+                  <span
+                    className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                      creditFormatValid ? 'text-[#0F8A5F]' : 'text-[#D97706]'
+                    }`}
+                  >
+                    {creditFormatValid ? (
+                      <>
+                        <CheckCircle2 className="h-3 w-3" />
+                        格式有效
+                      </>
+                    ) : (
+                      <>需 18 位代码（已输 {normalizedCredit.length} 位）</>
+                    )}
+                  </span>
+                )}
+              </label>
+              <Input
+                value={creditCode}
+                onChange={(e) => {
+                  setCreditCode(normalizeCreditCode(e.target.value));
+                  setInlineClaimOpen(false);
+                }}
+                maxLength={18}
+                placeholder="18 位统一社会信用代码，自动查重"
+                status={collision?.matchedBy === 'creditCode' ? 'warning' : undefined}
+                className="font-mono"
+              />
             </div>
 
             <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-600">客户简称</label>
+              <Input
+                value={shortName}
+                onChange={(e) => setShortName(e.target.value)}
+                placeholder="便于列表速览"
+              />
+            </div>
+
+            {/* 工商查验回填信息条 */}
+            {qixinMeta && !collision && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-[#C7D8FE] bg-[#F5F8FF] px-3 py-2 text-[11.5px] text-slate-600 sm:col-span-2 lg:col-span-3">
+                <span className="inline-flex items-center gap-1 font-semibold text-[#1D46B8]">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#0F8A5F]" />
+                  工商核验通过
+                </span>
+                <span>法定代表人：{qixinMeta.legalRepresentative}</span>
+                <span className="tabular-nums">注册资本：{qixinMeta.registeredCapital}</span>
+                <span className="tabular-nums">成立：{qixinMeta.establishedDate}</span>
+                <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-medium text-[#0F8A5F]">
+                  {qixinMeta.regStatus}
+                </span>
+              </div>
+            )}
+
+            {/* 唯一信用代码 / 名称防撞单提示与划转引导 */}
+            {collision && (
+              <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs sm:col-span-2 lg:col-span-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
+                    <div className="space-y-1">
+                      <div className="font-semibold text-slate-900">
+                        {collision.matchedBy === 'creditCode'
+                          ? '该统一社会信用代码已建档'
+                          : '客户库已存在同名企业'}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-slate-600">
+                        <span>企业：{collision.customer.name}</span>
+                        <span className="font-mono text-slate-500">
+                          {maskCreditCode(collision.creditCode, collisionIsMine)}
+                        </span>
+                        <span>
+                          归属人：
+                          <strong className="text-slate-900">{collision.customer.salesOwner}</strong>
+                          {collisionOwnerEmp?.dept
+                            ? `（${collisionOwnerEmp.dept.replace(/（.*?）/, '')}）`
+                            : ''}
+                        </span>
+                        <span>
+                          状态：
+                          {collisionOwnerResigned
+                            ? '原负责人已离职'
+                            : (collision.customer.unfollowedDays ?? 0) >= 30
+                            ? `沉默 ${collision.customer.unfollowedDays} 天`
+                            : '跟进中'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {!collisionIsMine && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onRequestTransfer) {
+                          const target = collision.customer;
+                          resetForm();
+                          onClose();
+                          onRequestTransfer(target);
+                        } else {
+                          setInlineClaimReason(
+                            collisionOwnerResigned ? '原负责人长期未跟进' : '已有关键人关系'
+                          );
+                          setInlineClaimOpen((v) => !v);
+                        }
+                      }}
+                      className="oa-btn-brand h-8 shrink-0 px-3 text-xs"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      申请划转
+                    </button>
+                  )}
+                </div>
+
+                {collisionIsMine && (
+                  <div className="text-[11.5px] font-medium text-[#1D46B8]">
+                    该客户已归属您名下，无需重复建档。
+                  </div>
+                )}
+
+                {!collisionIsMine && inlineClaimOpen && (
+                  <div className="space-y-2.5 border-t border-amber-200/80 pt-3">
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                          申请类型
+                        </label>
+                        <Select
+                          size="small"
+                          className="w-full"
+                          value={inlineClaimReason}
+                          onChange={(v) => setInlineClaimReason(v)}
+                          options={CLAIM_REASON_OPTIONS.map((r) => ({ value: r, label: r }))}
+                        />
+                      </div>
+                      <div className="flex items-end text-[11px] text-slate-500">
+                        审批人：
+                        <strong className="ml-1 text-[#1D46B8]">
+                          {collisionOwnerEmp?.manager && collisionOwnerEmp.manager !== '-'
+                            ? collisionOwnerEmp.manager
+                            : '陈志远'}
+                        </strong>
+                      </div>
+                    </div>
+                    <Input.TextArea
+                      rows={2}
+                      value={inlineClaimDesc}
+                      onChange={(e) => setInlineClaimDesc(e.target.value)}
+                      placeholder="填写客户关系、商机线索或接手原因"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setInlineClaimOpen(false)}
+                        className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+                      >
+                        收起
+                      </button>
+                      <button
+                        type="button"
+                        disabled={claimSubmitting}
+                        onClick={handleSubmitInlineClaim}
+                        className="oa-btn-brand h-7 px-3 text-[11px]"
+                      >
+                        {claimSubmitting ? '提交中...' : '提交划转申请'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-600">上市情况</label>
-              <select value={isListed} onChange={(e) => setIsListed(e.target.value as '是' | '否')} className="oa-input">
-                <option value="是">是</option>
-                <option value="否">否</option>
-              </select>
+              <Select
+                className="w-full"
+                value={isListed}
+                onChange={(v) => setIsListed(v)}
+                options={[
+                  { value: '是', label: '上市企业' },
+                  { value: '否', label: '非上市' },
+                ]}
+              />
             </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-600">客户来源</label>
-              <select value={source} onChange={(e) => setSource(e.target.value)} className="oa-input">
-                {sourceOptions.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
+              <Select
+                className="w-full"
+                value={source}
+                onChange={(v) => setSource(v)}
+                options={sourceOptions.map((s) => ({ value: s, label: s }))}
+              />
             </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-600">企业规模</label>
-              <select value={scale} onChange={(e) => setScale(e.target.value)} className="oa-input">
-                <option>500人以下</option>
-                <option>500-2000人</option>
-                <option>2000-5000人</option>
-                <option>5000人以上</option>
-                <option>10000人以上</option>
-              </select>
+              <Select
+                className="w-full"
+                value={scale}
+                onChange={(v) => setScale(v)}
+                options={SCALE_OPTIONS.map((s) => ({ value: s, label: s }))}
+              />
             </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-600">一级行业</label>
-              <select value={industry1} onChange={(e) => setIndustry1(e.target.value)} className="oa-input">
-                <option>先进制造</option>
-                <option>医疗健康</option>
-                <option>新能源与汽车</option>
-                <option>金融证券</option>
-                <option>能源电力</option>
-                <option>现代物流</option>
-              </select>
+              <Select
+                className="w-full"
+                value={industry1}
+                onChange={(v) => setIndustry1(v)}
+                options={INDUSTRY_OPTIONS.map((i) => ({ value: i, label: i }))}
+              />
             </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-600">二级行业</label>
-              <input value={industry2} onChange={(e) => setIndustry2(e.target.value)} className="oa-input" />
+              <Input value={industry2} onChange={(e) => setIndustry2(e.target.value)} />
             </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-600">销售负责人 *</label>
-              <input value={salesOwner} onChange={(e) => setSalesOwner(e.target.value)} className="oa-input" />
+              <Select
+                className="w-full"
+                showSearch
+                optionFilterProp="label"
+                value={salesOwner}
+                onChange={(v) => setSalesOwner(v)}
+                options={buildOwnerOptions('销售', salesOwner)}
+                optionRender={renderEmployeeOption}
+              />
             </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-600">售前负责人</label>
-              <input value={preSalesOwner} onChange={(e) => setPreSalesOwner(e.target.value)} className="oa-input" />
+              <Select
+                className="w-full"
+                showSearch
+                optionFilterProp="label"
+                value={preSalesOwner}
+                onChange={(v) => setPreSalesOwner(v)}
+                options={buildOwnerOptions('售前', preSalesOwner)}
+                optionRender={renderEmployeeOption}
+              />
             </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-600">售后负责人</label>
-              <input value={afterSalesOwner} onChange={(e) => setAfterSalesOwner(e.target.value)} className="oa-input" />
+              <Select
+                className="w-full"
+                showSearch
+                optionFilterProp="label"
+                value={afterSalesOwner}
+                onChange={(v) => setAfterSalesOwner(v)}
+                options={buildOwnerOptions('交付', afterSalesOwner)}
+                optionRender={renderEmployeeOption}
+              />
             </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-600">经营负责人</label>
-              <input value={operationOwner} onChange={(e) => setOperationOwner(e.target.value)} className="oa-input" />
+              <Select
+                className="w-full"
+                showSearch
+                optionFilterProp="label"
+                value={operationOwner}
+                onChange={(v) => setOperationOwner(v)}
+                options={buildOwnerOptions('经营', operationOwner)}
+                optionRender={renderEmployeeOption}
+              />
             </div>
 
             <div className="sm:col-span-2 lg:col-span-3">
               <label className="mb-1.5 block text-xs font-medium text-slate-600">办公地址</label>
-              <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="详细地址" className="oa-input" />
+              <Input
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder="省市区及详细办公地址"
+              />
             </div>
           </div>
         </DrawerSection>
 
         <DrawerSection
-          title="决策链与关键联系人"
+          title="关键联系人"
           icon={<Users className="h-3.5 w-3.5" />}
           tone="indigo"
           noPadding
           badge={
-            <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#3730A3]">
+            <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums text-[#3730A3]">
               {contacts.length} 位
             </span>
           }
@@ -215,7 +757,19 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, on
               onClick={() =>
                 setContacts((prev) => [
                   ...prev,
-                  { id: `nc-${Date.now()}`, name: '', gender: '男', dept: '', title: '', tendency: '中立偏积极', authority: '经办执行人', phone: '', email: '' },
+                  {
+                    id: `nc-${Date.now()}`,
+                    name: '',
+                    gender: '男',
+                    dept: '',
+                    title: '',
+                    tendency: '中立者',
+                    stance: '支持者',
+                    authority: '普通参与',
+                    decisionRole: '选型决策',
+                    phone: '',
+                    email: '',
+                  },
                 ])
               }
               className="oa-btn-subtle h-7 px-2.5 text-[11px]"
@@ -226,14 +780,15 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, on
           }
         >
           <div className="overflow-x-auto">
-            <table className="oa-table min-w-[600px] text-xs">
+            <table className="oa-table min-w-[660px] text-xs">
               <thead>
                 <tr>
                   <th className="w-8 py-2 pl-2.5 text-center">#</th>
-                  <th className="py-2 px-2">姓名</th>
+                  <th className="px-2 py-2">姓名</th>
                   <th className="px-2 py-2">部门</th>
                   <th className="px-2 py-2">职务</th>
-                  <th className="px-2 py-2">职权</th>
+                  <th className="px-2 py-2">决策角色</th>
+                  <th className="px-2 py-2">立场</th>
                   <th className="px-2 py-2">电话</th>
                   <th className="w-8 py-2" />
                 </tr>
@@ -241,54 +796,99 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, on
               <tbody>
                 {contacts.map((row, idx) => (
                   <tr key={row.id} className="oa-row">
-                    <td className="py-2 pl-2.5 text-center tabular-nums text-slate-400">{idx + 1}</td>
-                    <td className="py-2 px-2">
-                      <input
+                    <td className="py-2 pl-2.5 text-center tabular-nums text-slate-400">
+                      {idx + 1}
+                    </td>
+                    <td className="px-2 py-2">
+                      <Input
+                        size="small"
                         value={row.name}
-                        onChange={(e) => setContacts((prev) => prev.map((c) => (c.id === row.id ? { ...c, name: e.target.value } : c)))}
+                        onChange={(e) =>
+                          setContacts((prev) =>
+                            prev.map((c) => (c.id === row.id ? { ...c, name: e.target.value } : c))
+                          )
+                        }
                         placeholder="姓名"
-                        className="oa-input h-8 py-1 text-xs"
                       />
                     </td>
                     <td className="px-2 py-2">
-                      <input
+                      <Input
+                        size="small"
                         value={row.dept}
-                        onChange={(e) => setContacts((prev) => prev.map((c) => (c.id === row.id ? { ...c, dept: e.target.value } : c)))}
-                        className="oa-input h-8 py-1 text-xs"
+                        onChange={(e) =>
+                          setContacts((prev) =>
+                            prev.map((c) => (c.id === row.id ? { ...c, dept: e.target.value } : c))
+                          )
+                        }
                       />
                     </td>
                     <td className="px-2 py-2">
-                      <input
+                      <Input
+                        size="small"
                         value={row.title}
-                        onChange={(e) => setContacts((prev) => prev.map((c) => (c.id === row.id ? { ...c, title: e.target.value } : c)))}
-                        className="oa-input h-8 py-1 text-xs"
+                        onChange={(e) =>
+                          setContacts((prev) =>
+                            prev.map((c) => (c.id === row.id ? { ...c, title: e.target.value } : c))
+                          )
+                        }
                       />
                     </td>
                     <td className="px-2 py-2">
-                      <select
-                        value={row.authority}
-                        onChange={(e) => setContacts((prev) => prev.map((c) => (c.id === row.id ? { ...c, authority: e.target.value } : c)))}
-                        className="oa-input h-8 py-1 text-xs"
-                      >
-                        <option>最终决策人</option>
-                        <option>技术决策人</option>
-                        <option>商务议价人</option>
-                        <option>经办执行人</option>
-                      </select>
+                      <Select
+                        size="small"
+                        className="w-24"
+                        value={row.decisionRole}
+                        onChange={(v) =>
+                          setContacts((prev) =>
+                            prev.map((c) =>
+                              c.id === row.id
+                                ? {
+                                    ...c,
+                                    authority: v,
+                                    decisionRole: v as typeof row.decisionRole,
+                                  }
+                                : c
+                            )
+                          )
+                        }
+                        options={AUTHORITY_OPTIONS.map((a) => ({ value: a, label: a }))}
+                      />
                     </td>
                     <td className="px-2 py-2">
-                      <input
+                      <Select
+                        size="small"
+                        className="w-20"
+                        value={row.stance}
+                        onChange={(v) =>
+                          setContacts((prev) =>
+                            prev.map((c) =>
+                              c.id === row.id
+                                ? { ...c, tendency: v, stance: v as typeof row.stance }
+                                : c
+                            )
+                          )
+                        }
+                        options={STANCE_OPTIONS.map((s) => ({ value: s, label: s }))}
+                      />
+                    </td>
+                    <td className="px-2 py-2">
+                      <Input
+                        size="small"
                         value={row.phone}
-                        onChange={(e) => setContacts((prev) => prev.map((c) => (c.id === row.id ? { ...c, phone: e.target.value } : c)))}
+                        onChange={(e) =>
+                          setContacts((prev) =>
+                            prev.map((c) => (c.id === row.id ? { ...c, phone: e.target.value } : c))
+                          )
+                        }
                         placeholder="手机号"
-                        className="oa-input h-8 py-1 text-xs"
                       />
                     </td>
                     <td className="py-2 pr-2 text-right">
                       <button
                         type="button"
                         onClick={() => setContacts((prev) => prev.filter((c) => c.id !== row.id))}
-                        className="text-slate-400 hover:text-rose-500"
+                        className="text-slate-400 hover:text-[#DC2626]"
+                        aria-label="删除联系人行"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -300,11 +900,47 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, on
           </div>
         </DrawerSection>
 
-        <DrawerSection title="网络架构与拓扑附件" icon={<UploadCloud className="h-3.5 w-3.5" />} tone="cyan">
-          <div className="flex items-center gap-3 rounded-xl border border-dashed border-[#CBD5E1] bg-[#FAFBFD] px-4 py-4 text-xs text-slate-500 transition hover:border-[#2356D8] hover:bg-[#F5F8FF]">
-            <UploadCloud className="h-5 w-5 text-[#2356D8]" />
-            <span>上传客户现网拓扑图或安全架构资料（支持 PNG / PDF / Visio）</span>
-          </div>
+        <DrawerSection title="架构与拓扑附件" icon={<UploadCloud className="h-3.5 w-3.5" />} tone="cyan">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept=".png,.jpg,.jpeg,.pdf,.vsdx,.pptx,.docx"
+            onChange={handlePickFiles}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-dashed border-[#CBD5E1] bg-[#FAFBFD] px-4 py-4 text-xs text-slate-600 transition hover:border-[#2356D8] hover:bg-[#F5F8FF] hover:text-[#1D46B8]"
+          >
+            <UploadCloud className="h-4 w-4 text-[#2356D8]" />
+            <span>选择现网拓扑或架构文件（PNG / PDF / Visio）</span>
+          </button>
+
+          {attachments.length > 0 && (
+            <div className="mt-2.5 divide-y divide-[#EDF2F7] rounded-lg border border-[#E2E8F0] bg-white">
+              {attachments.map((att) => (
+                <div key={att.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FileText className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+                    <span className="truncate font-medium text-slate-800">{att.name}</span>
+                    <span className="shrink-0 tabular-nums text-[11px] text-slate-400">
+                      {att.size}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== att.id))}
+                    className="text-slate-400 hover:text-[#DC2626]"
+                    aria-label={`移除附件 ${att.name}`}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </DrawerSection>
       </div>
     </Drawer>
