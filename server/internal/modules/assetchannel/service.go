@@ -206,6 +206,9 @@ func (p *partner) prepare() error {
 }
 
 func (v *supplier) prepare() error {
+	if v.Status != "启用" && v.Status != "停用" {
+		return inputError("供应商状态有误")
+	}
 	if strings.TrimSpace(v.Code) == "" || strings.TrimSpace(v.Name) == "" {
 		return inputError("请填写供应商编码和名称")
 	}
@@ -214,6 +217,9 @@ func (v *supplier) prepare() error {
 }
 
 func (p *product) prepare() error {
+	if p.Status != "在售" && p.Status != "停产" {
+		return inputError("产品状态有误")
+	}
 	p.VendorBrand = normalizeBrand(p.VendorBrand)
 	if p.VendorBrand == "" || strings.TrimSpace(p.Model) == "" || strings.TrimSpace(p.Category) == "" {
 		return inputError("请填写品牌、型号和类别")

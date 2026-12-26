@@ -11,6 +11,8 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	s := service{deps}
 	group := func(path, key string) *gin.RouterGroup {
 		return r.Group(path, func(c *gin.Context) {
+			// 客户交接或权限收回后，浏览器不得重用旧设备或主数据响应。
+			c.Header("Cache-Control", "no-store")
 			u := shared.CurrentUser(c)
 			if u == nil || u.ID == "" {
 				response.Unauthorized(c, "请先登录")

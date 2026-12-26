@@ -2,6 +2,7 @@ package assetchannel
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -161,6 +162,15 @@ func TestExportDeniedBeforeQuery(t *testing.T) {
 	request(t, r, "GET", "/assets/export", "", 403)
 }
 
+type scopedMasterEditor struct{ shared.PermissionEnforcer }
+
+func (m scopedMasterEditor) HasAction(ctx context.Context, u *shared.AuthUser, resource, action string) bool {
+	if (resource == "commerce.product" || resource == "commerce.supplier") && (action == "edit" || action == "delete") {
+		return true
+	}
+	return m.PermissionEnforcer.HasAction(ctx, u, resource, action)
+}
+
 type auditLog []string
 
 func (a *auditLog) Record(_ context.Context, _ *shared.AuthUser, _, action, _ string, _ map[string]any, _ string) {
@@ -267,6 +277,37 @@ func TestPostgres(t *testing.T) {
 	t.Logf("SN 反查含权限检查 %s", time.Since(start))
 	request(t, r, "GET", "/assets/sn-lookup?q=GW-HQ-01", "", 404)
 	request(t, r, "GET", "/assets/sn-lookup?q=SF-AF", "", 404)
+	t.Run("LookupScopedBeforeAmbiguity", func(t *testing.T) {
+		exec("SAVEPOINT sn_ambiguity")
+		defer exec("ROLLBACK TO SAVEPOINT sn_ambiguity")
+		// 对方设备网关号与本人设备 SN 相同，先执行权限过滤，再判断是否歧义。
+		exec("UPDATE crm_customer_assets SET gateway_id='SF-AF-26016' WHERE id='ast-004'")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/assets/sn-lookup?q=SF-AF-26016", nil))
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), "ast-002") || strings.Contains(w.Body.String(), "ast-004") {
+			t.Fatal("SN scope or cache policy failed")
+		}
+		admin := router(deps, &shared.AuthUser{ID: "user:admin", IsAdmin: true})
+		request(t, admin, "GET", "/assets/sn-lookup?q=SF-AF-26016", "", 409)
+	})
+	t.Run("UnavailableDatabase", func(t *testing.T) {
+		// 独立禁用此测试副本的数据库会话，既不关连接池也不影响其他请求。
+		offline := *deps
+		offline.DB = tx.Session(&gorm.Session{})
+		offline.DB.AddError(driver.ErrBadConn)
+		offline.Features = enabledFeatures{}
+		admin := router(&offline, &shared.AuthUser{ID: "user:admin", IsAdmin: true})
+		for _, path := range []string{"/assets/sn-lookup?q=SF-AF-26016", "/assets/grouped-by-customer", "/master/products", "/master/suppliers"} {
+			raw := request(t, admin, "GET", path, "", 500)
+			if !strings.Contains(raw, `"data":null`) || strings.Contains(raw, "SF-AF-26016") {
+				t.Fatal("断线时不应返回业务数据", path)
+			}
+		}
+		request(t, admin, "POST", "/master/products", `{"model":"offline-test","brand":"华为"}`, 500)
+		if strings.Contains(request(t, router(deps, &shared.AuthUser{ID: "user:admin", IsAdmin: true}), "GET", "/master/products?keyword=offline-test", "", 200), "offline-test") {
+			t.Fatal("断线写入未回滚")
+		}
+	})
 	request(t, r, "POST", "/channels/chn-001/follow-ups", `{"content":"确认授权续期"}`, 200)
 	request(t, r, "POST", "/channels/chn-002/follow-ups", `{"content":"越权"}`, 404)
 	check(get("/channels/analytics"), "华南大区", "华三", "active", "6280000")
@@ -314,6 +355,12 @@ func TestPostgres(t *testing.T) {
 			edit := fmt.Sprintf(`{"id":%q,"name":"修改后","createdAt":"2026-12-26"}`, id)
 			other := router(deps, &shared.AuthUser{ID: "user:fangm", RoleIDs: []string{"role:sales"}})
 			request(t, other, "POST", tc.path, edit, 403)
+			editorDeps := *deps
+			editorDeps.Perm = scopedMasterEditor{deps.Perm}
+			editor := router(&editorDeps, &shared.AuthUser{ID: "user:fangm", RoleIDs: []string{"role:sales"}})
+			request(t, editor, "POST", tc.path, edit, 404)
+			request(t, editor, "DELETE", tc.path+"/"+id, "", 404)
+			request(t, r, "PUT", tc.path+"/"+id, `{"status":"全部"}`, 400)
 			check(request(t, r, "POST", tc.path, edit, 200), id, tc.expected)
 			check(get(tc.path+"?status=全部&keyword=修改后"), id, tc.expected)
 			request(t, r, "DELETE", tc.path+"/"+id, "", 200)
