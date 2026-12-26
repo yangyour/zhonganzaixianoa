@@ -143,7 +143,7 @@ export const KaClientTargetPage: React.FC = () => {
   }
   const data = remoteData ?? localData;
   const validDraft = [annualDraft, quarterDraft].every(value =>
-    /^\d+(?:\.\d)?$/.test(value.trim()) && Number(value) < 1e10
+    /^\d+(?:\.\d{1,6})?$/.test(value.trim()) && Number(value) < 1e10
   );
   const today = new Date();
   const year = today.getFullYear();
@@ -189,16 +189,16 @@ export const KaClientTargetPage: React.FC = () => {
       <MetricBand cols={4}>
         <MetricTile
           label="KA 年度总目标"
-          value={`¥${summary.totalTargetWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}`}
+          value={`¥${summary.totalTargetWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
           unit={`万 · ${rows.length} 家`}
-          subLabel={`Q4 目标合计 ¥${summary.totalQuarterTargetWan.toFixed(1)}万`}
+          subLabel={`Q4 目标合计 ¥${summary.totalQuarterTargetWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万`}
           icon={<Target className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
         />
         <MetricTile
           label="已签约实绩"
-          value={`¥${summary.totalSignedWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}`}
+          value={`¥${summary.totalSignedWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
           unit={`万 · 达成 ${summary.achievePct.toFixed(1)}%`}
           icon={<CheckCircle2 className="h-3.5 w-3.5" />}
           tone="emerald"
@@ -206,7 +206,7 @@ export const KaClientTargetPage: React.FC = () => {
         />
         <MetricTile
           label="待冲刺缺口"
-          value={`¥${summary.totalGapWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}`}
+          value={`¥${summary.totalGapWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
           unit={summary.totalGapWan > 0 ? '万待补齐' : '已达标'}
           subLabel={
             summary.lagCount > 0
@@ -341,7 +341,7 @@ export const KaClientTargetPage: React.FC = () => {
                           <div className="flex items-center justify-end gap-1">
                             <input
                               type="number"
-                              min={0}
+                              min={0} step={0.000001}
                               value={annualDraft} disabled={savingId !== null}
                               onChange={(e) => setAnnualDraft(e.target.value)}
                               onKeyDown={(e) => {
@@ -349,12 +349,12 @@ export const KaClientTargetPage: React.FC = () => {
                                 if (e.key === 'Escape') setEditingId(null);
                               }}
                               title="年度目标（万）"
-                              className="oa-input h-7 w-16 px-1.5 py-0 text-right font-bold tabular-nums"
+                              className="oa-input h-7 w-24 px-1.5 py-0 text-right font-bold tabular-nums"
                             />
                             <span className="text-slate-300">/</span>
                             <input
                               type="number"
-                              min={0}
+                              min={0} step={0.000001}
                               value={quarterDraft} disabled={savingId !== null}
                               onChange={(e) => setQuarterDraft(e.target.value)}
                               onKeyDown={(e) => {
@@ -362,7 +362,7 @@ export const KaClientTargetPage: React.FC = () => {
                                 if (e.key === 'Escape') setEditingId(null);
                               }}
                               title="Q4 目标（万）"
-                              className="oa-input h-7 w-14 px-1.5 py-0 text-right tabular-nums"
+                              className="oa-input h-7 w-24 px-1.5 py-0 text-right tabular-nums"
                             />
                           </div>
                         ) : (
@@ -377,19 +377,19 @@ export const KaClientTargetPage: React.FC = () => {
                         )}
                       </td>
                       <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">
-                        <div className="font-bold text-[#0F8A5F]">¥{row.signedWan.toFixed(1)}万</div>
+                        <div className="font-bold text-[#0F8A5F]">¥{row.signedWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万</div>
                         <div
                           className={`mt-0.5 text-[10px] ${
                             row.gapWan > 0 ? 'text-[#B45309]' : 'text-slate-400'
                           }`}
                         >
-                          {row.gapWan > 0 ? `缺口 ¥${row.gapWan.toFixed(1)}万` : '已达标'}
+                          {row.gapWan > 0 ? `缺口 ¥${row.gapWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万` : '已达标'}
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">
                         <div className="flex items-center justify-end gap-1.5">
                           <span className="font-semibold text-[#2356D8]">
-                            ¥{row.mustWinWan.toFixed(1)}万
+                            ¥{row.mustWinWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万
                           </span>
                           {row.mustWinCoverage === null ? (
                             <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-[#0F8A5F] ring-1 ring-emerald-200">
@@ -409,7 +409,7 @@ export const KaClientTargetPage: React.FC = () => {
                           )}
                         </div>
                         <div className="mt-0.5 text-[10px] text-slate-400">
-                          在途 ¥{row.pipelineWan.toFixed(1)}万 · 交付 {row.activeDeliveryCount}
+                          在途 ¥{row.pipelineWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万 · 交付 {row.activeDeliveryCount}
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-2 py-2.5 text-right">
@@ -486,14 +486,14 @@ export const KaClientTargetPage: React.FC = () => {
                     铁三角 {summary.ironCount} 家
                   </td>
                   <td className="px-2 py-2.5 text-right tabular-nums">
-                    ¥{summary.totalTargetWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
+                    ¥{summary.totalTargetWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 6 })}万
                   </td>
                   <td className="px-2 py-2.5 text-right tabular-nums text-[#0F8A5F]">
-                    ¥{summary.totalSignedWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
+                    ¥{summary.totalSignedWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 6 })}万
                   </td>
                   <td className="px-2 py-2.5 text-right tabular-nums">
                     <span className={summary.isCoverageAlert ? 'text-[#DC2626]' : 'text-[#0F8A5F]'}>
-                      ¥{summary.totalMustWinWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万 ·{' '}
+                      ¥{summary.totalMustWinWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 6 })}万 ·{' '}
                       {summary.mustWinCoverage === null
                         ? '达标'
                         : `${summary.mustWinCoverage.toFixed(2)}x`}

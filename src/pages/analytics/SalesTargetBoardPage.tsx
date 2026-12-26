@@ -65,16 +65,16 @@ const PERIOD_LABELS: Record<SalesTargetPeriod, string> = {
   Q2: 'Q2 季度目标',
   Q3: 'Q3 季度目标',
   Q4: 'Q4 季度目标',
-  MONTH: (new Date().getMonth() + 1) + ' 月目标',
+  MONTH: '月目标',
 };
 
 const fmtWan = (v: number): string =>
-  v.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  v.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 6 });
 
 const fmtSubWan = (v: number): string =>
   Number.isInteger(v)
     ? v.toLocaleString('zh-CN')
-    : v.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    : v.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 6 });
 
 export const SalesTargetBoardPage: React.FC = () => {
   const {
@@ -92,6 +92,7 @@ export const SalesTargetBoardPage: React.FC = () => {
   const canManage = API_MODE !== 'remote' || hasPermission('kpi:manage');
   const currentYear = new Date().getFullYear();
   const [year, setYear] = useState(currentYear);
+  const [month, setMonth] = useState(() => new Date().getMonth() + 1);
   const [period, setPeriod] = useState<SalesTargetPeriod>('YEAR');
   const [deptFilter, setDeptFilter] = useState('全部部门');
   const [keyword, setKeyword] = useState('');
@@ -134,7 +135,7 @@ export const SalesTargetBoardPage: React.FC = () => {
   const localSandbox = useMemo(
     () =>
       computeSalesTargetSandbox(
-        { period, dept: deptFilter, keyword },
+        { year, period, month, dept: deptFilter, keyword },
         {
           salesTargets: visibleSalesTargets,
           salesContracts,
@@ -144,7 +145,9 @@ export const SalesTargetBoardPage: React.FC = () => {
         }
       ),
     [
+      year,
       period,
+      month,
       deptFilter,
       keyword,
       visibleSalesTargets,
@@ -163,7 +166,7 @@ export const SalesTargetBoardPage: React.FC = () => {
     setFetchFailed(false);
     const ac = new AbortController();
     getSalesTargetSandbox(
-      { year, period, dept: deptFilter, keyword },
+      { year, period, month, dept: deptFilter, keyword },
       {
         salesTargets: visibleSalesTargets,
         salesContracts,
@@ -187,6 +190,7 @@ export const SalesTargetBoardPage: React.FC = () => {
     year,
     user?.id,
     period,
+    month,
     deptFilter,
     keyword,
     visibleSalesTargets,
@@ -216,7 +220,7 @@ export const SalesTargetBoardPage: React.FC = () => {
         valueFormatter: (v, name) =>
           name === '必签缺口覆盖倍数'
             ? `${Number(v).toFixed(2)}x`
-            : `¥${Number(v).toLocaleString('zh-CN')}万`,
+            : `¥${fmtSubWan(Number(v))}万`,
       }),
       legend: {
         bottom: 0,
@@ -354,8 +358,8 @@ export const SalesTargetBoardPage: React.FC = () => {
       {/* 四联目标倒推沙盘：总目标 / 已签约 / 待冲刺缺口 / 必签商机缺口覆盖倍数 */}
       <MetricBand cols={4}>
         <MetricTile
-          label={year + ' 年 ' + PERIOD_LABELS[period]}
-          value={`¥${summary.totalTargetWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}`}
+          label={year + ' 年 ' + (period === 'MONTH' ? month + ' 月目标' : PERIOD_LABELS[period])}
+          value={`¥${summary.totalTargetWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
           unit="万 · 含新签与续费"
           icon={<Target className="h-3.5 w-3.5" />}
           tone="brand"
@@ -363,7 +367,7 @@ export const SalesTargetBoardPage: React.FC = () => {
         />
         <MetricTile
           label="已签约实绩"
-          value={`¥${summary.totalSignedWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}`}
+          value={`¥${summary.totalSignedWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
           unit={`万 · 达成 ${summary.achievePct.toFixed(1)}%`}
           icon={<CheckCircle2 className="h-3.5 w-3.5" />}
           tone="emerald"
@@ -371,7 +375,7 @@ export const SalesTargetBoardPage: React.FC = () => {
         />
         <MetricTile
           label="待冲刺缺口"
-          value={`¥${summary.totalGapWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}`}
+          value={`¥${summary.totalGapWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
           unit={summary.totalGapWan > 0 ? '万待补齐' : '已达成目标'}
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone={summary.totalGapWan > 0 ? 'amber' : 'emerald'}
@@ -428,6 +432,14 @@ export const SalesTargetBoardPage: React.FC = () => {
           ]}
         />
 
+        {period === 'MONTH' && (
+          <select aria-label="目标月份" className="oa-input h-8 w-auto py-1 text-xs"
+            value={month} onChange={(e) => setMonth(Number(e.target.value))}>
+            {Array.from({ length: 12 }, (_, i) => (
+              <option key={i} value={i + 1}>{i + 1} 月</option>
+            ))}
+          </select>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={deptFilter}
@@ -444,7 +456,7 @@ export const SalesTargetBoardPage: React.FC = () => {
             value={keyword}
             onChange={setKeyword}
             placeholder="搜索销售、部门或品牌"
-            widthClass="w-60"
+            widthClass="w-44"
           />
           {canManage && <button type="button" onClick={openCreateModal} className="oa-btn-brand h-8 px-3.5 text-xs">
             <Plus className="h-3.5 w-3.5" />
@@ -662,7 +674,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                 <label className="mb-1 block font-medium text-slate-700">年度新签目标（万）</label>
                 <input
                   type="number"
-                  min={0}
+                  min={0} step={0.000001}
                   value={editing.productTargetWan}
                   onChange={(e) =>
                     setEditing({ ...editing, productTargetWan: Math.max(0, Number(e.target.value) || 0) })
@@ -674,7 +686,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                 <label className="mb-1 block font-medium text-slate-700">年度续费目标（万）</label>
                 <input
                   type="number"
-                  min={0}
+                  min={0} step={0.000001}
                   value={editing.renewTargetWan}
                   onChange={(e) =>
                     setEditing({ ...editing, renewTargetWan: Math.max(0, Number(e.target.value) || 0) })
@@ -719,7 +731,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                     <div className="flex items-center gap-1.5">
                       <input
                         type="number"
-                        min={0}
+                        min={0} step={0.000001}
                         value={bt.targetWan}
                         onChange={(e) => {
                           const next = [...editing.brandTargets];

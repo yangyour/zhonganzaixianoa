@@ -228,6 +228,7 @@ export type SalesTargetPeriod = 'YEAR' | 'Q1' | 'Q2' | 'Q3' | 'Q4' | 'MONTH';
 
 export interface SalesTargetSandboxParams {
   period?: SalesTargetPeriod;
+  month?: number;
   dept?: string;
   keyword?: string;
   year?: number;
@@ -277,7 +278,22 @@ export interface SalesTargetSandboxData {
   deptOptions: string[];
 }
 
-export function resolvePeriodFactor(period: SalesTargetPeriod, ratios: QuarterRatioConfig): number {
+// 1 万元 = 1,000,000 分。先按分求和，展示时再格式化。
+export function sumWan<T>(rows: readonly T[], amount: (row: T) => number): number {
+  return rows.reduce((sum, row) => sum + Math.round(amount(row) * 1e6), 0) / 1e6;
+}
+
+function coverageAlert(gap: number, mustWin: number): boolean {
+  return gap > 0 && Math.round(mustWin * 1e6) < Math.round(gap * 1e6) * COVERAGE_ALERT_THRESHOLD;
+}
+
+function inSalesPeriod(date: string, year: number, period: SalesTargetPeriod, month: number): boolean {
+  if (!date?.startsWith(year + '-')) return false;
+  const m = Number(date.slice(5, 7));
+  return period === 'YEAR' || (period === 'MONTH' ? month === m : period === 'Q' + Math.ceil(m / 3));
+}
+
+export function resolvePeriodFactor(period: SalesTargetPeriod, ratios: QuarterRatioConfig, month = new Date().getMonth() + 1): number {
   const safeRatios = {
     q1: Math.max(0, safeNumber(ratios.q1, 15)),
     q2: Math.max(0, safeNumber(ratios.q2, 15)),
@@ -294,7 +310,7 @@ export function resolvePeriodFactor(period: SalesTargetPeriod, ratios: QuarterRa
     case 'Q4':
       return safeRatios.q4 / 100;
     case 'MONTH':
-      return safeRatios.q4 / 300;
+      return [safeRatios.q1, safeRatios.q2, safeRatios.q3, safeRatios.q4][Math.floor((month - 1) / 3)] / 300;
     case 'YEAR':
     default:
       return 1;
@@ -306,7 +322,7 @@ export function computeSalesTargetSandbox(
   ctx: SalesTargetSandboxContext
 ): SalesTargetSandboxData {
   const period: SalesTargetPeriod = params.period || 'YEAR';
-  const periodFactor = resolvePeriodFactor(period, ctx.quarterRatios);
+  const periodFactor = resolvePeriodFactor(period, ctx.quarterRatios, params.month);
   const deptFilter = params.dept || '全部部门';
   const kw = (params.keyword || '').trim().toLowerCase();
   const useContracts = ctx.contractModuleEnabled !== false;
@@ -315,6 +331,7 @@ export function computeSalesTargetSandbox(
 
   const rows: SalesTargetSandboxRow[] = ctx.salesTargets
     .filter((t) => {
+      if (params.year && params.year !== t.year) return false;
       if (deptFilter !== '全部部门' && t.dept !== deptFilter) return false;
       if (
         kw &&
@@ -327,38 +344,35 @@ export function computeSalesTargetSandbox(
       return true;
     })
     .map((t) => {
-      const productTargetWan = safeRound(safeNumber(t.productTargetWan) * periodFactor, 1);
-      const renewTargetWan = safeRound(safeNumber(t.renewTargetWan) * periodFactor, 1);
-      const totalTargetWan = safeRound(productTargetWan + renewTargetWan, 1);
-
-      const contractSignedRaw = ctx.salesContracts
-        .filter((sc) => sc.owner === t.owner)
-        .reduce((s, sc) => s + safeNumber(sc.amount) / 10000, 0);
-      const projectSignedRaw = ctx.projects
-        .filter((p) => p.salesOwner === t.owner && p.projectStatus === '签约')
-        .reduce((s, p) => s + safeNumber(p.expectedAmount) / 10000, 0);
-
-      const signedBase = useContracts && contractSignedRaw > 0 ? contractSignedRaw : projectSignedRaw;
-      const signedWan = safeRound(signedBase * periodFactor, 1);
-      const gapWan = safeRound(Math.max(0, totalTargetWan - signedWan), 1);
+      const month = params.month ?? new Date().getMonth() + 1;
+      const inPeriod = (date: string) => inSalesPeriod(date, t.year, period, month);
+      const renewTargetWan = safeRound(safeNumber(t.renewTargetWan) * periodFactor, 6);
+      const totalTargetWan = safeRound((safeNumber(t.productTargetWan) + safeNumber(t.strategicTargetWan)
+        + safeNumber(t.renewTargetWan)) * periodFactor, 6);
+      const productTargetWan = safeRound(totalTargetWan - renewTargetWan, 6);
+      const signedWan = useContracts ? sumWan(ctx.salesContracts.filter((sc) =>
+        sc.owner === t.owner && inPeriod(sc.date) &&
+        ['已签约', '已生效', '履约中', '进行中', '已完成'].includes(sc.status)
+      ), sc => safeNumber(sc.amount) / 10000) : 0;
+      const gapWan = safeRound(Math.max(0, totalTargetWan - signedWan), 6);
 
       const activeProjects = ctx.projects.filter(
-        (p) => p.salesOwner === t.owner && p.projectStatus === '跟单中'
+        (p) => p.salesOwner === t.owner && p.projectStatus === '跟单中' && inPeriod(p.expectedSignDate)
       );
       const pipelineWan = safeRound(
         activeProjects.reduce((s, p) => s + safeNumber(p.expectedAmount) / 10000, 0),
-        1
+        6
       );
       const mustWinWan = safeRound(
         activeProjects
           .filter((p) => p.winStatus === '必签')
           .reduce((s, p) => s + safeNumber(p.expectedAmount) / 10000, 0),
-        1
+        6
       );
 
       const mustWinCoverage = gapWan > 0 ? safeDivide(mustWinWan, gapWan, 0, 2) : null;
       const pipelineCoverage = gapWan > 0 ? safeDivide(pipelineWan, gapWan, 0, 2) : null;
-      const isCoverageAlert = gapWan > 0 && (mustWinCoverage ?? 0) < COVERAGE_ALERT_THRESHOLD;
+      const isCoverageAlert = coverageAlert(gapWan, mustWinWan);
       const achievePct = safePercent(signedWan, totalTargetWan, 1);
 
       return {
@@ -377,14 +391,14 @@ export function computeSalesTargetSandbox(
       };
     });
 
-  const totalTargetWan = safeRound(rows.reduce((s, r) => s + r.totalTargetWan, 0), 1);
-  const totalSignedWan = safeRound(rows.reduce((s, r) => s + r.signedWan, 0), 1);
-  const totalGapWan = safeRound(Math.max(0, totalTargetWan - totalSignedWan), 1);
-  const totalMustWinWan = safeRound(rows.reduce((s, r) => s + r.mustWinWan, 0), 1);
-  const totalPipelineWan = safeRound(rows.reduce((s, r) => s + r.pipelineWan, 0), 1);
+  const totalTargetWan = sumWan(rows, r => r.totalTargetWan);
+  const totalSignedWan = sumWan(rows, r => r.signedWan);
+  const totalGapWan = safeRound(Math.max(0, totalTargetWan - totalSignedWan), 6);
+  const totalMustWinWan = sumWan(rows, r => r.mustWinWan);
+  const totalPipelineWan = sumWan(rows, r => r.pipelineWan);
   const mustWinCoverage = totalGapWan > 0 ? safeDivide(totalMustWinWan, totalGapWan, 0, 2) : null;
   const pipelineCoverage = totalGapWan > 0 ? safeDivide(totalPipelineWan, totalGapWan, 0, 2) : null;
-  const isCoverageAlert = totalGapWan > 0 && (mustWinCoverage ?? 0) < COVERAGE_ALERT_THRESHOLD;
+  const isCoverageAlert = coverageAlert(totalGapWan, totalMustWinWan);
   const alertOwnerCount = rows.filter((r) => r.isCoverageAlert).length;
   const achievePct = safePercent(totalSignedWan, totalTargetWan, 1);
 
@@ -419,7 +433,7 @@ function adaptRemoteSalesSandbox(
   if (!Array.isArray(raw.rows)) throw new Error('报表缺少明细');
 
   const period = (typeof raw.period === 'string' ? raw.period : params.period || 'YEAR') as SalesTargetPeriod;
-  const periodFactor = safeNumber(raw.periodFactor, resolvePeriodFactor(period, ctx.quarterRatios));
+  const periodFactor = safeNumber(raw.periodFactor, resolvePeriodFactor(period, ctx.quarterRatios, params.month));
   const deptFilter = params.dept || '全部部门';
   const kw = (params.keyword || '').trim().toLowerCase();
 
@@ -455,19 +469,19 @@ function adaptRemoteSalesSandbox(
       brandTargets,
     };
 
-    const rawProductWan = safeRound(record.productTargetWan * periodFactor, 1);
-    const renewTargetWan = safeRound(record.renewTargetWan * periodFactor, 1);
-    const rawStrategicWan = safeRound(record.strategicTargetWan * periodFactor, 1);
+    const rawProductWan = safeRound(record.productTargetWan * periodFactor, 6);
+    const renewTargetWan = safeRound(record.renewTargetWan * periodFactor, 6);
+    const rawStrategicWan = safeRound(record.strategicTargetWan * periodFactor, 6);
     const totalTargetWan = safeRound(
       safeNumber(progRaw.totalTargetWan, rawProductWan + renewTargetWan + rawStrategicWan),
-      1
+      6
     );
     // 后端总目标包含战略产品目标（product + renew + strategic），新签口径涵盖战略新签，确保 新签 + 续费 === 总目标
-    const productTargetWan = safeRound(Math.max(0, totalTargetWan - renewTargetWan), 1);
-    const signedWan = safeRound(safeNumber(progRaw.signedWan), 1);
-    const gapWan = safeRound(safeNumber(progRaw.gapWan, Math.max(0, totalTargetWan - signedWan)), 1);
-    const mustWinWan = safeRound(safeNumber(progRaw.mustWinWan), 1);
-    const pipelineWan = safeRound(safeNumber(progRaw.pipelineWan), 1);
+    const productTargetWan = safeRound(Math.max(0, totalTargetWan - renewTargetWan), 6);
+    const signedWan = safeRound(safeNumber(progRaw.signedWan), 6);
+    const gapWan = safeRound(safeNumber(progRaw.gapWan, Math.max(0, totalTargetWan - signedWan)), 6);
+    const mustWinWan = safeRound(safeNumber(progRaw.mustWinWan), 6);
+    const pipelineWan = safeRound(safeNumber(progRaw.pipelineWan), 6);
     const mustWinCoverage =
       gapWan > 0
         ? safeRound(safeNumber(progRaw.mustWinCoverage, safeDivide(mustWinWan, gapWan, 0, 2)), 2)
@@ -476,7 +490,7 @@ function adaptRemoteSalesSandbox(
     const isCoverageAlert =
       typeof progRaw.isCoverageAlert === 'boolean'
         ? progRaw.isCoverageAlert
-        : gapWan > 0 && (mustWinCoverage ?? 0) < COVERAGE_ALERT_THRESHOLD;
+        : coverageAlert(gapWan, mustWinWan);
     const achievePct = safeRound(
       safeNumber(progRaw.achievePct, safePercent(signedWan, totalTargetWan, 1)),
       1
@@ -516,14 +530,14 @@ function adaptRemoteSalesSandbox(
     return true;
   });
 
-  const totalTargetWan = safeRound(rows.reduce((s, r) => s + r.totalTargetWan, 0), 1);
-  const totalSignedWan = safeRound(rows.reduce((s, r) => s + r.signedWan, 0), 1);
-  const totalGapWan = safeRound(Math.max(0, totalTargetWan - totalSignedWan), 1);
-  const totalMustWinWan = safeRound(rows.reduce((s, r) => s + r.mustWinWan, 0), 1);
-  const totalPipelineWan = safeRound(rows.reduce((s, r) => s + r.pipelineWan, 0), 1);
+  const totalTargetWan = sumWan(rows, r => r.totalTargetWan);
+  const totalSignedWan = sumWan(rows, r => r.signedWan);
+  const totalGapWan = safeRound(Math.max(0, totalTargetWan - totalSignedWan), 6);
+  const totalMustWinWan = sumWan(rows, r => r.mustWinWan);
+  const totalPipelineWan = sumWan(rows, r => r.pipelineWan);
   const mustWinCoverage = totalGapWan > 0 ? safeDivide(totalMustWinWan, totalGapWan, 0, 2) : null;
   const pipelineCoverage = totalGapWan > 0 ? safeDivide(totalPipelineWan, totalGapWan, 0, 2) : null;
-  const isCoverageAlert = totalGapWan > 0 && (mustWinCoverage ?? 0) < COVERAGE_ALERT_THRESHOLD;
+  const isCoverageAlert = coverageAlert(totalGapWan, totalMustWinWan);
   const alertOwnerCount = rows.filter((r) => r.isCoverageAlert).length;
   const achievePct = safePercent(totalSignedWan, totalTargetWan, 1);
 
@@ -563,6 +577,7 @@ export async function getSalesTargetSandbox(
   try {
     const qs = buildQueryString({
       period: params.period,
+      month: params.period === 'MONTH' ? params.month : undefined,
       dept: params.dept,
       keyword: params.keyword?.trim(),
       year: params.year,
@@ -589,7 +604,7 @@ export async function upsertSalesTarget(
     record.brandTargets
       .filter((b) => b.isStrategic)
       .reduce((s, b) => s + Math.max(0, safeNumber(b.targetWan)), 0),
-    1
+    6
   );
   const normalized: SalesTargetRecord = {
     ...record,
@@ -708,25 +723,25 @@ export function computeKaClientTargets(
         : wonProjectWan > 0
         ? wonProjectWan
         : c.revenueHistory?.y2026 ?? safeNumber(c.totalAmount) / 10000,
-      1
+      6
     );
 
-    const gapWan = safeRound(Math.max(0, annualTargetWan - signedWan), 1);
+    const gapWan = safeRound(Math.max(0, annualTargetWan - signedWan), 6);
     const activeProjects = ctx.projects.filter(
       (p) => p.customerName === c.name && p.projectStatus === '跟单中'
     );
     const pipelineWan = safeRound(
       activeProjects.reduce((s, p) => s + safeNumber(p.expectedAmount) / 10000, 0),
-      1
+      6
     );
     const mustWinWan = safeRound(
       activeProjects
         .filter((p) => p.winStatus === '必签')
         .reduce((s, p) => s + safeNumber(p.expectedAmount) / 10000, 0),
-      1
+      6
     );
     const mustWinCoverage = gapWan > 0 ? safeDivide(mustWinWan, gapWan, 0, 2) : null;
-    const isCoverageAlert = gapWan > 0 && (mustWinCoverage ?? 0) < COVERAGE_ALERT_THRESHOLD;
+    const isCoverageAlert = coverageAlert(gapWan, mustWinWan);
     const achievePct = safePercent(signedWan, annualTargetWan, 1);
     const isLagging = annualTargetWan > 0 && achievePct < 60;
     const ironProjectCount = activeProjects.filter((p) => p.operationMode === 'ironTriangle').length;
@@ -751,14 +766,14 @@ export function computeKaClientTargets(
     };
   });
 
-  const totalTargetWan = safeRound(rows.reduce((s, r) => s + r.annualTargetWan, 0), 1);
-  const totalQuarterTargetWan = safeRound(rows.reduce((s, r) => s + r.quarterTargetWan, 0), 1);
-  const totalSignedWan = safeRound(rows.reduce((s, r) => s + r.signedWan, 0), 1);
-  const totalGapWan = safeRound(Math.max(0, totalTargetWan - totalSignedWan), 1);
-  const totalMustWinWan = safeRound(rows.reduce((s, r) => s + r.mustWinWan, 0), 1);
-  const totalPipelineWan = safeRound(rows.reduce((s, r) => s + r.pipelineWan, 0), 1);
+  const totalTargetWan = sumWan(rows, r => r.annualTargetWan);
+  const totalQuarterTargetWan = sumWan(rows, r => r.quarterTargetWan);
+  const totalSignedWan = sumWan(rows, r => r.signedWan);
+  const totalGapWan = safeRound(Math.max(0, totalTargetWan - totalSignedWan), 6);
+  const totalMustWinWan = sumWan(rows, r => r.mustWinWan);
+  const totalPipelineWan = sumWan(rows, r => r.pipelineWan);
   const mustWinCoverage = totalGapWan > 0 ? safeDivide(totalMustWinWan, totalGapWan, 0, 2) : null;
-  const isCoverageAlert = totalGapWan > 0 && (mustWinCoverage ?? 0) < COVERAGE_ALERT_THRESHOLD;
+  const isCoverageAlert = coverageAlert(totalGapWan, totalMustWinWan);
 
   return {
     rows,
@@ -798,9 +813,9 @@ function adaptRemoteKaClients(
   const mapped: KaClientTargetRow[] = remote.map((item) => {
     if (!item?.customerId || !item.customerName || !Number.isFinite(item.annualTarget) ||
         !Number.isFinite(item.outputAmount)) throw new Error('客户目标数据不完整');
-    const annualTargetWan = safeRound(item.annualTarget / 10000, 1);
-    const signedWan = safeRound(item.outputAmount / 10000, 1);
-    const quarterTargetWan = safeRound(safeNumber(item.quarterTargetWan), 1);
+    const annualTargetWan = safeRound(item.annualTarget / 10000, 6);
+    const signedWan = safeRound(item.outputAmount / 10000, 6);
+    const quarterTargetWan = safeRound(safeNumber(item.quarterTargetWan), 6);
     // The remote row is authoritative. A display name is not a customer identity.
     const customer: CustomerRecord = {
       id: item.customerId, code: item.customerId, name: item.customerName,
@@ -813,11 +828,11 @@ function adaptRemoteKaClients(
       isListed: '否', totalAmount: item.outputAmount, satisfaction: 0, lastVisitAt: '',
       revenueHistory: { y2024: 0, y2025: 0, y2026: signedWan, yoyRate: 0 },
     };
-    const gapWan = safeRound(Math.max(0, annualTargetWan - signedWan), 1);
-    const pipelineWan = safeRound(safeNumber(item.pipelineWan), 1);
-    const mustWinWan = safeRound(safeNumber(item.mustWinWan), 1);
+    const gapWan = safeRound(Math.max(0, annualTargetWan - signedWan), 6);
+    const pipelineWan = safeRound(safeNumber(item.pipelineWan), 6);
+    const mustWinWan = safeRound(safeNumber(item.mustWinWan), 6);
     const mustWinCoverage = gapWan > 0 ? safeDivide(mustWinWan, gapWan, 0, 2) : null;
-    const isCoverageAlert = gapWan > 0 && (mustWinCoverage ?? 0) < COVERAGE_ALERT_THRESHOLD;
+    const isCoverageAlert = coverageAlert(gapWan, mustWinWan);
     const achievePct = safeRound(
       annualTargetWan > 0
         ? safeNumber(item.achievePct, safePercent(signedWan, annualTargetWan, 1))
@@ -860,14 +875,14 @@ function adaptRemoteKaClients(
     return true;
   });
 
-  const totalTargetWan = safeRound(rows.reduce((s, r) => s + r.annualTargetWan, 0), 1);
-  const totalQuarterTargetWan = safeRound(rows.reduce((s, r) => s + r.quarterTargetWan, 0), 1);
-  const totalSignedWan = safeRound(rows.reduce((s, r) => s + r.signedWan, 0), 1);
-  const totalGapWan = safeRound(Math.max(0, totalTargetWan - totalSignedWan), 1);
-  const totalMustWinWan = safeRound(rows.reduce((s, r) => s + r.mustWinWan, 0), 1);
-  const totalPipelineWan = safeRound(rows.reduce((s, r) => s + r.pipelineWan, 0), 1);
+  const totalTargetWan = sumWan(rows, r => r.annualTargetWan);
+  const totalQuarterTargetWan = sumWan(rows, r => r.quarterTargetWan);
+  const totalSignedWan = sumWan(rows, r => r.signedWan);
+  const totalGapWan = safeRound(Math.max(0, totalTargetWan - totalSignedWan), 6);
+  const totalMustWinWan = sumWan(rows, r => r.mustWinWan);
+  const totalPipelineWan = sumWan(rows, r => r.pipelineWan);
   const mustWinCoverage = totalGapWan > 0 ? safeDivide(totalMustWinWan, totalGapWan, 0, 2) : null;
-  const isCoverageAlert = totalGapWan > 0 && (mustWinCoverage ?? 0) < COVERAGE_ALERT_THRESHOLD;
+  const isCoverageAlert = coverageAlert(totalGapWan, totalMustWinWan);
 
   return {
     rows,
@@ -933,8 +948,8 @@ export async function upsertKaClientTarget(
 ): Promise<AnalyticsApiResult<UpsertKaClientTargetPayload>> {
   const normalized: UpsertKaClientTargetPayload = {
     customerId: payload.customerId,
-    annualTargetWan: Math.max(0, safeRound(safeNumber(payload.annualTargetWan), 1)),
-    quarterTargetWan: Math.max(0, safeRound(safeNumber(payload.quarterTargetWan), 1)),
+    annualTargetWan: Math.max(0, safeRound(safeNumber(payload.annualTargetWan), 6)),
+    quarterTargetWan: Math.max(0, safeRound(safeNumber(payload.quarterTargetWan), 6)),
   };
 
   if (API_MODE !== 'remote') {
@@ -1054,6 +1069,8 @@ export interface AnalyticsBrandSummary {
   opp: number;
   achievePct: number;
   clientCount: number;
+  newWan: number;
+  renewWan: number;
   newAchievePct: number;
   renewAchievePct: number;
 }
@@ -1153,44 +1170,53 @@ function resolveStrategicBrandKey(brand?: string): AnalyticsMatrixBrandKey | nul
   return null;
 }
 
+function isRenewal(sc: HubRow): boolean {
+  return sc.code.startsWith('XSHT-XF-') || /续费|续约/.test(sc.title);
+}
+
 function finalizeBusinessMatrix(
   nodes: AnalyticsPivotNode[],
   params: BusinessAnalyticsMatrixParams,
   ctx: BusinessAnalyticsMatrixContext,
-  multiplier: number,
-  qFactor: number
+  multiplier: number
 ): BusinessAnalyticsMatrixData {
   const isStrategic = params.mode === 'strategicTarget';
   const allCoveredClients = new Set<string>();
+  const selected = new Set(params.brandFilter.split(',').filter(name => name && name !== '全部品牌'));
 
   const rawBrands: AnalyticsBrandSummary[] = BRAND_LABELS.map(({ key, label }) => {
     const target = safeRound(
       nodes.reduce((s, n) => s + safeNumber(n[key]?.t), 0),
-      1
+      6
     );
     const actual = safeRound(
       nodes.reduce((s, n) => s + safeNumber(n[key]?.a), 0),
-      1
+      6
     );
-    const opp = Math.round(
+    const opp = safeRound(
       ctx.projects
         .filter((p) => {
           if (p.projectStatus !== '跟单中') return false;
           const bk = isStrategic ? resolveStrategicBrandKey(p.brand) : normalizeMatrixBrandKey(p.brand);
           return bk === key;
         })
-        .reduce((s, p) => s + safeNumber(p.expectedAmount) / 10000, 0) * qFactor
+        .reduce((s, p) => s + safeNumber(p.expectedAmount) / 10000, 0), 6
     );
     const clientSet = new Set<string>();
+    let newWan = 0;
+    let renewWan = 0;
     ctx.salesContracts
       .filter((sc) => {
         const bk = isStrategic ? resolveStrategicBrandKey(sc.brand) : normalizeMatrixBrandKey(sc.brand);
         return bk === key;
       })
       .forEach((sc) => {
+        const amount = safeNumber(sc.amount) / 10000;
+        if (isRenewal(sc)) renewWan += amount;
+        else newWan += amount;
         if (sc.customer) {
           clientSet.add(sc.customer);
-          allCoveredClients.add(sc.customer);
+          if (!selected.size || selected.has(label)) allCoveredClients.add(sc.customer);
         }
       });
     ctx.projects
@@ -1201,7 +1227,7 @@ function finalizeBusinessMatrix(
       .forEach((p) => {
         if (p.customerName) {
           clientSet.add(p.customerName);
-          allCoveredClients.add(p.customerName);
+          if (!selected.size || selected.has(label)) allCoveredClients.add(p.customerName);
         }
       });
     const achievePct = safePercent(actual, target, 1);
@@ -1213,8 +1239,9 @@ function finalizeBusinessMatrix(
       opp,
       achievePct,
       clientCount: clientSet.size,
-      newAchievePct: safeRound(achievePct * 1.03, 1),
-      renewAchievePct: safeRound(achievePct * 0.94, 1),
+      newWan, renewWan,
+      newAchievePct: safePercent(newWan, target),
+      renewAchievePct: safePercent(renewWan, target),
     };
   });
 
@@ -1225,23 +1252,23 @@ function finalizeBusinessMatrix(
   const effectiveBrands = brands.length > 0 ? brands : rawBrands;
 
   const visibleBrands =
-    params.brandFilter === '全部品牌'
+    !selected.size
       ? effectiveBrands
-      : effectiveBrands.filter((b) => b.label === params.brandFilter);
+      : effectiveBrands.filter((b) => selected.has(b.label));
 
-  const totalTarget = safeRound(visibleBrands.reduce((s, b) => s + b.target, 0), 1);
-  const totalActual = safeRound(visibleBrands.reduce((s, b) => s + b.actual, 0), 1);
+  const totalTarget = sumWan(visibleBrands, b => b.target);
+  const totalActual = sumWan(visibleBrands, b => b.actual);
 
   return {
     nodes,
     brands: effectiveBrands,
-    visibleBrands: visibleBrands.length > 0 ? visibleBrands : effectiveBrands,
+    visibleBrands,
     uniqueCoveredClients: allCoveredClients.size,
     totalCustomerBase: ctx.customers.length,
     companyTotal: {
       target: totalTarget,
       actual: totalActual,
-      gap: safeRound(totalActual - totalTarget, 1),
+      gap: safeRound(totalActual - totalTarget, 6),
       achievePct: safePercent(totalActual, totalTarget, 1),
     },
     multiplier,
@@ -1252,18 +1279,19 @@ export function computeBusinessAnalyticsMatrix(
   params: BusinessAnalyticsMatrixParams,
   ctx: BusinessAnalyticsMatrixContext
 ): BusinessAnalyticsMatrixData {
-  const yearFactor = params.year === '2026' ? 1 : 0.84;
-  const typeFactor = params.contractType === '全部' ? 1 : params.contractType === '新购' ? 0.74 : 0.26;
-  const qFactor =
-    params.quarter === 'ALL'
-      ? 1
-      : safeNumber(
-          ctx.quarterRatios[params.quarter.toLowerCase() as keyof QuarterRatioConfig],
-          25
-        ) / 100;
-  const multiplier = qFactor * yearFactor * typeFactor;
-  const modeScale = params.mode === 'originalTarget' ? 0.92 : params.mode === 'strategicTarget' ? 0.78 : 1;
+  const period = params.quarter === 'ALL' ? 'YEAR' : params.quarter;
+  const multiplier = resolvePeriodFactor(period, ctx.quarterRatios);
   const isStrategic = params.mode === 'strategicTarget';
+  const inPeriod = (date: string) => inSalesPeriod(date, Number(params.year), period, 1);
+  const owners = new Map(ctx.salesTargets.filter(t => t.year === Number(params.year)).map(t => [t.owner, t]));
+  const included = (owner: string, brand?: string) => {
+    const target = owners.get(owner);
+    return target && (!isStrategic || target.brandTargets.some(b => b.isStrategic && b.brand === brand));
+  };
+  const salesContracts = ctx.salesContracts.filter(sc => included(sc.owner, sc.brand) && inPeriod(sc.date)
+    && ['已签约', '已生效', '履约中', '进行中', '已完成'].includes(sc.status)
+    && (params.contractType === '全部' || (params.contractType === '续费') === isRenewal(sc)));
+  const projects = ctx.projects.filter(p => included(p.salesOwner, p.brand) && p.projectStatus === '跟单中' && inPeriod(p.expectedSignDate));
 
   const emptyCells = (): Record<AnalyticsMatrixBrandKey, AnalyticsPivotCell> => ({
     huawei: { t: 0, a: 0 },
@@ -1285,6 +1313,7 @@ export function computeBusinessAnalyticsMatrix(
   const deptMap = new Map<string, Map<string, AnalyticsPivotNode[]>>();
 
   ctx.salesTargets.forEach((st) => {
+    if (st.year !== Number(params.year)) return;
     const cells = emptyCells();
     const strategicKeys = new Set<AnalyticsMatrixBrandKey>();
     st.brandTargets.forEach((bt) => {
@@ -1292,32 +1321,19 @@ export function computeBusinessAnalyticsMatrix(
       const bk = isStrategic ? resolveStrategicBrandKey(bt.brand) : normalizeMatrixBrandKey(bt.brand);
       if (!bk) return;
       if (bt.isStrategic) strategicKeys.add(bk);
-      cells[bk].t += Math.round(safeNumber(bt.targetWan) * multiplier * modeScale);
+      cells[bk].t += safeRound(safeNumber(bt.targetWan) * multiplier, 6);
     });
 
-    ctx.salesContracts
+    salesContracts
       .filter((sc) => sc.owner === st.owner)
       .forEach((sc) => {
         const bk = isStrategic ? resolveStrategicBrandKey(sc.brand) : normalizeMatrixBrandKey(sc.brand);
         if (!bk) return;
-        if (isStrategic && strategicKeys.size > 0 && !strategicKeys.has(bk) && cells[bk].t <= 0) {
+        if (isStrategic && !strategicKeys.has(bk)) {
           return;
         }
-        cells[bk].a += Math.round((safeNumber(sc.amount) / 10000) * multiplier);
+        cells[bk].a += safeNumber(sc.amount) / 10000;
       });
-
-    if (cells.huawei.a + cells.sangfor.a + cells.ipg.a + cells.wenting.a === 0) {
-      ctx.projects
-        .filter((p) => p.salesOwner === st.owner && p.projectStatus === '签约')
-        .forEach((p) => {
-          const bk = isStrategic ? resolveStrategicBrandKey(p.brand) : normalizeMatrixBrandKey(p.brand);
-          if (!bk) return;
-          if (isStrategic && strategicKeys.size > 0 && !strategicKeys.has(bk) && cells[bk].t <= 0) {
-            return;
-          }
-          cells[bk].a += Math.round((safeNumber(p.expectedAmount) / 10000) * multiplier);
-        });
-    }
 
     const repNode: AnalyticsPivotNode = {
       id: `rep-${st.id}`,
@@ -1363,7 +1379,7 @@ export function computeBusinessAnalyticsMatrix(
     dIdx += 1;
   });
 
-  return finalizeBusinessMatrix(nodes, params, ctx, multiplier, qFactor);
+  return finalizeBusinessMatrix(nodes, params, { ...ctx, salesContracts, projects }, multiplier);
 }
 
 function adaptRemoteBusinessMatrix(
@@ -1416,18 +1432,19 @@ function adaptRemoteBusinessMatrix(
 
   const nodes = raw.rows.map((r, i) => mapNode(r, i));
   const total = raw.total as {total: {targetWan: number; signedWan: number}};
-  const target = safeRound(total.total.targetWan, 1);
-  const actual = safeRound(total.total.signedWan, 1);
+  const target = safeNumber(total.total.targetWan);
+  const actual = safeNumber(total.total.signedWan);
   const stats = (raw.brandStats || {}) as Record<string, Record<string, number>>;
   const brands = raw.brands.map((label: string): AnalyticsBrandSummary => {
     const key = `vendor:${label}` as const;
-    const t = safeRound(nodes.reduce((sum, n) => sum + (n[key]?.t || 0), 0), 1);
-    const a = safeRound(nodes.reduce((sum, n) => sum + (n[key]?.a || 0), 0), 1);
+    const t = sumWan(nodes, n => n[key]?.t || 0);
+    const a = sumWan(nodes, n => n[key]?.a || 0);
     const b = stats[label];
     return {
       key, label, target: t, actual: a, achievePct: safePercent(a, t, 1),
-      opp: safeRound(safeNumber(b?.pipelineWan), 1),
+      opp: safeNumber(b?.pipelineWan),
       clientCount: safeNumber(b?.clientCount),
+      newWan: safeNumber(b?.newWan), renewWan: safeNumber(b?.renewWan),
       newAchievePct: safePercent(safeNumber(b?.newWan), t, 1),
       renewAchievePct: safePercent(safeNumber(b?.renewWan), t, 1),
     };
@@ -1435,7 +1452,7 @@ function adaptRemoteBusinessMatrix(
   const finalized: BusinessAnalyticsMatrixData = {
     nodes, brands, visibleBrands: brands,
     uniqueCoveredClients: safeNumber(raw.coveredCustomers), totalCustomerBase: safeNumber(raw.customerBase),
-    companyTotal: { target, actual, gap: safeRound(actual-target,1), achievePct: safePercent(actual,target,1) },
+    companyTotal: { target, actual, gap: safeRound(actual - target, 6), achievePct: safePercent(actual,target,1) },
     multiplier: 1,
   };
 
@@ -1449,10 +1466,10 @@ function adaptRemoteBusinessMatrix(
       activeCustomers: Math.max(0, Math.round(safeNumber(co.activeCustomers))),
       repeatCustomers: Math.max(0, Math.round(safeNumber(co.repeatCustomers))),
       signedCustomers: Math.max(0, Math.round(safeNumber(co.signedCustomers))),
-      totalOutputWan: safeRound(safeNumber(co.totalOutputWan), 1),
-      repeatAmtWan: safeRound(safeNumber(co.repeatAmtWan), 1),
-      newAmtWan: safeRound(safeNumber(co.newAmtWan), 1),
-      renewAmtWan: safeRound(safeNumber(co.renewAmtWan), 1),
+      totalOutputWan: safeNumber(co.totalOutputWan),
+      repeatAmtWan: safeNumber(co.repeatAmtWan),
+      newAmtWan: safeNumber(co.newAmtWan),
+      renewAmtWan: safeNumber(co.renewAmtWan),
       top8: top8Raw.map((entry, idx) => {
         const it = (entry || {}) as Record<string, unknown>;
         return {
@@ -1461,8 +1478,8 @@ function adaptRemoteBusinessMatrix(
           industry: String(it.industry || '其他行业'),
           tier: String(it.tier || '常规客户'),
           owner: String(it.owner || '负责人'),
-          targetWan: safeRound(safeNumber(it.targetWan), 1),
-          signedWan: safeRound(safeNumber(it.signedWan), 1),
+          targetWan: safeNumber(it.targetWan),
+          signedWan: safeNumber(it.signedWan),
           sharePct: safeRound(safeNumber(it.sharePct), 1),
         };
       }),
@@ -1472,15 +1489,15 @@ function adaptRemoteBusinessMatrix(
           tier: String(ts.tier || '常规客户'),
           count: Math.max(0, Math.round(safeNumber(ts.count))),
           sharePct: safeRound(safeNumber(ts.sharePct), 1),
-          sumWan: safeRound(safeNumber(ts.sumWan), 1),
-          avgWan: safeRound(safeNumber(ts.avgWan), 1),
+          sumWan: safeNumber(ts.sumWan),
+          avgWan: safeNumber(ts.avgWan),
         };
       }),
       topIndustries: indRaw.map((entry) => {
         const ind = (entry || {}) as Record<string, unknown>;
         return {
           name: String(ind.name || '其他行业'),
-          wan: safeRound(safeNumber(ind.wan), 1),
+          wan: safeNumber(ind.wan),
           count: Math.max(0, Math.round(safeNumber(ind.count))),
         };
       }),

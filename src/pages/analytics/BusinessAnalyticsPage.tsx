@@ -49,6 +49,7 @@ import {
   getQuarterRatios,
   safePercent,
   safeRound,
+  sumWan,
   saveQuarterRatios,
   validateQuarterRatios,
   type AnalyticsBrandSummary,
@@ -107,7 +108,7 @@ function getCellTintClass(pct: number, hasTarget: boolean): string {
 
 function formatSignedCurrency(val: number, suffix = ''): string {
   const sign = val >= 0 ? '+' : '-';
-  return `${sign}¥${Math.abs(val).toLocaleString('zh-CN')}${suffix}`;
+  return `${sign}¥${Math.abs(val).toLocaleString('zh-CN', { maximumFractionDigits: 6 })}${suffix}`;
 }
 
 interface FinancialPivotGridProps {
@@ -154,19 +155,15 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
 
   const companyTotals = useMemo(() => {
     const perBrand: Record<string, AnalyticsPivotCell> = {};
-    let totalA = 0;
-    let totalT = 0;
-    brands.forEach((b) => {
-      const t = safeRound(nodes.reduce((s, n) => s + (n[b.key]?.t || 0), 0), 1);
-      const a = safeRound(nodes.reduce((s, n) => s + (n[b.key]?.a || 0), 0), 1);
-      perBrand[b.key] = { t, a };
-      totalT = safeRound(totalT + t, 1);
-      totalA = safeRound(totalA + a, 1);
-    });
-    return { total: { t: totalT, a: totalA }, perBrand };
-  }, [brands, nodes]);
+    for (const b of brands) perBrand[b.key] = { t: b.target, a: b.actual };
+    return {
+      total: { t: sumWan(brands, b => b.target), a: sumWan(brands, b => b.actual) },
+      perBrand,
+    };
+  }, [brands]);
 
-  const gridTemplate = `minmax(220px, 1.45fr) minmax(136px, 1fr) repeat(${brands.length}, minmax(128px, 1fr))`;
+  const gridTemplate = 'minmax(220px, 1.45fr) minmax(136px, 1fr)' +
+    (brands.length ? ` repeat(${brands.length}, minmax(128px, 1fr))` : '');
 
   const renderMetricCell = (
     cell: AnalyticsPivotCell,
@@ -175,7 +172,7 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
     const hasTarget = cell.t > 0;
     const isEmpty = cell.t <= 0 && cell.a <= 0;
     const pct = safePercent(cell.a, cell.t, 1);
-    const gap = safeRound(cell.a - cell.t, 1);
+    const gap = safeRound(cell.a - cell.t, 6);
     const tint = opts.isTotalCol
       ? opts.isFooter
         ? 'bg-[#EAF0FF]'
@@ -200,7 +197,7 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
                   opts.emphasize ? 'text-[#1D46B8]' : 'text-slate-900'
                 }`}
               >
-                {cell.a.toLocaleString('zh-CN')}
+                {cell.a.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}
               </span>
               <span
                 className={`text-[10.5px] font-semibold leading-none ${getRateColorClass(
@@ -212,17 +209,17 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
               </span>
             </div>
             <div className="mt-0.5 text-[10px] leading-none text-slate-400">
-              目标 {cell.t.toLocaleString('zh-CN')}
+              目标 {cell.t.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}
             </div>
           </>
         ) : viewMode === 'bullet' ? (
           <div className="w-full space-y-1.5 text-right tabular-nums">
             <div className="flex items-baseline justify-end gap-1 text-[11.5px]">
               <span className={`font-bold ${opts.emphasize ? 'text-[#1D46B8]' : 'text-slate-900'}`}>
-                {cell.a.toLocaleString('zh-CN')}
+                {cell.a.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}
               </span>
               <span className="text-[10.5px] text-slate-400">
-                / {cell.t.toLocaleString('zh-CN')}
+                / {cell.t.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}
               </span>
             </div>
             <BulletBar value={pct} target={100} color={getRateBarHex(pct, hasTarget)} height={5} />
@@ -235,10 +232,10 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
               }`}
             >
               {gap >= 0 ? '+' : ''}
-              {gap.toLocaleString('zh-CN')}
+              {gap.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}
             </span>
             <span className="mt-0.5 text-[10px] leading-none text-slate-400">
-              实 {cell.a.toLocaleString('zh-CN')} / 标 {cell.t.toLocaleString('zh-CN')}
+              实 {cell.a.toLocaleString('zh-CN', { maximumFractionDigits: 6 })} / 标 {cell.t.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}
             </span>
           </div>
         )}
@@ -250,8 +247,8 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
     const hasChildren = Boolean(node.children && node.children.length > 0);
     const isOpen = Boolean(expandedNodes[node.id]);
     const rowTotal: AnalyticsPivotCell = {
-      t: safeRound(brands.reduce((s, b) => s + (node[b.key]?.t || 0), 0), 1),
-      a: safeRound(brands.reduce((s, b) => s + (node[b.key]?.a || 0), 0), 1),
+      t: sumWan(brands, b => node[b.key]?.t || 0),
+      a: sumWan(brands, b => node[b.key]?.a || 0),
     };
 
     const rowBg =
@@ -505,7 +502,9 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
   const [year, setYear] = useState<'2026' | '2025'>('2026');
   const [contractType, setContractType] = useState<'全部' | '新购' | '续费'>('全部');
   const [quarter, setQuarter] = useState<'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4'>('ALL');
-  const [brandFilter, setBrandFilter] = useState('全部品牌');
+  const [selectedBrands, setSelectedBrands] = useState<string[]>([]);
+  const brandFilter = selectedBrands.join(',') || '全部品牌';
+  const brandLabel = selectedBrands.join('、') || '全部品牌';
   const [availableBrands, setAvailableBrands] = useState<string[]>([]);
   const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
   const [ratioOpen, setRatioOpen] = useState(false);
@@ -518,9 +517,10 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
   const [remoteMatrix, setRemoteMatrix] = useState<BusinessAnalyticsMatrixData | null>(null);
 
   useEffect(() => {
-    setBrandFilter('全部品牌');
+    setSelectedBrands([]);
+    setAvailableBrands([]);
     setExpandedNodes({});
-  }, [mode]);
+  }, [mode, user?.id]);
 
   useEffect(() => {
     if (API_MODE !== 'remote') {
@@ -686,7 +686,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           const t = targets[idx] || 0;
           const a = actuals[idx] || 0;
           const pct = safePercent(a, t, 1);
-          const delta = safeRound(a - t, 1);
+          const delta = safeRound(a - t, 6);
           const ok = pct >= 100;
           return `<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;">
             <span style="color:#64748B;">目标差额 (${formatSignedCurrency(delta, '万')})</span>
@@ -807,8 +807,8 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
   );
 
   const productBarOption = useMemo(
-    () => buildBrandComboOption(allBrandSummaries, false),
-    [allBrandSummaries]
+    () => buildBrandComboOption(visibleBrands, false),
+    [visibleBrands]
   );
 
   if (API_MODE === 'remote' && (fetchFailed || !remoteMatrix)) {
@@ -876,10 +876,10 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
       repeatCustomers = remoteCo.repeatCustomers;
       signedCustomers = remoteCo.signedCustomers;
       avgSat = '—';
-      totalOutputWan = safeRound(remoteCo.totalOutputWan, 1);
-      repeatAmt = safeRound(remoteCo.repeatAmtWan, 1);
-      renewAmt = safeRound(remoteCo.renewAmtWan, 1);
-      newAmt = safeRound(Math.max(0, totalOutputWan - repeatAmt - renewAmt), 1);
+      totalOutputWan = remoteCo.totalOutputWan;
+      repeatAmt = remoteCo.repeatAmtWan;
+      renewAmt = remoteCo.renewAmtWan;
+      newAmt = remoteCo.newAmtWan;
 
       top8Rows = remoteCo.top8.map((it) => {
         const matched = visibleCustomers.find((c) => c.id === it.id || c.name === it.name);
@@ -900,8 +900,8 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
       tierStats = tierOrder.map((tier) => {
         const found = remoteTierMap.get(tier);
         const count = found?.count ?? 0;
-        const sumWan = safeRound(found?.sumWan ?? 0, 1);
-        const avgWan = count > 0 ? safeRound(sumWan / count, 1) : 0;
+        const sumWan = found?.sumWan ?? 0;
+        const avgWan = found?.avgWan ?? 0;
         return {
           tier,
           count,
@@ -1015,11 +1015,8 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
         .reverse();
     }
 
-    const revTotalWan = safeRound(repeatAmt + newAmt + renewAmt, 1);
-    const tierTotalWan = safeRound(
-      tierStats.reduce((s, t) => s + t.sumWan, 0),
-      1
-    );
+    const revTotalWan = safeRound(repeatAmt + newAmt + renewAmt, 6);
+    const tierTotalWan = sumWan(tierStats, t => t.sumWan);
 
     const structureDonutData = [
       { name: '老客复购', value: repeatAmt, color: '#2356D8' },
@@ -1304,11 +1301,33 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     );
   }
 
-  // 品牌经营分析视图（图表与表格严格使用同一 allBrandSummaries 数据源，去重客户数与客户总库一致）
+  const brandNames = API_MODE === 'remote' ? availableBrands : allBrandSummaries.map(b => b.label);
+  const brandPicker = (
+    <Select
+      aria-label="筛选原厂"
+      mode="multiple"
+      allowClear
+      maxTagCount={1}
+      placeholder="全部品牌"
+      className="w-48 shrink-0"
+      popupMatchSelectWidth={false}
+      optionFilterProp="value"
+      value={selectedBrands}
+      onChange={setSelectedBrands}
+      options={brandNames.map(name => ({
+        value: name,
+        label: <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          {!['其他', '未分配'].includes(name) && <VendorLogo brand={name} size="xs" />}
+          {name}
+        </span>,
+      }))}
+    />
+  );
+
   if (mode === 'productOp') {
-    const totalT = safeRound(allBrandSummaries.reduce((s, b) => s + b.target, 0), 1);
-    const totalA = safeRound(allBrandSummaries.reduce((s, b) => s + b.actual, 0), 1);
-    const totalPct = safePercent(totalA, totalT, 1);
+    const { target: totalT, actual: totalA, achievePct: totalPct } = companyTotal;
+    const newWan = sumWan(visibleBrands, b => b.newWan);
+    const renewWan = sumWan(visibleBrands, b => b.renewWan);
 
     return (
       <PageShell>
@@ -1345,6 +1364,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                 { value: '续费', label: '续费' },
               ]}
             />
+            {brandPicker}
           </div>
           <span className="text-xs tabular-nums text-slate-500">
             客户总库 {totalCustomerBase} 家 · 已成交及跟单覆盖 {uniqueCoveredClients} 家
@@ -1354,7 +1374,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
         <MetricBand cols={4} className="pb-1">
           <MetricTile
             label="品牌考核目标"
-            value={`¥${totalT.toLocaleString('zh-CN')}`}
+            value={`¥${totalT.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
             unit="万"
             icon={<Target className="h-3.5 w-3.5" />}
             tone="brand"
@@ -1362,7 +1382,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           />
           <MetricTile
             label="品牌实际完成"
-            value={`¥${totalA.toLocaleString('zh-CN')}`}
+            value={`¥${totalA.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
             unit="万"
             icon={<CheckCircle2 className="h-3.5 w-3.5" />}
             tone="emerald"
@@ -1402,7 +1422,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                   </tr>
                 </thead>
                 <tbody>
-                  {allBrandSummaries.map((row) => (
+                  {visibleBrands.map((row) => (
                     <tr key={row.key} className="oa-row">
                       <td className="whitespace-nowrap px-5 py-3">
                         <VendorLogo brand={row.label} size="sm" variant="tile" showName />
@@ -1411,10 +1431,10 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                         {row.clientCount} 家
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-slate-700">
-                        ¥{row.target.toLocaleString('zh-CN')}万
+                        ¥{row.target.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-slate-900">
-                        ¥{row.actual.toLocaleString('zh-CN')}万
+                        ¥{row.actual.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-slate-700">
                         {row.newAchievePct.toFixed(1)}%
@@ -1444,21 +1464,21 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                 </tbody>
                 <tfoot>
                   <tr className="border-t border-[#DCE3EE] bg-[#F6F8FB] font-bold">
-                    <td className="px-5 py-2.5 text-slate-900">全品牌去重合计</td>
+                    <td className="px-5 py-2.5 text-slate-900">{selectedBrands.length ? '所选品牌合计' : '全品牌去重合计'}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-slate-900">
                       {uniqueCoveredClients} 家
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-slate-900">
-                      ¥{totalT.toLocaleString('zh-CN')}万
+                      ¥{totalT.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-slate-900">
-                      ¥{totalA.toLocaleString('zh-CN')}万
+                      ¥{totalA.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">
-                      {safeRound(totalPct * 1.03, 1).toFixed(1)}%
+                      {safePercent(newWan, totalT).toFixed(1)}%
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">
-                      {safeRound(totalPct * 0.94, 1).toFixed(1)}%
+                      {safePercent(renewWan, totalT).toFixed(1)}%
                     </td>
                     <td className="px-5 py-2.5 text-right font-bold tabular-nums text-[#2356D8]">
                       {totalPct.toFixed(1)}%
@@ -1487,8 +1507,8 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
       ...visibleBrands.flatMap((b) => [`${b.label}实际(万)`, `${b.label}目标(万)`]),
     ];
     const rows: (string | number)[][] = flattenedVisibleNodes.map((row) => {
-      const sumA = safeRound(visibleBrands.reduce((s, b) => s + (row[b.key]?.a || 0), 0), 1);
-      const sumT = safeRound(visibleBrands.reduce((s, b) => s + (row[b.key]?.t || 0), 0), 1);
+      const sumA = sumWan(visibleBrands, b => row[b.key]?.a || 0);
+      const sumT = sumWan(visibleBrands, b => row[b.key]?.t || 0);
       const levelLabel = row.level === 'dept' ? '部门' : row.level === 'team' ? '小组' : '个人';
       return [
         levelLabel,
@@ -1507,7 +1527,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
       companyTotal.achievePct,
       ...visibleBrands.flatMap((b) => [b.actual, b.target]),
     ]);
-    exportSafeCsv(`业绩透视_${year}_${quarter}_${contractType}_${brandFilter}`, headers, rows);
+    exportSafeCsv(`业绩透视_${year}_${quarter}_${contractType}_${brandLabel}`, headers, rows);
     pushToast('已导出业绩透视 CSV', 'success');
   };
 
@@ -1532,18 +1552,6 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     }
   };
 
-  const brandNames = API_MODE === 'remote' ? availableBrands : allBrandSummaries.map(b => b.label);
-  const brandFilterOptions = [
-    { value: '全部品牌', label: '全部品牌' },
-    ...brandNames.map(name => ({
-      value: name,
-      label: <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        {!['其他', '未分配'].includes(name) && <VendorLogo brand={name} size="xs" />}
-        {name}
-      </span>,
-    })),
-  ];
-
   // 原厂目标分析专属视角数据（与销售目标分析形成清晰区分）
   const isOriginalMode = mode === 'originalTarget';
   const hitVendorCount = visibleBrands.filter((b) => b.target > 0 && b.achievePct >= 100).length;
@@ -1552,7 +1560,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     topVendor && companyTotal.actual > 0
       ? safePercent(topVendor.actual, companyTotal.actual, 1)
       : 0;
-  const vendorDonutData = allBrandSummaries.map((b) => ({
+  const vendorDonutData = visibleBrands.map((b) => ({
     name: b.label,
     value: b.actual,
     color: BRAND_DONUT_COLORS[b.label] || '#2356D8',
@@ -1599,13 +1607,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
-          <Select
-            aria-label="筛选原厂"
-            className="w-36 shrink-0"
-            value={brandFilter}
-            onChange={setBrandFilter}
-            options={brandFilterOptions}
-          />
+          {brandPicker}
           <button
             type="button"
             disabled={API_MODE === 'remote' && (!remoteRatios || !hasPermission('kpi:manage'))}
@@ -1634,7 +1636,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
         <MetricBand cols={4} className="pb-1">
           <MetricTile
             label="原厂考核目标总额"
-            value={`¥${companyTotal.target.toLocaleString('zh-CN')}`}
+            value={`¥${companyTotal.target.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
             unit="万"
             icon={<Target className="h-3.5 w-3.5" />}
             tone="brand"
@@ -1642,7 +1644,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           />
           <MetricTile
             label="原厂实际签约总额"
-            value={`¥${companyTotal.actual.toLocaleString('zh-CN')}`}
+            value={`¥${companyTotal.actual.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
             unit={`万 · 达成 ${companyTotal.achievePct.toFixed(1)}%`}
             icon={<CheckCircle2 className="h-3.5 w-3.5" />}
             tone="emerald"
@@ -1658,7 +1660,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           <MetricTile
             label="头部原厂贡献"
             value={topVendor ? `${topVendorShare.toFixed(1)}%` : '—'}
-            unit={topVendor ? `${topVendor.label} · ¥${topVendor.actual.toLocaleString('zh-CN')}万` : ''}
+            unit={topVendor ? `${topVendor.label} · ¥${topVendor.actual.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万` : ''}
             icon={<PieChart className="h-3.5 w-3.5" />}
             tone="brand"
           />
@@ -1667,7 +1669,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
         <MetricBand cols={4} className="pb-1">
           <MetricTile
             label={mode === 'strategicTarget' ? '战略产品考核目标' : '考核目标合计'}
-            value={`¥${companyTotal.target.toLocaleString('zh-CN')}`}
+            value={`¥${companyTotal.target.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
             unit="万"
             icon={<Target className="h-3.5 w-3.5" />}
             tone="brand"
@@ -1675,7 +1677,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           />
           <MetricTile
             label={mode === 'strategicTarget' ? '战略产品签约完成' : '实际签约完成'}
-            value={`¥${companyTotal.actual.toLocaleString('zh-CN')}`}
+            value={`¥${companyTotal.actual.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
             unit="万"
             icon={<CheckCircle2 className="h-3.5 w-3.5" />}
             tone="emerald"
@@ -1718,14 +1720,14 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                 <div className="flex min-h-[216px] items-center justify-center py-1">
                   <DonutBreakdown
                     data={vendorDonutData}
-                    centerValue={`¥${allBrandSummaries.reduce((s, b) => s + b.actual, 0).toLocaleString('zh-CN')}`}
+                    centerValue={`¥${companyTotal.actual.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
                     centerLabel="原厂实绩(万)"
                     unit="万"
                     layout="side"
                     ringSize={150}
-                    activeName={brandFilter === '全部品牌' ? undefined : brandFilter}
+                    activeName={selectedBrands.length === 1 ? selectedBrands[0] : undefined}
                     onSelect={(name) =>
-                      setBrandFilter((prev) => (prev === name ? '全部品牌' : name))
+                      setSelectedBrands((prev) => prev.includes(name) ? prev.filter(item => item !== name) : [...prev, name])
                     }
                     className="w-full justify-center"
                   />
@@ -1754,7 +1756,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                   </thead>
                   <tbody>
                     {visibleBrands.map((b) => {
-                      const diff = safeRound(b.actual - b.target, 1);
+                      const diff = safeRound(b.actual - b.target, 6);
                       const share = safePercent(b.actual, companyTotal.actual, 1);
                       return (
                         <tr key={b.key} className="oa-row">
@@ -1762,10 +1764,10 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                             <VendorLogo brand={b.label} size="sm" variant="tile" showName />
                           </td>
                           <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-slate-700">
-                            ¥{b.target.toLocaleString('zh-CN')}万
+                            ¥{b.target.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万
                           </td>
                           <td className="whitespace-nowrap px-3 py-2.5 text-right font-bold tabular-nums text-slate-900">
-                            ¥{b.actual.toLocaleString('zh-CN')}万
+                            ¥{b.actual.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万
                           </td>
                           <td
                             className={`whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums ${
@@ -1775,7 +1777,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                             {formatSignedCurrency(diff, '万')}
                           </td>
                           <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-[#1D46B8]">
-                            ¥{b.opp.toLocaleString('zh-CN')}万
+                            ¥{b.opp.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万
                           </td>
                           <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-slate-600">
                             {share.toFixed(1)}%
@@ -1823,10 +1825,10 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               : mode === 'strategicTarget'
               ? '战略产品组织业绩透视'
               : '组织业绩透视'
-          }${brandFilter !== '全部品牌' ? ` · ${brandFilter}` : ''}`}
+          }${brandFilter !== '全部品牌' ? ` · ${brandLabel}` : ''}`}
           nodes={pivotRows}
           brands={visibleBrands}
-          brandFilterLabel={brandFilter}
+          brandFilterLabel={brandLabel}
           expandedNodes={expandedNodes}
           onToggleNode={(id) =>
             setExpandedNodes((prev) => ({ ...prev, [id]: !prev[id] }))
