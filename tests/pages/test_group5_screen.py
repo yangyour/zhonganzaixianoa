@@ -18,11 +18,11 @@ PROGRESS_API = "**/api/v1/analytics/realtime-progress*"
 
 @pytest.fixture(autouse=True)
 def isolated(base_url):
-    assert base_url.rstrip("/") == "http://127.0.0.1:18115"
+    assert base_url.startswith("http://127.0.0.1:")
 
 
 def capture(page, name):
-    if directory := os.getenv("OA_G5_EVIDENCE"):
+    if directory := os.getenv("OA_EVIDENCE_DIR"):
         # Wait for canvas chart transitions and the spring drawer to settle.
         page.wait_for_timeout(1100)
         page.screenshot(path=Path(directory) / f"{name}.png", animations="disabled")

@@ -20,6 +20,7 @@ def data(response):
 
 
 def open_hr(page, base_url, view):
+    page.wait_for_load_state("networkidle")
     with page.expect_response("**/api/v1/hr/bootstrap") as event:
         page.goto(f"{base_url}/application/hr/{view}")
     return data(event.value)
@@ -296,6 +297,7 @@ def test_m16_knowledge_save_retry(page, login, base_url):
     with page.expect_response("**/api/v1/ai/knowledge/" + saved["id"] + "?*") as deleted:
         item.get_by_title("删除条目").click()
     data(deleted.value)
+    page.wait_for_load_state("networkidle")
     with page.expect_response("**/api/v1/ai/agents") as refreshed:
         page.reload()
     assert all(k["id"] != saved["id"] for a in data(refreshed.value) for k in a["knowledgeItems"])

@@ -312,7 +312,7 @@ export interface SystemRuntimeSnapshot {
   components: RuntimeComponentStatus[];
 }
 
-export type ExternalServiceType = '地图定位' | '工商查验' | '全文检索' | '电子签章' | '财税同步';
+export type ExternalServiceType = '地图定位' | '工商查验' | '全文检索' | '电子签章' | '财税同步' | 'ERP 订单' | '企业微信' | '截图识别' | 'MSP 派单';
 
 export interface ExternalIntegrationItem {
   id: string;

@@ -15,7 +15,6 @@ import { Modal } from '@/components/common/Modal';
 import {
   ActionPill,
   DataTableCard,
-  FilterPillGroup,
   FilterToolbar,
   PageShell,
   SearchPillInput,
@@ -30,6 +29,10 @@ const SERVICE_TYPE_OPTIONS: ExternalServiceType[] = [
   '全文检索',
   '电子签章',
   '财税同步',
+  'ERP 订单',
+  '企业微信',
+  '截图识别',
+  'MSP 派单',
 ];
 
 const AUTH_TYPE_OPTIONS: ExternalIntegrationItem['authType'][] = [
@@ -165,7 +168,8 @@ export const ExternalConfigPage: React.FC = () => {
         const res = await testExternalIntegration(record.id);
         setItems((prev) => prev.map((i) => (i.id === res.item.id ? res.item : i)));
         setEditingItem(prev => prev?.id === record.id ? res.item : prev);
-        pushToast(`${record.name}连接正常（${res.latencyMs} ms）`, 'success');
+        if (res.ok) pushToast(`${record.name}已响应（${res.latencyMs} ms）`, 'success');
+        else pushToast('连接检测失败，请核对服务地址', 'warning');
       } catch (e) {
         pushToast(e instanceof Error ? e.message : '连接探测失败', 'error');
       } finally {
@@ -355,18 +359,14 @@ export const ExternalConfigPage: React.FC = () => {
   return (
     <PageShell>
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-        <FilterPillGroup
-          layoutId="ext-cfg-type"
+        <Select
+          aria-label="按服务类别筛选"
+          className="w-44"
           value={typeFilter}
           onChange={setTypeFilter}
-          options={[
-            { value: '全部', label: '全部', count: items.length },
-            ...SERVICE_TYPE_OPTIONS.map((t) => ({
-              value: t,
-              label: t,
-              count: items.filter((i) => i.serviceType === t).length,
-            })),
-          ]}
+          options={['全部', ...SERVICE_TYPE_OPTIONS].map(value => ({
+            value, label: value === '全部' ? '全部服务' : value,
+          }))}
         />
         <div className="flex items-center gap-2">
           <SearchPillInput
@@ -486,6 +486,7 @@ export const ExternalConfigPage: React.FC = () => {
                 <label className="mb-1 block font-medium text-slate-600">服务类别</label>
                 <Select
                   className="w-full"
+                  aria-label="服务类别"
                   value={formServiceType}
                   onChange={setFormServiceType}
                   options={SERVICE_TYPE_OPTIONS.map((t) => ({ value: t, label: t }))}
@@ -512,6 +513,8 @@ export const ExternalConfigPage: React.FC = () => {
                   placeholder="https://"
                   className="oa-input font-mono"
                 />
+                {editingItem && formEndpoint.trim() !== editingItem.endpoint &&
+                  <p className="mt-1 text-xs text-amber-700">更换地址后需重新填写凭据</p>}
               </div>
               <div className="sm:col-span-2">
                 <label className="mb-1 block font-medium text-slate-600">用途说明</label>

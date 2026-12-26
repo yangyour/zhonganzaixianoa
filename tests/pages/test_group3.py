@@ -208,6 +208,7 @@ def test_m06_master(page, login, base_url, kind):
         button(page, "保存").click()
     record = data(saved.value)
     assert record["code"] == code
+    page.wait_for_load_state("networkidle")
     with page.expect_response(api(endpoint)) as result:
         page.reload()
     assert record["id"] in str(data(result.value))
@@ -384,6 +385,7 @@ def test_m09_quote(page, login, base_url):
     project = new_project(page, login, base_url)
     project_id = project["projectId"]
     path = "/sales/price-approvals"
+    page.wait_for_load_state("networkidle")
     with page.expect_response(api("/sales/projects/board")) as projects:
         page.goto(base_url + PRICE)
     assert project_id in str(data(projects.value))

@@ -99,6 +99,7 @@ def test_m13_create_cancel_and_advance(operations, page):
     with page.expect_response(response(url + "/stage", "PATCH")) as updated:
         advance.click()
     assert updated.value.ok and updated.value.json()["data"]["stage"] == "机会验证"
+    page.wait_for_load_state("networkidle")
     with page.expect_response(response(API)) as reloaded:
         page.reload()
     match = next(x for x in reloaded.value.json()["data"] if x["id"] == item["id"])

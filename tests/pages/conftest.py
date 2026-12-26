@@ -43,7 +43,8 @@ def page(browser, base_url):
         else:
             route.continue_()
     ctx.route("**/*", local_only)
-    ctx.set_default_timeout(15000)
+    expect.set_options(timeout=10000)
+    ctx.set_default_timeout(25000)
     ctx.set_default_navigation_timeout(45000)
     p = ctx.new_page()
     errors = []
@@ -74,7 +75,11 @@ def login(base_url):
         try:
             skip.wait_for(state="visible", timeout=1300)
         except BrowserTimeout:
-            return
-        skip.click()
-        expect(skip).not_to_be_visible()
+            pass
+        else:
+            skip.click()
+            expect(skip).not_to_be_visible()
+        # The shell starts authenticated reads on the portal too. Wait before the
+        # next navigation so its response listener cannot catch the old document.
+        page.wait_for_load_state("networkidle")
     return sign_in

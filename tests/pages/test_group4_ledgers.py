@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from playwright.sync_api import expect
 
-from test_group4 import button, data, evidence, isolated
+from test_group4 import button, data, evidence
 
 FINANCE = "/application/commerce/application-list/"
 
