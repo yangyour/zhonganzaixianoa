@@ -99,6 +99,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
 }) => {
   const {
     methodologyConfig,
+    pushToast,
     updateMethodologyConfig,
     applyMethodologyPreset,
     resetMethodologyConfig,
@@ -194,6 +195,10 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
     try {
       const sanitized = enforceLockedSigningStage(draft);
       const res = await saveMethodologyConfig(sanitized);
+      if (res.source === 'fallback') {
+        pushToast('配置未保存，请核对权限后重试', 'warning');
+        return;
+      }
       const finalCfg = enforceLockedSigningStage(cloneMethodologyConfig(res.data));
       updateMethodologyConfig(() => cloneMethodologyConfig(finalCfg));
       setDraft(finalCfg);
@@ -208,6 +213,10 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
     setSaving(true);
     try {
       const res = await resetMethodologyPreset(presetId);
+      if (res.source === 'fallback') {
+        pushToast('配置未保存，请核对权限后重试', 'warning');
+        return;
+      }
       const finalCfg = enforceLockedSigningStage(cloneMethodologyConfig(res.data));
       applyMethodologyPreset(presetId);
       setDraft(finalCfg);
@@ -221,6 +230,10 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
     setSaving(true);
     try {
       const res = await resetMethodologyPreset('c631s');
+      if (res.source === 'fallback') {
+        pushToast('配置未保存，请核对权限后重试', 'warning');
+        return;
+      }
       const finalCfg = enforceLockedSigningStage(cloneMethodologyConfig(res.data));
       resetMethodologyConfig();
       setDraft(finalCfg);

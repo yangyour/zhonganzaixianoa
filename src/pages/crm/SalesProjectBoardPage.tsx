@@ -208,7 +208,7 @@ export const SalesProjectBoardPage: React.FC = () => {
       if (API_MODE !== 'remote') return;
       try {
         const res = await queryProjectsBoard(
-          { statusTab: '全部' },
+          { statusTab: '全部', includePaused: true },
           {
             projects: fallbackProjectsRef.current,
             targets: fallbackTargetsRef.current,
@@ -923,8 +923,13 @@ export const SalesProjectBoardPage: React.FC = () => {
               {
                 value: '跟单中',
                 label: '跟单中',
-                count: sourceProjects.filter((p) => p.projectStatus === '跟单中').length,
+                count: sourceProjects.filter((p) => p.projectStatus === '跟单中' && p.stageSwitchOpen !== false).length,
               },
+              ...(API_MODE === 'remote' ? [{
+                value: '已暂停' as const,
+                label: '已暂停',
+                count: sourceProjects.filter((p) => p.projectStatus === '跟单中' && p.stageSwitchOpen === false).length,
+              }] : []),
               {
                 value: '签约',
                 label: '已签约',
