@@ -171,10 +171,15 @@ func (in *menuGrantInput) normalize(tx *gorm.DB) error {
 			if !active || seen[id] {
 				return errInvalidGrant
 			}
-			seen[id], selected[id] = true, true
+			if !selected[id] {
+				in.MenuIDs = append(in.MenuIDs, id)
+				selected[id] = true
+			}
+			seen[id] = true
 			id = parent
 		}
 	}
+	slices.Sort(in.MenuIDs)
 	if in.DeniedMenuKeys == nil {
 		in.DeniedMenuKeys = []string{}
 		for _, menu := range menus {

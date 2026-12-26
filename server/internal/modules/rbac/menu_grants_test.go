@@ -138,6 +138,9 @@ func TestMenuGrants(t *testing.T) {
 	exec("DROP TRIGGER fail_policy")
 	verify()
 	granted := call(admin, "PUT", "role:custom", `{"menuIds":["f"]}`, 200)
+	if !slices.Equal(granted.MenuIDs, []string{"f", "m", "p"}) || !slices.Equal(call(admin, "GET", "r3", "", 200).MenuIDs, granted.MenuIDs) {
+		t.Fatal("leaf grant lost its ancestors")
+	}
 	if granted.RoleID != "r3" || !slices.Equal(granted.ActionPerms, []string{"field:unmaskPhone"}) ||
 		!slices.Equal(granted.DeniedMenuKeys, []string{"hr"}) || granted.DataScope != shared.ScopeSelfOnly {
 		t.Fatal(granted)
