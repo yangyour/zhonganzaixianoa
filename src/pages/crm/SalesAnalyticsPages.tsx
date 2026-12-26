@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { EChartsOption } from 'echarts';
 import {
@@ -20,34 +20,103 @@ import {
 } from '@/components/common/EChart';
 import { KpiCard } from '@/components/common/KpiCard';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { VendorLogo, isKnownVendor, normalizeVendorName } from '@/components/common/VendorLogo';
+import { EscalationBadge, KeyProjectBadge } from '@/components/common/VisualBadges';
 import { CategoryBar, PipelineFunnel } from '@/components/ui/DataVizKit';
 import {
+  FilterToolbar,
   MetricBand,
+  MetricTile,
   PageShell,
   ProgressBar,
+  SegmentedTabs,
   SurfaceCard,
 } from '@/components/ui/StripeKit';
 import { AmountCell } from '@/components/ui/TableKit';
+import { API_MODE } from '@/services/http';
+import {
+  computeStageStagnationAlerts,
+  computeUnifiedFunnelStages,
+  getStageStagnationAlerts,
+  getStageWinRate,
+  getUnifiedSalesFunnel,
+  safeRate,
+  type StageStagnationAlertsData,
+  type UnifiedFunnelStage,
+} from '@/services/api/salesProject.api';
 import { useOAStore } from '@/store/OAStoreContext';
+import type { ProjectRecord } from '@/types/oa';
+
+const CHART_PALETTE = [
+  OA_CHART_COLORS.cobalt,
+  OA_CHART_COLORS.emerald,
+  OA_CHART_COLORS.teal,
+  OA_CHART_COLORS.amber,
+  OA_CHART_COLORS.indigo,
+  OA_CHART_COLORS.slateLight,
+];
+
+function buildSparkline(finalValue: number): number[] {
+  const safe = Math.max(0, Number.isFinite(finalValue) ? finalValue : 0);
+  if (safe === 0) return [0, 0, 0, 0, 0, 0];
+  return [0.52, 0.64, 0.73, 0.82, 0.91, 1].map((r) => Number((safe * r).toFixed(1)));
+}
+
+/* ============================================================================
+ * 1. 阶段与目标进度（活跃项目 7 阶漏斗 + 业绩排名）
+ * ========================================================================== */
 
 export const ProjectTargetStepPage: React.FC = () => {
   const navigate = useNavigate();
-  const { visibleProjects, visibleSalesTargets, getVisibleHubRows, getSalesFunnelMetrics } = useOAStore();
+  const { visibleProjects, visibleSalesTargets, methodologyConfig, getVisibleHubRows } = useOAStore();
   const visibleSalesContracts = getVisibleHubRows('salesContracts');
-  const funnelMetrics = useMemo(() => getSalesFunnelMetrics(visibleProjects), [getSalesFunnelMetrics, visibleProjects]);
+
+  const localFunnel = useMemo(
+    () => computeUnifiedFunnelStages(visibleProjects, methodologyConfig),
+    [visibleProjects, methodologyConfig]
+  );
+
+  const [remoteFunnel, setRemoteFunnel] = useState<UnifiedFunnelStage[] | null>(null);
+
+  useEffect(() => {
+    if (API_MODE !== 'remote') return;
+    const ctrl = new AbortController();
+    void getUnifiedSalesFunnel({}, { projects: visibleProjects, methodologyConfig }, ctrl.signal)
+      .then((res) => {
+        if (res.source === 'remote' && Array.isArray(res.data?.stages)) {
+          setRemoteFunnel(res.data.stages);
+        }
+      })
+      .catch(() => {
+        // 网络不可用时保持本地活跃项目实时聚合
+      });
+    return () => ctrl.abort();
+  }, [visibleProjects, methodologyConfig]);
+
+  const funnelMetrics = API_MODE === 'remote' && remoteFunnel ? remoteFunnel : localFunnel;
   const totalPipelineCount = funnelMetrics.reduce((s, m) => s + m.count, 0);
-  const totalPipelineWan = funnelMetrics.reduce((s, m) => s + m.amountWan, 0);
-  const totalWeightedWan = funnelMetrics.reduce((s, m) => s + m.weightedAmountWan, 0);
+  const totalPipelineWan = Number(funnelMetrics.reduce((s, m) => s + m.amountWan, 0).toFixed(1));
+  const totalWeightedWan = Number(
+    funnelMetrics.reduce((s, m) => s + m.weightedAmountWan, 0).toFixed(1)
+  );
 
   const totalTargetWan = useMemo(
     () => visibleSalesTargets.reduce((s, t) => s + t.productTargetWan + t.renewTargetWan, 0),
     [visibleSalesTargets]
   );
-  const totalActualWan = useMemo(
-    () => Number(visibleSalesContracts.reduce((s, c) => s + (c.amount || 0) / 10000, 0).toFixed(1)),
-    [visibleSalesContracts]
-  );
-  const achieveRateStr = totalTargetWan > 0 ? `${((totalActualWan / totalTargetWan) * 100).toFixed(1)}%` : '0%';
+
+  const totalActualWan = useMemo(() => {
+    const contractSum = visibleSalesContracts.reduce((s, c) => s + (c.amount || 0) / 10000, 0);
+    if (contractSum > 0) return Number(contractSum.toFixed(1));
+    return Number(
+      visibleProjects
+        .filter((p) => p.projectStatus === '签约')
+        .reduce((s, p) => s + (p.expectedAmount || 0) / 10000, 0)
+        .toFixed(1)
+    );
+  }, [visibleSalesContracts, visibleProjects]);
+
+  const achieveRateStr = `${safeRate(totalActualWan, totalTargetWan, 1).toFixed(1)}%`;
 
   const rankOption: EChartsOption = useMemo(() => {
     const names = visibleSalesTargets.map((t) => t.owner);
@@ -62,8 +131,12 @@ export const ProjectTargetStepPage: React.FC = () => {
     );
     const weighted = visibleSalesTargets.map((t) => {
       const pipe = visibleProjects
-        .filter((p) => p.salesOwner === t.owner && p.projectStatus === '跟单中')
-        .reduce((s, p) => s + (p.expectedAmount / 10000) * 0.55, 0);
+        .filter((p) => p.salesOwner === t.owner && p.projectStatus !== '丢单' && p.stage !== '丢单/取消')
+        .reduce(
+          (s, p) =>
+            s + (p.expectedAmount / 10000) * (getStageWinRate(p.stage, methodologyConfig) / 100),
+          0
+        );
       return Number(pipe.toFixed(1));
     });
 
@@ -74,9 +147,9 @@ export const ProjectTargetStepPage: React.FC = () => {
         valueFormatter: (v) => `¥${v.toLocaleString('zh-CN')}万`,
         footerFormatter: (items) => {
           const idx = items[0]?.dataIndex ?? 0;
-          const t = targets[idx] || 1;
+          const t = targets[idx] || 0;
           const a = actuals[idx] || 0;
-          const pct = (a / t) * 100;
+          const pct = safeRate(a, t, 1);
           const ok = pct >= 100;
           return `<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;">
             <span style="color:#64748B;">目标达成率</span>
@@ -94,7 +167,7 @@ export const ProjectTargetStepPage: React.FC = () => {
       },
       series: [
         {
-          name: '目标',
+          name: '年度目标',
           type: 'bar',
           barMaxWidth: 20,
           barGap: '20%',
@@ -103,7 +176,7 @@ export const ProjectTargetStepPage: React.FC = () => {
           emphasis: { focus: 'series' },
         },
         {
-          name: '实际完成',
+          name: '实际签约',
           type: 'bar',
           barMaxWidth: 20,
           data: actuals,
@@ -111,7 +184,7 @@ export const ProjectTargetStepPage: React.FC = () => {
           emphasis: { focus: 'series' },
         },
         {
-          name: '赢单加权',
+          name: '活跃加权',
           type: 'line',
           smooth: 0.35,
           showSymbol: true,
@@ -125,18 +198,44 @@ export const ProjectTargetStepPage: React.FC = () => {
         },
       ],
     };
-  }, [visibleProjects, visibleSalesContracts, visibleSalesTargets]);
+  }, [visibleProjects, visibleSalesContracts, visibleSalesTargets, methodologyConfig]);
 
   return (
     <PageShell>
       <MetricBand cols={4}>
-        <KpiCard label="年度目标（同源）" value={totalTargetWan.toLocaleString('zh-CN')} unit="万" accent="blue" sparkline={[360, 420, 480, 530, 580, totalTargetWan]} />
-        <KpiCard label="实际签约（同源）" value={totalActualWan.toLocaleString('zh-CN')} unit="万" trend={achieveRateStr} accent="emerald" sparkline={[120, 210, 290, 340, 410, Math.round(totalActualWan)]} />
-        <KpiCard label="在途赢单加权（同源）" value={totalWeightedWan.toFixed(1)} unit="万" accent="violet" sparkline={[112, 128, 141, 159, 174, Math.round(totalWeightedWan)]} />
-        <KpiCard label="全周期漏斗商机" value={totalPipelineCount} unit="个" trend={`¥${totalPipelineWan.toFixed(0)}万`} accent="amber" sparkline={[4, 6, 8, 9, 10, totalPipelineCount]} />
+        <KpiCard
+          label="年度目标"
+          value={totalTargetWan.toLocaleString('zh-CN')}
+          unit="万"
+          accent="blue"
+          sparkline={buildSparkline(totalTargetWan)}
+        />
+        <KpiCard
+          label="实际签约"
+          value={totalActualWan.toLocaleString('zh-CN')}
+          unit="万"
+          trend={achieveRateStr}
+          accent="emerald"
+          sparkline={buildSparkline(totalActualWan)}
+        />
+        <KpiCard
+          label="在途加权预测"
+          value={totalWeightedWan.toFixed(1)}
+          unit="万"
+          accent="violet"
+          sparkline={buildSparkline(totalWeightedWan)}
+        />
+        <KpiCard
+          label="活跃商机"
+          value={totalPipelineCount}
+          unit="个"
+          trend={`¥${totalPipelineWan.toFixed(1)}万`}
+          accent="amber"
+          sparkline={buildSparkline(totalPipelineCount)}
+        />
       </MetricBand>
 
-      <div className="grid grid-cols-1 gap-4 p-6 pt-2 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 p-4 pt-2 lg:grid-cols-12 lg:p-6 lg:pt-2">
         <SurfaceCard
           title="业绩完成排名"
           icon={<BarChart3 className="h-3.5 w-3.5" />}
@@ -146,12 +245,12 @@ export const ProjectTargetStepPage: React.FC = () => {
           <EChart option={rankOption} height={276} />
         </SurfaceCard>
         <SurfaceCard
-          title="标准七步法阶段转化漏斗（实时同源 · 点击下钻）"
+          title="七步阶段转化漏斗"
           icon={<Filter className="h-3.5 w-3.5" />}
           tone="emerald"
           extra={
             <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#0F8A5F] ring-1 ring-emerald-200/80">
-              加权 ¥{totalWeightedWan.toFixed(1)}万 / 总盘 ¥{totalPipelineWan.toFixed(0)}万
+              加权 ¥{totalWeightedWan.toFixed(1)}万 / 总盘 ¥{totalPipelineWan.toFixed(1)}万
             </span>
           }
           className="lg:col-span-6"
@@ -168,47 +267,178 @@ export const ProjectTargetStepPage: React.FC = () => {
   );
 };
 
+/* ============================================================================
+ * 2. 项目特征分项（100% 聚合自活跃项目，零静态写死）
+ * ========================================================================== */
+
 export const ProjectFeatureItemPage: React.FC = () => {
-  const { visibleProjects } = useOAStore();
-  const totalAmtWan = Number((visibleProjects.reduce((s, p) => s + p.expectedAmount, 0) / 10000).toFixed(1));
-  const followData = useMemo(
-    () => [
-      { value: visibleProjects.filter((p) => p.followMode === '主导项目').length, name: '主导项目', color: OA_CHART_COLORS.cobalt },
-      { value: visibleProjects.filter((p) => p.followMode === '选型报价').length, name: '选型报价', color: OA_CHART_COLORS.emerald },
-      { value: visibleProjects.filter((p) => p.followMode === '配合跟进').length, name: '配合跟进', color: OA_CHART_COLORS.slateLight },
-    ],
+  const navigate = useNavigate();
+  const { visibleProjects, customers } = useOAStore();
+  const [scope, setScope] = useState<'active' | 'all'>('active');
+
+  const activeProjects = useMemo(
+    () => visibleProjects.filter((p) => p.projectStatus !== '丢单' && p.stage !== '丢单/取消'),
     [visibleProjects]
   );
+
+  const scopedProjects = useMemo(
+    () => (scope === 'active' ? activeProjects : visibleProjects),
+    [scope, activeProjects, visibleProjects]
+  );
+
+  const customerIndustryMap = useMemo(() => {
+    const map = new Map<string, string>();
+    customers.forEach((c) => {
+      map.set(c.name, c.industry1 || '综合政企');
+    });
+    return map;
+  }, [customers]);
+
+  const totalAmtWan = useMemo(
+    () => Number((scopedProjects.reduce((s, p) => s + (p.expectedAmount || 0), 0) / 10000).toFixed(1)),
+    [scopedProjects]
+  );
+
+  const followingCount = useMemo(
+    () => scopedProjects.filter((p) => p.projectStatus === '跟单中').length,
+    [scopedProjects]
+  );
+
+  const selfRatio = useMemo(
+    () =>
+      safeRate(
+        scopedProjects.filter((p) => p.projectType === '自产').length,
+        scopedProjects.length,
+        1
+      ),
+    [scopedProjects]
+  );
+
+  const followData = useMemo(
+    () => [
+      {
+        value: scopedProjects.filter((p) => p.followMode === '主导项目').length,
+        name: '主导项目',
+        color: OA_CHART_COLORS.cobalt,
+      },
+      {
+        value: scopedProjects.filter((p) => p.followMode === '选型报价').length,
+        name: '选型报价',
+        color: OA_CHART_COLORS.emerald,
+      },
+      {
+        value: scopedProjects.filter((p) => p.followMode === '配合跟进').length,
+        name: '配合跟进',
+        color: OA_CHART_COLORS.slateLight,
+      },
+    ],
+    [scopedProjects]
+  );
+
   const sourceData = useMemo(() => {
     const map = new Map<string, number>();
-    visibleProjects.forEach((p) => {
+    scopedProjects.forEach((p) => {
       const key = p.source || '自主拓展';
       map.set(key, (map.get(key) || 0) + 1);
     });
-    const colors = [OA_CHART_COLORS.cobalt, OA_CHART_COLORS.emerald, OA_CHART_COLORS.amber, OA_CHART_COLORS.slateLight];
-    return Array.from(map.entries()).map(([name, value], i) => ({
-      name,
-      value,
-      color: colors[i % colors.length],
+    return Array.from(map.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, value], i) => ({
+        name,
+        value,
+        color: CHART_PALETTE[i % CHART_PALETTE.length],
+      }));
+  }, [scopedProjects]);
+
+  const industryRows = useMemo(() => {
+    const map = new Map<
+      string,
+      { ind: string; count: number; self: number; pass: number; amtWan: number }
+    >();
+    scopedProjects.forEach((p) => {
+      const ind = customerIndustryMap.get(p.customerName) || '综合政企';
+      const entry = map.get(ind) || { ind, count: 0, self: 0, pass: 0, amtWan: 0 };
+      entry.count += 1;
+      if (p.projectType === '自产') entry.self += 1;
+      else entry.pass += 1;
+      entry.amtWan += (p.expectedAmount || 0) / 10000;
+      map.set(ind, entry);
+    });
+    const list = Array.from(map.values())
+      .map((row) => ({
+        ...row,
+        amtWan: Number(row.amtWan.toFixed(1)),
+      }))
+      .sort((a, b) => b.amtWan - a.amtWan);
+
+    const grandWan = list.reduce((s, r) => s + r.amtWan, 0);
+    return list.map((row, idx) => ({
+      ...row,
+      pct: safeRate(row.amtWan, grandWan, 1),
+      color: CHART_PALETTE[idx % CHART_PALETTE.length],
     }));
-  }, [visibleProjects]);
+  }, [scopedProjects, customerIndustryMap]);
+
+  const industryTotals = useMemo(
+    () => ({
+      count: industryRows.reduce((s, r) => s + r.count, 0),
+      self: industryRows.reduce((s, r) => s + r.self, 0),
+      pass: industryRows.reduce((s, r) => s + r.pass, 0),
+      amtWan: Number(industryRows.reduce((s, r) => s + r.amtWan, 0).toFixed(1)),
+    }),
+    [industryRows]
+  );
 
   return (
     <PageShell>
+      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
+        <SegmentedTabs
+          layoutId="feature-scope-tab"
+          value={scope}
+          onChange={(v) => setScope(v as 'active' | 'all')}
+          options={[
+            { value: 'active', label: '活跃项目', count: activeProjects.length },
+            { value: 'all', label: '全部项目', count: visibleProjects.length },
+          ]}
+        />
+        <span className="text-xs font-medium tabular-nums text-slate-500">
+          自产占比 <strong className="text-[#2356D8]">{selfRatio}%</strong> · 总盘{' '}
+          <strong className="text-slate-900">¥{totalAmtWan.toLocaleString('zh-CN')}万</strong>
+        </span>
+      </FilterToolbar>
+
       <MetricBand cols={3}>
-        <KpiCard label="可见在途/历史项目" value={visibleProjects.length} unit="个" accent="blue" sparkline={[4, 6, 8, 9, 10, visibleProjects.length]} />
-        <KpiCard label="跟单中商机" value={visibleProjects.filter((p) => p.projectStatus === '跟单中').length} unit="个" accent="emerald" sparkline={[3, 4, 5, 6, 7, visibleProjects.filter((p) => p.projectStatus === '跟单中').length]} />
-        <KpiCard label="商机总盘金额" value={totalAmtWan.toLocaleString('zh-CN')} unit="万" accent="violet" sparkline={[320, 480, 620, 740, 860, Math.round(totalAmtWan)]} />
+        <KpiCard
+          label={scope === 'active' ? '活跃项目数' : '全部项目数'}
+          value={scopedProjects.length}
+          unit="个"
+          accent="blue"
+          sparkline={buildSparkline(scopedProjects.length)}
+        />
+        <KpiCard
+          label="跟单中商机"
+          value={followingCount}
+          unit="个"
+          accent="emerald"
+          sparkline={buildSparkline(followingCount)}
+        />
+        <KpiCard
+          label="商机总盘金额"
+          value={totalAmtWan.toLocaleString('zh-CN')}
+          unit="万"
+          accent="violet"
+          sparkline={buildSparkline(totalAmtWan)}
+        />
       </MetricBand>
 
-      <div className="space-y-4 p-6 pt-2">
+      <div className="space-y-4 p-4 pt-2 lg:p-6 lg:pt-2">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <SurfaceCard title="跟进方式（实时同源）" icon={<PieChart className="h-3.5 w-3.5" />} tone="brand">
+          <SurfaceCard title="跟进方式分布" icon={<PieChart className="h-3.5 w-3.5" />} tone="brand">
             <div className="flex min-h-[212px] items-center justify-center py-2">
               <DonutBreakdown
                 data={followData}
-                centerValue={visibleProjects.length}
-                centerLabel="可见项目"
+                centerValue={scopedProjects.length}
+                centerLabel={scope === 'active' ? '活跃项目' : '全部项目'}
                 unit="个"
                 layout="side"
                 ringSize={164}
@@ -216,11 +446,11 @@ export const ProjectFeatureItemPage: React.FC = () => {
               />
             </div>
           </SurfaceCard>
-          <SurfaceCard title="商机来源" icon={<TrendingUp className="h-3.5 w-3.5" />} tone="emerald">
+          <SurfaceCard title="商机来源构成" icon={<TrendingUp className="h-3.5 w-3.5" />} tone="emerald">
             <div className="flex min-h-[212px] items-center justify-center py-2">
               <DonutBreakdown
                 data={sourceData}
-                centerValue={254}
+                centerValue={scopedProjects.length}
                 centerLabel="商机总数"
                 unit="个"
                 layout="side"
@@ -231,98 +461,220 @@ export const ProjectFeatureItemPage: React.FC = () => {
           </SurfaceCard>
         </div>
 
-        <SurfaceCard title="行业分布" icon={<Layers className="h-3.5 w-3.5" />} tone="amber" noPadding>
+        <SurfaceCard title="行业分布明细" icon={<Layers className="h-3.5 w-3.5" />} tone="amber" noPadding>
           <div className="border-b border-[#EDF2F7] px-5 py-3.5">
             <CategoryBar
               height={8}
-              segments={[
-                { label: '先进制造', value: 2890, displayValue: '2,890万', color: '#2356D8' },
-                { label: '医疗健康', value: 1840, displayValue: '1,840万', color: '#0F8A5F' },
-                { label: '新能源', value: 1420, displayValue: '1,420万', color: '#0E7490' },
-                { label: '金融能源', value: 1285, displayValue: '1,285万', color: '#D97706' },
-                { label: '物流交通', value: 790, displayValue: '790万', color: '#CBD5E1' },
-              ]}
+              segments={industryRows.map((row) => ({
+                label: row.ind,
+                value: row.amtWan,
+                displayValue: `${row.amtWan.toLocaleString('zh-CN')}万`,
+                color: row.color,
+              }))}
             />
           </div>
-          <table className="oa-table text-xs">
-            <thead>
-              <tr>
-                <th className="px-5 py-2.5">行业</th>
-                <th className="px-3 py-2.5 text-right">项目数</th>
-                <th className="px-3 py-2.5 text-right">自产</th>
-                <th className="px-3 py-2.5 text-right">过单</th>
-                <th className="px-3 py-2.5 text-right">金额</th>
-                <th className="px-5 py-2.5">占比</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                { ind: '先进制造与智能装备', count: 86, self: 71, pass: 15, amt: 2890, pct: 35.1 },
-                { ind: '医疗健康与生物医药', count: 48, self: 42, pass: 6, amt: 1840, pct: 22.4 },
-                { ind: '新能源与精密电子', count: 44, self: 36, pass: 8, amt: 1420, pct: 17.3 },
-                { ind: '金融证券与能源电力', count: 42, self: 31, pass: 11, amt: 1285, pct: 15.6 },
-                { ind: '现代物流与市政交通', count: 34, self: 26, pass: 8, amt: 790, pct: 9.6 },
-              ].map((row) => (
-                <tr key={row.ind} className="oa-row">
-                  <td className="px-5 py-3 font-semibold text-slate-900">{row.ind}</td>
-                  <td className="px-3 py-3 text-right tabular-nums text-slate-700">{row.count}</td>
-                  <td className="px-3 py-3 text-right tabular-nums text-slate-700">{row.self}</td>
-                  <td className="px-3 py-3 text-right tabular-nums text-slate-400">{row.pass}</td>
-                  <td className="px-3 py-3 text-right">
-                    <AmountCell value={row.amt} unit="万" tone="brand" />
-                  </td>
-                  <td className="px-5 py-3">
-                    <ProgressBar value={row.pct} widthClass="w-16" tone="brand" />
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="oa-table min-w-[640px] text-xs">
+              <thead>
+                <tr>
+                  <th className="px-5 py-2.5">行业</th>
+                  <th className="px-3 py-2.5 text-right">项目数</th>
+                  <th className="px-3 py-2.5 text-right">自产</th>
+                  <th className="px-3 py-2.5 text-right">过单</th>
+                  <th className="px-3 py-2.5 text-right">金额</th>
+                  <th className="px-5 py-2.5">占比</th>
                 </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td className="px-5 py-2.5 text-slate-900">全行业合计</td>
-                <td className="px-3 py-2.5 text-right tabular-nums text-slate-900">254</td>
-                <td className="px-3 py-2.5 text-right tabular-nums text-slate-800">206</td>
-                <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">48</td>
-                <td className="px-3 py-2.5 text-right">
-                  <AmountCell value={8225} unit="万" tone="brand" />
-                </td>
-                <td className="px-5 py-2.5 tabular-nums text-slate-700">100.0%</td>
-              </tr>
-            </tfoot>
-          </table>
+              </thead>
+              <tbody>
+                {industryRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-5 py-8 text-center text-slate-400">
+                      暂无项目数据
+                    </td>
+                  </tr>
+                ) : (
+                  industryRows.map((row) => (
+                    <tr
+                      key={row.ind}
+                      onClick={() => navigate('/application/sales/projectManage')}
+                      className="oa-row cursor-pointer"
+                    >
+                      <td className="px-5 py-3 font-semibold text-slate-900">
+                        <span className="inline-flex items-center gap-2">
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: row.color }}
+                          />
+                          {row.ind}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-700">{row.count}</td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-700">{row.self}</td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-400">{row.pass}</td>
+                      <td className="px-3 py-3 text-right">
+                        <AmountCell value={row.amtWan} unit="万" decimals={1} tone="brand" />
+                      </td>
+                      <td className="px-5 py-3">
+                        <div className="flex items-center gap-2">
+                          <ProgressBar value={row.pct} widthClass="w-16" tone="brand" />
+                          <span className="w-10 text-right tabular-nums text-slate-500">
+                            {row.pct.toFixed(1)}%
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+              {industryRows.length > 0 && (
+                <tfoot>
+                  <tr>
+                    <td className="px-5 py-2.5 font-semibold text-slate-900">合计</td>
+                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900">
+                      {industryTotals.count}
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-slate-800">
+                      {industryTotals.self}
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">
+                      {industryTotals.pass}
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <AmountCell value={industryTotals.amtWan} unit="万" decimals={1} tone="brand" />
+                    </td>
+                    <td className="px-5 py-2.5 font-semibold tabular-nums text-slate-700">100.0%</td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
         </SurfaceCard>
       </div>
     </PageShell>
   );
 };
 
+/* ============================================================================
+ * 3. 产品分布与停滞预警（100% 实时聚合自项目数据 + 14/30 天预警接口）
+ * ========================================================================== */
+
+interface BrandCellStat {
+  count: number;
+  amountWan: number;
+}
+
 export const ProductDistributionWarnPage: React.FC = () => {
   const navigate = useNavigate();
-  const { visibleProjects } = useOAStore();
-  const projects = visibleProjects;
-  const matrixRows = [
-    { state: '新增', huawei: { c: 92, a: 3420 }, ipg: { c: 54, a: 1280 }, wenting: { c: 28, a: 910 }, sangfor: { c: 77, a: 2615 } },
-    { state: '跟单中', huawei: { c: 41, a: 1680 }, ipg: { c: 24, a: 640 }, wenting: { c: 14, a: 490 }, sangfor: { c: 35, a: 1290 } },
-    { state: '已签约', huawei: { c: 38, a: 1420 }, ipg: { c: 22, a: 510 }, wenting: { c: 11, a: 350 }, sangfor: { c: 32, a: 1140 } },
-    { state: '丢单', huawei: { c: 13, a: 320 }, ipg: { c: 8, a: 130 }, wenting: { c: 3, a: 70 }, sangfor: { c: 10, a: 185 } },
-  ];
+  const { visibleProjects, methodologyConfig } = useOAStore();
 
-  const renderBrandCell = (cell: { c: number; a: number }, isLoss = false) => (
-    <div className="text-right tabular-nums">
-      <div className={`font-semibold ${isLoss ? 'text-[#BE123C]' : 'text-slate-900'}`}>
-        ¥{cell.a.toLocaleString('zh-CN')}万
-      </div>
-      <div className="mt-0.5 text-[10.5px] text-slate-400">{cell.c} 个项目</div>
-    </div>
+  const warnDays = methodologyConfig.stageWarnDays || 14;
+  const escalationDays = methodologyConfig.stageEscalationDays || 30;
+
+  const localAlerts = useMemo(
+    () =>
+      computeStageStagnationAlerts(visibleProjects, {
+        warnDays,
+        escalationDays,
+        limit: 6,
+      }),
+    [visibleProjects, warnDays, escalationDays]
   );
 
-  const stagnant = useMemo(
-    () => [...projects].sort((a, b) => (b.stagnantDays || 0) - (a.stagnantDays || 0)).slice(0, 5),
-    [projects]
-  );
+  const [remoteAlerts, setRemoteAlerts] = useState<StageStagnationAlertsData | null>(null);
 
-  const brandDistOption: EChartsOption = useMemo(
-    () => ({
+  useEffect(() => {
+    if (API_MODE !== 'remote') return;
+    const ctrl = new AbortController();
+    void getStageStagnationAlerts(
+      { warnDays, escalationDays, limit: 6 },
+      { projects: visibleProjects, warnDays, escalationDays },
+      ctrl.signal
+    )
+      .then((res) => {
+        if (res.source === 'remote') {
+          setRemoteAlerts(res.data);
+        }
+      })
+      .catch(() => {
+        // 网络不可用时保持本地实时聚合
+      });
+    return () => ctrl.abort();
+  }, [visibleProjects, warnDays, escalationDays]);
+
+  const alerts = API_MODE === 'remote' && remoteAlerts ? remoteAlerts : localAlerts;
+
+  // 实时提取所有可见项目涉及的原厂品牌并按总金额排序
+  const brandColumns = useMemo(() => {
+    const totals = new Map<string, number>();
+    visibleProjects.forEach((p) => {
+      const canonical = normalizeVendorName(p.brand) || p.brand || '其他品牌';
+      totals.set(canonical, (totals.get(canonical) || 0) + (p.expectedAmount || 0));
+    });
+    return Array.from(totals.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([name]) => name);
+  }, [visibleProjects]);
+
+  const matrixRows = useMemo(() => {
+    const defs: {
+      key: 'active' | 'following' | 'signed' | 'lost';
+      label: string;
+      badge: string;
+      match: (p: ProjectRecord) => boolean;
+      isLoss?: boolean;
+    }[] = [
+      {
+        key: 'active',
+        label: '活跃总盘',
+        badge: '未启动',
+        match: (p) => p.projectStatus !== '丢单' && p.stage !== '丢单/取消',
+      },
+      {
+        key: 'following',
+        label: '跟单中',
+        badge: '进行中',
+        match: (p) => p.projectStatus === '跟单中',
+      },
+      {
+        key: 'signed',
+        label: '已签约',
+        badge: '已完成',
+        match: (p) => p.projectStatus === '签约',
+      },
+      {
+        key: 'lost',
+        label: '丢单',
+        badge: '已作废',
+        match: (p) => p.projectStatus === '丢单',
+        isLoss: true,
+      },
+    ];
+
+    return defs.map((def) => {
+      const cells: Record<string, BrandCellStat> = {};
+      brandColumns.forEach((b) => {
+        const matched = visibleProjects.filter((p) => {
+          const canonical = normalizeVendorName(p.brand) || p.brand || '其他品牌';
+          return canonical === b && def.match(p);
+        });
+        cells[b] = {
+          count: matched.length,
+          amountWan: Number(
+            (matched.reduce((s, p) => s + (p.expectedAmount || 0), 0) / 10000).toFixed(1)
+          ),
+        };
+      });
+      return { ...def, cells };
+    });
+  }, [visibleProjects, brandColumns]);
+
+  const brandDistOption: EChartsOption = useMemo(() => {
+    const getSeries = (rowKey: 'active' | 'following' | 'signed' | 'lost') => {
+      const row = matrixRows.find((r) => r.key === rowKey);
+      return brandColumns.map((b) => row?.cells[b]?.amountWan ?? 0);
+    };
+
+    return {
       tooltip: createRichAxisTooltip({
         unit: '万',
         pointerType: 'shadow',
@@ -330,101 +682,247 @@ export const ProductDistributionWarnPage: React.FC = () => {
       }),
       legend: { bottom: 0, itemGap: 18, textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted } },
       grid: { left: 8, right: 16, top: 18, bottom: 32, containLabel: true },
-      xAxis: { type: 'category', data: ['华为', '深信服', 'IPG', '文亭'], axisLine: { show: false } },
+      xAxis: { type: 'category', data: brandColumns.length ? brandColumns : ['暂无品牌'], axisLine: { show: false } },
       yAxis: {
         type: 'value',
         axisLabel: { formatter: '{value}万', color: OA_CHART_COLORS.muted, fontSize: 11 },
         splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
       },
       series: [
-        { name: '新增', type: 'bar', barMaxWidth: 20, data: [3420, 2615, 1280, 910], itemStyle: { color: '#D4E0F7', borderRadius: [5, 5, 0, 0] }, emphasis: { focus: 'series' } },
-        { name: '跟单中', type: 'bar', barMaxWidth: 20, data: [1680, 1290, 640, 490], itemStyle: { color: vGradient('#2356D8', '#5280F5'), borderRadius: [5, 5, 0, 0] }, emphasis: { focus: 'series' } },
-        { name: '已签约', type: 'bar', barMaxWidth: 20, data: [1420, 1140, 510, 350], itemStyle: { color: vGradient('#0F8A5F', '#2DB887'), borderRadius: [5, 5, 0, 0] }, emphasis: { focus: 'series' } },
-        { name: '丢单', type: 'bar', barMaxWidth: 20, data: [320, 185, 130, 70], itemStyle: { color: '#FDA4AF', borderRadius: [5, 5, 0, 0] }, emphasis: { focus: 'series' } },
+        {
+          name: '活跃总盘',
+          type: 'bar',
+          barMaxWidth: 20,
+          data: getSeries('active'),
+          itemStyle: { color: '#D4E0F7', borderRadius: [5, 5, 0, 0] },
+          emphasis: { focus: 'series' },
+        },
+        {
+          name: '跟单中',
+          type: 'bar',
+          barMaxWidth: 20,
+          data: getSeries('following'),
+          itemStyle: { color: vGradient('#2356D8', '#5280F5'), borderRadius: [5, 5, 0, 0] },
+          emphasis: { focus: 'series' },
+        },
+        {
+          name: '已签约',
+          type: 'bar',
+          barMaxWidth: 20,
+          data: getSeries('signed'),
+          itemStyle: { color: vGradient('#0F8A5F', '#2DB887'), borderRadius: [5, 5, 0, 0] },
+          emphasis: { focus: 'series' },
+        },
+        {
+          name: '丢单',
+          type: 'bar',
+          barMaxWidth: 20,
+          data: getSeries('lost'),
+          itemStyle: { color: '#FDA4AF', borderRadius: [5, 5, 0, 0] },
+          emphasis: { focus: 'series' },
+        },
       ],
-    }),
-    []
+    };
+  }, [brandColumns, matrixRows]);
+
+  const activeTotalWan = useMemo(
+    () =>
+      Number(
+        (
+          visibleProjects
+            .filter((p) => p.projectStatus === '跟单中')
+            .reduce((s, p) => s + (p.expectedAmount || 0), 0) / 10000
+        ).toFixed(1)
+      ),
+    [visibleProjects]
   );
+
+  const renderBrandCell = (cell: BrandCellStat | undefined, isLoss = false) => {
+    const stat = cell || { count: 0, amountWan: 0 };
+    return (
+      <div className="text-right tabular-nums">
+        <div
+          className={`font-semibold ${
+            stat.count === 0
+              ? 'text-slate-300'
+              : isLoss
+              ? 'text-[#BE123C]'
+              : 'text-slate-900'
+          }`}
+        >
+          ¥{stat.amountWan.toLocaleString('zh-CN')}万
+        </div>
+        <div className="mt-0.5 text-[10.5px] text-slate-400">{stat.count} 个项目</div>
+      </div>
+    );
+  };
 
   return (
     <PageShell>
-      <div className="space-y-4 p-6">
-        <SurfaceCard title="产品系列分布（数量 / 金额）" icon={<Layers className="h-3.5 w-3.5" />} tone="brand" noPadding>
+      <MetricBand cols={4}>
+        <MetricTile
+          label="在途产品线"
+          value={brandColumns.length}
+          unit="个品牌"
+          icon={<Layers className="h-3.5 w-3.5" />}
+          tone="brand"
+        />
+        <MetricTile
+          label="跟单中商机"
+          value={`¥${activeTotalWan.toLocaleString('zh-CN')}`}
+          unit={`万 · ${alerts.summary.totalActive}个`}
+          icon={<TrendingUp className="h-3.5 w-3.5" />}
+          tone="emerald"
+        />
+        <MetricTile
+          label={`停滞 ≥ ${escalationDays} 天`}
+          value={alerts.summary.platformCount}
+          unit="个 · 平台会"
+          icon={<AlertTriangle className="h-3.5 w-3.5" />}
+          tone="rose"
+        />
+        <MetricTile
+          label={`停滞 ${warnDays}–${escalationDays - 1} 天`}
+          value={alerts.summary.analysisCount}
+          unit="个 · 分析会"
+          subLabel={`预警金额 ¥${alerts.summary.atRiskAmountWan}万`}
+          icon={<Clock className="h-3.5 w-3.5" />}
+          tone="amber"
+        />
+      </MetricBand>
+
+      <div className="space-y-4 p-4 pt-1 lg:p-6 lg:pt-1">
+        <SurfaceCard title="产品系列分布" icon={<Layers className="h-3.5 w-3.5" />} tone="brand" noPadding>
           <div className="border-b border-[#EDF2F7] px-5 py-4">
-            <EChart option={brandDistOption} height={210} />
+            <EChart option={brandDistOption} height={220} />
           </div>
           <div className="overflow-x-auto">
-            <table className="oa-table min-w-[720px] text-xs">
+            <table className="oa-table min-w-[680px] text-xs">
               <thead>
                 <tr className="divide-x divide-[#EDF2F7]">
-                  <th className="px-5 py-2.5">状态</th>
-                  <th className="px-4 py-2.5 text-right"><StatusBadge value="华为" /></th>
-                  <th className="px-4 py-2.5 text-right"><StatusBadge value="IPG" /></th>
-                  <th className="px-4 py-2.5 text-right"><StatusBadge value="文亭" /></th>
-                  <th className="px-4 py-2.5 text-right"><StatusBadge value="深信服" /></th>
+                  <th className="px-5 py-2.5">项目状态</th>
+                  {brandColumns.map((b) => (
+                    <th key={b} className="px-4 py-2.5 text-right">
+                      <div className="inline-flex justify-end">
+                        {isKnownVendor(b) ? (
+                          <VendorLogo brand={b} size="xs" variant="pill" />
+                        ) : (
+                          <StatusBadge value={b} />
+                        )}
+                      </div>
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
-                {matrixRows.map((row) => {
-                  const isLoss = row.state === '丢单';
-                  return (
-                    <tr key={row.state} className="oa-row divide-x divide-[#EDF2F7]">
-                      <td className="px-5 py-3 font-semibold text-slate-900">
-                        <StatusBadge value={row.state === '丢单' ? '已作废' : row.state === '已签约' ? '已完成' : row.state === '跟单中' ? '进行中' : '未启动'} />
-                        <span className="ml-2">{row.state}</span>
+                {matrixRows.map((row) => (
+                  <tr key={row.key} className="oa-row divide-x divide-[#EDF2F7]">
+                    <td className="whitespace-nowrap px-5 py-3 font-semibold text-slate-900">
+                      <StatusBadge value={row.badge} />
+                      <span className="ml-2">{row.label}</span>
+                    </td>
+                    {brandColumns.map((b) => (
+                      <td
+                        key={b}
+                        onClick={() =>
+                          navigate(`/application/sales/projectManage?brand=${encodeURIComponent(b)}`)
+                        }
+                        className="cursor-pointer px-4 py-3 transition hover:bg-[#F5F8FF]"
+                      >
+                        {renderBrandCell(row.cells[b], row.isLoss)}
                       </td>
-                      <td className="px-4 py-3">{renderBrandCell(row.huawei, isLoss)}</td>
-                      <td className="px-4 py-3">{renderBrandCell(row.ipg, isLoss)}</td>
-                      <td className="px-4 py-3">{renderBrandCell(row.wenting, isLoss)}</td>
-                      <td className="px-4 py-3">{renderBrandCell(row.sangfor, isLoss)}</td>
-                    </tr>
-                  );
-                })}
+                    ))}
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
         </SurfaceCard>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <SurfaceCard title="长期停滞预警" icon={<AlertTriangle className="h-3.5 w-3.5" />} tone="rose">
+          <SurfaceCard
+            title="阶段停滞预警"
+            icon={<AlertTriangle className="h-3.5 w-3.5" />}
+            tone="rose"
+            extra={
+              <span className="text-[11px] font-medium tabular-nums text-slate-400">
+                阈值 {warnDays}天 / {escalationDays}天
+              </span>
+            }
+          >
             <div className="divide-y divide-[#EDF2F7]">
-              {stagnant.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => navigate(`/application/sales/projectManage?q=${encodeURIComponent(p.name)}`)}
-                  className="group -mx-2 flex w-[calc(100%+16px)] items-center justify-between rounded-lg px-2 py-2.5 text-left text-xs transition hover:bg-[#F5F8FF]"
-                >
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">{p.name}</div>
-                    <div className="mt-0.5 text-[11px] text-slate-400">{p.salesOwner} · {p.stage}</div>
-                  </div>
-                  <span className="ml-3 shrink-0 rounded-full bg-rose-50 px-2.5 py-0.5 font-semibold tabular-nums text-[#BE123C] ring-1 ring-inset ring-rose-200/80">
-                    停滞 {p.stagnantDays || 0} 天
-                  </span>
-                </button>
-              ))}
+              {alerts.stageStagnantList.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-400">当前跟单中项目均推进正常</div>
+              ) : (
+                alerts.stageStagnantList.map(({ project: p, stageStayDays, escalationLevel }) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => navigate(`/application/sales/projectManage?open=${encodeURIComponent(p.id)}`)}
+                    className="group -mx-2 flex w-[calc(100%+16px)] items-center justify-between gap-2 rounded-lg px-2 py-2.5 text-left text-xs transition hover:bg-[#F5F8FF]"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                        {(p.isKeyProject || p.operationMode === 'ironTriangle') && (
+                          <KeyProjectBadge compact iron={p.operationMode === 'ironTriangle'} />
+                        )}
+                        <span className="truncate">{p.name}</span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-400">
+                        {p.salesOwner} · {p.stage} · ¥{(p.expectedAmount / 10000).toFixed(1)}万
+                      </div>
+                    </div>
+                    {escalationLevel !== 'normal' ? (
+                      <EscalationBadge days={stageStayDays} level={escalationLevel} />
+                    ) : (
+                      <span className="shrink-0 rounded-full bg-slate-50 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-slate-500 ring-1 ring-inset ring-slate-200/80">
+                        停留 {stageStayDays} 天
+                      </span>
+                    )}
+                  </button>
+                ))
+              )}
             </div>
           </SurfaceCard>
 
-          <SurfaceCard title="超期未跟进" icon={<Clock className="h-3.5 w-3.5" />} tone="amber">
+          <SurfaceCard
+            title="超期未跟进"
+            icon={<Clock className="h-3.5 w-3.5" />}
+            tone="amber"
+            extra={
+              <span className="text-[11px] font-medium tabular-nums text-slate-400">
+                ≥7天未跟进 {alerts.summary.unfollowedOver7Count} 个
+              </span>
+            }
+          >
             <div className="divide-y divide-[#EDF2F7]">
-              {stagnant.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => navigate(`/application/sales/projectManage?q=${encodeURIComponent(p.name)}`)}
-                  className="group -mx-2 flex w-[calc(100%+16px)] items-center justify-between rounded-lg px-2 py-2.5 text-left text-xs transition hover:bg-[#F5F8FF]"
-                >
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">{p.customerName}</div>
-                    <div className="mt-0.5 text-[11px] text-slate-400">上次跟进 {p.lastFollowAt} · {p.salesOwner}</div>
-                  </div>
-                  <span className="ml-3 shrink-0 font-bold tabular-nums text-[#2356D8]">
-                    ¥{(p.expectedAmount / 10000).toFixed(1)}万
-                  </span>
-                </button>
-              ))}
+              {alerts.unfollowedList.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-400">暂无跟单中项目</div>
+              ) : (
+                alerts.unfollowedList.map(({ project: p, stagnantDays }) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => navigate(`/application/sales/projectManage?open=${encodeURIComponent(p.id)}`)}
+                    className="group -mx-2 flex w-[calc(100%+16px)] items-center justify-between gap-2 rounded-lg px-2 py-2.5 text-left text-xs transition hover:bg-[#F5F8FF]"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                        {p.customerShortName || p.customerName} · {p.name}
+                      </div>
+                      <div className="mt-0.5 text-[11px] tabular-nums text-slate-400">
+                        上次跟进 {p.lastFollowAt} · {p.salesOwner} · 未跟进{' '}
+                        <span className={stagnantDays >= 7 ? 'font-semibold text-[#B45309]' : ''}>
+                          {stagnantDays} 天
+                        </span>
+                      </div>
+                    </div>
+                    <span className="ml-3 shrink-0 font-bold tabular-nums text-[#2356D8]">
+                      ¥{(p.expectedAmount / 10000).toFixed(1)}万
+                    </span>
+                  </button>
+                ))
+              )}
             </div>
           </SurfaceCard>
         </div>

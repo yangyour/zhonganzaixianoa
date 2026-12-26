@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
 import {
   AlertTriangle,
   CalendarClock,
+  Check,
+  ChevronRight,
   ClipboardList,
   Download,
   Edit3,
@@ -15,10 +17,12 @@ import {
   Sparkles,
   Target,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import { useOAStore } from '@/store/OAStoreContext';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { VendorLogo, isKnownVendor } from '@/components/common/VendorLogo';
 import { EscalationBadge, GateCheckChip, KeyProjectBadge } from '@/components/common/VisualBadges';
 import { Modal } from '@/components/common/Modal';
 import { ProjectFormDrawer } from '@/components/forms/ProjectFormDrawer';
@@ -35,11 +39,64 @@ import {
 } from '@/components/ui/StripeKit';
 import { AmountCell, TableEmptyState } from '@/components/ui/TableKit';
 import { CategoryBar } from '@/components/ui/DataVizKit';
-import { ACTIVE_PROJECT_STAGES, SALES_SEVEN_STEPS, STAGE_WIN_RATE } from '@/config/salesSevenSteps';
+import { ACTIVE_PROJECT_STAGES, SALES_SEVEN_STEPS } from '@/config/salesSevenSteps';
+import { API_MODE } from '@/services/http';
+import {
+  classifyEscalationLevel,
+  computeProjectsBoardSnapshot,
+  getProjectStageStayDays,
+  queryProjectsBoard,
+  quickUpdateProjectStrategy,
+  type PoolType,
+  type ProjectStatusTab,
+  type ProjectsBoardQueryParams,
+  type ProjectsBoardResponse,
+  type RhythmBucket,
+} from '@/services/api/salesProject.api';
 import { exportSafeCsv } from '@/utils/exportCsv';
 import type { ProjectRecord } from '@/types/oa';
 
-type PoolType = '必签' | '可控' | '参与';
+const POOL_META: {
+  key: PoolType;
+  label: string;
+  shortLabel: string;
+  headerBg: string;
+  accentText: string;
+  badgeBg: string;
+  borderTop: string;
+  dotColor: string;
+}[] = [
+  {
+    key: '必签',
+    label: '必签项目',
+    shortLabel: '必签',
+    headerBg: 'bg-emerald-50/85',
+    accentText: 'text-[#0F8A5F]',
+    badgeBg: 'bg-emerald-100/80 text-[#0F8A5F]',
+    borderTop: 'border-t-2 border-t-[#0F8A5F]',
+    dotColor: 'bg-[#0F8A5F]',
+  },
+  {
+    key: '可控',
+    label: '可控项目',
+    shortLabel: '可控',
+    headerBg: 'bg-amber-50/85',
+    accentText: 'text-[#B45309]',
+    badgeBg: 'bg-amber-100/80 text-[#B45309]',
+    borderTop: 'border-t-2 border-t-[#D97706]',
+    dotColor: 'bg-[#D97706]',
+  },
+  {
+    key: '参与',
+    label: '参与项目',
+    shortLabel: '参与',
+    headerBg: 'bg-rose-50/80',
+    accentText: 'text-[#BE123C]',
+    badgeBg: 'bg-rose-100/80 text-[#BE123C]',
+    borderTop: 'border-t-2 border-t-[#DC2626]',
+    dotColor: 'bg-[#DC2626]',
+  },
+];
 
 export const SalesProjectBoardPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -51,16 +108,13 @@ export const SalesProjectBoardPage: React.FC = () => {
     updateProject,
     updateProjectStrategy,
     advanceProjectStage,
-    getSalesFunnelMetrics,
     hasPermission,
     pushToast,
   } = useOAStore();
 
   const [methodOpen, setMethodOpen] = useState(false);
-  const [deptFilter, setDeptFilter] = useState(searchParams.get('dept') || '全部');
-
   const [keyword, setKeyword] = useState(searchParams.get('q') || '');
-  const [statusTab, setStatusTab] = useState<'跟单中' | '签约' | '丢单' | '全部'>('跟单中');
+  const [statusTab, setStatusTab] = useState<ProjectStatusTab>('跟单中');
   const [onlyKeyProject, setOnlyKeyProject] = useState(false);
   const [onlyStagnantEscalation, setOnlyStagnantEscalation] = useState(false);
   const [monthlyReportOpen, setMonthlyReportOpen] = useState(false);
@@ -68,30 +122,42 @@ export const SalesProjectBoardPage: React.FC = () => {
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   // 12 维组合穿透筛选状态
+  const [deptFilter, setDeptFilter] = useState(searchParams.get('dept') || '全部');
   const [ownerFilter, setOwnerFilter] = useState(searchParams.get('owner') || '全部');
+  const [customerFilter, setCustomerFilter] = useState('全部');
   const [brandFilter, setBrandFilter] = useState('全部');
   const [stageFilter, setStageFilter] = useState(searchParams.get('stage') || '全部');
   const [riskFilter, setRiskFilter] = useState('全部');
   const [followModeFilter, setFollowModeFilter] = useState('全部');
   const [projectTypeFilter, setProjectTypeFilter] = useState('全部');
-  const [customerFilter, setCustomerFilter] = useState('全部');
   const [driverFilter, setDriverFilter] = useState('全部');
   const [sourceFilter, setSourceFilter] = useState('全部');
-  const [rhythmBucket, setRhythmBucket] = useState<'all' | 'thisWeek' | 'nextWeek' | 'thisMonth'>('all');
-  const [poolSortBy, setPoolSortBy] = useState<'amount' | 'date'>('amount');
+  const [loanStatusFilter, setLoanStatusFilter] = useState('全部');
   const [dateStart, setDateStart] = useState('');
   const [dateEnd, setDateEnd] = useState('');
+
+  // 签约节奏桶与排序
+  const [rhythmBucket, setRhythmBucket] = useState<RhythmBucket>('all');
+  const [poolSortBy, setPoolSortBy] = useState<'amount' | 'date'>('amount');
 
   // 三栏横向手风琴主展开池 + 单栏全屏弹窗
   const [expandedPool, setExpandedPool] = useState<PoolType>('必签');
   const [fullscreenPool, setFullscreenPool] = useState<PoolType | null>(null);
 
-  // 抽屉与策略弹窗
+  // 抽屉状态（严格保留 ProjectLifecycleDrawer 的 projectId 契约）
   const [createOpen, setCreateOpen] = useState(false);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(searchParams.get('open'));
   const [inspectCustomerId, setInspectCustomerId] = useState<string | null>(null);
-  const [editingPlan, setEditingPlan] = useState<ProjectRecord | null>(null);
-  const [planDraft, setPlanDraft] = useState('');
+
+  // 行内快速编辑策略与下一步计划状态
+  const [inlineEditId, setInlineEditId] = useState<string | null>(null);
+  const [strategyDraft, setStrategyDraft] = useState('');
+  const [nextPlanDraft, setNextPlanDraft] = useState('');
+  const [winStatusDraft, setWinStatusDraft] = useState<PoolType>('可控');
+  const [savingInline, setSavingInline] = useState(false);
+
+  // Remote 模式可选覆盖快照
+  const [remoteBoard, setRemoteBoard] = useState<ProjectsBoardResponse | null>(null);
 
   useEffect(() => {
     const q = searchParams.get('q');
@@ -100,6 +166,11 @@ export const SalesProjectBoardPage: React.FC = () => {
     if (d) setDeptFilter(d);
     const o = searchParams.get('owner');
     if (o) setOwnerFilter(o);
+    const b = searchParams.get('brand');
+    if (b) {
+      setBrandFilter(b);
+      setAdvancedOpen(true);
+    }
     const st = searchParams.get('stage');
     if (st) {
       setStageFilter(st);
@@ -115,6 +186,16 @@ export const SalesProjectBoardPage: React.FC = () => {
     ORG_EMPLOYEES.forEach((e) => map.set(e.name, e.dept));
     return map;
   }, []);
+
+  const warnDays = methodologyConfig.stageWarnDays || 14;
+  const escalationDays = methodologyConfig.stageEscalationDays || 30;
+  const riskOptions = methodologyConfig.options.riskTypes;
+
+  const getStageLabel = (st: string) => {
+    const found = methodologyConfig.stages.find((s) => s.stageKey === st);
+    if (!found) return st;
+    return found.locked ? found.title : `${found.code} ${found.title}`;
+  };
 
   const depts = useMemo(() => {
     const set = new Set<string>();
@@ -138,6 +219,7 @@ export const SalesProjectBoardPage: React.FC = () => {
     ],
     [visibleProjects, deptFilter, empDeptMap]
   );
+
   const brands = useMemo(
     () => ['全部', ...Array.from(new Set(visibleProjects.map((p) => p.brand)))],
     [visibleProjects]
@@ -155,43 +237,109 @@ export const SalesProjectBoardPage: React.FC = () => {
     [visibleProjects]
   );
 
+  const queryParams: ProjectsBoardQueryParams = useMemo(
+    () => ({
+      statusTab,
+      keyword,
+      dept: deptFilter,
+      owner: ownerFilter,
+      customer: customerFilter,
+      brand: brandFilter,
+      stage: stageFilter,
+      riskType: riskFilter,
+      followMode: followModeFilter,
+      projectType: projectTypeFilter,
+      driver: driverFilter,
+      source: sourceFilter,
+      loanStatus: loanStatusFilter,
+      rhythmBucket,
+      dateStart,
+      dateEnd,
+      onlyKeyProject,
+      onlyStagnantEscalation,
+      sortBy: poolSortBy,
+      warnDays,
+      escalationDays,
+    }),
+    [
+      statusTab,
+      keyword,
+      deptFilter,
+      ownerFilter,
+      customerFilter,
+      brandFilter,
+      stageFilter,
+      riskFilter,
+      followModeFilter,
+      projectTypeFilter,
+      driverFilter,
+      sourceFilter,
+      loanStatusFilter,
+      rhythmBucket,
+      dateStart,
+      dateEnd,
+      onlyKeyProject,
+      onlyStagnantEscalation,
+      poolSortBy,
+      warnDays,
+      escalationDays,
+    ]
+  );
+
+  // 本地瞬时同源计算快照（100% 跟随 12 维筛选 + 节奏桶 + 状态标签）
+  const localBoard = useMemo(
+    () =>
+      computeProjectsBoardSnapshot(visibleProjects, visibleSalesTargets, queryParams, {
+        methodologyConfig,
+        empDeptMap,
+      }),
+    [visibleProjects, visibleSalesTargets, queryParams, methodologyConfig, empDeptMap]
+  );
+
+  // Remote 模式下同步调用 GET /api/v1/sales/projects/board
+  useEffect(() => {
+    if (API_MODE !== 'remote') return;
+    const ctrl = new AbortController();
+    void queryProjectsBoard(
+      queryParams,
+      {
+        projects: visibleProjects,
+        targets: visibleSalesTargets,
+        methodologyConfig,
+        empDeptMap,
+      },
+      ctrl.signal
+    )
+      .then((res) => {
+        if (res.source === 'remote') {
+          setRemoteBoard(res.data);
+        }
+      })
+      .catch(() => {
+        // 静默降级至本地计算快照
+      });
+    return () => ctrl.abort();
+  }, [queryParams, visibleProjects, visibleSalesTargets, methodologyConfig, empDeptMap]);
+
+  const board = API_MODE === 'remote' && remoteBoard ? remoteBoard : localBoard;
+  const { metrics, funnel: funnelStages, escalation: escalationStats, rhythmDates } = board;
+
   const activeFilterCount = [
     deptFilter !== '全部',
     ownerFilter !== '全部',
+    customerFilter !== '全部',
     brandFilter !== '全部',
     stageFilter !== '全部',
     riskFilter !== '全部',
     followModeFilter !== '全部',
     projectTypeFilter !== '全部',
-    customerFilter !== '全部',
     driverFilter !== '全部',
     sourceFilter !== '全部',
+    loanStatusFilter !== '全部',
     rhythmBucket !== 'all',
     Boolean(dateStart),
     Boolean(dateEnd),
   ].filter(Boolean).length;
-
-  const warnDays = methodologyConfig.stageWarnDays || 14;
-  const escalationDays = methodologyConfig.stageEscalationDays || 30;
-  const riskOptions = methodologyConfig.options.riskTypes;
-  const getStageLabel = (st: string) => {
-    const found = methodologyConfig.stages.find((s) => s.stageKey === st);
-    if (!found) return st;
-    return found.locked ? found.title : `${found.code} ${found.title}`;
-  };
-
-  const getStageStay = (p: ProjectRecord) => p.stageStayDays ?? p.stagnantDays ?? 0;
-
-  const escalationStats = useMemo(() => {
-    const active = visibleProjects.filter((p) => p.projectStatus === '跟单中');
-    const over30 = active.filter((p) => getStageStay(p) >= escalationDays);
-    const over14 = active.filter(
-      (p) => getStageStay(p) >= warnDays && getStageStay(p) < escalationDays
-    );
-    const healthyActive = active.filter((p) => getStageStay(p) < warnDays);
-    const ironActive = visibleProjects.filter((p) => p.operationMode === 'ironTriangle');
-    return { over30, over14, healthyActive, totalEscalated: over30.length + over14.length, ironActive };
-  }, [visibleProjects, warnDays, escalationDays]);
 
   const totalEvidenceSlots = useMemo(
     () => SALES_SEVEN_STEPS.reduce((s, st) => s + st.evidences.length, 0),
@@ -214,17 +362,57 @@ export const SalesProjectBoardPage: React.FC = () => {
     });
   }, [reportTab, escalationStats]);
 
+  const isQuarterPresetActive =
+    dateStart === rhythmDates.quarterStart && dateEnd === rhythmDates.quarterEnd;
+
+  const resetFilters = () => {
+    setKeyword('');
+    setDeptFilter('全部');
+    setOwnerFilter('全部');
+    setCustomerFilter('全部');
+    setBrandFilter('全部');
+    setStageFilter('全部');
+    setRiskFilter('全部');
+    setFollowModeFilter('全部');
+    setProjectTypeFilter('全部');
+    setDriverFilter('全部');
+    setSourceFilter('全部');
+    setLoanStatusFilter('全部');
+    setRhythmBucket('all');
+    setDateStart('');
+    setDateEnd('');
+    setOnlyKeyProject(false);
+    setOnlyStagnantEscalation(false);
+    setStatusTab('跟单中');
+  };
+
   const handleExportMonthlyReport = () => {
     if (!hasPermission('data:export')) {
-      pushToast('当前账号无「数据导出」权限，已由权限引擎拦截', 'warning');
+      pushToast('当前账号无导出权限', 'warning');
       return;
     }
     exportSafeCsv(
-      '铁三角重点项目月报与滞留升级清单',
-      ['一项目一档编号', '项目名称', '客户名称', '当前阶段', '预签金额(万)', '阶段停留天数', '未跟进天数', '升级机制', 'POC签字', 'ATB审批', '三方交接', '销售', '售前', '交付'],
+      '重点项目月报与滞留升级清单',
+      [
+        '项目编号',
+        '项目名称',
+        '客户名称',
+        '当前阶段',
+        '预签金额(万)',
+        '阶段停留天数',
+        '未跟进天数',
+        '升级机制',
+        'POC签字',
+        'ATB审批',
+        '三方交接',
+        '销售',
+        '售前',
+        '交付',
+      ],
       reportRows.map((p) => {
-        const stay = getStageStay(p);
-        const level = stay >= 30 ? '区域管理平台会' : stay >= 14 ? '项目分析会' : '正常推进';
+        const stay = getProjectStageStayDays(p);
+        const level =
+          stay >= escalationDays ? '区域管理平台会' : stay >= warnDays ? '项目分析会' : '正常推进';
         return [
           p.ironTriangleCode || p.code,
           p.name,
@@ -245,174 +433,68 @@ export const SalesProjectBoardPage: React.FC = () => {
     );
   };
 
-  const filtered = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
-    const list = visibleProjects.filter((p) => {
-      if (statusTab !== '全部' && p.projectStatus !== statusTab) return false;
-      if (onlyKeyProject && !p.isKeyProject && p.operationMode !== 'ironTriangle') return false;
-      if (
-        onlyStagnantEscalation &&
-        (p.projectStatus !== '跟单中' || getStageStay(p) < warnDays)
-      ) {
-        return false;
-      }
-      if (deptFilter !== '全部' && empDeptMap.get(p.salesOwner) !== deptFilter) return false;
-      if (ownerFilter !== '全部' && p.salesOwner !== ownerFilter) return false;
-      if (brandFilter !== '全部' && p.brand !== brandFilter) return false;
-      if (stageFilter !== '全部' && p.stage !== stageFilter) return false;
-      if (riskFilter !== '全部' && p.riskType !== riskFilter) return false;
-      if (followModeFilter !== '全部' && p.followMode !== followModeFilter) return false;
-      if (projectTypeFilter !== '全部' && p.projectType !== projectTypeFilter) return false;
-      if (customerFilter !== '全部' && p.customerName !== customerFilter) return false;
-      if (driverFilter !== '全部' && p.driver !== driverFilter) return false;
-      if (sourceFilter !== '全部' && p.source !== sourceFilter) return false;
-      if (rhythmBucket === 'thisWeek' && (p.expectedSignDate < '2026-12-21' || p.expectedSignDate > '2026-12-27')) return false;
-      if (rhythmBucket === 'nextWeek' && (p.expectedSignDate < '2026-12-28' || p.expectedSignDate > '2027-01-03')) return false;
-      if (rhythmBucket === 'thisMonth' && (p.expectedSignDate < '2026-12-01' || p.expectedSignDate > '2026-12-31')) return false;
-      if (dateStart && p.expectedSignDate < dateStart) return false;
-      if (dateEnd && p.expectedSignDate > dateEnd) return false;
-      if (
-        kw &&
-        !p.name.toLowerCase().includes(kw) &&
-        !p.customerName.toLowerCase().includes(kw) &&
-        !p.code.toLowerCase().includes(kw)
-      ) {
-        return false;
-      }
-      return true;
-    });
-    return [...list].sort((a, b) =>
-      poolSortBy === 'date'
-        ? a.expectedSignDate.localeCompare(b.expectedSignDate)
-        : b.expectedAmount - a.expectedAmount
-    );
-  }, [
-    visibleProjects,
-    statusTab,
-    onlyKeyProject,
-    onlyStagnantEscalation,
-    deptFilter,
-    empDeptMap,
-    ownerFilter,
-    brandFilter,
-    stageFilter,
-    riskFilter,
-    followModeFilter,
-    projectTypeFilter,
-    customerFilter,
-    driverFilter,
-    sourceFilter,
-    rhythmBucket,
-    poolSortBy,
-    dateStart,
-    dateEnd,
-    keyword,
-  ]);
-
-  const resetFilters = () => {
-    setKeyword('');
-    setDeptFilter('全部');
-    setOwnerFilter('全部');
-    setBrandFilter('全部');
-    setStageFilter('全部');
-    setRiskFilter('全部');
-    setFollowModeFilter('全部');
-    setProjectTypeFilter('全部');
-    setCustomerFilter('全部');
-    setDriverFilter('全部');
-    setSourceFilter('全部');
-    setRhythmBucket('all');
-    setDateStart('');
-    setDateEnd('');
-    setOnlyKeyProject(false);
-    setOnlyStagnantEscalation(false);
-    setStatusTab('跟单中');
-  };
-
-  // 顶部三大节奏卡实时聚合（响应录屏 08:09~08:20，目标值来自销售目标 Store 同源）
-  const metrics = useMemo(() => {
-    const signedWan = visibleProjects
-      .filter((p) => p.projectStatus === '签约')
-      .reduce((s, p) => s + p.expectedAmount, 0) / 10000;
-    const dynamicTarget = visibleSalesTargets
-      .filter((t) => ownerFilter === '全部' || t.owner === ownerFilter)
-      .reduce((s, t) => s + t.productTargetWan + t.renewTargetWan, 0);
-    const targetWan = dynamicTarget > 0 ? dynamicTarget : 1010;
-    const rawTotalWan = filtered.reduce((s, p) => s + p.expectedAmount, 0) / 10000;
-    const weightedWan =
-      filtered.reduce((s, p) => s + p.expectedAmount * (STAGE_WIN_RATE[p.stage] / 100), 0) / 10000;
-
-    const basePool = visibleProjects.filter((p) => statusTab === '全部' || p.projectStatus === statusTab);
-    const inRange = (start: string, end: string) => {
-      const list = basePool.filter((p) => p.expectedSignDate >= start && p.expectedSignDate <= end);
-      return {
-        count: list.length,
-        wan: list.reduce((s, p) => s + p.expectedAmount, 0) / 10000,
-      };
-    };
-
-    const thisWeek = inRange('2026-12-21', '2026-12-27');
-    const nextWeek = inRange('2026-12-28', '2027-01-03');
-    const thisMonth = inRange('2026-12-01', '2026-12-31');
-
-    const recentWeekReview = filtered.filter((p) => p.lastFollowAt >= '2026-12-18');
-    const recentMonthReview = filtered.filter((p) => p.lastFollowAt >= '2026-12-01');
-
-    return {
-      signedWan,
-      targetWan,
-      rawTotalWan,
-      weightedWan,
-      thisWeek,
-      nextWeek,
-      thisMonth,
-      reviewWeekCnt: recentWeekReview.length,
-      reviewWeekWan: recentWeekReview.reduce((s, p) => s + p.expectedAmount, 0) / 10000,
-      reviewMonthCnt: recentMonthReview.length,
-      reviewMonthWan: recentMonthReview.reduce((s, p) => s + p.expectedAmount, 0) / 10000,
-      reviewQuarterCnt: filtered.length,
-      reviewQuarterWan: rawTotalWan,
-    };
-  }, [filtered, ownerFilter, statusTab, visibleProjects, visibleSalesTargets]);
-
-  const funnelStages = useMemo(() => getSalesFunnelMetrics(filtered), [getSalesFunnelMetrics, filtered]);
-
-  const pools: {
-    key: PoolType;
-    label: string;
-    headerBg: string;
-    accentText: string;
-    borderTop: string;
-  }[] = [
-    {
-      key: '必签',
-      label: '必签项目',
-      headerBg: 'bg-emerald-50/90',
-      accentText: 'text-[#0F8A5F]',
-      borderTop: 'border-t-2 border-t-[#0F8A5F]',
-    },
-    {
-      key: '可控',
-      label: '可控项目',
-      headerBg: 'bg-amber-50/90',
-      accentText: 'text-[#B45309]',
-      borderTop: 'border-t-2 border-t-[#D97706]',
-    },
-    {
-      key: '参与',
-      label: '参与项目',
-      headerBg: 'bg-rose-50/80',
-      accentText: 'text-[#BE123C]',
-      borderTop: 'border-t-2 border-t-[#DC2626]',
-    },
-  ];
-
   const openCustomerByName = (customerName: string) => {
     const found = customers.find((c) => c.name === customerName);
     if (found) setInspectCustomerId(found.id);
   };
 
-  const renderFullPoolTable = (rows: ProjectRecord[]) => (
+  const startInlineEdit = (p: ProjectRecord) => {
+    if (inlineEditId === p.id) {
+      setInlineEditId(null);
+      return;
+    }
+    setInlineEditId(p.id);
+    setStrategyDraft(p.strategyPlan || '');
+    setNextPlanDraft(p.nextPlan || '');
+    setWinStatusDraft(p.winStatus);
+  };
+
+  const saveInlineEdit = async (project: ProjectRecord) => {
+    if (savingInline) return;
+    setSavingInline(true);
+    try {
+      const strategyClean = strategyDraft.trim();
+      const nextPlanClean = nextPlanDraft.trim();
+      await quickUpdateProjectStrategy(project.id, {
+        strategyPlan: strategyClean,
+        nextPlan: nextPlanClean,
+        winStatus: winStatusDraft,
+      });
+
+      const changedOtherFields =
+        nextPlanClean !== (project.nextPlan || '') || winStatusDraft !== project.winStatus;
+
+      if (changedOtherFields) {
+        updateProject(project.id, {
+          strategyPlan: strategyClean,
+          nextPlan: nextPlanClean,
+          winStatus: winStatusDraft,
+          lastFollowAt: rhythmDates.today,
+          stagnantDays: 0,
+        });
+      } else {
+        updateProjectStrategy(project.id, strategyClean);
+      }
+
+      setInlineEditId(null);
+    } finally {
+      setSavingInline(false);
+    }
+  };
+
+  const handleInlineRiskChange = (project: ProjectRecord, nextRisk: ProjectRecord['riskType']) => {
+    void quickUpdateProjectStrategy(project.id, { riskType: nextRisk });
+    updateProject(project.id, { riskType: nextRisk });
+  };
+
+  const handleInlineStageChange = (project: ProjectRecord, nextStage: ProjectRecord['stage']) => {
+    const result = advanceProjectStage(project.id, nextStage);
+    if (result.ok) {
+      void quickUpdateProjectStrategy(project.id, { stage: nextStage });
+    }
+  };
+
+  const renderFullPoolTable = (rows: ProjectRecord[], isFullscreen = false) => (
     <div className="overflow-x-auto">
       <table className="oa-table w-full text-xs">
         <thead>
@@ -423,7 +505,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 type="button"
                 onClick={() => setPoolSortBy((s) => (s === 'amount' ? 'date' : 'amount'))}
                 className="inline-flex items-center gap-1 hover:text-[#2356D8]"
-                title="点击切换按预签金额 / 预签日期排序"
+                title="切换按预签金额 / 预签日期排序"
               >
                 预签额 / 日期
                 <span className="rounded bg-[#EEF3FF] px-1 py-0.5 text-[9.5px] font-bold text-[#1D46B8]">
@@ -433,111 +515,234 @@ export const SalesProjectBoardPage: React.FC = () => {
             </th>
             <th className="whitespace-nowrap px-2 py-2">阶段</th>
             <th className="whitespace-nowrap px-2 py-2">风险</th>
-            <th className="pl-2 pr-3.5 py-2">策略计划</th>
+            {isFullscreen && <th className="whitespace-nowrap px-2 py-2">把握度</th>}
+            <th className="pl-2 pr-3.5 py-2">策略与下一步计划</th>
           </tr>
         </thead>
         <tbody>
           {rows.length === 0 ? (
-            <TableEmptyState colSpan={5} title="暂无项目" />
+            <TableEmptyState colSpan={isFullscreen ? 6 : 5} title="暂无匹配项目" />
           ) : (
-            rows.map((p) => (
-              <tr key={p.id} className="oa-row group">
-                <td className="max-w-[220px] pl-3.5 pr-2 py-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setActiveProjectId(p.id)}
-                    className="flex items-center gap-1.5 text-left font-semibold text-slate-900 hover:text-[#2356D8]"
-                  >
-                    {(p.isKeyProject || p.operationMode === 'ironTriangle') && (
-                      <KeyProjectBadge
-                        compact
-                        iron={p.operationMode === 'ironTriangle'}
-                        title="重点项目 / KA 铁三角"
-                      />
+            rows.map((p) => {
+              const stay = getProjectStageStayDays(p);
+              const escLevel = classifyEscalationLevel(p, warnDays, escalationDays);
+              const isOverdue = p.projectStatus === '跟单中' && p.expectedSignDate < rhythmDates.today;
+              const isEditing = inlineEditId === p.id;
+
+              return (
+                <React.Fragment key={p.id}>
+                  <tr className={`oa-row group ${isEditing ? 'bg-[#F5F8FF]' : ''}`}>
+                    <td className={`${isFullscreen ? 'max-w-[300px]' : 'max-w-[235px]'} pl-3.5 pr-2 py-2.5`}>
+                      <button
+                        type="button"
+                        onClick={() => setActiveProjectId(p.id)}
+                        className="flex items-center gap-1.5 text-left font-semibold text-slate-900 transition hover:text-[#2356D8]"
+                      >
+                        {(p.isKeyProject || p.operationMode === 'ironTriangle') && (
+                          <KeyProjectBadge
+                            compact
+                            iron={p.operationMode === 'ironTriangle'}
+                            label={p.operationMode === 'ironTriangle' ? '铁三角' : '重点'}
+                            title={p.operationMode === 'ironTriangle' ? '重点项目 · 铁三角协同' : '重点项目'}
+                          />
+                        )}
+                        <span className="line-clamp-1" title={p.name}>
+                          {p.name}
+                        </span>
+                      </button>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-400">
+                        {isKnownVendor(p.brand) && <VendorLogo brand={p.brand} size="xs" variant="glyph" />}
+                        <button
+                          type="button"
+                          onClick={() => openCustomerByName(p.customerName)}
+                          className="truncate font-medium text-slate-500 hover:text-[#2356D8] hover:underline"
+                        >
+                          {p.customerShortName || p.customerName.slice(0, 8)}
+                        </button>
+                        <span>· {p.salesOwner}</span>
+                        {p.ironTriangleCode && (
+                          <span className="font-mono text-[9.5px] text-[#3730A3]">{p.ironTriangleCode}</span>
+                        )}
+                        {escLevel !== 'normal' && <EscalationBadge days={stay} level={escLevel} />}
+                      </div>
+                    </td>
+
+                    <td className="whitespace-nowrap px-2 py-2.5 text-right">
+                      <AmountCell value={Number((p.expectedAmount / 10000).toFixed(1))} unit="万" decimals={1} />
+                      <div
+                        className={`mt-0.5 text-[10px] tabular-nums ${
+                          isOverdue ? 'font-bold text-[#DC2626]' : 'text-slate-400'
+                        }`}
+                      >
+                        {p.expectedSignDate.slice(5)}
+                        {isOverdue ? ' 逾期' : ''}
+                      </div>
+                    </td>
+
+                    <td className="whitespace-nowrap px-2 py-2.5">
+                      <select
+                        value={p.stage}
+                        onChange={(e) => handleInlineStageChange(p, e.target.value as ProjectRecord['stage'])}
+                        className="h-6 max-w-[132px] rounded-md border border-[#DCE3EE] bg-white px-1.5 text-[11px] font-medium text-slate-700 outline-none focus:border-[#2356D8]"
+                      >
+                        {[...ACTIVE_PROJECT_STAGES, '丢单/取消'].map((st) => (
+                          <option key={st} value={st}>
+                            {getStageLabel(st)}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+
+                    <td className="whitespace-nowrap px-2 py-2.5">
+                      <select
+                        value={p.riskType}
+                        onChange={(e) => handleInlineRiskChange(p, e.target.value as ProjectRecord['riskType'])}
+                        className={`h-6 rounded-md border px-1.5 text-[11px] font-medium outline-none focus:border-[#2356D8] ${
+                          p.riskType === '无风险'
+                            ? 'border-[#DCE3EE] bg-white text-slate-600'
+                            : 'border-amber-200 bg-amber-50/60 text-[#B45309]'
+                        }`}
+                      >
+                        {riskOptions.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+
+                    {isFullscreen && (
+                      <td className="whitespace-nowrap px-2 py-2.5">
+                        <select
+                          value={p.winStatus}
+                          onChange={(e) => {
+                            const nextWin = e.target.value as PoolType;
+                            void quickUpdateProjectStrategy(p.id, { winStatus: nextWin });
+                            updateProject(p.id, { winStatus: nextWin });
+                          }}
+                          className="h-6 rounded-md border border-[#DCE3EE] bg-white px-1.5 text-[11px] font-medium text-slate-700 outline-none focus:border-[#2356D8]"
+                        >
+                          <option value="必签">必签</option>
+                          <option value="可控">可控</option>
+                          <option value="参与">参与</option>
+                        </select>
+                      </td>
                     )}
-                    <span className="line-clamp-1" title={p.name}>{p.name}</span>
-                  </button>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-400">
-                    <button
-                      type="button"
-                      onClick={() => openCustomerByName(p.customerName)}
-                      className="truncate font-medium text-slate-500 hover:text-[#2356D8] hover:underline"
-                    >
-                      {p.customerShortName || p.customerName.slice(0, 8)}
-                    </button>
-                    <span>· {p.salesOwner}</span>
-                    {p.ironTriangleCode && (
-                      <span className="font-mono text-[9.5px] text-[#3730A3]">{p.ironTriangleCode}</span>
-                    )}
-                    {p.projectStatus === '跟单中' && getStageStay(p) >= escalationDays && (
-                      <EscalationBadge days={getStageStay(p)} level="platform" />
-                    )}
-                    {p.projectStatus === '跟单中' &&
-                      getStageStay(p) >= warnDays &&
-                      getStageStay(p) < escalationDays && (
-                        <EscalationBadge days={getStageStay(p)} level="analysis" />
-                      )}
-                  </div>
-                </td>
-                <td className="whitespace-nowrap px-2 py-2.5 text-right">
-                  <AmountCell value={Number((p.expectedAmount / 10000).toFixed(1))} unit="万" decimals={1} />
-                  <div
-                    className={`mt-0.5 text-[10px] tabular-nums ${
-                      p.projectStatus === '跟单中' && p.expectedSignDate < '2026-12-24'
-                        ? 'font-bold text-[#DC2626]'
-                        : 'text-slate-400'
-                    }`}
-                  >
-                    {p.expectedSignDate.slice(5)}
-                    {p.projectStatus === '跟单中' && p.expectedSignDate < '2026-12-24' ? ' 逾期' : ''}
-                  </div>
-                </td>
-                <td className="whitespace-nowrap px-2 py-2.5">
-                  <select
-                    value={p.stage}
-                    onChange={(e) =>
-                      advanceProjectStage(p.id, e.target.value as ProjectRecord['stage'])
-                    }
-                    className="h-6 max-w-[132px] rounded-md border border-[#DCE3EE] bg-white px-1.5 text-[11px] font-medium text-slate-700 outline-none focus:border-[#2356D8]"
-                  >
-                    {[...ACTIVE_PROJECT_STAGES, '丢单/取消'].map((st) => (
-                      <option key={st} value={st}>
-                        {getStageLabel(st)}
-                      </option>
-                    ))}
-                  </select>
-                </td>
-                <td className="whitespace-nowrap px-2 py-2.5">
-                  <select
-                    value={p.riskType}
-                    onChange={(e) =>
-                      updateProject(p.id, { riskType: e.target.value as ProjectRecord['riskType'] })
-                    }
-                    className="h-6 rounded-md border border-[#DCE3EE] bg-white px-1.5 text-[11px] font-medium text-slate-700 outline-none focus:border-[#2356D8]"
-                  >
-                    {riskOptions.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                </td>
-                <td className="max-w-[140px] pl-2 pr-3.5 py-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingPlan(p);
-                      setPlanDraft(p.strategyPlan || '');
-                    }}
-                    title={p.strategyPlan || '点击添加策略计划'}
-                    className="inline-flex max-w-full items-center gap-1 text-left text-[11px] text-slate-500 hover:text-[#2356D8]"
-                  >
-                    <Edit3 className="h-3 w-3 shrink-0 text-slate-400" />
-                    <span className="truncate">{p.strategyPlan || '添加计划'}</span>
-                  </button>
-                </td>
-              </tr>
-            ))
+
+                    <td className={`${isFullscreen ? 'max-w-[260px]' : 'max-w-[170px]'} pl-2 pr-3.5 py-2.5`}>
+                      <button
+                        type="button"
+                        onClick={() => startInlineEdit(p)}
+                        title={
+                          [p.strategyPlan && `策略：${p.strategyPlan}`, p.nextPlan && `下一步：${p.nextPlan}`]
+                            .filter(Boolean)
+                            .join('\n') || '点击行内编辑策略与下一步计划'
+                        }
+                        className={`group/edit flex w-full flex-col items-start rounded-md px-1.5 py-1 text-left transition ${
+                          isEditing
+                            ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE]'
+                            : 'hover:bg-[#F1F5F9]'
+                        }`}
+                      >
+                        <div className="flex w-full items-center gap-1 text-[11px] text-slate-700">
+                          <Edit3 className="h-3 w-3 shrink-0 text-slate-400 group-hover/edit:text-[#2356D8]" />
+                          <span className="truncate font-medium">
+                            {p.strategyPlan || '添加推进策略'}
+                          </span>
+                        </div>
+                        {p.nextPlan && (
+                          <div className="mt-0.5 w-full truncate pl-4 text-[10px] text-[#2356D8]">
+                            下一步：{p.nextPlan}
+                          </div>
+                        )}
+                      </button>
+                    </td>
+                  </tr>
+
+                  {/* 行内展开快速编辑策略与下一步计划面板（空间连续滑出，无二次弹窗堆叠） */}
+                  {isEditing && (
+                    <tr className="bg-[#F8FAFF]">
+                      <td colSpan={isFullscreen ? 6 : 5} className="border-t border-[#DBEAFE] px-4 py-3">
+                        <div className="space-y-2.5">
+                          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                            <div>
+                              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                                推进策略
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={strategyDraft}
+                                onChange={(e) => setStrategyDraft(e.target.value)}
+                                placeholder="填写打单关键突破点、商务策略或风险化解方案..."
+                                className="oa-input py-1.5 text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                                下一步计划
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={nextPlanDraft}
+                                onChange={(e) => setNextPlanDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                                    e.preventDefault();
+                                    void saveInlineEdit(p);
+                                  }
+                                }}
+                                placeholder="填写本周具体跟进动作与预计达成节点..."
+                                className="oa-input py-1.5 text-xs"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-[11px]">
+                              <span className="font-medium text-slate-500">把握度池：</span>
+                              {(['必签', '可控', '参与'] as const).map((poolKey) => (
+                                <button
+                                  key={poolKey}
+                                  type="button"
+                                  onClick={() => setWinStatusDraft(poolKey)}
+                                  className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
+                                    winStatusDraft === poolKey
+                                      ? 'bg-[#2356D8] text-white'
+                                      : 'bg-white text-slate-600 ring-1 ring-[#DCE3EE] hover:border-[#2356D8]'
+                                  }`}
+                                >
+                                  {poolKey}
+                                </button>
+                              ))}
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setInlineEditId(null)}
+                                className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                              >
+                                <X className="h-3 w-3" />
+                                取消
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingInline}
+                                onClick={() => void saveInlineEdit(p)}
+                                className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#2356D8] px-3 text-[11px] font-semibold text-white transition hover:bg-[#1B44B0] disabled:opacity-50"
+                              >
+                                <Check className="h-3 w-3" />
+                                {savingInline ? '保存中...' : '保存更新'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              );
+            })
           )}
         </tbody>
       </table>
@@ -546,24 +751,36 @@ export const SalesProjectBoardPage: React.FC = () => {
 
   return (
     <PageShell>
-      {/* 单行控制工具条（1366px 紧致单行零折行，符合 AGENTS.md 规范） */}
+      {/* 单行筛选与操作工具条（严禁页面大号标题横幅与副标题） */}
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <SegmentedTabs
             layoutId="sales-prj-status"
             value={statusTab}
-            onChange={(v) => setStatusTab(v as typeof statusTab)}
+            onChange={(v) => setStatusTab(v as ProjectStatusTab)}
             options={[
-              { value: '跟单中', label: '跟单中', count: visibleProjects.filter((p) => p.projectStatus === '跟单中').length },
-              { value: '签约', label: '已签约', count: visibleProjects.filter((p) => p.projectStatus === '签约').length },
-              { value: '丢单', label: '丢单', count: visibleProjects.filter((p) => p.projectStatus === '丢单').length },
+              {
+                value: '跟单中',
+                label: '跟单中',
+                count: visibleProjects.filter((p) => p.projectStatus === '跟单中').length,
+              },
+              {
+                value: '签约',
+                label: '已签约',
+                count: visibleProjects.filter((p) => p.projectStatus === '签约').length,
+              },
+              {
+                value: '丢单',
+                label: '丢单',
+                count: visibleProjects.filter((p) => p.projectStatus === '丢单').length,
+              },
               { value: '全部', label: '全部', count: visibleProjects.length },
             ]}
           />
           <button
             type="button"
             onClick={() => setOnlyKeyProject((v) => !v)}
-            className={`inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-semibold transition ${
+            className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition ${
               onlyKeyProject
                 ? 'bg-[#2356D8] text-white shadow-sm'
                 : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#E0E9FF]'
@@ -575,7 +792,7 @@ export const SalesProjectBoardPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setOnlyStagnantEscalation((v) => !v)}
-            className={`inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-semibold transition ${
+            className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition ${
               onlyStagnantEscalation
                 ? 'bg-[#DC2626] text-white shadow-sm'
                 : escalationStats.totalEscalated > 0
@@ -589,21 +806,21 @@ export const SalesProjectBoardPage: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              if (dateStart === '2026-10-01' && dateEnd === '2026-12-31') {
+              if (isQuarterPresetActive) {
                 setDateStart('');
                 setDateEnd('');
               } else {
-                setDateStart('2026-10-01');
-                setDateEnd('2026-12-31');
+                setDateStart(rhythmDates.quarterStart);
+                setDateEnd(rhythmDates.quarterEnd);
               }
             }}
-            className={`inline-flex h-7 items-center rounded-full px-2 text-[11px] font-medium transition ${
-              dateStart === '2026-10-01'
+            className={`inline-flex h-7 items-center rounded-full px-2.5 text-[11px] font-medium transition ${
+              isQuarterPresetActive
                 ? 'bg-[#0F8A5F] text-white'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
-            Q4
+            本季
           </button>
         </div>
 
@@ -623,13 +840,13 @@ export const SalesProjectBoardPage: React.FC = () => {
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="搜项目 / 客户"
-            widthClass="w-36"
+            placeholder="搜项目 / 客户 / 编号"
+            widthClass="w-40"
           />
           <button
             type="button"
             onClick={() => setAdvancedOpen((v) => !v)}
-            className={`oa-btn-ghost h-8 px-2 text-xs ${
+            className={`oa-btn-ghost h-8 px-2.5 text-xs ${
               advancedOpen || activeFilterCount > 0 ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]' : ''
             }`}
           >
@@ -637,7 +854,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             12维{activeFilterCount > 0 ? `(${activeFilterCount})` : ''}
           </button>
           {activeFilterCount > 0 && (
-            <button type="button" onClick={resetFilters} className="oa-btn-ghost h-8 px-2 text-xs" title="重置筛选">
+            <button type="button" onClick={resetFilters} className="oa-btn-ghost h-8 px-2 text-xs" title="重置全部筛选">
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
           )}
@@ -645,7 +862,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             type="button"
             onClick={() => setMethodOpen(true)}
             className="oa-btn-ghost h-8 px-2 text-xs"
-            title="自定义销售阶段要点与项目分析方法论"
+            title="销售阶段与方法论配置"
           >
             <Settings2 className="h-3.5 w-3.5 text-[#2356D8]" />
             方法论
@@ -654,19 +871,19 @@ export const SalesProjectBoardPage: React.FC = () => {
             type="button"
             onClick={() => setMonthlyReportOpen(true)}
             className="oa-btn-ghost h-8 px-2 text-xs"
-            title="重点项目月报与14/30天滞留升级"
+            title="重点项目月报与滞留升级"
           >
             <ClipboardList className="h-3.5 w-3.5 text-[#2356D8]" />
             月报
           </button>
-          <button type="button" onClick={() => setCreateOpen(true)} className="oa-btn-brand h-8 px-2.5 text-xs">
+          <button type="button" onClick={() => setCreateOpen(true)} className="oa-btn-brand h-8 px-3 text-xs">
             <Plus className="h-3.5 w-3.5" />
             新建项目
           </button>
         </div>
       </FilterToolbar>
 
-      {/* 可展开 12 维穿透筛选面板（空间连续滑出） */}
+      {/* 可展开 12 维组合穿透筛选面板 */}
       <AnimatePresence initial={false}>
         {advancedOpen && (
           <motion.div
@@ -676,7 +893,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             className="overflow-hidden border-b border-[#E2E8F0] bg-[#FAFBFD]"
           >
-            <div className="space-y-2.5 px-6 py-3">
+            <div className="px-4 py-3 lg:px-6">
               <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3 lg:grid-cols-6">
                 <select
                   value={deptFilter}
@@ -686,26 +903,48 @@ export const SalesProjectBoardPage: React.FC = () => {
                   }}
                   className="oa-input h-8 py-1 text-xs"
                 >
-                  {depts.map((d) => <option key={d} value={d}>部门：{d}</option>)}
+                  {depts.map((d) => (
+                    <option key={d} value={d}>
+                      部门：{d}
+                    </option>
+                  ))}
                 </select>
                 <select value={ownerFilter} onChange={(e) => setOwnerFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  {owners.map((o) => <option key={o} value={o}>负责人：{o}</option>)}
+                  {owners.map((o) => (
+                    <option key={o} value={o}>
+                      负责人：{o}
+                    </option>
+                  ))}
                 </select>
                 <select value={customerFilter} onChange={(e) => setCustomerFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  {customerNames.map((c) => <option key={c} value={c}>客户：{c}</option>)}
+                  {customerNames.map((c) => (
+                    <option key={c} value={c}>
+                      客户：{c}
+                    </option>
+                  ))}
                 </select>
                 <select value={brandFilter} onChange={(e) => setBrandFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  {brands.map((b) => <option key={b} value={b}>品牌：{b}</option>)}
+                  {brands.map((b) => (
+                    <option key={b} value={b}>
+                      品牌：{b}
+                    </option>
+                  ))}
                 </select>
                 <select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
                   <option value="全部">阶段：全部</option>
                   {[...ACTIVE_PROJECT_STAGES, '丢单/取消'].map((s) => (
-                    <option key={s} value={s}>{getStageLabel(s)}</option>
+                    <option key={s} value={s}>
+                      {getStageLabel(s)}
+                    </option>
                   ))}
                 </select>
                 <select value={riskFilter} onChange={(e) => setRiskFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
                   <option value="全部">风险：全部</option>
-                  {riskOptions.map((r) => <option key={r} value={r}>{r}</option>)}
+                  {riskOptions.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
                 </select>
                 <select value={followModeFilter} onChange={(e) => setFollowModeFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
                   <option value="全部">跟进方式：全部</option>
@@ -719,60 +958,102 @@ export const SalesProjectBoardPage: React.FC = () => {
                   <option value="过单">过单</option>
                 </select>
                 <select value={driverFilter} onChange={(e) => setDriverFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  {drivers.map((d) => <option key={d} value={d}>驱动力：{d}</option>)}
+                  {drivers.map((d) => (
+                    <option key={d} value={d}>
+                      驱动力：{d}
+                    </option>
+                  ))}
                 </select>
                 <select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  {sources.map((s) => <option key={s} value={s}>来源：{s}</option>)}
+                  {sources.map((s) => (
+                    <option key={s} value={s}>
+                      来源：{s}
+                    </option>
+                  ))}
                 </select>
-                <input type="date" value={dateStart} onChange={(e) => setDateStart(e.target.value)} className="oa-input h-8 py-1 text-xs" title="预签开始日期" />
-                <input type="date" value={dateEnd} onChange={(e) => setDateEnd(e.target.value)} className="oa-input h-8 py-1 text-xs" title="预签结束日期" />
+                <select value={loanStatusFilter} onChange={(e) => setLoanStatusFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
+                  <option value="全部">借测：全部</option>
+                  <option value="无借测">无借测</option>
+                  <option value="借测中">借测中</option>
+                  <option value="已退库">已退库</option>
+                </select>
                 <div className="flex items-center gap-1">
                   {[
-                    { label: '本月', start: '2026-12-01', end: '2026-12-31' },
-                    { label: 'Q4', start: '2026-10-01', end: '2026-12-31' },
-                    { label: '全年', start: '', end: '' },
-                  ].map((pre) => (
-                    <button
-                      key={pre.label}
-                      type="button"
-                      onClick={() => {
-                        setDateStart(pre.start);
-                        setDateEnd(pre.end);
-                      }}
-                      className="flex-1 rounded-md border border-[#DCE3EE] bg-white py-1.5 text-[11px] font-medium text-slate-600 hover:border-[#2356D8] hover:text-[#2356D8]"
-                    >
-                      {pre.label}
-                    </button>
-                  ))}
+                    { label: '本月', start: rhythmDates.thisMonthStart, end: rhythmDates.thisMonthEnd },
+                    { label: '本季', start: rhythmDates.quarterStart, end: rhythmDates.quarterEnd },
+                    { label: '全部', start: '', end: '' },
+                  ].map((pre) => {
+                    const active = dateStart === pre.start && dateEnd === pre.end;
+                    return (
+                      <button
+                        key={pre.label}
+                        type="button"
+                        onClick={() => {
+                          setDateStart(pre.start);
+                          setDateEnd(pre.end);
+                        }}
+                        className={`flex-1 rounded-md border py-1.5 text-[11px] font-medium transition ${
+                          active
+                            ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
+                            : 'border-[#DCE3EE] bg-white text-slate-600 hover:border-[#2356D8] hover:text-[#2356D8]'
+                        }`}
+                      >
+                        {pre.label}
+                      </button>
+                    );
+                  })}
                 </div>
+                <input
+                  type="date"
+                  value={dateStart}
+                  onChange={(e) => setDateStart(e.target.value)}
+                  className="oa-input h-8 py-1 text-xs tabular-nums"
+                  title="预签开始日期"
+                />
+                <input
+                  type="date"
+                  value={dateEnd}
+                  onChange={(e) => setDateEnd(e.target.value)}
+                  className="oa-input h-8 py-1 text-xs tabular-nums"
+                  title="预签结束日期"
+                />
               </div>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      <div className="space-y-4 p-6 pt-4">
-        {/* 上半区：三联核心指标卡（去掉内部重复灰盒，保留纯粹字重与细线层级） */}
+      <div className="space-y-4 p-4 pt-4 lg:p-6 lg:pt-4">
+        {/* 上半区：顶部三卡（目标达成 / 本周下周本月签约节奏 / 商机梳理）100% 跟随筛选实时联动 */}
         <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-3">
-          <SurfaceCard title="业绩目标" icon={<Target className="h-3.5 w-3.5" />} tone="brand">
+          <SurfaceCard
+            title="目标达成"
+            icon={<Target className="h-3.5 w-3.5" />}
+            tone="brand"
+            extra={
+              <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[#1D46B8]">
+                {metrics.achievePct}%
+              </span>
+            }
+          >
             <div className="space-y-3 text-xs">
               <div>
                 <div className="mb-1 flex items-center justify-between">
                   <span className="text-slate-500">已签约 / 目标</span>
                   <span className="font-bold tabular-nums text-slate-900">
-                    ¥{metrics.signedWan.toFixed(1)}万 / ¥{metrics.targetWan}万
+                    ¥{metrics.signedWan.toFixed(1)}万 / ¥{metrics.targetWan.toLocaleString('zh-CN')}万
                   </span>
                 </div>
-                <ProgressBar value={Math.min(100, Math.round((metrics.signedWan / metrics.targetWan) * 100))} tone="brand" />
+                <ProgressBar value={metrics.achievePct} tone="brand" />
               </div>
               <div>
                 <div className="mb-1 flex items-center justify-between">
-                  <span className="text-slate-500">加权预测 / 在途</span>
+                  <span className="text-slate-500">加权预测 / 当前商机</span>
                   <span className="font-bold tabular-nums text-[#0F8A5F]">
                     ¥{metrics.weightedWan.toFixed(1)}万 / ¥{metrics.rawTotalWan.toFixed(1)}万
                   </span>
                 </div>
-                <ProgressBar value={metrics.rawTotalWan > 0 ? Math.round((metrics.weightedWan / metrics.rawTotalWan) * 100) : 0} tone="emerald" />
+                <ProgressBar value={metrics.weightedRatioPct} tone="emerald" />
               </div>
             </div>
           </SurfaceCard>
@@ -788,7 +1069,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                   onClick={() => setRhythmBucket('all')}
                   className="text-[11px] font-semibold text-[#2356D8] hover:underline"
                 >
-                  清除节奏筛选
+                  重置节奏
                 </button>
               ) : null
             }
@@ -827,7 +1108,7 @@ export const SalesProjectBoardPage: React.FC = () => {
           <SurfaceCard title="商机梳理" icon={<TrendingUp className="h-3.5 w-3.5" />} tone="amber">
             <div className="grid grid-cols-3 divide-x divide-[#EDF2F7] py-1 text-center">
               <div className="px-2">
-                <div className="text-[11px] text-slate-400">本周梳理</div>
+                <div className="text-[11px] text-slate-400">近7日跟进</div>
                 <div className="mt-1.5 text-[15px] font-bold tabular-nums text-slate-900">
                   {metrics.reviewWeekCnt} <span className="text-[11px] font-normal text-slate-400">个</span>
                 </div>
@@ -836,7 +1117,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 </div>
               </div>
               <div className="px-2">
-                <div className="text-[11px] text-slate-400">本月梳理</div>
+                <div className="text-[11px] text-slate-400">本月跟进</div>
                 <div className="mt-1.5 text-[15px] font-bold tabular-nums text-[#2356D8]">
                   {metrics.reviewMonthCnt} <span className="text-[11px] font-normal text-slate-400">个</span>
                 </div>
@@ -847,21 +1128,23 @@ export const SalesProjectBoardPage: React.FC = () => {
               <div className="px-2">
                 <div className="text-[11px] text-slate-400">当前筛选</div>
                 <div className="mt-1.5 text-[15px] font-bold tabular-nums text-[#B45309]">
-                  {metrics.reviewQuarterCnt} <span className="text-[11px] font-normal text-slate-400">个</span>
+                  {metrics.reviewCurrentCnt} <span className="text-[11px] font-normal text-slate-400">个</span>
                 </div>
                 <div className="mt-0.5 text-[11px] font-medium tabular-nums text-slate-600">
-                  ¥{metrics.reviewQuarterWan.toFixed(1)}万
+                  ¥{metrics.reviewCurrentWan.toFixed(1)}万
                 </div>
               </div>
             </div>
           </SurfaceCard>
         </div>
 
-        {/* 一体化 7 阶段商机条（去容器套容器，细线分段 + 底部高亮滑条） */}
+        {/* 一体化 7 阶段商机条（点击筛选阶段，其余 6 阶段保留实时数量便于切换） */}
         <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           {stageFilter !== '全部' && (
             <div className="flex items-center justify-between border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-1.5">
-              <span className="text-[11px] font-medium text-slate-600">已筛阶段：{stageFilter}</span>
+              <span className="text-[11px] font-medium text-slate-600">
+                已筛阶段：{getStageLabel(stageFilter)}
+              </span>
               <button
                 type="button"
                 onClick={() => setStageFilter('全部')}
@@ -886,16 +1169,14 @@ export const SalesProjectBoardPage: React.FC = () => {
                   type="button"
                   onClick={() => setStageFilter(active ? '全部' : f.stage)}
                   className={`relative px-3 py-2.5 text-left transition-colors ${
-                    active
-                      ? 'bg-[#EEF3FF]/80 text-[#1D46B8]'
-                      : 'bg-white text-slate-700 hover:bg-[#F8FAFC]'
+                    active ? 'bg-[#EEF3FF]/80 text-[#1D46B8]' : 'bg-white text-slate-700 hover:bg-[#F8FAFC]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1 text-[10.5px]" title={stageTitle}>
                     <span className={`truncate ${active ? 'font-bold text-[#1D46B8]' : 'font-semibold text-slate-700'}`}>
                       {stageTitle}
                     </span>
-                    <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-slate-400">
                       {f.winRate}%
                     </span>
                   </div>
@@ -905,7 +1186,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                       <span className="ml-0.5 text-[10px] font-normal text-slate-400">个</span>
                     </span>
                     <span className="text-[11px] font-semibold text-[#2356D8]">
-                      ¥{f.amountWan}万
+                      ¥{f.amountWan.toFixed(1)}万
                     </span>
                   </div>
                   {active && (
@@ -921,119 +1202,154 @@ export const SalesProjectBoardPage: React.FC = () => {
           </div>
         </div>
 
-        {/* 下半区：必签 / 可控 / 参与 三栏手风琴（平滑弹性过渡） */}
-        <div className="flex flex-col gap-3 xl:flex-row">
-          {pools.map((pool) => {
-            const rows = filtered.filter((p) => p.winStatus === pool.key);
-            const sumWan = rows.reduce((s, p) => s + p.expectedAmount, 0) / 10000;
-            const isExpanded = expandedPool === pool.key;
+        {/* 下半区：必签 / 可控 / 参与 三栏同屏横向手风琴看板 */}
+        <LayoutGroup id="sales-pool-accordion">
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-stretch">
+            {POOL_META.map((pool) => {
+              const group = board.pools[pool.key];
+              const isExpanded = expandedPool === pool.key;
 
-            return (
-              <motion.div
-                layout
-                transition={{ type: 'spring', stiffness: 420, damping: 36 }}
-                key={pool.key}
-                className={`overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] ${pool.borderTop} ${
-                  isExpanded ? 'xl:flex-1 xl:min-w-0' : 'xl:w-[196px] xl:shrink-0 2xl:w-[224px]'
-                }`}
-              >
-                {/* 栏标题条（点击展开为主宽表，右侧全屏图标） */}
-                <div
-                  onClick={() => setExpandedPool(pool.key)}
-                  className={`flex cursor-pointer items-center justify-between gap-2 border-b border-[#E2E8F0] px-3.5 py-2.5 ${pool.headerBg}`}
+              return (
+                <motion.div
+                  layout
+                  transition={{ type: 'spring', stiffness: 380, damping: 34 }}
+                  key={pool.key}
+                  className={`overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] ${pool.borderTop} ${
+                    isExpanded
+                      ? 'xl:min-w-0 xl:flex-1'
+                      : 'xl:w-[216px] xl:shrink-0 2xl:w-[244px]'
+                  }`}
                 >
-                  <div className="min-w-0">
-                    <div className={`truncate text-xs font-bold ${pool.accentText}`}>
-                      {pool.label}（{rows.length} 个）
-                    </div>
-                    <div className="mt-0.5 truncate text-[11px] font-semibold tabular-nums text-slate-600">
-                      {isExpanded ? `总金额 ¥${sumWan.toFixed(1)} 万元` : `¥${sumWan.toFixed(1)}万`}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {!isExpanded && (
-                      <span className="hidden rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 xl:inline">
-                        展开
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setFullscreenPool(pool.key);
-                      }}
-                      className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-[#2356D8]"
-                      title={`全屏查看${pool.label}`}
-                    >
-                      <Maximize2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* 展开态：完整 8 列宽表；折叠态：紧凑 3 列快速对比 */}
-                {isExpanded ? (
-                  renderFullPoolTable(rows)
-                ) : (
-                  <div className="divide-y divide-[#EDF2F7]">
-                    {rows.length === 0 ? (
-                      <div className="px-3 py-8 text-center text-xs text-slate-400">暂无项目</div>
-                    ) : (
-                      rows.map((p, idx) => (
-                        <div
-                          key={p.id}
-                          onClick={() => setActiveProjectId(p.id)}
-                          className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-xs transition hover:bg-[#F8FAFF]"
+                  {/* 栏顶条：点击丝滑展开为主工作区，其余两栏自动折叠展示笔数与汇总金额 */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setExpandedPool(pool.key)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setExpandedPool(pool.key);
+                      }
+                    }}
+                    className={`flex cursor-pointer items-center justify-between gap-2 border-b border-[#E2E8F0] px-3.5 py-2.5 transition-colors ${pool.headerBg}`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${pool.dotColor}`} />
+                        <span className={`truncate text-xs font-bold ${pool.accentText}`}>
+                          {pool.label}
+                        </span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums ${pool.badgeBg}`}
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1 truncate font-semibold text-slate-800 hover:text-[#2356D8]">
-                              <span className="text-[10.5px] tabular-nums text-slate-400">{idx + 1}.</span>
-                              {(p.isKeyProject || p.operationMode === 'ironTriangle') && (
-                                <KeyProjectBadge
-                                  compact
-                                  iron={p.operationMode === 'ironTriangle'}
-                                />
-                              )}
-                              <span className="truncate">{p.name}</span>
-                            </div>
-                            <div className="mt-0.5 flex items-center justify-between gap-1 text-[10.5px] text-slate-400">
-                              <span className="flex min-w-0 items-center gap-1 truncate">
-                                <span className="truncate">{p.customerShortName || p.customerName.slice(0, 6)}</span>
-                                {p.projectStatus === '跟单中' && getStageStay(p) >= escalationDays && (
-                                  <span
-                                    title={`阶段停留 ${getStageStay(p)} 天 · 区域管理平台会`}
-                                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#DC2626]"
+                          {group.count} 笔
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-baseline gap-1.5 truncate text-[11.5px] font-semibold tabular-nums text-slate-700">
+                        <span>¥{group.amountWan.toFixed(1)} 万</span>
+                        {group.sharePct > 0 && (
+                          <span className="text-[10px] font-medium text-slate-400">
+                            占比 {group.sharePct}%
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      {!isExpanded && (
+                        <span className="hidden items-center gap-0.5 rounded-md bg-white/85 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200/70 xl:inline-flex">
+                          展开
+                          <ChevronRight className="h-2.5 w-2.5" />
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setFullscreenPool(pool.key);
+                        }}
+                        className="rounded-md p-1 text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
+                        title={`全屏查看${pool.label}`}
+                      >
+                        <Maximize2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 展开态：完整交互宽表；折叠态：精简高密汇总列 */}
+                  {isExpanded ? (
+                    <motion.div
+                      key={`${pool.key}-expanded`}
+                      initial={{ opacity: 0.7 }}
+                      animate={{ opacity: 1 }}
+                      transition={{ duration: 0.16 }}
+                    >
+                      {renderFullPoolTable(group.rows, false)}
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key={`${pool.key}-collapsed`}
+                      initial={{ opacity: 0.75 }}
+                      animate={{ opacity: 1 }}
+                      transition={{ duration: 0.16 }}
+                      className="divide-y divide-[#EDF2F7]"
+                    >
+                      {group.rows.length === 0 ? (
+                        <div className="px-3 py-8 text-center text-xs text-slate-400">暂无项目</div>
+                      ) : (
+                        group.rows.map((p, idx) => {
+                          const stay = getProjectStageStayDays(p);
+                          const escLevel = classifyEscalationLevel(p, warnDays, escalationDays);
+                          return (
+                            <div
+                              key={p.id}
+                              onClick={() => setActiveProjectId(p.id)}
+                              className="group/row flex cursor-pointer flex-col gap-1 px-3 py-2.5 text-xs transition hover:bg-[#F5F8FF]"
+                            >
+                              <div className="flex items-center gap-1 font-semibold text-slate-800 group-hover/row:text-[#2356D8]">
+                                <span className="text-[10.5px] tabular-nums text-slate-400">{idx + 1}.</span>
+                                {(p.isKeyProject || p.operationMode === 'ironTriangle') && (
+                                  <KeyProjectBadge
+                                    compact
+                                    iron={p.operationMode === 'ironTriangle'}
+                                    label={p.operationMode === 'ironTriangle' ? '铁三角' : '重点'}
                                   />
                                 )}
-                                {p.projectStatus === '跟单中' &&
-                                  getStageStay(p) >= warnDays &&
-                                  getStageStay(p) < escalationDays && (
-                                    <span
-                                      title={`阶段停留 ${getStageStay(p)} 天 · 项目分析会`}
-                                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#D97706]"
-                                    />
-                                  )}
-                              </span>
-                              <span className="shrink-0 font-semibold tabular-nums text-slate-700">
-                                ¥{(p.expectedAmount / 10000).toFixed(1)}万
-                              </span>
+                                <span className="truncate" title={p.name}>
+                                  {p.name}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-1 text-[10.5px] text-slate-400">
+                                <span className="truncate">
+                                  {p.customerShortName || p.customerName.slice(0, 6)} · {p.salesOwner}
+                                </span>
+                                <span className="shrink-0 font-semibold tabular-nums text-slate-700">
+                                  ¥{(p.expectedAmount / 10000).toFixed(1)}万
+                                </span>
+                              </div>
+                              {escLevel !== 'normal' && (
+                                <div className="pt-0.5">
+                                  <EscalationBadge days={stay} level={escLevel} />
+                                </div>
+                              )}
                             </div>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                )}
-              </motion.div>
-            );
-          })}
-        </div>
+                          );
+                        })
+                      )}
+                    </motion.div>
+                  )}
+                </motion.div>
+              );
+            })}
+          </div>
+        </LayoutGroup>
       </div>
 
       {/* 重点项目月报弹窗 */}
       <Modal
         open={monthlyReportOpen}
         onClose={() => setMonthlyReportOpen(false)}
-        title="重点项目月报"
+        title="重点项目月报与滞留升级"
         maxWidthClass="max-w-5xl"
         footer={
           <div className="flex w-full items-center justify-end gap-2 text-xs">
@@ -1058,7 +1374,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                   : 'border-rose-200 bg-rose-50/45 hover:border-rose-300'
               }`}
             >
-              <div className="text-[11px] font-semibold text-[#DC2626]">停留 ≥ 30 天</div>
+              <div className="text-[11px] font-semibold text-[#DC2626]">停留 ≥ {escalationDays} 天</div>
               <div className="mt-1 flex items-baseline justify-between">
                 <span className="text-xl font-bold tabular-nums text-[#DC2626]">
                   {escalationStats.over30.length} <span className="text-xs font-normal">个</span>
@@ -1075,7 +1391,9 @@ export const SalesProjectBoardPage: React.FC = () => {
                   : 'border-amber-200 bg-amber-50/45 hover:border-amber-300'
               }`}
             >
-              <div className="text-[11px] font-semibold text-[#B45309]">停留 14–29 天</div>
+              <div className="text-[11px] font-semibold text-[#B45309]">
+                停留 {warnDays}–{escalationDays - 1} 天
+              </div>
               <div className="mt-1 flex items-baseline justify-between">
                 <span className="text-xl font-bold tabular-nums text-[#B45309]">
                   {escalationStats.over14.length} <span className="text-xs font-normal">个</span>
@@ -1097,7 +1415,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 <span className="text-xl font-bold tabular-nums text-[#2356D8]">
                   {escalationStats.ironActive.length} <span className="text-xs font-normal">个</span>
                 </span>
-                <span className="text-[10.5px] text-slate-500">一项目一档</span>
+                <span className="text-[10.5px] text-slate-500">三方协同保障</span>
               </div>
             </button>
           </div>
@@ -1111,17 +1429,17 @@ export const SalesProjectBoardPage: React.FC = () => {
                 onChange={(v) => setReportTab(v as typeof reportTab)}
                 options={[
                   { value: 'all', label: '全部' },
-                  { value: 'over30', label: '≥30天', count: escalationStats.over30.length },
-                  { value: 'over14', label: '14–29天', count: escalationStats.over14.length },
+                  { value: 'over30', label: `≥${escalationDays}天`, count: escalationStats.over30.length },
+                  { value: 'over14', label: `${warnDays}–${escalationDays - 1}天`, count: escalationStats.over14.length },
                   { value: 'iron', label: '重点单', count: escalationStats.ironActive.length },
                 ]}
               />
             </div>
             <CategoryBar
               segments={[
-                { label: '正常 (<14天)', value: escalationStats.healthyActive.length, color: '#0F8A5F' },
-                { label: '14–29天', value: escalationStats.over14.length, color: '#D97706' },
-                { label: '≥30天', value: escalationStats.over30.length, color: '#DC2626' },
+                { label: `正常 (<${warnDays}天)`, value: escalationStats.healthyActive.length, color: '#0F8A5F' },
+                { label: `${warnDays}–${escalationDays - 1}天`, value: escalationStats.over14.length, color: '#D97706' },
+                { label: `≥${escalationDays}天`, value: escalationStats.over30.length, color: '#DC2626' },
               ]}
               unit="个"
               height={7}
@@ -1132,7 +1450,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             <table className="oa-table w-full text-xs">
               <thead>
                 <tr>
-                  <th className="px-3 py-2">一项目一档 / 项目名称</th>
+                  <th className="px-3 py-2">编号 / 项目名称</th>
                   <th className="px-2.5 py-2">当前阶段</th>
                   <th className="px-2.5 py-2 text-right">停留 / 未跟进</th>
                   <th className="px-2.5 py-2">升级机制</th>
@@ -1145,7 +1463,8 @@ export const SalesProjectBoardPage: React.FC = () => {
                   <TableEmptyState colSpan={6} title="当前分类暂无项目记录" />
                 ) : (
                   reportRows.map((p) => {
-                    const stay = getStageStay(p);
+                    const stay = getProjectStageStayDays(p);
+                    const escLevel = classifyEscalationLevel(p, warnDays, escalationDays);
                     const evDone = Object.values(p.evidenceFiles || {}).filter(Boolean).length;
                     return (
                       <tr
@@ -1157,31 +1476,40 @@ export const SalesProjectBoardPage: React.FC = () => {
                         className="oa-row group cursor-pointer"
                       >
                         <td className="max-w-[230px] px-3 py-2.5">
-                          <div className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">{p.name}</div>
+                          <div className="flex items-center gap-1.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                            {(p.isKeyProject || p.operationMode === 'ironTriangle') && (
+                              <KeyProjectBadge compact iron={p.operationMode === 'ironTriangle'} />
+                            )}
+                            <span className="truncate">{p.name}</span>
+                          </div>
                           <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-slate-400">
                             <span className="font-mono text-[#1D46B8]">{p.ironTriangleCode || p.code}</span>
                             <span>· {p.customerShortName || p.customerName.slice(0, 8)}</span>
-                            <span className="tabular-nums font-medium text-slate-600">¥{(p.expectedAmount / 10000).toFixed(1)}万</span>
+                            <span className="font-medium tabular-nums text-slate-600">
+                              ¥{(p.expectedAmount / 10000).toFixed(1)}万
+                            </span>
                           </div>
                         </td>
                         <td className="whitespace-nowrap px-2.5 py-2.5">
                           <StatusBadge value={p.stage} />
                         </td>
                         <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-mono tabular-nums">
-                          <div className={stay >= 30 ? 'font-bold text-[#DC2626]' : stay >= 14 ? 'font-bold text-[#B45309]' : 'font-semibold text-slate-800'}>
+                          <div
+                            className={
+                              stay >= escalationDays
+                                ? 'font-bold text-[#DC2626]'
+                                : stay >= warnDays
+                                ? 'font-bold text-[#B45309]'
+                                : 'font-semibold text-slate-800'
+                            }
+                          >
                             停 {stay} 天
                           </div>
                           <div className="text-[10px] text-slate-400">未跟进 {p.stagnantDays ?? 0} 天</div>
                         </td>
                         <td className="whitespace-nowrap px-2.5 py-2.5">
-                          {stay >= 30 ? (
-                            <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-bold text-[#DC2626] ring-1 ring-rose-200">
-                              区域管理平台会
-                            </span>
-                          ) : stay >= 14 ? (
-                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-bold text-[#B45309] ring-1 ring-amber-200">
-                              项目分析会
-                            </span>
+                          {escLevel !== 'normal' ? (
+                            <EscalationBadge days={stay} level={escLevel} />
                           ) : (
                             <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-medium text-[#0F8A5F] ring-1 ring-emerald-200">
                               正常推进
@@ -1203,7 +1531,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                               ATB·{p.reviewGates?.atb || '未触发'}
                             </span>
                             <GateCheckChip label="交接" passed={Boolean(p.reviewGates?.handoverSigned)} tone="indigo" />
-                            <span className="font-mono text-slate-500">
+                            <span className="font-mono tabular-nums text-slate-500">
                               证 {evDone}/{totalEvidenceSlots}
                             </span>
                           </div>
@@ -1224,48 +1552,18 @@ export const SalesProjectBoardPage: React.FC = () => {
         </div>
       </Modal>
 
-      {/* 单栏全屏查看模态框 */}
+      {/* 单栏全屏明细弹窗 */}
       <Modal
         open={Boolean(fullscreenPool)}
         onClose={() => setFullscreenPool(null)}
-        title={fullscreenPool ? `${fullscreenPool}项目 · 全屏明细视图` : ''}
+        title={
+          fullscreenPool
+            ? `${fullscreenPool}项目 · ${board.pools[fullscreenPool].count} 笔 · ¥${board.pools[fullscreenPool].amountWan.toFixed(1)} 万`
+            : ''
+        }
         maxWidthClass="max-w-6xl"
       >
-        {fullscreenPool &&
-          renderFullPoolTable(filtered.filter((p) => p.winStatus === fullscreenPool))}
-      </Modal>
-
-      {/* 策略计划快捷编辑弹窗 */}
-      <Modal
-        open={Boolean(editingPlan)}
-        onClose={() => setEditingPlan(null)}
-        title={editingPlan ? `更新推进策略 · ${editingPlan.name}` : ''}
-        footer={
-          <>
-            <button type="button" onClick={() => setEditingPlan(null)} className="oa-btn-ghost text-xs">
-              取消
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (!editingPlan) return;
-                updateProjectStrategy(editingPlan.id, planDraft);
-                setEditingPlan(null);
-              }}
-              className="oa-btn-brand text-xs"
-            >
-              保存策略
-            </button>
-          </>
-        }
-      >
-        <textarea
-          rows={4}
-          value={planDraft}
-          onChange={(e) => setPlanDraft(e.target.value)}
-          placeholder="填写下一步推进动作、关键决策人突破点与预期时间..."
-          className="oa-input text-xs"
-        />
+        {fullscreenPool && renderFullPoolTable(board.pools[fullscreenPool].rows, true)}
       </Modal>
 
       <ProjectFormDrawer open={createOpen} onClose={() => setCreateOpen(false)} />
