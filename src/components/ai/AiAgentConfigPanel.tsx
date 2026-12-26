@@ -31,9 +31,9 @@ import {
   type AiPlatformConfig,
 } from '@/config/aiAgents';
 import {
+  AI_AGENTS_CHANGED,
   MASKED_API_KEY,
   aiAssistantApi,
-  normalizeAiAgentsList,
   sanitizePlatformConfig,
   type RagSearchHit,
 } from '@/services/api/aiAssistant.api';
@@ -100,6 +100,9 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   const [draft, setDraft] = useState<AiPlatformConfig>(() =>
     sanitizeDraftConfig(cloneAiPlatformConfig(aiPlatformConfig))
   );
+  const [saved, setSaved] = useState(draft);
+  const [loadStatus, setLoadStatus] = useState(isRemoteApiMode() ? 'loading' : 'ready');
+  const [reload, setReload] = useState(0);
   const [selectedAgentId, setSelectedAgentId] = useState<string>(
     initialAgentId || aiPlatformConfig.agents[1]?.id || aiPlatformConfig.agents[0]?.id || ''
   );
@@ -120,41 +123,31 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   const [ragSourceLabel, setRagSourceLabel] = useState<string>('');
 
   useEffect(() => {
-    setDraft(sanitizeDraftConfig(cloneAiPlatformConfig(aiPlatformConfig)));
-    setNewApiKeyInput('');
-    setClearApiKeyFlag(false);
-  }, [aiPlatformConfig]);
-
-  // Remote 模式下挂载即同步后端已持久化的智能体与脱敏后的大模型配置
-  useEffect(() => {
-    if (!isRemoteApiMode()) return;
+    if (!isRemoteApiMode()) {
+      setDraft(sanitizeDraftConfig(cloneAiPlatformConfig(aiPlatformConfig)));
+      return;
+    }
     const controller = new AbortController();
+    setLoadStatus('loading');
     void Promise.all([
-      aiAssistantApi.listAiAgents(aiPlatformConfig.agents, controller.signal),
-      aiAssistantApi.getAiLlmConfig(aiPlatformConfig.llm, controller.signal),
-    ])
-      .then(([agentsRes, llmRes]) => {
-        if (controller.signal.aborted) return;
-        const nextAgents =
-          agentsRes.source === 'remote' && agentsRes.data.length > 0
-            ? normalizeAiAgentsList(agentsRes.data, aiPlatformConfig.agents)
-            : normalizeAiAgentsList(aiPlatformConfig.agents);
-        const nextLlm = llmRes.source === 'remote' ? llmRes.data : aiPlatformConfig.llm;
-        const merged = sanitizeDraftConfig({
-          ...cloneAiPlatformConfig(aiPlatformConfig),
-          agents: nextAgents,
-          llm: nextLlm,
-        });
-        setDraft(merged);
-        if (agentsRes.source === 'remote' || llmRes.source === 'remote') {
-          updateAiPlatformConfig(() => merged, { silent: true });
-        }
-      })
-      .catch(() => {
-        // 远端异常时保持本地配置
+      aiAssistantApi.listAiAgents(INITIAL_AI_PLATFORM_CONFIG.agents, controller.signal),
+      aiAssistantApi.getAiLlmConfig(INITIAL_AI_PLATFORM_CONFIG.llm, controller.signal),
+    ]).then(([agents, llm]) => {
+      if (controller.signal.aborted) return;
+      if (agents.source !== 'remote' || llm.source !== 'remote') throw new Error();
+      const loaded = sanitizeDraftConfig({
+        ...cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG),
+        agents: agents.data,
+        llm: llm.data,
       });
+      setSaved(loaded);
+      setDraft(loaded);
+      setLoadStatus('ready');
+    }).catch(() => {
+      if (!controller.signal.aborted) setLoadStatus('error');
+    });
     return () => controller.abort();
-  }, []);
+  }, [reload, aiPlatformConfig]);
 
   useEffect(() => {
     if (initialAgentId) setSelectedAgentId(initialAgentId);
@@ -168,7 +161,12 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   const activeQuickPrompts = Array.isArray(activeAgent?.quickPrompts)
     ? activeAgent.quickPrompts
     : [];
-  const hasSavedApiKey = Boolean(draft.llm.apiKey) && !clearApiKeyFlag;
+  const hasSavedApiKey = Boolean(draft.llm.apiKey) && !clearApiKeyFlag &&
+    draft.llm.endpointUrl.trim() === saved.llm.endpointUrl.trim();
+  const hasNewKey = newApiKeyInput.trim() && !aiAssistantApi.isMaskedApiKey(newApiKeyInput);
+  const modelError = draft.llm.mode !== 'custom_api' ? ''
+    : !draft.llm.endpointUrl.trim() || !(hasSavedApiKey || hasNewKey) ? '请填写接口地址和密钥'
+    : !draft.llm.modelName.trim() ? '请填写模型名称' : '';
 
   const updateAgent = (agentId: string, patch: Partial<AiAgentProfile>) => {
     setDraft((prev) => ({
@@ -211,11 +209,16 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   const removeAgent = async (agentId: string) => {
     const target = draft.agents.find((a) => a.id === agentId);
     if (!target || target.builtIn) return;
-    const res = await aiAssistantApi.deleteAiAgentApi(agentId);
-    if (res.source === 'fallback' && res.fallbackReason) {
-      pushToast(`删除助理未同步至云端：${res.fallbackReason}`, 'warning');
-    } else {
-      pushToast(`已删除「${target.name}」`, 'success');
+    if (saved.agents.some((a) => a.id === agentId)) {
+      const res = await aiAssistantApi.deleteAiAgentApi(agentId);
+      if (res.source === 'fallback') {
+        pushToast('删除失败，请重试', 'error');
+        return;
+      }
+      if (isRemoteApiMode()) {
+        setSaved((prev) => ({ ...prev, agents: prev.agents.filter((a) => a.id !== agentId) }));
+        window.dispatchEvent(new Event(AI_AGENTS_CHANGED));
+      }
     }
     const nextAgents = draft.agents.filter((a) => a.id !== agentId || a.builtIn);
     setDraft((prev) => ({ ...prev, agents: nextAgents }));
@@ -251,9 +254,20 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
 
   const deleteKnowledgeEntry = async (entryId: string) => {
     if (!activeAgent) return;
-    const res = await aiAssistantApi.deleteAiKnowledgeEntry(activeAgent.id, entryId);
-    if (res.source === 'fallback' && res.fallbackReason) {
-      pushToast(`删除词条未同步至云端：${res.fallbackReason}`, 'warning');
+    if (saved.agents.find((a) => a.id === activeAgent.id)?.knowledgeItems.some((k) => k.id === entryId)) {
+      const res = await aiAssistantApi.deleteAiKnowledgeEntry(activeAgent.id, entryId);
+      if (res.source === 'fallback') {
+        pushToast('删除失败，请重试', 'error');
+        return;
+      }
+      if (isRemoteApiMode()) {
+        setSaved((prev) => ({
+          ...prev,
+          agents: prev.agents.map((a) => a.id !== activeAgent.id ? a
+            : { ...a, knowledgeItems: a.knowledgeItems.filter((k) => k.id !== entryId) }),
+        }));
+        window.dispatchEvent(new Event(AI_AGENTS_CHANGED));
+      }
     }
     updateAgent(activeAgent.id, {
       knowledgeItems: activeKnowledgeItems.filter((k) => k.id !== entryId),
@@ -263,6 +277,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
 
   const runRagPreview = async (overrideQuery?: string) => {
     const q = (overrideQuery ?? ragQuery).trim();
+    if (ragLoading) return;
     if (!q) {
       setRagHits(null);
       return;
@@ -278,9 +293,15 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
         includeArticles: draft.llm.includeCompanyArticles,
         topK: 4,
       });
+      if (res.source === 'fallback') {
+        setRagHits(null);
+        setRagSourceLabel('');
+        pushToast('检索失败，请重试', 'error');
+        return;
+      }
       setRagHits(res.data);
       setRagSourceLabel(
-        res.source === 'remote' ? '向量语义检索' : '本地知识匹配'
+        res.source === 'remote' ? '知识库检索' : '本地知识匹配'
       );
     } finally {
       setRagLoading(false);
@@ -288,77 +309,81 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   };
 
   const handleSave = async () => {
-    if (saving) return;
+    if (saving || modelError || loadStatus !== 'ready') return;
     setSaving(true);
+    setSavedFlash(false);
+    // 保留已成功写入的部分，重试时只提交仍有差异的内容。
+    const baseline = cloneAiPlatformConfig(saved);
+    const changed = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
     try {
-      const llmRes = await aiAssistantApi.saveAiLlmConfig({
-        llm: {
-          ...draft.llm,
-          modelName: normalizeLlmModelName(draft.llm.modelName),
-        },
-        newPlainApiKey: newApiKeyInput,
-        clearApiKey: clearApiKeyFlag,
-      });
-
-      const prevIds = new Set(aiPlatformConfig.agents.map((a) => a.id));
-      const syncedAgents: AiAgentProfile[] = [];
-      let hadRemoteFailure = llmRes.source === 'fallback';
-
-      for (const ag of draft.agents) {
-        const isNewAgent = !prevIds.has(ag.id);
-        const savedAgRes = await aiAssistantApi.saveAiAgent(ag, isNewAgent);
-        if (savedAgRes.source === 'fallback') hadRemoteFailure = true;
-        const targetAgentId = savedAgRes.data.id || ag.id;
-        const prevAg = aiPlatformConfig.agents.find((p) => p.id === ag.id);
-        const prevKbIds = new Set(
-          (Array.isArray(prevAg?.knowledgeItems) ? prevAg.knowledgeItems : []).map((k) => k.id)
-        );
-        const items = Array.isArray(ag.knowledgeItems) ? ag.knowledgeItems : [];
-        const syncedKbs: AiKnowledgeEntry[] = [];
-        for (const kb of items) {
-          const kbRes = await aiAssistantApi.saveAiKnowledgeEntry(
-            targetAgentId,
-            kb,
-            isNewAgent || !prevKbIds.has(kb.id)
-          );
-          if (kbRes.source === 'fallback') hadRemoteFailure = true;
-          syncedKbs.push(kbRes.data);
-        }
-        syncedAgents.push({
-          ...savedAgRes.data,
-          id: targetAgentId,
-          knowledgeItems: syncedKbs,
+      if (changed(draft.llm, saved.llm) || newApiKeyInput.trim() || clearApiKeyFlag) {
+        const result = await aiAssistantApi.saveAiLlmConfig({
+          llm: draft.llm,
+          newPlainApiKey: newApiKeyInput,
+          clearApiKey: clearApiKeyFlag,
         });
+        if (result.source === 'fallback') throw new Error();
+        baseline.llm = result.data;
+        setDraft((prev) => ({ ...prev, llm: result.data }));
+        setNewApiKeyInput('');
+        setClearApiKeyFlag(false);
       }
-
-      const finalConfig = sanitizeDraftConfig({
-        ...cloneAiPlatformConfig(draft),
-        agents: syncedAgents,
-        llm: llmRes.data,
-        updatedAt: getTodayStr(),
-      });
-
+      const agents: AiAgentProfile[] = [];
+      for (const agent of draft.agents) {
+        let previous = baseline.agents.find((a) => a.id === agent.id);
+        const { knowledgeItems, ...profile } = agent;
+        const previousProfile = previous && { ...previous, knowledgeItems: undefined };
+        if (!previous || changed(profile, previousProfile)) {
+          const result = await aiAssistantApi.saveAiAgent(agent, !previous);
+          if (result.source === 'fallback') throw new Error();
+          if (!previous) {
+            previous = { ...result.data, knowledgeItems: [] };
+            baseline.agents.push(previous);
+          } else {
+            Object.assign(previous, profile);
+          }
+        }
+        const items: AiKnowledgeEntry[] = [];
+        for (const entry of knowledgeItems) {
+          const old = previous.knowledgeItems.find((k) => k.id === entry.id);
+          if (!changed(entry, old)) {
+            items.push(entry);
+            continue;
+          }
+          const result = await aiAssistantApi.saveAiKnowledgeEntry(previous.id, entry, !old);
+          if (result.source === 'fallback') throw new Error();
+          if (old) Object.assign(old, result.data);
+          else previous.knowledgeItems.push(result.data);
+          items.push(result.data);
+        }
+        agents.push({ ...previous, knowledgeItems: items });
+      }
+      const finalConfig = { ...draft, agents, llm: baseline.llm, updatedAt: getTodayStr() };
+      setSaved(finalConfig);
       setDraft(finalConfig);
-      if (activeAgent && !finalConfig.agents.some((a) => a.id === selectedAgentId)) {
-        setSelectedAgentId(finalConfig.agents[0]?.id || '');
-      }
-      setNewApiKeyInput('');
-      setClearApiKeyFlag(false);
-      updateAiPlatformConfig(() => finalConfig, { silent: true });
+      if (isRemoteApiMode()) window.dispatchEvent(new Event(AI_AGENTS_CHANGED));
+      else updateAiPlatformConfig(() => finalConfig, { silent: true });
       setSavedFlash(true);
       window.setTimeout(() => setSavedFlash(false), 1600);
-      if (hadRemoteFailure && isRemoteApiMode()) {
-        pushToast('部分配置未能写入云端，请检查管理员权限后重试', 'warning');
-      } else if (newApiKeyInput.trim()) {
-        pushToast(`模型密钥已加密保存（掩码显示 ${MASKED_API_KEY}）`, 'success');
-      } else {
-        pushToast('AI 智能体与知识库配置已保存生效', 'success');
-      }
+      pushToast('配置已保存', 'success');
       onSaved?.();
+    } catch {
+      setSaved(baseline);
+      pushToast('部分配置未保存，请重试', 'error');
     } finally {
       setSaving(false);
     }
   };
+
+  if (loadStatus !== 'ready') {
+    return (
+      <div role="status" className="flex items-center justify-center gap-3 p-8 text-sm text-slate-600">
+        {loadStatus === 'loading' ? '正在加载配置…' : <>
+          配置加载失败<button type="button" className="oa-btn-ghost" onClick={() => setReload((v) => v + 1)}>重新加载</button>
+        </>}
+      </div>
+    );
+  }
 
   return (
     <div className={compact ? 'space-y-4 text-xs' : 'space-y-4 p-6 text-xs'}>
@@ -392,19 +417,22 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             type="button"
             onClick={() => {
               aiAssistantApi.clearSessionCustomApiKey();
-              resetAiPlatformConfig();
-              setDraft(sanitizePlatformConfig(cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG)));
+              if (isRemoteApiMode()) setDraft(cloneAiPlatformConfig(saved));
+              else {
+                resetAiPlatformConfig();
+                setDraft(sanitizePlatformConfig(cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG)));
+              }
               setNewApiKeyInput('');
               setClearApiKeyFlag(false);
             }}
             className="oa-btn-ghost h-8 px-2.5 text-xs"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            恢复默认
+            {isRemoteApiMode() ? '撤销编辑' : '恢复默认'}
           </button>
           <motion.button
             type="button"
-            disabled={saving}
+            disabled={saving || Boolean(modelError)}
             whileTap={{ scale: 0.97 }}
             onClick={() => void handleSave()}
             className="oa-btn-brand h-8 px-3.5 text-xs disabled:opacity-60"
@@ -993,6 +1021,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                   transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                   className="overflow-hidden"
                 >
+                  {modelError && <div role="status" className="mb-2 text-xs text-amber-700">{modelError}</div>}
                   <div className="grid grid-cols-1 gap-3.5 pt-1 sm:grid-cols-3">
                     <div>
                       <label className="mb-1 block font-medium text-slate-600">接口地址</label>
@@ -1001,7 +1030,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                         onChange={(e) =>
                           setDraft((p) => ({ ...p, llm: { ...p.llm, endpointUrl: e.target.value } }))
                         }
-                        placeholder="https://api.deepseek.com/v1/chat/completions"
+                        placeholder="请输入模型接口地址"
                         className="oa-input font-mono"
                       />
                     </div>
@@ -1050,7 +1079,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                           placeholder={
                             hasSavedApiKey
                               ? `已配置 ${MASKED_API_KEY}，输入新密钥可覆盖`
-                              : 'sk-（保存后严格掩码显示 sk-****）'
+                              : '请输入密钥'
                           }
                           className="oa-input pl-8 font-mono"
                         />
