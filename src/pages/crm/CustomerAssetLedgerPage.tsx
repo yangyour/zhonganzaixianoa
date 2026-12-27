@@ -82,6 +82,7 @@ const AssetLedger: React.FC = () => {
   const [snLookupResult, setSnLookupResult] = useState<SnLookupResult | null>(null);
   const [snPopoverOpen, setSnPopoverOpen] = useState(false);
   const [snSearching, setSnSearching] = useState(false);
+  const snRequest = useRef(0);
   const [highlightedAssetId, setHighlightedAssetId] = useState<string | null>(null);
   const [focusCustomerName, setFocusCustomerName] = useState<string | null>(null);
   const snBoxRef = useRef<HTMLDivElement>(null);
@@ -279,24 +280,39 @@ const AssetLedger: React.FC = () => {
     keyword.trim() || brandFilter !== '全部' || statusFilter !== '全部'
   );
 
+  const changeQuery = (value: string) => {
+    snRequest.current++;
+    setKeyword(value);
+    setSnSearching(false);
+    setSnPopoverOpen(false);
+    setHighlightedAssetId(null);
+    setFocusCustomerName(null);
+  };
+
   const handleSnLookup = async () => {
     const q = keyword.trim();
     if (!q) {
       pushToast('请输入 SN 码或网关 ID 进行反查', 'warning');
       return;
     }
+    const requestId = ++snRequest.current;
     setSnSearching(true);
     try {
       const result = await assetChannelApi.lookupAssetBySn(q, effectiveBaseAssets);
+      if (requestId !== snRequest.current) return;
       if (result.source === 'fallback') {
         setSnPopoverOpen(false);
-        pushToast(result.fallbackReason?.includes('(409)') ? '编号对应多台设备，请核对' : '反查失败，请重试', 'warning');
+        pushToast(result.fallbackReason === '编号对应多台设备，请核对' ? result.fallbackReason : '反查失败，请重试', 'warning');
         return;
       }
       setSnLookupResult(result);
       setSnPopoverOpen(true);
+    } catch (error) {
+      if (requestId === snRequest.current && !(error instanceof Error && error.name === 'AbortError')) {
+        pushToast('反查失败，请重试', 'warning');
+      }
     } finally {
-      setSnSearching(false);
+      if (requestId === snRequest.current) setSnSearching(false);
     }
   };
 
@@ -486,14 +502,7 @@ const AssetLedger: React.FC = () => {
                 <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400" />
                 <input
                   value={keyword}
-                  onChange={(e) => {
-                    setKeyword(e.target.value);
-                    if (!e.target.value.trim()) {
-                      setSnPopoverOpen(false);
-                      setHighlightedAssetId(null);
-                      setFocusCustomerName(null);
-                    }
-                  }}
+                  onChange={(e) => changeQuery(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
@@ -506,12 +515,7 @@ const AssetLedger: React.FC = () => {
                 {keyword && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setKeyword('');
-                      setSnPopoverOpen(false);
-                      setHighlightedAssetId(null);
-                      setFocusCustomerName(null);
-                    }}
+                    onClick={() => changeQuery('')}
                     className="absolute right-[58px] flex h-5 w-5 items-center justify-center text-slate-400 hover:text-slate-700"
                     aria-label="清空"
                   >

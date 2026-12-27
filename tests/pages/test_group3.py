@@ -67,13 +67,13 @@ def test_m05_missing_business_info(page, login, base_url):
     address = page.get_by_placeholder("省市区及详细办公地址")
     address.fill("手工输入的办公地址")
     with page.expect_response(api("/customers/qixin-lookup")) as lookup:
-        button(page, "工商补全").click()
+        button(page, "启信补全").click()
     assert lookup.value.status == 404
-    expect(button(page, "工商补全")).to_be_enabled()
+    expect(button(page, "启信补全")).to_be_enabled()
     expect(field).to_have_value(name)
     expect(address).to_have_value("手工输入的办公地址")
-    expect(page.get_by_placeholder("18 位统一社会信用代码，自动查重")).to_be_empty()
-    expect(page.get_by_text("工商核验通过")).to_have_count(0)
+    expect(page.get_by_placeholder("18位统一社会信用代码，自动查重")).to_be_empty()
+    expect(page.get_by_text("已一键回填工商资料")).to_have_count(0)
     expect(page.get_by_text("暂无该企业的工商信息")).to_be_visible()
     capture(page, "M05-lookup")
     button(page, "取消").click()
@@ -81,11 +81,11 @@ def test_m05_missing_business_info(page, login, base_url):
     expect(field).to_be_empty()
     field.fill("思乐数据")
     with page.expect_response(api("/customers/qixin-lookup")) as partial:
-        button(page, "工商补全").click()
+        button(page, "启信补全").click()
     info = data(partial.value)
     expect(field).to_have_value(info["name"])
     expect(address).to_be_empty()
-    expect(page.get_by_placeholder("18 位统一社会信用代码，自动查重")).to_be_empty()
+    expect(page.get_by_placeholder("18位统一社会信用代码，自动查重")).to_be_empty()
     expect(button(page, "保存客户档案")).to_be_disabled()
     capture(page, "M05-cache")
 
@@ -111,13 +111,13 @@ def test_m05_contact_and_scope(page, login, base_url):
     login(page, "admin")
     name = "权限核查" + uuid4().hex[:10] + "有限公司"
     field = customer_form(page, base_url, name)
-    page.get_by_placeholder("姓名", exact=True).fill("演示联系人")
+    page.locator("tr").get_by_placeholder("姓名", exact=True).fill("演示联系人")
     with page.expect_response(api("/customers", "POST")) as saved:
         button(page, "保存客户档案").click()
     customer_id = data(saved.value)["id"]
     expect(field).to_be_hidden()
     page.reload()
-    page.get_by_placeholder("搜企业名 / 归属人").fill(name)
+    page.get_by_placeholder("搜企业 / 归属人").fill(name)
     row = page.locator("tr").filter(has_text=name)
     path = f"/customers/{customer_id}/360"
     with page.expect_response(api(path)) as detail:
@@ -135,7 +135,7 @@ def test_m05_contact_and_scope(page, login, base_url):
     entry = next(x for x in data(directory.value) if x["id"] == customer_id)
     assert not entry.get("canViewDetail")
     assert not {"contacts", "phone", "annualTarget", "address"} & entry.keys()
-    page.get_by_placeholder("搜企业名 / 归属人").fill(name)
+    page.get_by_placeholder("搜企业 / 归属人").fill(name)
     expect(row).to_be_visible()
     expect(button(row, "360°")).to_have_count(0)
     assert page.evaluate("""async path => (await fetch('/api/v1' + path, {
@@ -172,7 +172,7 @@ def test_m06_ledger(page, login, base_url):
     assert asset["remark"] == "机房" + sn
     page.reload()
     for query in (sn, "GW-" + sn):
-        page.get_by_placeholder("SN 快速反查 / 客户 / 合同号").fill(query)
+        page.get_by_placeholder("SN / 客户 / 合同号").fill(query)
         with page.expect_response(api("/assets/sn-lookup")) as lookup:
             button(page, "反查").click()
         assert asset["id"] in str(data(lookup.value))
@@ -187,6 +187,42 @@ def test_m06_ledger(page, login, base_url):
     assert duplicate.value.status == 409
     expect(page.get_by_placeholder("输入设备序列号")).to_have_value(sn)
     button(page, "取消").click()
+
+
+def test_m06_lookup_out_of_order(page, login, base_url):
+    login(page, "admin")
+    page.goto(base_url + ASSETS)
+    query = page.get_by_placeholder("SN / 客户 / 合同号")
+    path = "/assets/sn-lookup"
+    mask = "**/api/v1" + path + "*"
+    first = "A" + uuid4().hex[:8]
+    second = "B" + uuid4().hex[:8]
+    pending = []
+    page.route(mask, lambda route: pending.append(route), times=1)
+    query.fill(first)
+    with page.expect_request("**/api/v1/assets/sn-lookup*"):
+        query.press("Enter")
+    query.fill(second)
+    with page.expect_response(api(path)) as latest:
+        query.press("Enter")
+    assert latest.value.status == 404
+    message = page.get_by_text(f"未找到匹配「{second}」的设备 SN 或网关 ID")
+    expect(message).to_be_visible()
+    with page.expect_response(api(path)) as stale:
+        pending[0].continue_()
+    assert stale.value.status == 404
+    stale.value.finished()
+    page.wait_for_load_state("networkidle")
+    expect(message).to_be_visible(timeout=2000)
+    query.fill(first)
+    expect(message).to_be_hidden()
+    page.route(mask, lambda route: route.abort("failed"), times=1)
+    button(page, "反查").click()
+    expect(page.get_by_text("反查失败，请重试")).to_be_visible()
+    with page.expect_response(api(path)) as retry:
+        button(page, "反查").click()
+    assert retry.value.status == 404
+    expect(page.get_by_text(f"未找到匹配「{first}」的设备 SN 或网关 ID")).to_be_visible()
 
 
 @pytest.mark.parametrize("kind", ["supplier", "product"])
@@ -219,6 +255,15 @@ def test_m06_master(page, login, base_url, kind):
     page.get_by_placeholder("搜索列表内容...").fill(code)
     expect(page.get_by_text(record["name"], exact=True).first).to_be_visible()
     capture(page, "M06-" + kind)
+    button(page, "新建").click()
+    if kind == "product":
+        page.locator("form select").first.select_option(index=1)
+    for label, value in fields.items():
+        page.get_by_placeholder(label, exact=True).last.fill(value)
+    with page.expect_response(api(endpoint, "POST")) as duplicate:
+        button(page, "保存").click()
+    assert duplicate.value.status == 409
+    expect(page.get_by_placeholder(next(iter(fields)), exact=True).last).to_have_value(code)
 
 
 def new_lead(page, base_url, name):
@@ -237,20 +282,20 @@ def claim(page, name, lead_id):
     with page.expect_response(api(f"/sales/leads/{lead_id}/claim", "POST")) as result:
         button(row, "认领").click()
     data(result.value)
-    page.get_by_text("我的线索", exact=True).first.click()
+    page.locator("button:visible").filter(has_text="我的线索").click()
     expect(button(row, "转立项")).to_be_visible()
     return row
 
 
 def convert(page, row, lead_id, name):
     button(row, "转立项").click()
-    page.get_by_placeholder("设备名称").fill("网关" + name)
-    page.get_by_placeholder("规格型号").fill("GW19")
+    page.locator("tr").get_by_placeholder("设备名称").fill("网关" + name)
+    page.locator("tr").get_by_placeholder("规格型号").fill("GW19")
     with page.expect_response(api(f"/sales/leads/{lead_id}/convert", "POST")) as converted:
         button(page, "确认立项").click()
     project = data(converted.value)
     assert float(project["expectedAmount"]) == 123000
-    expect(page.get_by_text(project["projectCode"], exact=True).first).to_be_visible()
+    expect(button(row, project["projectCode"])).to_be_visible()
     return project
 
 
@@ -267,10 +312,15 @@ def test_m07_claim_and_convert(page, login, base_url):
         second.click()
     assert rejected.value.status == 409
     expect(second).to_be_hidden()
-    stale.close()
+    stale.locator("button:visible").filter(has_text="我的线索").click()
+    button(stale.locator("tr").filter(has_text=name), "转立项").click()
     button(row, "转立项").click()
     button(page, "取消").click()
     project = convert(page, row, lead_id, name)
+    with stale.expect_response(api(f"/sales/leads/{lead_id}/convert", "POST")) as repeated:
+        button(stale, "确认立项").click()
+    assert repeated.value.status == 409
+    stale.close()
     with page.expect_response(api("/sales/projects/board")) as board:
         button(row, project["projectCode"]).click()
     assert project["projectId"] in str(data(board.value))
@@ -297,7 +347,7 @@ def test_m07_reject_out_of_scope_conversion(page, login, base_url):
     expect(button(page, "确认立项")).to_be_enabled()
     button(page, "取消").click()
     page.reload()
-    page.get_by_text("我的线索", exact=True).first.click()
+    page.locator("button:visible").filter(has_text="我的线索").click()
     expect(button(row, "转立项")).to_be_visible()
 
 
@@ -379,7 +429,7 @@ def test_m08_project_records(page, login, base_url):
         with page.expect_response(api(path, "PATCH")) as saved:
             field.press("Tab")
         assert data(saved.value)[key] == key + tag
-    button(page, "新增跟踪记录").click()
+    button(page, "新增跟踪").last.click()
     page.get_by_placeholder("记录本次客户沟通结论与关键反馈...").fill("跟踪" + tag)
     # 先核实保存触发的日报更新，再单独核实刷新后的回读，避免混用两个页面的响应。
     with page.expect_response(api(path + "/daily-reports")) as synced:
@@ -393,7 +443,7 @@ def test_m08_project_records(page, login, base_url):
     expect(background).to_have_value(tag)
     for placeholder, key in fields[1:]:
         expect(page.get_by_placeholder(placeholder, exact=True)).to_have_value(key + tag)
-    expect(page.get_by_text("跟踪" + tag, exact=True)).to_be_visible()
+    expect(page.locator("tr").get_by_text("跟踪" + tag, exact=True)).to_be_visible()
     page.get_by_text("作为丢单结束", exact=True).click()
     page.get_by_placeholder("请输入赢单关键经验或丢单复盘说明...").fill(tag)
     page.route("**/api/v1" + path + "/closing-summary", lambda route: route.abort("failed"), times=1)
@@ -533,7 +583,7 @@ def test_m09_project_quote(page, login, base_url):
     page.get_by_label("报价标题").fill(title)
     cost = page.get_by_label("采购成本", exact=True).first
     expect(cost).to_have_value("")
-    expect(page.get_by_text("请填写每项采购成本").first).to_be_visible()
+    expect(page.get_by_text("请填写每项含税采购单价以核算毛利").first).to_be_visible()
     cost.fill("70000")
     page.get_by_label("业务类型").select_option(label="过单")
     page.get_by_label("服务类型").select_option(label="无服务")
@@ -546,7 +596,7 @@ def test_m09_project_quote(page, login, base_url):
     assert price["businessType"] == "过单" and price["serviceType"] == "无服务"
     assert price["applyReason"] == "项目首次报价" and price["salesPaymentCycle"] == "月结60天"
     page.reload()
-    expect(page.get_by_text(title, exact=True)).to_be_visible(timeout=12000)
+    expect(page.locator("tr").get_by_text(title, exact=True)).to_be_visible(timeout=12000)
     with page.expect_response(api(latest)) as quote, page.expect_response(
         api(f"/sales/projects/{pid}/sync-quotation", "POST")
     ) as synced:
@@ -554,7 +604,7 @@ def test_m09_project_quote(page, login, base_url):
     assert data(quote.value)["id"] == price["id"]
     assert synced.value.request.post_data_json["quotationId"] == price["id"]
     assert data(synced.value)["syncedAmountYuan"] == price["salesTotal"]
-    page.get_by_text(title, exact=True).scroll_into_view_if_needed()
+    page.locator("tr").get_by_text(title, exact=True).scroll_into_view_if_needed()
     capture(page, "M09-project")
 
 
@@ -592,3 +642,279 @@ def test_m08_config(page, login, base_url):
         with page.expect_response(api(path, "PUT")) as reverted:
             button(page, "保存并生效").click()
         assert data(reverted.value)["stages"][0]["title"] == current
+
+
+def test_m07_amount_and_recovery(page, login, base_url):
+    login(page, "admin")
+    page.goto(base_url + LEADS)
+    button(page, "新增线索").click()
+    name = "金额" + uuid4().hex[:8]
+    customer = page.get_by_placeholder("输入客户全称")
+    customer.fill("  ")
+    save = button(page, "保存入池")
+    expect(save).to_be_disabled()
+    customer.fill(name)
+    amount = page.get_by_placeholder("如：50", exact=True)
+    amount.fill("999999999999")
+    save.click()
+    expect(page.get_by_text("请核对预估金额")).to_be_visible()
+    amount.fill("12.300025")
+    page.route("**/api/v1/sales/leads", lambda route: route.abort("failed"), times=1)
+    save.click()
+    expect(page.get_by_text("线索未保存，请核对后重试")).to_be_visible()
+    expect(customer).to_have_value(name)
+    expect(amount).to_have_value("12.300025")
+    with page.expect_response(api("/sales/leads", "POST")) as saved:
+        save.click()
+    lead = data(saved.value)
+    assert float(lead["estimatedAmount"]) == 123000.25
+    row = claim(page, name, lead["id"])
+    button(row, "转立项").click()
+    expect(page.locator('tr input[step="0.01"]:visible').first).to_have_value("123000.25")
+
+
+def test_m07_zero_budget(page, login, base_url):
+    login(page, "admin")
+    page.goto(base_url + LEADS)
+    button(page, "新增线索").click()
+    name = "预算待定" + uuid4().hex[:8]
+    page.get_by_placeholder("输入客户全称").fill(name)
+    page.get_by_placeholder("如：50", exact=True).fill("0")
+    with page.expect_response(api("/sales/leads", "POST")) as saved:
+        button(page, "保存入池").click()
+    lead = data(saved.value)
+    assert float(lead["estimatedAmount"]) == 0
+    row = claim(page, name, lead["id"])
+    button(row, "转立项").click()
+    price = page.locator('tr input[step="0.01"]:visible').first
+    expect(price).to_have_value("0", timeout=3000)
+    button(page, "确认立项").click()
+    expect(page.get_by_text("请完善预估设备金额或预签总额")).to_be_visible()
+
+
+def test_m07_comment_and_return(page, login, base_url):
+    login(page, "admin")
+    name = "退回" + uuid4().hex[:8]
+    lead = new_lead(page, base_url, name)
+    row = claim(page, name, lead)
+    comments = row.get_by_title("查看与添加跟进评论")
+    comments.click()
+    send = button(page, "发送跟进")
+    expect(send).to_be_disabled()
+    note = "复查" + name
+    page.get_by_placeholder("记录拜访进展、需求变化或下一步计划...").fill(note)
+    with page.expect_response(api(f"/sales/leads/{lead}/comments", "POST")) as saved:
+        send.click()
+    assert note in str(data(saved.value))
+    expect(page.get_by_text(note, exact=True).first).to_be_visible()
+    button(page, "关闭弹窗").click()
+    button(row, "退回公海").click()
+    button(page, "取消").click()
+    expect(button(row, "转立项")).to_be_visible()
+    button(row, "退回公海").click()
+    with page.expect_response(api(f"/sales/leads/{lead}/return", "POST")) as returned:
+        button(page, "确认退回公海").click()
+    data(returned.value)
+    expect(row).to_be_hidden()
+    page.reload()
+    claim(page, name, lead)
+    comments.click()
+    expect(page.get_by_text(note, exact=True)).to_be_visible()
+
+
+def test_m07_cancel_draft(page, login, base_url):
+    login(page, "admin")
+    second = "第二条" + uuid4().hex[:8]
+    claim(page, second, new_lead(page, base_url, second))
+    name = "取消" + uuid4().hex[:8]
+    lead = new_lead(page, base_url, name)
+    row = claim(page, name, lead)
+    row.get_by_title("查看与添加跟进评论").click()
+    comment = page.get_by_placeholder("记录拜访进展、需求变化或下一步计划...")
+    comment.fill("只属于" + name)
+    button(page, "关闭弹窗").click()
+    other = page.locator("tr").filter(has_text=second).get_by_title("查看与添加跟进评论")
+    other.click()
+    expect(comment).to_be_empty(timeout=3000)
+    button(page, "关闭弹窗").click()
+    button(page, "新增线索").click()
+    customer = page.get_by_placeholder("输入客户全称")
+    customer.fill(name)
+    button(page, "取消").click()
+    button(page, "新增线索").click()
+    expect(customer).to_be_empty()
+
+
+def test_m05_operations_and_handover(page, login, base_url):
+    login(page, "admin")
+    name = "移交" + uuid4().hex[:8]
+    cid = create_customer(page, base_url, name)["id"]
+    page.goto(base_url + "/application/basics/CustomerOperationManage")
+    search = page.get_by_placeholder("搜客户 / 负责人").last
+    row = page.locator("tr").filter(has_text=name)
+    search.fill(name + "无匹配")
+    expect(row).to_have_count(0)
+    search.fill(name)
+    for label in ("3年产值", "目标", "计划", "全景", "综合"):
+        button(page, label).last.click()
+        expect(row).to_be_visible()
+        expect(row).not_to_contain_text("NaN")
+    with page.expect_response(api(f"/customers/{cid}/360")) as detail:
+        row.click()
+    data(detail.value)
+    expect(page.get_by_text("联系人与决策树", exact=False).first).to_be_visible()
+    page.goto(base_url + ARCHIVE)
+    page.get_by_placeholder("搜企业 / 归属人").fill(name)
+    button(row, "交接").click()
+    confirm = button(page, "确认交接（1 家）")
+    confirm.click()
+    expect(page.get_by_text("请选择接收销售")).to_be_visible()
+    button(page, "取消").click()
+    button(row, "交接").click()
+    dialog = page.get_by_role("dialog", name="客户交接工作台")
+    dialog.get_by_role("combobox").first.click()
+    page.locator(".ant-select-item-option:visible:not(.ant-select-item-option-disabled)").first.click()
+    with page.expect_response(api("/customers/transfer", "POST")) as saved:
+        confirm.click()
+    transfer = data(saved.value)
+    assert transfer["customerIds"] == [cid] and transfer["transferredCount"] == 1
+    expect(dialog).to_be_hidden()
+    page.goto("about:blank")
+    with page.expect_response(api("/customers/transfers")) as logs:
+        page.goto(base_url + ARCHIVE)
+    receipt, = [r for r in data(logs.value) if r["customerId"] == cid]
+    assert receipt["toOwner"] == transfer["toOwner"] != receipt["fromOwner"]
+    page.get_by_placeholder("搜企业 / 归属人").fill(name)
+    expect(row).to_contain_text(receipt["toOwner"])
+    capture(page, "M05-transfer")
+
+
+def test_m05_sea_policy(page, login, base_url):
+    login(page, "admin")
+    with page.expect_response(api("/customers/public-sea")) as listing:
+        page.goto(base_url + ARCHIVE)
+    assert isinstance(data(listing.value), list)
+    page.get_by_text("公海池", exact=True).last.click()
+    path = "/admin/crm/public-sea-policies"
+    with page.expect_response(api(path)) as before:
+        button(page, "回收规则").click()
+    policies = data(before.value)
+    assert policies
+    dialog = page.get_by_role("dialog", name="公海回收规则")
+    if not any(r["enabled"] for r in policies):
+        dialog.get_by_role("switch").first.click()
+    days = dialog.get_by_label("未跟进天数").first
+    warn = dialog.get_by_label("提前提醒天数").first
+    warn.fill(days.input_value())
+    button(dialog, "保存").click()
+    expect(page.get_by_text("请填写有效天数，提前提醒须早于回收日")).to_be_visible()
+    button(dialog, "关闭弹窗").click()
+    with page.expect_response(api(path)) as after:
+        button(page, "回收规则").click()
+    assert data(after.value) == policies
+
+
+def test_m06_channels_disabled(page, login, base_url):
+    login(page, "admin")
+    for route in ("basics/channelManage", "operation/channelOperation", "analysis/channelAnalytics"):
+        page.goto(base_url + "/application/" + route)
+        expect(page.get_by_text("在当前版本未启用", exact=False).first).to_be_visible()
+        expect(page.locator(f'a[href="/application/{route}"]')).to_have_count(0)
+        expect(button(page, "新增渠道")).to_have_count(0)
+
+
+def test_m08_sales_insights(page, login, base_url):
+    project = new_project(page, login, base_url)
+    with page.expect_response(api("/sales/funnel")) as result:
+        page.goto(base_url + "/application/sales/projectTargetStep")
+    funnel = data(result.value)
+    stages = funnel["stages"]
+    assert [s["stage"] for s in stages] == ["1-1", "2-1", "2-2", "3-1", "3-2", "3-3", "4-1"]
+    assert sum(s["count"] for s in stages) == funnel["totalCount"] > 0
+    assert sum(float(s["amount"]) for s in stages) == pytest.approx(float(funnel["totalAmount"]))
+    assert sum(float(s["weightedAmount"]) for s in stages) == pytest.approx(float(funnel["totalWeightedAmount"]))
+    expect(page.get_by_text("七步阶段转化漏斗")).to_be_visible()
+    expect(page.locator("body")).not_to_contain_text("NaN")
+    capture(page, "M08-funnel")
+    with page.expect_response(api("/sales/warnings")) as warning:
+        page.goto(base_url + "/application/sales/productDistributionWarn")
+    info = data(warning.value)
+    ids = [p["id"] for p in info["meeting14"] + info["platform30"]]
+    assert len(ids) == len(set(ids)) and project["projectId"] not in ids
+    assert info["brandDistribution"]
+    expect(page.get_by_text("阶段停滞预警")).to_be_visible()
+    expect(page.get_by_text("产品系列分布")).to_be_visible()
+    expect(page.locator("body")).not_to_contain_text("NaN")
+    capture(page, "M08-warning")
+    with page.expect_response(api("/sales/projects/board")) as board:
+        page.locator("td.cursor-pointer:visible").first.click()
+    data(board.value)
+    assert BOARD + "?brand=" in page.url
+
+
+def test_m09_contract_gate(page, login, base_url):
+    project = new_project(page, login, base_url)
+    pid = project["projectId"]
+    path = f"/sales/projects/{pid}"
+    with page.expect_response(api("/sales/methodology/config")) as settings:
+        page.goto(base_url + BOARD + "?open=" + pid)
+    stages = data(settings.value)["stages"]
+    assert len(stages) == 7
+    advance = page.get_by_role("button", name="推进至").first
+    for i, stage in enumerate(stages[:6]):
+        for index, check in enumerate(stage["checkpoints"]):
+            if check["required"]:
+                with page.expect_response(api(path + "/checkpoints", "POST")) as written:
+                    button(page, "是").nth(index).click()
+                record = data(written.value)
+                assert record["checkpointId"] == check["id"] and record["passed"]
+        with page.expect_response(api(path + "/advance-stage", "POST")) as result:
+            advance.click()
+        if i < 5:
+            assert data(result.value)["stage"] == stages[i + 1]["stageKey"]
+        else:
+            assert result.value.status == 400
+    page.reload()
+    expect(advance).to_contain_text("合同签约")
+    button(page, "销售合同").click()
+    button(page, "发起合同审批").click()
+    dialog = page.get_by_role("dialog", name="发起合同审批")
+    submit = button(dialog, "提交审批")
+    expect(submit).to_be_disabled()
+    days = dialog.get_by_label("账期（天）")
+    days.fill("-1")
+    expect(submit).to_be_disabled()
+    days.fill("30")
+    with page.expect_response(api(path + "/sales-contract", "POST")) as denied:
+        submit.click()
+    assert denied.value.status == 400
+    expect(days).to_have_value("30")
+    expect(page.get_by_text("合同未提交，请核对客户、金额和审批状态")).to_be_visible()
+    button(dialog, "关闭弹窗").click()
+    expect(page.get_by_text("暂无关联销售合同")).to_be_visible()
+    capture(page, "M09-contract")
+
+
+
+def approve_by_inbox(page, login, base_url, instance_id, approvers):
+    for username in approvers:
+        page.context.clear_cookies()
+        page.evaluate("localStorage.clear()")
+        login(page, username)
+        with page.expect_response(lambda r: "/workflows/tasks?mode=todo&" in r.url
+                                  and "pageSize=200" in r.url) as result:
+            page.goto(base_url + "/workflow-center/my-unfinished-workitem")
+        task, = [t for t in data(result.value)["items"] if t["instanceId"] == instance_id]
+        title = task["title"]
+        page.get_by_placeholder("搜索标题、单号、客户或发起人").fill(title)
+        row = page.locator("tr").filter(has_text=title)
+        with page.expect_response(api("/workflows/instances/" + instance_id)) as detail:
+            button(row, "审批").click()
+        assert data(detail.value)["instance"]["id"] == instance_id
+        with page.expect_response(api("/workflows/tasks/" + task["id"] + "/action", "POST")) as approved:
+            button(page, "同意").click()
+        data(approved.value)
+        expect(row).to_have_count(0)
+    page.context.clear_cookies()
+    page.evaluate("localStorage.clear()")
+    login(page, "admin")

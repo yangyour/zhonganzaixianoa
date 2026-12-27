@@ -88,7 +88,7 @@ export async function request<T>(
         // ignore non-json error body
       }
       if (message) {
-        throw new Error(message);
+        throw Object.assign(new Error(message), { status: response.status });
       }
       if (response.status === 502 || response.status === 503 || response.status === 504) {
         throw new Error('服务暂时繁忙，请稍后重试');
