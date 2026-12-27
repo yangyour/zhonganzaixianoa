@@ -40,6 +40,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	leads.POST("/:id/convert", rbac.RequireMenu(deps, "projectManage"), access("sales.leads", "convert"), access("sales.projects", "create"), s.addProject)
 	projects := sales.Group("/projects", rbac.RequireMenu(deps, "sales", "sales-core", "projectManage"))
 	s.registerUpgradeRoutes(r, leads, projects, auth, access)
+	s.registerNextgenRoutes(projects, access)
 	projects.GET("/board", access("sales.projects", "view"), s.board)
 	projects.POST("", access("sales.projects", "create"), s.addProject)
 	projects.PATCH("/:id/quick-strategy", access("sales.projects", "update"), s.quickStrategy)

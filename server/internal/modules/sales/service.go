@@ -345,7 +345,7 @@ func (s service) updateStrategy(db *gorm.DB, u *shared.AuthUser, id string, patc
 				return err
 			}
 		}
-		if err := s.projects(tx, u).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", id).Take(&p).Error; err != nil {
+		if err := s.projects(tx, u).Where(projectTenant, salesTenant(u)).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", id).Take(&p).Error; err != nil {
 			return err
 		}
 		if p.Stage == "lost" {
@@ -395,6 +395,9 @@ func (s service) updateStrategy(db *gorm.DB, u *shared.AuthUser, id string, patc
 			changes["expected_amount"] = total
 			changes["price_approved"] = false
 			changes["equipment_changed_at"] = gorm.Expr("clock_timestamp()")
+		}
+		if err := recordSlip(tx, u, p, changes); err != nil {
+			return err
 		}
 		if err := tx.Model(&p).Updates(changes).Error; err != nil {
 			return err
