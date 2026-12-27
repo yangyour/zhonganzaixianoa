@@ -927,7 +927,7 @@ export const AdminSystemPage: React.FC = () => {
       const res = await testChannelConnection(intTab);
       pushToast(`${res.message}（${res.latencyMs} ms）`, res.ok ? 'success' : 'error');
     } catch (e) {
-      const blocked = e instanceof Error && e.message.includes('(403)');
+      const blocked = e instanceof Error && 'status' in e && e.status === 403;
       pushToast(blocked ? '未获准测试连接' : '连接测试失败，请稍后重试', 'error');
     } finally {
       setTestingChannel(false);
