@@ -1,7 +1,9 @@
 """M15 / M16. Run only against the group's disposable database."""
 
+import csv
 import os
 import re
+from datetime import date, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -107,8 +109,8 @@ def test_m15_adjust_cancel_and_confirm(page, login, base_url):
     snapshot = open_hr(page, base_url, "compensation")
     assert any(r["employeeId"] == employee_id for r in snapshot["attendance"])
     assert snapshot["canManageCompensation"]
-    button = page.get_by_text("调薪 / 荣誉", exact=True)
-    button.click()
+    adjust = page.get_by_text("调薪 / 荣誉", exact=True)
+    adjust.click()
     reason = f"薪酬复核-{uuid4().hex[:10]}"
     field = page.get_by_placeholder(re.compile("填写关键业绩"))
     field.fill(reason)
@@ -117,7 +119,7 @@ def test_m15_adjust_cancel_and_confirm(page, login, base_url):
     page.get_by_role("button", name="取消", exact=True).click()
     expect(field).to_be_hidden()
     assert not requests
-    button.click()
+    adjust.click()
     expect(field).to_have_value("")
     employee = page.locator("select.oa-input:visible")
     published = next(p for p in snapshot["payroll"] if p["published"])
@@ -337,7 +339,10 @@ def test_m16_switch_agents(page, login, base_url):
         ("agent-commerce", "价格审批与 18% 毛利红线规则"),
         ("agent-delivery", "三方交接与交付 KCP1–KCP4 质量把关"),
     ):
-        page.get_by_role("button", name=re.compile(re.escape(names[agent]))).first.click()
+        button(page, "切换数字助理与历史会话").click()
+        chooser = page.get_by_role("dialog", name="选择数字助理")
+        chooser.get_by_role("button", name=re.compile(re.escape(names[agent]))).click()
+        expect(chooser).to_be_hidden()
         response = ask(page, box, question)
         assert response.request.post_data_json["agentId"] == agent
         assert response.request.post_data_json["history"] == []
@@ -643,3 +648,90 @@ def test_m15_talent_review(page, login, base_url):
     snapshot = open_hr(page, base_url, "talentReview")
     assert all(p["milestones"]["day30"] != note for p in snapshot["idp"])
     capture(page, "m15-talent")
+
+
+def test_m15_withdraw_probation(page, login, base_url):
+    login(page, "admin")
+    employee_id, name = new_archive(page, base_url)
+    button(page, "办理转正").click()
+    with page.expect_response("**/probation-convert") as event:
+        button(page, "提交转正办理").click()
+    instance_id = data(event.value)["workflowInstanceId"]
+    page.goto(base_url + "/workflow-center/my-workflow")
+    page.get_by_role("textbox", name=re.compile("搜索标题")).fill(name)
+    row = page.locator("tr").filter(has_text=name)
+    with page.expect_response("**/tasks/" + instance_id + "/action") as event:
+        button(row, "撤回").click()
+    data(event.value)
+    expect(button(row, "撤回")).to_have_count(0)
+    snapshot = open_hr(page, base_url, "employeeArchive")
+    employee, = [e for e in snapshot["employees"] if e["id"] == employee_id]
+    assert not employee.get("regularDate")
+    assert not any(m["employeeId"] == employee_id and m["event"] == "试用转正" for m in snapshot["milestones"])
+    page.locator("tbody tr").filter(has_text=name).click()
+    expect(button(page, "办理转正")).to_be_enabled()
+    expect(button(page, "晋升调岗")).to_have_count(0)
+
+
+def test_m15_competency_scores(page, login, base_url):
+    login(page, "admin")
+    open_hr(page, base_url, "competency")
+    scores = [50, 100, 65, 80, 92]
+    sliders = page.get_by_role("slider")
+    expect(sliders).to_have_count(5)
+    for slider, score in zip(sliders.all(), scores):
+        slider.fill(str(score))
+    comment = "五维校验" + uuid4().hex[:7]
+    page.locator("textarea:visible").fill(comment)
+    with page.expect_response("**/hr/competency/*") as event:
+        button(page, "保存").click()
+    result = data(event.value)
+    snapshot = open_hr(page, base_url, "competency")
+    record = next(r for r in snapshot["competency"]
+                  if r["employeeId"] == result["empId"] and r["dimensions"] == scores)
+    assert abs(record["compositeScore"] - result["compositeScore"]) < 0.01
+    employee = next(e for e in snapshot["employees"] if e["id"] == result["empId"])
+    assert employee["evaluatorNote"] == comment
+
+
+def test_m15_certificate_and_filtered_export(page, login, base_url):
+    login(page, "admin")
+    employee_id, name = new_archive(page, base_url)
+    page.get_by_role("button", name=re.compile("^学历与专业证书")).click()
+    button(page, "新增证书").click()
+    save = button(page, "归档入库")
+    expect(save).to_be_disabled()
+    cert = "资格复核-" + uuid4().hex[:7]
+    page.get_by_placeholder(re.compile("如：深信服 SCSP 安全架构专家")).fill(cert)
+    page.get_by_placeholder("如 HCIE-SEC-20912").fill("QA-" + uuid4().hex[:8])
+    dates = page.get_by_role("dialog").filter(has=save).locator('input[type="date"]')
+    today = date.today()
+    dates.first.fill(today.isoformat())
+    dates.last.fill((today - timedelta(days=1)).isoformat())
+    with page.expect_response("**/hr/employees/*/certificates") as invalid:
+        save.click()
+    assert invalid.value.status == 400
+    expires = today + timedelta(days=15)
+    if (expires.month, expires.day) == (2, 29):
+        expires += timedelta(days=1)
+    dates.last.fill(expires.isoformat())
+    with page.expect_response("**/hr/employees/*/certificates") as created:
+        save.click()
+    created_cert = data(created.value)
+    assert created_cert["employeeId"] == employee_id
+    expect(save).to_be_hidden()
+    with page.expect_response("**/certificates/*/renew") as renewed:
+        button(page, "续期").click()
+    data(renewed.value)
+    snapshot = open_hr(page, base_url, "employeeArchive")
+    record, = [c for c in snapshot["certificates"] if c["name"] == cert]
+    assert record["id"] == created_cert["id"] and record["employeeId"] == employee_id
+    assert record["expireDate"] == expires.replace(year=expires.year + 2).isoformat()
+    page.get_by_placeholder("搜索姓名、工号", exact=True).fill(name)
+    expect(page.locator("tbody tr.oa-row")).to_have_count(1)
+    with page.expect_download() as download:
+        button(page, "导出").click()
+    with download.value.path().open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == 1 and rows[0]["姓名"] == name
+    assert not any("薪" in col for col in rows[0])
