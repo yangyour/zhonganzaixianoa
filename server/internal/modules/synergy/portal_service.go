@@ -76,7 +76,80 @@ func canonicalStage(raw string) string {
 	}
 }
 
-func isStrategicBrand(brand string) bool {
+// 目标按当年负责人和品牌匹配。显式关闭的产品线优先于厂家默认值。
+func markStrategic(db *gorm.DB, schema map[string]map[string]bool, data dataSet) error {
+	targets := map[string]string{}
+	ids := []string{}
+	for _, t := range data["tgt_sales_targets"] {
+		if id := t.text("id"); id != "" {
+			targets[id] = t.owner()
+			ids = append(ids, id)
+		}
+	}
+	type key struct{ owner, brand string }
+	norm := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+	vendors := map[string]bool{}
+	aliases := map[string]string{}
+	if cols := schema["sys_upstream_vendors"]; cols["is_strategic"] {
+		var rows []struct {
+			DisplayName, VendorCode string
+			Aliases                 []string `gorm:"column:aliases_json;serializer:json"`
+			IsStrategic             bool
+		}
+		q := db.Table("sys_upstream_vendors")
+		if cols["enabled"] {
+			q = q.Where("enabled")
+		}
+		if err := q.Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, v := range rows {
+			brand := norm(v.DisplayName)
+			vendors[brand] = v.IsStrategic
+			for _, a := range append(v.Aliases, v.VendorCode) {
+				if a != "" {
+					aliases[norm(a)] = brand
+				}
+			}
+		}
+	}
+	canonical := func(b string) string {
+		b = norm(b)
+		if v, ok := aliases[b]; ok {
+			return v
+		}
+		return b
+	}
+	lines := map[key]bool{}
+	if len(ids) > 0 && schema["tgt_sales_product_lines"]["is_strategic"] {
+		var rows []struct {
+			TargetID, Brand string
+			IsStrategic     bool
+		}
+		if err := db.Table("tgt_sales_product_lines").Select("target_id,brand,is_strategic").Where("target_id IN ?", ids).Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, r := range rows {
+			lines[key{targets[r.TargetID], canonical(r.Brand)}] = r.IsStrategic
+		}
+	}
+	for _, r := range data["com_sales_contracts"] {
+		b := canonical(r.text("brand"))
+		strategic, ok := lines[key{r.owner(), b}]
+		if !ok {
+			strategic = vendors[b]
+		}
+		r["isStrategic"] = strategic
+	}
+	return nil
+}
+
+// 仅兼容未带战略标记的旧快照。实时数据始终使用 markStrategic 的明确结果。
+func isStrategicBrand(c fact) bool {
+	if v, ok := c["isStrategic"].(bool); ok {
+		return v
+	}
+	brand := c.text("brand")
 	switch strings.TrimSpace(brand) {
 	case "深信服", "华为", "长亭", "安恒", "IP-guard", "IPG":
 		return true
@@ -254,7 +327,7 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 	ctx, u := c.Request.Context(), shared.CurrentUser(c)
 	db := m.db(ctx)
 	tables := sourceList(role)
-	inspectTables := append(append([]string{}, tables...), "sys_users", "sys_depts", "sal_project_attachments", "sal_project_analyses", "wf_instances", "wf_approval_logs", "op_renewal_projects")
+	inspectTables := append(append([]string{}, tables...), "sys_users", "sys_depts", "tgt_sales_product_lines", "sys_upstream_vendors", "sal_project_attachments", "sal_project_analyses", "wf_instances", "wf_approval_logs", "op_renewal_projects")
 	var columns []struct{ TableName, ColumnName string }
 	err := db.Raw(`SELECT table_name,column_name FROM information_schema.columns
  WHERE table_schema=current_schema() AND table_name IN ?`, inspectTables).Scan(&columns).Error
@@ -563,6 +636,11 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 					"date":    p.text("stageEnteredAt", "expectedSignDate"),
 				})
 			}
+		}
+	}
+	if role == "portal" {
+		if err := markStrategic(db, schema, data); err != nil {
+			return nil, err
 		}
 	}
 	return data, nil
@@ -887,7 +965,7 @@ func portalStats(data dataSet, period string, now time.Time) gin.H {
 		direct += a
 		signed += a
 		s := 0.0
-		if isStrategicBrand(c.text("brand")) {
+		if isStrategicBrand(c) {
 			s = a
 		}
 		paid := c.num("receivedAmount") / 10000

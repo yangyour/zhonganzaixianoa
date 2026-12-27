@@ -29,6 +29,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 			response.Forbidden(c, "未开通客户档案")
 		}
 	})
+	h.registerUpgrades(r, g)
 	g.GET("/directory", h.directory)
 	g.GET("/staff", h.staff)
 	g.GET("/transfers", h.transfers)

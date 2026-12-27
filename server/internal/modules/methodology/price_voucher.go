@@ -30,6 +30,7 @@ const (
 var errVoucherStorage = errors.New("批文未上传，请检查存储设置")
 
 type voucherInfo struct {
+	ValidUntil  string `json:"validUntil,omitempty"`
 	Name        string `json:"name"`
 	Size        int64  `json:"size"`
 	ContentType string `json:"contentType"`
@@ -86,6 +87,13 @@ func (s service) uploadQuoteFiles(c *gin.Context, db *gorm.DB, u *shared.AuthUse
 	if !s.mayAttach(db, u, p.OwnerID) {
 		return denied
 	}
+	var dates struct{ Payments, PurchaseLines []struct{ ValidUntil string } }
+	if err := json.Unmarshal([]byte(c.PostForm("quote")), &dates); err != nil {
+		return invalid("请检查批文有效期")
+	}
+	if dates.Payments == nil {
+		dates.Payments = dates.PurchaseLines
+	}
 	var total int64
 	for key, parts := range files {
 		index, err := strconv.Atoi(strings.TrimPrefix(key, "voucher-"))
@@ -95,6 +103,13 @@ func (s service) uploadQuoteFiles(c *gin.Context, db *gorm.DB, u *shared.AuthUse
 		total += parts[0].Size
 		if total > voucherLimit {
 			return invalid("批文合计不能超过 32 MB")
+		}
+		if index < len(dates.Payments) && dates.Payments[index].ValidUntil != "" {
+			until := dates.Payments[index].ValidUntil
+			if _, err := time.Parse(time.DateOnly, until); err != nil {
+				return invalid("请检查批文有效期")
+			}
+			payments[index].Voucher = &voucherInfo{ValidUntil: until}
 		}
 		if err := s.storePriceFile(c, u, &payments[index], parts[0]); err != nil {
 			return err
@@ -210,6 +225,11 @@ func (s service) uploadPriceVoucher(c *gin.Context) {
 		response.BadRequest(c, "请选择一份批文")
 		return
 	}
+	until := strings.TrimSpace(c.PostForm("validUntil"))
+	if _, err := time.Parse(time.DateOnly, until); until != "" && err != nil {
+		response.BadRequest(c, "请检查批文有效期")
+		return
+	}
 	var upload Payment
 	err = s.storePriceFile(c, u, &upload, c.Request.MultipartForm.File["file"][0])
 	if err == nil {
@@ -233,7 +253,7 @@ func (s service) uploadPriceVoucher(c *gin.Context) {
 			if res.RowsAffected != 1 {
 				return invalid("本行已上传批文")
 			}
-			return nil
+			return saveVoucherExpiry(tx, p.ID, until)
 		})
 	}
 	if err != nil {
@@ -243,7 +263,7 @@ func (s service) uploadPriceVoucher(c *gin.Context) {
 	}
 	out := gin.H{"approvalId": a.ID, "paymentId": c.Param("payment"), "uploaded": true}
 	if s.deps.Perm.HasAction(c.Request.Context(), u, "data", "download") {
-		out["voucher"] = voucherInfo{Name: upload.VoucherName, Size: upload.VoucherSize, ContentType: upload.VoucherType}
+		out["voucher"] = voucherInfo{ValidUntil: until, Name: upload.VoucherName, Size: upload.VoucherSize, ContentType: upload.VoucherType}
 	}
 	response.OK(c, out)
 }
@@ -278,4 +298,21 @@ func (s service) downloadPriceVoucher(c *gin.Context) {
 		"Content-Disposition": mime.FormatMediaType("attachment", map[string]string{"filename": p.VoucherName}),
 		"Cache-Control":       "private, no-store", "X-Content-Type-Options": "nosniff",
 	})
+}
+
+// 随单上传要等付款行生成主键后，在同一事务内保存有效期。
+func (p *Payment) AfterCreate(tx *gorm.DB) error {
+	if p.Voucher == nil || !p.validVoucher() {
+		return nil
+	}
+	until := p.Voucher.ValidUntil
+	p.Voucher = nil
+	return saveVoucherExpiry(tx, p.ID, until)
+}
+
+func saveVoucherExpiry(tx *gorm.DB, id int64, until string) error {
+	if until == "" {
+		return nil
+	}
+	return tx.Exec("INSERT INTO sal_price_vouchers(payment_id,valid_until) VALUES (?,?::date) ON CONFLICT(payment_id) DO UPDATE SET valid_until=excluded.valid_until", id, until).Error
 }
