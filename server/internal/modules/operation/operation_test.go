@@ -399,6 +399,17 @@ func TestOperationPostgres(t *testing.T) {
 	if n, err := GenerateRenewals(ctx, deps); err != nil || n != 0 {
 		t.Fatalf("重复派生 %d %v", n, err)
 	}
+	exec("SAVEPOINT long_notice")
+	exec(`CREATE TABLE sys_configs(config_key text PRIMARY KEY,config_value text);
+ INSERT INTO sys_configs VALUES ('operation.renewal.notice_days','120')`)
+	if n, err := GenerateRenewals(ctx, deps); err != nil || n != 1 {
+		t.Fatal("未覆盖第 91 天", n, err)
+	}
+	extended, err := s.matrix(tx, u, "contract")
+	if err != nil || len(extended) == 0 || extended[0].ExpiringAssetCount != 14 {
+		t.Fatal("原厂矩阵提醒范围不符", err)
+	}
+	exec("ROLLBACK TO SAVEPOINT long_notice")
 	var snapshots int64
 	if err := tx.Table("op_renewal_items i").Joins("JOIN op_renewal_projects r ON r.id=i.renewal_id").Where("r.owner_id='u' AND i.quantity=2").Count(&snapshots).Error; err != nil || snapshots != 6 {
 		t.Fatalf("renewal snapshot/owner: %d (%v)", snapshots, err)

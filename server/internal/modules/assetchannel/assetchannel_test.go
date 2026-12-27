@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm/logger"
 	"zhonganoa-server/internal/config"
 	"zhonganoa-server/internal/database"
+	"zhonganoa-server/internal/modules/operation"
 	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/shared"
 )
@@ -29,13 +30,13 @@ func TestCustomerGrouping(t *testing.T) {
 		{CustomerID: "a", CustomerName: "甲", VendorBrand: "H3C", Quantity: 2, ServiceEnd: "2027-01-01"},
 		{CustomerID: "a", CustomerName: "甲", VendorBrand: "IP-guard", Quantity: 1, ServiceEnd: "2027-05-01"},
 	}
-	groups := groupAssets(rows, today, "", "")
+	groups := groupAssets(rows, today, "", "", 90)
 	if len(groups) != 2 || len(groups[0].Items) != 3 || groups[0].TotalUnits != 13 || groups[1].TotalUnits != 4 ||
 		groups[0].NearestExpiry != "2027-01-01" || !slices.Equal(groups[0].Brands, []string{"IP-guard", "华三"}) ||
 		groups[0].WarrantySummary["expiring90"] != 2 || groups[0].WarrantySummary["active"] != 11 || groups[1].WarrantySummary["expired"] != 4 {
 		t.Fatalf("客户聚合有误: %+v", groups)
 	}
-	filtered := groupAssets(rows, today, "H3C", "expiring90")
+	filtered := groupAssets(rows, today, "H3C", "expiring90", 90)
 	if len(filtered) != 1 || filtered[0].CustomerID != "a" || filtered[0].TotalUnits != 2 || len(filtered[0].Items) != 1 {
 		t.Fatalf("交叉筛选有误: %+v", filtered)
 	}
@@ -51,12 +52,12 @@ func TestWarrantyCalendarBoundaries(t *testing.T) {
 		status string
 	}{{-1, "expired"}, {0, "expiring90"}, {1, "expiring90"}, {90, "expiring90"}, {91, "active"}} {
 		a := Asset{ServiceStart: "2027-01-01", ServiceEnd: Date(today.AddDate(0, 0, tc.days).Format(time.DateOnly))}
-		got := warranty(a, today)
+		got := warranty(a, today, 90)
 		if got.RemainingDays != tc.days || got.WarrantyStatus != tc.status || got.InWarranty != (tc.days >= 0) {
 			t.Errorf("剩余 %d 天: %+v", tc.days, got)
 		}
 	}
-	if warranty(Asset{ServiceStart: "2028-03-01", ServiceEnd: "2028-12-31"}, today).InWarranty {
+	if warranty(Asset{ServiceStart: "2028-03-01", ServiceEnd: "2028-12-31"}, today, 90).InWarranty {
 		t.Fatal("尚未起保")
 	}
 }
@@ -97,7 +98,7 @@ func TestAnalyticsExtrasSummary(t *testing.T) {
 			Status:       "预警跟进",
 		},
 	}
-	sum, trend, partnerRows := buildAnalyticsExtras(rows, "ALL", now)
+	sum, trend, partnerRows := buildAnalyticsExtras(rows, "ALL", now, operation.CRMRule{ChannelInactiveWarnDays: 14})
 	if sum.PartnerCount != 2 || sum.ActivePartnerCount != 1 || sum.OverdueCount != 1 {
 		t.Fatalf("unexpected counts: %+v", sum)
 	}
@@ -106,6 +107,19 @@ func TestAnalyticsExtrasSummary(t *testing.T) {
 	}
 	if len(trend) != 6 || len(partnerRows) != 2 || partnerRows[0].Tier != "金牌总代" || partnerRows[0].CreditLevel != "AAA" {
 		t.Fatalf("unexpected trend/partnerRows: %+v %+v", trend, partnerRows)
+	}
+}
+
+func TestConfiguredChannelRules(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	last := now.AddDate(0, 0, -8)
+	rules := operation.CRMRule{ChannelInactiveWarnDays: 7, ChannelRebateRates: []operation.ChannelRate{{Level: "金牌总代", RebatePct: 7.25, DefaultTargetWan: 88}}}
+	sum, _, rows := buildAnalyticsExtras([]partner{{Level: "金牌总代", LastVisitAt: &last}}, "ALL", now, rules)
+	if sum.OverdueCount != 1 || rows[0].RebateRate != "7.25%" || rows[0].Target != 88 {
+		t.Fatal(sum, rows)
+	}
+	if partnerRebateRate("核心银牌", nil) != "5.0%" {
+		t.Fatal("银牌返点回落错误")
 	}
 }
 
@@ -259,6 +273,17 @@ func TestPostgres(t *testing.T) {
 		check(get("/assets/sn-lookup?q=FORM-1"), result.Data.ID, "交换机", "S1", "华三", "XS-1", "维保合同", "2028-01-01")
 		request(t, r, "POST", "/assets", `{"id":"ast-004","serviceEnd":"2030-01-01"}`, 404)
 		request(t, r, "PUT", "/assets/"+result.Data.ID, `{"customerId":"crm:002085"}`, 400)
+	})
+	t.Run("ConfiguredWarranty", func(t *testing.T) {
+		exec("SAVEPOINT warranty")
+		defer exec("ROLLBACK TO SAVEPOINT warranty")
+		exec(`CREATE TABLE sys_configs(config_key text PRIMARY KEY,config_value text);
+ INSERT INTO sys_configs VALUES ('operation.renewal.notice_days','120');
+ UPDATE crm_customer_assets SET service_start=current_date-1,service_end=current_date+120 WHERE sn_code='FORM-1'`)
+		check(get("/assets/sn-lookup?q=FORM-1"), `"warrantyStatus":"expiring90"`)
+		check(get("/assets/grouped-by-customer?warrantyStatus=expiring90"), "FORM-1")
+		exec("UPDATE sys_configs SET config_value='119'")
+		check(get("/assets/sn-lookup?q=FORM-1"), `"warrantyStatus":"active"`)
 	})
 	t.Run("CustomerRename", func(t *testing.T) {
 		exec("SAVEPOINT rename_customer")

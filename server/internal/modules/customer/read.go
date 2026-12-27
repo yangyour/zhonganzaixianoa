@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"zhonganoa-server/internal/modules/operation"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -21,6 +22,7 @@ var tiers = []string{"明星客户", "金牛客户", "潜力客户", "常规客�
 
 // Deliberately separate from the private model, including the SELECT projection.
 type directoryEntry struct {
+	IsSilent           bool   `json:"-" gorm:"->"`
 	Code               string `json:"code,omitempty"`
 	CreditCode         string `json:"creditCode,omitempty"`
 	CanViewDetail      *bool  `json:"canViewDetail,omitempty"`
@@ -37,12 +39,15 @@ type directoryEntry struct {
 }
 
 type customer struct {
-	CoopCount         int `json:"coopCount" gorm:"-"`
-	ProjectCount      int `json:"projectCount" gorm:"-"`
-	TransferableCount int `json:"transferableCount" gorm:"-"`
-	WonCount          int `json:"wonCount" gorm:"-"`
-	LostCount         int `json:"lostCount" gorm:"-"`
-	RenewalCount      int `json:"renewalCount" gorm:"-"`
+	IsSilent          bool   `json:"isSilent" gorm:"->"`
+	UnfollowedDays    int    `json:"unfollowedDays" gorm:"->"`
+	ActiveStatus      string `json:"activeStatus" gorm:"-"`
+	CoopCount         int    `json:"coopCount" gorm:"-"`
+	ProjectCount      int    `json:"projectCount" gorm:"-"`
+	TransferableCount int    `json:"transferableCount" gorm:"-"`
+	WonCount          int    `json:"wonCount" gorm:"-"`
+	LostCount         int    `json:"lostCount" gorm:"-"`
+	RenewalCount      int    `json:"renewalCount" gorm:"-"`
 
 	PreSalesOwner   string       `json:"preSalesOwner" gorm:"->"`
 	AfterSalesOwner string       `json:"afterSalesOwner" gorm:"->"`
@@ -105,7 +110,26 @@ func search(q *gorm.DB, c *gin.Context, code string) *gorm.DB {
 	return q
 }
 
+const silenceDaysSQL = `greatest(0,(now() AT TIME ZONE 'Asia/Shanghai')::date-
+ (coalesce(last_follow_at,created_at) AT TIME ZONE 'Asia/Shanghai')::date)`
+
+func (row *customer) activity() {
+	switch {
+	case row.IsSilent || row.FollowStatus == "低活跃" || row.FollowStatus == "待跟进":
+		row.ActiveStatus = "低活跃"
+	case row.FollowStatus == "高活跃":
+		row.ActiveStatus = "高活跃"
+	default:
+		row.ActiveStatus = "正常"
+	}
+}
+
 func (h handler) directory(c *gin.Context) {
+	rules, err := operation.ReadCRM(h.db(c))
+	if err != nil {
+		fail(c, err)
+		return
+	}
 	u := shared.CurrentUser(c)
 	rows := []directoryEntry{}
 	code := strings.ToUpper(normalize(c.Query("creditCode")))
@@ -119,15 +143,20 @@ func (h handler) directory(c *gin.Context) {
 		q = q.Where("owner_id='' OR NOT EXISTS (SELECT 1 FROM sys_users WHERE id=crm_customers.owner_id AND status='active')")
 	}
 	visible := h.scoped(h.db(c), u).Select("id")
-	q = q.Select(`id,code,name,industry,tier,owner_id,owner_name,dept_name,follow_status,
+	q = q.Select(`id,code,name,industry,tier,owner_id,owner_name,dept_name,follow_status,`+silenceDaysSQL+`>=? AS is_silent,
     CASE WHEN credit_code=? THEN credit_code ELSE '' END AS credit_code,
     id IN (?) AS can_view_detail,
     NOT EXISTS (SELECT 1 FROM sys_users WHERE id=crm_customers.owner_id AND status='active') AS owner_resigned,
   owner_id <> ? AND NOT EXISTS (SELECT 1 FROM crm_customer_claim_requests r
-   WHERE r.customer_id=crm_customers.id AND r.applicant_id=? AND r.status='pending') AS can_request_transfer`, code, visible, u.ID, u.ID)
+   WHERE r.customer_id=crm_customers.id AND r.applicant_id=? AND r.status='pending') AS can_request_transfer`, rules.CustomerSilenceDays, code, visible, u.ID, u.ID)
 	if err := q.Order("code").Find(&rows).Error; err != nil {
 		fail(c, err)
 		return
+	}
+	for i := range rows {
+		if rows[i].IsSilent {
+			rows[i].FollowStatus = "低活跃"
+		}
 	}
 	response.OK(c, rows)
 }
@@ -189,10 +218,15 @@ func aggregate(rows []customer) summary {
 }
 
 func privateFields(q *gorm.DB, u *shared.AuthUser) *gorm.DB {
-	return q.Select(`crm_customers.*,
+	rules, err := operation.ReadCRM(q.Session(&gorm.Session{NewDB: true}))
+	if err != nil {
+		q.AddError(err)
+		return q
+	}
+	return q.Select(`crm_customers.*,`+silenceDaysSQL+` AS unfollowed_days,`+silenceDaysSQL+`>=? AS is_silent,
  (SELECT name FROM sys_users WHERE id=crm_customers.pre_sales_owner_id) AS pre_sales_owner,
  (SELECT name FROM sys_users WHERE id=crm_customers.delivery_owner_id) AS after_sales_owner,
- EXISTS (SELECT 1 FROM crm_customer_follows f WHERE f.customer_id=crm_customers.id AND f.user_id=?) AS followed`, u.ID)
+ EXISTS (SELECT 1 FROM crm_customer_follows f WHERE f.customer_id=crm_customers.id AND f.user_id=?) AS followed`, rules.CustomerSilenceDays, u.ID)
 }
 
 func (h handler) list(c *gin.Context) {
@@ -221,6 +255,9 @@ func (h handler) list(c *gin.Context) {
 	if err := h.performance(c, h.db(c), rows); err != nil {
 		fail(c, err)
 		return
+	}
+	for i := range rows {
+		rows[i].activity()
 	}
 	data := gin.H{"items": rows, "total": len(rows), "period": c.DefaultQuery("period", "all")}
 	if !h.allowed(c, "field", "unmaskAmount") {
@@ -297,6 +334,7 @@ func (h handler) profile(c *gin.Context) {
 	if !h.allowed(c, "field", "unmaskAmount") {
 		row.hideAmounts()
 	}
+	row.activity()
 	data["customer"], data["contacts"], data["transfers"] = row, contacts, history
 	response.OK(c, data)
 }

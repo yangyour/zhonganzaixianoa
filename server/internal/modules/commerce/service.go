@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -75,28 +76,37 @@ func (s *contract) advance(f features) {
 	}
 }
 
-func (s *contract) warn(now time.Time) {
-	s.Warning, s.DaysToExpiry = "", nil
-	if len(s.DueDate) < 10 {
-		return
-	}
-	s.DueDate = s.DueDate[:10]
-	if s.PaymentTermDays <= 0 || s.ReceivedAmount >= s.TotalAmount {
-		return
-	}
-	due, err := time.ParseInLocation(time.DateOnly, s.DueDate, beijing)
+func expiryWarning(now time.Time, date string, limit int) (string, *int) {
+	due, err := time.ParseInLocation(time.DateOnly, date, beijing)
 	if err != nil {
-		return
+		return "", nil
 	}
 	y, m, d := now.In(beijing).Date()
 	days := int(due.Sub(time.Date(y, m, d, 0, 0, 0, 0, beijing)) / (24 * time.Hour))
-	s.DaysToExpiry = &days
-	switch {
-	case days < 0:
-		s.Warning = "超期"
-	case days <= 7:
-		s.Warning = "7天临期"
+	if days < 0 {
+		return "超期", &days
 	}
+	if days <= limit {
+		return fmt.Sprintf("%d天临期", limit), &days
+	}
+	return "", &days
+}
+
+func (s *contract) warn(now time.Time, limit int) {
+	s.Warning, s.DaysToExpiry = "", nil
+	if len(s.DueDate) < 10 || s.PaymentTermDays <= 0 || s.ReceivedAmount >= s.TotalAmount {
+		return
+	}
+	s.DueDate = s.DueDate[:10]
+	s.Warning, s.DaysToExpiry = expiryWarning(now, s.DueDate, limit)
+}
+
+func (p *purchase) warn(now time.Time, limit int) {
+	p.Warning, p.DaysToExpiry = "", nil
+	if p.DueDate == nil || p.PaidAmount >= p.TotalAmount || p.Status == "已驳回" || p.Status == "已撤回" || p.Status == "已作废" {
+		return
+	}
+	p.Warning, p.DaysToExpiry = expiryWarning(now, p.DueDate.Format(time.DateOnly), limit)
 }
 
 // 所有写入先锁销售合同，再按需锁采购单和流水。取得锁后重新读子单，避免等锁前的快照过期。
@@ -226,14 +236,13 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 		if in.InvoiceNo == "" {
 			in.InvoiceNo = "FP-" + id
 		}
-		if in.InvoiceType == "" {
-			in.InvoiceType = "增值税专用发票"
+		rules, err := loadCommerce(tx)
+		if err != nil {
+			return nil, err
 		}
-		row["invoice_no"], row["invoice_type"] = in.InvoiceNo, in.InvoiceType
-		rate := 13.0
-		if strings.Contains(in.InvoiceType, "6%") {
-			rate = 6
-		}
+		label, rate := rules.invoice(in.InvoiceType)
+		in.InvoiceType = label
+		row["invoice_no"], row["invoice_type"] = in.InvoiceNo, label
 		if in.TaxRate != nil {
 			rate = *in.TaxRate
 		}
@@ -327,7 +336,10 @@ func (m module) createPurchase(tx *gorm.DB, u *shared.AuthUser, f features, in p
 		return p, err
 	}
 	now := time.Now()
-	orderNo := "ZA-CG-" + now.In(beijing).Format("20060102") + "-" + strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:6])
+	orderNo, err := NextNumber(tx, "purchase_contract", now, "ZA-CG-"+now.In(beijing).Format("20060102")+"-"+strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:6]))
+	if err != nil {
+		return p, err
+	}
 	p = purchase{ID: uuid.NewString(), DueDate: in.DueDate, OrderNo: orderNo, ContractID: s.ID, Title: in.Title, SupplierName: in.SupplierName, Brand: in.Brand, Remark: in.Remark, TotalAmount: in.Amount, Status: "待审批", CreatedAt: now}
 	orders := tx.Table("com_purchase_orders")
 	if p.DueDate == nil {
@@ -497,13 +509,15 @@ func (m module) seal(tx *gorm.DB, u *shared.AuthUser, s contract, f features, in
 	}
 	now := time.Now().In(beijing)
 	s.Sealed, s.SealedAt, s.SealedBy, s.SignerName = true, &now, u.ID, u.Name
-	if in.TemplateType == "" {
-		in.TemplateType = "sales"
+	tmpl, err := sealTemplate(tx, in)
+	if err != nil {
+		return s, err
 	}
-	if in.TemplateType != "sales" && in.TemplateType != "service" {
-		return s, badRequest("合同模板无效")
+	s.SealTemplate = tmpl.TemplateType
+	if s.SealTemplate == "" {
+		s.SealTemplate = tmpl.Code
 	}
-	s.SealTemplate = in.TemplateType
+	s.SealCode = tmpl.SealCode
 	s.PerforationSeal = in.IncludePerforationSeal == nil || *in.IncludePerforationSeal
 	s.SealedPDFKey = "commerce/seals/" + uuid.NewString() + ".pdf"
 	if m.deps.MinIO == nil {
@@ -516,13 +530,17 @@ func (m module) seal(tx *gorm.DB, u *shared.AuthUser, s contract, f features, in
 	if err := validateLines(lines, s.TotalAmount); err != nil {
 		return s, err
 	}
-	pdf := contractPDF(s, lines)
+	pdf := contractPDF(s, lines, tmpl)
 	ctx, cancel := context.WithTimeout(tx.Statement.Context, 10*time.Second)
 	defer cancel()
 	if _, err := m.deps.MinIO.PutObject(ctx, "zhonganoa-files", s.SealedPDFKey, bytes.NewReader(pdf), int64(len(pdf)), minio.PutObjectOptions{ContentType: "application/pdf"}); err != nil {
 		return s, err
 	}
-	if err := tx.Table("com_sales_contracts").Where("id=?", s.ID).Updates(map[string]any{"sealed": true, "sealed_at": now, "sealed_by": u.ID, "signer_name": u.Name, "sealed_pdf_key": s.SealedPDFKey, "seal_template": s.SealTemplate, "perforation_seal": s.PerforationSeal}).Error; err != nil {
+	patch := map[string]any{"sealed": true, "sealed_at": now, "sealed_by": u.ID, "signer_name": u.Name, "sealed_pdf_key": s.SealedPDFKey, "seal_template": s.SealTemplate, "perforation_seal": s.PerforationSeal}
+	if tmpl.ID != "" {
+		patch["seal_code"] = tmpl.SealCode
+	}
+	if err := tx.Table("com_sales_contracts").Where("id=?", s.ID).Updates(patch).Error; err != nil {
 		return s, err
 	}
 	return s, m.progress(tx, u, s.ID, f)

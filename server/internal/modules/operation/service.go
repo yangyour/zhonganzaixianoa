@@ -64,14 +64,9 @@ func (s service) generate(ctx context.Context, u *shared.AuthUser) (int64, error
 		assets = s.assets(db, u)
 	}
 	// 目标年度取到期年份。同一设备跨年反复扫描，也只生成一个续费单。
-	days := 90
-	if db.Migrator().HasTable("sys_configs") {
-		// The parameter can shorten the default window, never include assets beyond 90 days.
-		if err := db.Raw(`SELECT coalesce(max(CASE WHEN config_value ~ '^[0-9]{1,2}$'
-                THEN least(config_value::int,90) END),90)
-            FROM sys_configs WHERE config_key='operation.renewal.notice_days' AND is_builtin`).Row().Scan(&days); err != nil {
-			return 0, err
-		}
+	days, err := RenewalNoticeDays(db)
+	if err != nil {
+		return 0, err
 	}
 	// Asset owner fields can predate a CRM handover. Always assign to the current owner.
 	result := db.Exec(brandNamesSQL+`, due AS (
@@ -100,7 +95,8 @@ func (s service) generate(ctx context.Context, u *shared.AuthUser) (int64, error
 // 对同一品牌的大小写与重复别名只保留一条映射，避免重复累计。
 const brandNamesSQL = `WITH names AS (
  SELECT DISTINCT ON (lower(btrim(alias))) vendor_code,display_name,lower(btrim(alias)) AS name
- FROM sys_upstream_vendors, LATERAL jsonb_array_elements_text(aliases_json || jsonb_build_array(display_name)) AS t(alias)
+ FROM sys_upstream_vendors v, LATERAL jsonb_array_elements_text(aliases_json || jsonb_build_array(display_name,vendor_code)) AS t(alias)
+ WHERE coalesce((to_jsonb(v)->>'enabled')::boolean,true)
  ORDER BY lower(btrim(alias)),sort_order,vendor_code
 )`
 
@@ -131,7 +127,7 @@ const matrixSQL = brandNamesSQL + `, contracts AS (
 ), assets AS (
  SELECT n.vendor_code,jsonb_agg(DISTINCT a.customer_name) AS names,
  sum(a.quantity) FILTER (WHERE ` + today + ` BETWEEN a.service_start AND a.service_end) AS qty,
- sum(a.quantity) FILTER (WHERE a.service_start<=` + today + ` AND a.service_end BETWEEN ` + today + ` AND ` + today + `+90) AS expiring,
+ sum(a.quantity) FILTER (WHERE a.service_start<=` + today + ` AND a.service_end BETWEEN ` + today + ` AND ` + today + `+?::int) AS expiring,
  jsonb_agg(jsonb_build_object('sourceType','asset','sourceLabel','客户资产','id',a.id,
  'code',coalesce(nullif(a.sn_code,''),a.gateway_id),'snCode',a.sn_code,'contractCode',a.contract_no,
  'customerId',a.customer_id,'customer',a.customer_name,'owner',coalesce(u.name,''),'title',a.product_model,
@@ -142,6 +138,7 @@ const matrixSQL = brandNamesSQL + `, contracts AS (
  GROUP BY n.vendor_code
 )
 SELECT v.vendor_code,v.display_name AS brand,v.sort_order,v.required_certs_count,
+ coalesce((to_jsonb(v)->>'is_strategic')::boolean,false) AS is_strategic,
  CASE WHEN ? THEN v.tier_target_amount END AS tier_target_amount,
  CASE WHEN ? THEN coalesce(signed,0) END AS contract_amount,
  CASE WHEN ? THEN coalesce(pipeline,0)+coalesce(op_amount,0) END AS pipeline_amount,
@@ -150,7 +147,8 @@ SELECT v.vendor_code,v.display_name AS brand,v.sort_order,v.required_certs_count
  (coalesce(c.details,'[]') || coalesce(a.details,'[]') || coalesce(o.details,'[]'))::text AS details
 FROM sys_upstream_vendors v LEFT JOIN contracts c USING (vendor_code)
  LEFT JOIN projects p USING (vendor_code) LEFT JOIN assets a USING (vendor_code) LEFT JOIN operations o USING (vendor_code)
-ORDER BY v.sort_order,v.vendor_code`
+WHERE coalesce((to_jsonb(v)->>'enabled')::boolean,true)
+ ORDER BY v.sort_order,v.vendor_code`
 
 func (s service) contracts(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
 	return s.scoped(db, u, "com_sales_contracts").Where("status IN ?", []string{"已签约", "已生效", "履约中", "已完成"})
@@ -164,7 +162,11 @@ func (s service) matrix(db *gorm.DB, u *shared.AuthUser, by string) ([]vendor, e
 		operations = operations.Where("false")
 	}
 	var rows []vendor
-	err := db.Raw(matrixSQL, show, s.contracts(db, u), projects, show, operations, s.assets(db, u), show, show, show).Scan(&rows).Error
+	days, err := RenewalNoticeDays(db)
+	if err != nil {
+		return nil, err
+	}
+	err = db.Raw(matrixSQL, show, s.contracts(db, u), projects, show, operations, days, s.assets(db, u), show, show, show).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}

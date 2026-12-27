@@ -2,6 +2,7 @@ package operation
 
 import (
 	"github.com/gin-gonic/gin"
+	"zhonganoa-server/internal/modules/commerce"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -13,6 +14,12 @@ const (
 
 func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	s := service{deps}
+	admin := r.Group("/admin/rules", commerce.RuleAccess(true))
+	admin.GET("/vendors", s.vendors)
+	admin.POST("/vendors", s.vendors)
+	admin.PUT("/vendors/:code", s.vendors)
+	admin.DELETE("/vendors/:code", s.vendors)
+	r.GET("/rules/public/vendors", commerce.RuleAccess(false), s.vendors)
 	op := r.Group("/operations")
 	access := func(feature, action string) gin.HandlerFunc {
 		return func(c *gin.Context) {

@@ -172,12 +172,17 @@ func (m module) submitDocument(c *gin.Context, in documentInput, template string
 			}
 			return err
 		}
+		rules, err := loadCommerce(tx)
+		if err != nil {
+			return err
+		}
 		if isPurchase {
 			var p purchase
 			if err := m.scoped(tx, u).Joins("JOIN com_purchase_orders p ON p.contract_id=c.id").Select("p.*,c.contract_no AS linked_contract_code,c.owner_name,"+purchaseWorkflow).Where("p.id=?", r.RelatedBizID).Take(&p).Error; err != nil {
 				return err
 			}
 			p.enrich()
+			p.warn(time.Now(), rules.PurchaseOverdueWarningDays)
 			p.mask(m.unmasked(c))
 			out = p
 		} else {
@@ -185,6 +190,7 @@ func (m module) submitDocument(c *gin.Context, in documentInput, template string
 			if err := m.contracts(tx, u, f).Where("c.id=?", r.RelatedBizID).Take(&sale).Error; err != nil {
 				return err
 			}
+			sale.warn(time.Now(), rules.OverdueWarningDays)
 			out = sale
 		}
 		if drawer != nil {

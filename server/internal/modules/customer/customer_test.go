@@ -208,6 +208,25 @@ func TestCustomerPostgres(t *testing.T) {
 		}
 		return res.Data.ID
 	}
+	t.Run("ConfiguredSilenceAndWarranty", func(t *testing.T) {
+		exec("SAVEPOINT silence")
+		defer exec("ROLLBACK TO SAVEPOINT silence")
+		exec(`CREATE TABLE sys_configs(config_key text PRIMARY KEY,config_value text);
+ INSERT INTO sys_configs VALUES ('sales.pool.recycle_days','12'),('operation.renewal.notice_days','150');
+ UPDATE crm_customers SET last_follow_at=now()-interval '15 days' WHERE id='crm:002082';
+ UPDATE crm_customer_assets SET service_start=current_date-1,service_end=current_date+120 WHERE customer_id='crm:002082'`)
+		raw := call(t, "GET", "/crm:002082/360", "", 200)
+		if !strings.Contains(raw, `"isSilent":true`) || !strings.Contains(raw, "即将过保") {
+			t.Fatal("客户预警未生效", raw)
+		}
+		exec(`CREATE TABLE sys_business_rule_sets(rule_key text PRIMARY KEY,payload jsonb);
+ INSERT INTO sys_business_rule_sets VALUES ('crm','{"customerSilenceDays":20}');
+ UPDATE sys_configs SET config_value='90' WHERE config_key='operation.renewal.notice_days'`)
+		raw = call(t, "GET", "/crm:002082/360", "", 200)
+		if !strings.Contains(raw, `"isSilent":false`) || strings.Contains(raw, "即将过保") {
+			t.Fatal("客户预警未更新")
+		}
+	})
 	t.Run("DirectoryAndPeer403", func(t *testing.T) {
 		raw := call(t, "GET", "/directory", "", 200)
 		if strings.Count(raw, "canRequestTransfer") != 10 || !strings.Contains(raw, "方明") {

@@ -88,26 +88,26 @@ func businessDay(now time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
-func warranty(a Asset, today time.Time) assetItem {
+func warranty(a Asset, today time.Time, noticeDays int) assetItem {
 	end, _ := time.Parse(time.DateOnly, string(a.ServiceEnd))
 	days := int((end.Unix() - today.Unix()) / 86400)
 	status := "active"
 	switch {
 	case days < 0:
 		status = "expired"
-	case days <= 90:
+	case days <= noticeDays:
 		status = "expiring90"
 	}
 	a.VendorBrand = normalizeBrand(a.VendorBrand)
 	return assetItem{Asset: a, RemainingDays: days, WarrantyStatus: status, InWarranty: days >= 0 && a.ServiceStart <= Date(today.Format(time.DateOnly))}
 }
 
-func groupAssets(rows []Asset, today time.Time, brand, status string) []customerGroup {
+func groupAssets(rows []Asset, today time.Time, brand, status string, noticeDays int) []customerGroup {
 	brand = normalizeBrand(brand)
 	groups := make([]customerGroup, 0)
 	index := make(map[string]int)
 	for _, row := range rows {
-		item := warranty(row, today)
+		item := warranty(row, today, noticeDays)
 		if (brand != "" && item.VendorBrand != brand) || (status != "" && item.WarrantyStatus != status) {
 			continue
 		}

@@ -96,17 +96,17 @@ func TestDueWarning(t *testing.T) {
 		{"2026-12-31", "超期", -1}, {"2027-01-01", "7天临期", 0}, {"2027-01-08", "7天临期", 7}, {"2027-01-09", "", 8},
 	} {
 		s := contract{PaymentTermDays: 30, DueDate: tc.date, TotalAmount: 1}
-		s.warn(now)
+		s.warn(now, 7)
 		if s.Warning != tc.want || s.DaysToExpiry == nil || *s.DaysToExpiry != tc.days {
 			t.Errorf("%s: %+v", tc.date, s)
 		}
 		s.ReceivedAmount = 1
-		s.warn(now)
+		s.warn(now, 7)
 		if s.Warning != "" || s.DaysToExpiry != nil {
 			t.Fatal("已结清合同不应预警")
 		}
 		s.PaymentTermDays, s.ReceivedAmount = 0, 0
-		s.warn(now)
+		s.warn(now, 7)
 		if s.Warning != "" {
 			t.Fatal("无账期合同不应预警")
 		}
@@ -224,6 +224,12 @@ func TestCommercePostgres(t *testing.T) {
 	}
 	applyMigration("036_commerce_finance_replay.sql")
 	applyMigration("050_purchase_payment_due_date.sql")
+	exec(`CREATE TABLE sys_margin_redlines(product_line text,vendor_brand text,redline_rate numeric(8,4));
+ CREATE TABLE sys_upstream_vendors(vendor_code text PRIMARY KEY);`)
+	applyMigration("054_business_rules_center.sql")
+	exec(`UPDATE sys_numbering_rules SET prefix='PO',date_format='NONE',separator='_',seq_digits=5 WHERE biz_type='purchase_contract';
+ UPDATE sys_business_rule_sets SET payload='{"overdueWarningDays":9,"purchaseOverdueWarningDays":12,
+ "defaultInvoiceType":"测试专票","invoiceTypeOptions":[{"label":"测试专票","taxRate":9}]}' WHERE rule_key='commerce'`)
 	wf, err := os.ReadFile("../../../migrations/004_workflow_engine.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -297,7 +303,7 @@ func TestCommercePostgres(t *testing.T) {
 		return w.Body.String()
 	}
 	const sales = "/commerce/sales-contracts"
-	if got := want(sales, "", 200); !strings.Contains(got, `"total":7`) || !strings.Contains(got, "7天临期") || !strings.Contains(got, "超期") {
+	if got := want(sales, "", 200); !strings.Contains(got, `"total":7`) || !strings.Contains(got, "9天临期") || !strings.Contains(got, "超期") {
 		t.Fatal(got)
 	}
 	var summary struct {
@@ -382,7 +388,7 @@ func TestCommercePostgres(t *testing.T) {
 		}
 	}
 	sealed := want(sales+"/sc10-2/seal", `{"templateType":"service","includePerforationSeal":false}`, 200)
-	if !strings.Contains(sealed, `"templateType":"service"`) || !strings.Contains(sealed, `"includePerforationSeal":false`) {
+	if !strings.Contains(sealed, `"sealNo":"4403052026008913"`) || !strings.Contains(sealed, `"templateType":"service"`) || !strings.Contains(sealed, `"includePerforationSeal":false`) {
 		t.Fatal(sealed)
 	}
 	if realStorage {
@@ -411,7 +417,10 @@ func TestCommercePostgres(t *testing.T) {
 		}
 		t.Logf("MinIO 签章快照 %d 字节", obj.Size)
 	}
-	want(sales+"/sc10-2/seal", "{}", 200)
+	exec("UPDATE sys_contract_templates SET seal_code='changed' WHERE code='service'")
+	if !strings.Contains(want(sales+"/sc10-2/seal", "{}", 200), "4403052026008913") {
+		t.Fatal("历史签章随模板变化")
+	}
 	pdf := call(sales+"/sc10-2/pdf", "", false)
 	if pdf.Code != 200 || pdf.Header().Get("Content-Type") != "application/pdf" || !bytes.HasPrefix(pdf.Body.Bytes(), []byte("%PDF-")) {
 		t.Fatal(pdf.Code, pdf.Body.Len())
@@ -433,12 +442,12 @@ func TestCommercePostgres(t *testing.T) {
 	want("/commerce/purchase-orders", poRequest, 403)
 	exec("UPDATE com_sales_contracts SET owner_id='user:wanghy' WHERE id='sc10-2'")
 	var poReply struct {
-		Data struct{ ID, WorkflowID, ExpiryDate string }
+		Data struct{ ID, WorkflowID, ExpiryDate, Code, Warning string }
 	}
 	if err := json.Unmarshal([]byte(want("/commerce/purchase-orders", poRequest, 200)), &poReply); err != nil || poReply.Data.WorkflowID == "" {
 		t.Fatal("missing purchase workflow", err)
 	}
-	if poReply.Data.ExpiryDate != due {
+	if poReply.Data.ExpiryDate != due || poReply.Data.Code != "PO_00001" || poReply.Data.Warning != "12天临期" {
 		t.Fatal("create date", poReply.Data)
 	}
 	want("/commerce/purchase-orders", strings.Replace(poRequest, due, "2098-02-21", 1), 409)
@@ -724,7 +733,9 @@ func TestCommercePostgres(t *testing.T) {
 	want("/finance/invoices", `{"contractId":"po10-3","hub":"purchaseContracts","amount":9.99,"taxRate":6}`, 200)
 	check("SELECT invoiced_amount FROM com_purchase_orders WHERE id='po10-3'", "9.99")
 	want("/finance/invoices", `{"contractId":"po10-3","hub":"purchaseContracts","contractCode":"wrong","amount":1}`, 400)
-	want("/finance/invoices", `{"contractId":"sc10-5","amount":0.11,"invoiceNo":" FP-A "}`, 200)
+	if raw := want("/finance/invoices", `{"contractId":"sc10-5","amount":0.11,"invoiceNo":" FP-A "}`, 200); !strings.Contains(raw, `"taxRate":9`) || !strings.Contains(raw, "测试专票") {
+		t.Fatal(raw)
+	}
 	want("/finance/invoices", `{"contractId":"sc10-5","amount":0.11,"invoiceNo":"FP-A"}`, 400)
 	check("SELECT invoiced_amount FROM com_sales_contracts WHERE id='sc10-3'", "0.00")
 	if !strings.Contains(want(sales+"/sc10-3/fulfillment", "", 200), `"purchaseInvoiceRecords":[{`) {

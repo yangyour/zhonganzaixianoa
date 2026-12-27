@@ -93,6 +93,7 @@ type contract struct {
 	SealedAt           *time.Time      `json:"-"`
 	SealedBy           string          `json:"sealedBy"`
 	SignerName         string          `json:"signerName"`
+	SealCode           string          `json:"sealCode,omitempty"`
 	SealTemplate       string          `json:"templateType"`
 	PerforationSeal    bool            `json:"includePerforationSeal"`
 	SealedPDFKey       string          `json:"sealedPdfKey"`
@@ -140,6 +141,8 @@ func (s contract) MarshalJSON() ([]byte, error) {
 }
 
 type purchase struct {
+	Warning            string     `json:"warning" gorm:"-"`
+	DaysToExpiry       *int       `json:"daysToExpiry" gorm:"-"`
 	ReviewStatus       string     `json:"-" gorm:"->"`
 	WorkflowID         string     `json:"workflowId,omitempty" gorm:"->"`
 	ID                 string     `json:"id"`

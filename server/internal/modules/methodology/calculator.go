@@ -7,6 +7,13 @@ import (
 	"strings"
 )
 
+func discountThreshold(discount []json.Number) *big.Rat {
+	if len(discount) > 0 && validPercent(discount[0]) {
+		return decimal(percentToRate(discount[0]))
+	}
+	return big.NewRat(4, 5)
+}
+
 var (
 	amountPattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,15})(\.[0-9]{1,2})?$`)
 	ratePattern   = regexp.MustCompile(`^(0(\.[0-9]{1,4})?|1(\.0{1,4})?)$`)
@@ -25,7 +32,8 @@ func ratio(n, d *big.Rat) *big.Rat {
 }
 
 // CalculatePriceFinancials 使用含税成交单价。折扣用于对照，不重复抵扣，付款节点不重复计入采购。
-func CalculatePriceFinancials(items []PriceItem, expense, redline json.Number) (Financials, error) {
+func CalculatePriceFinancials(items []PriceItem, expense, redline json.Number, discount ...json.Number) (Financials, error) {
+	threshold := discountThreshold(discount)
 	if expense == "" {
 		expense = "0"
 	}
@@ -73,7 +81,7 @@ func CalculatePriceFinancials(items []PriceItem, expense, redline json.Number) (
 		ExpenseEstimate: json.Number(decimal(expense).FloatString(2)), NetMargin: json.Number(net.FloatString(2)),
 		MarginRate: json.Number(rate.FloatString(4)), RedlineRate: json.Number(decimal(redline).FloatString(4)),
 		BelowRedline: rate.Cmp(decimal(redline)) < 0, StrategicAmount: json.Number(strategic.FloatString(2)),
-		IsSpecial: catalog.Sign() > 0 && ratio(sales, catalog).Cmp(big.NewRat(4, 5)) < 0,
+		IsSpecial: catalog.Sign() > 0 && ratio(sales, catalog).Cmp(threshold) < 0,
 	}, nil
 }
 
@@ -116,7 +124,8 @@ func prepareDetails(a *Approval) error {
 }
 
 // CalculateTaxExcludedFinancials 按单品税率剥离增值税，输出不含税口径高精度损益。
-func CalculateTaxExcludedFinancials(items []PriceItem, expense, redline json.Number) (Financials, error) {
+func CalculateTaxExcludedFinancials(items []PriceItem, expense, redline json.Number, discount ...json.Number) (Financials, error) {
+	threshold := discountThreshold(discount)
 	if expense == "" {
 		expense = "0"
 	}
@@ -170,7 +179,7 @@ func CalculateTaxExcludedFinancials(items []PriceItem, expense, redline json.Num
 		ExpenseEstimate: json.Number(decimal(expense).FloatString(2)), NetMargin: json.Number(net.FloatString(2)),
 		MarginRate: json.Number(rate.FloatString(4)), RedlineRate: json.Number(decimal(redline).FloatString(4)),
 		BelowRedline: rate.Cmp(decimal(redline)) < 0, StrategicAmount: json.Number(strategic.FloatString(2)),
-		IsSpecial: catalog.Sign() > 0 && ratio(sales, catalog).Cmp(big.NewRat(4, 5)) < 0,
+		IsSpecial: catalog.Sign() > 0 && ratio(sales, catalog).Cmp(threshold) < 0,
 	}, nil
 }
 

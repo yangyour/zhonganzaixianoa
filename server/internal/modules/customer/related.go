@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"zhonganoa-server/internal/modules/operation"
 	"zhonganoa-server/internal/shared"
 )
 
@@ -54,11 +55,15 @@ func (h handler) related(c *gin.Context, tx *gorm.DB, row customer, data gin.H) 
 		}
 	}
 	if h.enabled(c, "basics.asset") {
+		days, err := operation.RenewalNoticeDays(tx)
+		if err != nil {
+			return err
+		}
 		q := tx.Table("crm_customer_assets").Where("customer_id=?", row.ID).Order("service_end,id").
 			Select(`id,customer_id AS "customerId",(SELECT name FROM crm_customers WHERE id=customer_id) AS "customerName",vendor_brand AS brand,coalesce(nullif(product_name,''),product_model) AS "productName",
                 product_model AS spec, sn_code AS "snCode",gateway_id AS "gatewayId", quantity AS qty,
                 service_start AS "serviceStart",service_end AS "serviceEnd",contract_no AS "contractCode",contract_name AS "contractName",
-                CASE WHEN service_end<(now() AT TIME ZONE 'Asia/Shanghai')::date THEN '已过保' WHEN service_end<=(now() AT TIME ZONE 'Asia/Shanghai')::date+90 THEN '即将过保' ELSE '在使用' END AS status`)
+                CASE WHEN service_end<(now() AT TIME ZONE 'Asia/Shanghai')::date THEN '已过保' WHEN service_end<=(now() AT TIME ZONE 'Asia/Shanghai')::date+?::int THEN '即将过保' ELSE '在使用' END AS status`, days)
 		if err := relatedRows(q, "assets", data); err != nil {
 			return err
 		}

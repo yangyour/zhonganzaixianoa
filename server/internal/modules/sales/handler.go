@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"zhonganoa-server/internal/modules/operation"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -86,8 +87,14 @@ func (s service) listLeads(c *gin.Context) {
 	if first(q.Pool, q.Tab) == "mine" {
 		db = db.Preload("Comments", func(tx *gorm.DB) *gorm.DB { return tx.Order("created_at,id") })
 	}
-	err := db.Select(`sal_leads.*, (SELECT p.project_no FROM sal_projects p
-        WHERE p.id=sal_leads.converted_project_id) AS converted_project_code`).
+	rules, err := operation.ReadCRM(s.db(c))
+	if failed(c, err) {
+		return
+	}
+	err = db.Select(`sal_leads.*,status='跟进中' AND
+ (now() AT TIME ZONE 'Asia/Shanghai')::date-(greatest(updated_at,
+ (SELECT max(created_at) FROM sal_lead_comments WHERE lead_id=sal_leads.id)) AT TIME ZONE 'Asia/Shanghai')::date >= ? AS recycle_overdue, (SELECT p.project_no FROM sal_projects p
+        WHERE p.id=sal_leads.converted_project_id) AS converted_project_code`, rules.LeadRecycleDays).
 		Order("updated_at DESC,id").Limit(q.Size).Offset((q.Page - 1) * q.Size).Find(&rows).Error
 	if !failed(c, err) {
 		response.OKPage(c, rows, q.Page, q.Size, total)

@@ -9,20 +9,68 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/minio/minio-go/v7"
+	"gorm.io/gorm"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
 
 type sealInput struct {
-	TemplateType           string
-	IncludePerforationSeal *bool
+	TemplateType, TemplateID, TemplateCode string
+	IncludePerforationSeal                 *bool
+}
+
+func sealTemplate(tx *gorm.DB, in sealInput) (contractTemplate, error) {
+	code := in.TemplateType
+	var t contractTemplate
+	ok, err := exists(tx, "sys_contract_templates")
+	if err != nil {
+		return t, err
+	}
+	if !ok {
+		if in.TemplateID != "" || in.TemplateCode != "" {
+			return t, badRequest("合同模板无效")
+		}
+		if code == "" {
+			code = "sales"
+		}
+		if code != "sales" && code != "service" {
+			return t, badRequest("合同模板无效")
+		}
+		t.Code = code
+		return t, nil
+	}
+	q := tx.Where("enabled")
+	if in.TemplateID != "" {
+		q = q.Where("id=?", in.TemplateID)
+	} else if in.TemplateCode != "" {
+		q = q.Where("code=?", in.TemplateCode)
+	} else if code != "" {
+		if code == "sales" || code == "service" {
+			q = q.Where("template_type=?", code).Order("is_default DESC,code")
+		} else {
+			q = q.Where("code=?", code)
+		}
+	} else {
+		q = q.Where("template_type='sales'").Order("is_default DESC,code")
+	}
+	result := q.Limit(1).Find(&t)
+	if result.Error != nil {
+		return t, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return t, badRequest("请选择可用的合同模板")
+	}
+	return t, nil
 }
 
 // Use the standard Simplified Chinese CID font. Hex strings keep user text out of PDF operators.
-func contractPDF(s contract, lines []item) []byte {
+func contractPDF(s contract, lines []item, t contractTemplate) []byte {
 	title := "销售合同"
 	if s.SealTemplate == "service" {
 		title = "服务合同"
+	}
+	if t.Name != "" {
+		title = t.Name
 	}
 	var rows []string
 	add := func(v string) {
@@ -45,12 +93,36 @@ func contractPDF(s contract, lines []item) []byte {
 	add("合同编号    " + s.ContractNo)
 	add("合同名称    " + s.Title)
 	add("客户名称    " + s.CustomerName)
+	if t.CompanyName != "" {
+		add("我方主体 " + t.CompanyName)
+	}
+	if t.TaxNo != "" {
+		add("税号 " + t.TaxNo)
+	}
+	if t.BankName != "" {
+		add("开户行 " + t.BankName)
+	}
+	if t.BankAccount != "" {
+		add("账号 " + t.BankAccount)
+	}
 	add(fmt.Sprintf("账期    %d 天", s.PaymentTermDays))
 	add("产品明细")
 	for i, l := range lines {
 		add(fmt.Sprintf("%d.  %s    %d 件    含税单价 %s 元", i+1, l.ProductName, l.Quantity, l.UnitPrice))
 	}
 	add("含税总额    " + s.TotalAmount.String() + " 元")
+	for _, p := range t.PaymentMilestones {
+		add(fmt.Sprintf("%s %g%% %s", p.Name, p.Ratio, p.Trigger))
+	}
+	for _, v := range t.Clauses {
+		add(v.Title + " " + v.Content)
+	}
+	if t.SealText != "" {
+		add("印章 " + t.SealText)
+	}
+	if t.SealCode != "" {
+		add("防伪码 " + t.SealCode)
+	}
 	add("签章人    " + s.SignerName + "    " + formatDateTime(s.SealedAt))
 	add("核验编号    " + sealCode(s))
 

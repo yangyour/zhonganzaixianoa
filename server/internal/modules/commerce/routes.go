@@ -16,6 +16,15 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 		}
 		c.Next()
 	})
+	admin := authed.Group("/admin/rules", RuleAccess(true))
+	admin.GET("/numbering", m.numbering)
+	admin.PUT("/numbering/:bizType", m.numbering)
+	admin.POST("/numbering/:bizType/preview", m.numbering)
+	admin.GET("/contract-templates", m.templates)
+	admin.POST("/contract-templates", m.templates)
+	admin.PUT("/contract-templates/:id", m.templates)
+	admin.DELETE("/contract-templates/:id", m.templates)
+	authed.GET("/commerce/contract-templates", m.templates)
 	require := deps.Features.RequireFeature
 	action := deps.Perm.RequireAction
 	sales := authed.Group("/commerce/sales-contracts", require("commerce.salesContract"))

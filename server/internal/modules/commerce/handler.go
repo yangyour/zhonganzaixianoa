@@ -125,13 +125,18 @@ func (m module) sales(c *gin.Context) {
 	var total, received, invoiced, purchased money
 	synced := 0
 	now := time.Now()
+	rules, err := loadCommerce(m.db(c))
+	if err != nil {
+		reply(c, nil, err)
+		return
+	}
 	list := []contract{}
 	for _, s := range rows {
 		s.advance(f)
 		if !showPurchase {
 			s.LinkedPurchaseCode, s.PurchaseAmount = "", nil
 		}
-		s.warn(now)
+		s.warn(now, rules.OverdueWarningDays)
 		switch c.Query("subGroup") {
 		case "账期合同":
 			if s.PaymentTermDays == 0 {
@@ -204,10 +209,17 @@ func (m module) purchases(c *gin.Context) {
 		return
 	}
 	allowed := m.unmasked(c)
+	rules, err := loadCommerce(m.db(c))
+	if err != nil {
+		reply(c, nil, err)
+		return
+	}
+	now := time.Now()
 	var total, paid, invoiced money
 	synced := 0
 	for i := range rows {
 		rows[i].enrich()
+		rows[i].warn(now, rules.PurchaseOverdueWarningDays)
 		rows[i].mask(allowed)
 		if rows[i].approved() {
 			total += rows[i].TotalAmount
@@ -374,6 +386,10 @@ func snapshot(s contract) gin.H {
 	if !s.Sealed {
 		return nil
 	}
+	sealNo := s.SealCode
+	if sealNo == "" {
+		sealNo = "4403050892118" // 旧合同沿用签章时的历史编号。
+	}
 	signedAt := formatDateTime(s.SealedAt)
 	signedDate := ""
 	if s.SealedAt != nil && !s.SealedAt.IsZero() {
@@ -382,7 +398,7 @@ func snapshot(s contract) gin.H {
 	return gin.H{
 		"contractId":   s.ID,
 		"contractCode": s.ContractNo,
-		"sealNo":       "4403050892118",
+		"sealNo":       sealNo,
 		"templateType": s.SealTemplate, "pdfDownloadPath": "/commerce/sales-contracts/" + s.ID + "/pdf",
 		"includePerforationSeal": s.PerforationSeal,
 		"signedAt":               signedAt,
@@ -505,11 +521,15 @@ func (m module) fulfillment(c *gin.Context) {
 		if !showPurchase {
 			s.LinkedPurchaseCode, s.PurchaseAmount = "", nil
 		}
-		s.warn(time.Now())
+		rules, err := loadCommerce(tx)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		s.warn(now, rules.OverdueWarningDays)
 		if err := tx.Table("com_sales_contract_items").Where("contract_id=?", s.ID).Order("id").Find(&lines).Error; err != nil {
 			return err
 		}
-		var err error
 		if f.price && s.ProjectID != "" {
 			ok, err := exists(tx, "sal_price_approvals")
 			if err != nil {
@@ -546,6 +566,7 @@ func (m module) fulfillment(c *gin.Context) {
 			for i := range orders {
 				orders[i].LinkedContractCode = s.ContractNo
 				orders[i].enrich(s.OwnerName)
+				orders[i].warn(now, rules.PurchaseOverdueWarningDays)
 				orders[i].mask(allowed)
 			}
 			if len(orders) > 0 {

@@ -591,6 +591,14 @@ func TestPostgresSales(t *testing.T) {
 			t.Fatal("no winner")
 		}
 		check(t, "wanghy", "POST", "leads/sal-l-1/convert", "", 404)
+		if err := db.Exec(`CREATE TABLE sys_business_rule_sets(rule_key text PRIMARY KEY,payload jsonb);
+ INSERT INTO sys_business_rule_sets VALUES ('crm','{"leadRecycleDays":5}');
+ UPDATE sal_leads SET updated_at=now()-interval '6 days' WHERE id='sal-l-1'`).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(check(t, winner, "GET", "leads?pool=mine", "", 200), `"recycleOverdue":true`) {
+			t.Fatal("线索预警未生效")
+		}
 		check(t, winner, "POST", "leads/sal-l-1/comments", `{"content":"已预约"}`, 200)
 		body = check(t, winner, "GET", "leads?pool=mine", "", 200)
 		if !strings.Contains(body, "已预约") {

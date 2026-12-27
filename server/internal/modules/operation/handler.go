@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"zhonganoa-server/internal/modules/commerce"
 	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
@@ -214,7 +215,7 @@ func (s service) renewals(c *gin.Context) {
 			if len(ids) > 0 {
 				var linked []struct{ ProjectID, ContractNo string }
 				if err := s.scoped(s.db(c), u, "com_sales_contracts").
-					Select("project_id,contract_no").Where("project_id IN ? AND contract_no LIKE 'XSHT-XF-%'", ids).
+					Select("DISTINCT ON (project_id) project_id,contract_no").Where("project_id IN ?", ids).Order("project_id,created_at DESC,id DESC").
 					Find(&linked).Error; failed(c, err) {
 					return
 				}
@@ -418,8 +419,7 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 				err := tx.Raw(`SELECT c.contract_no,coalesce(w.id,'') AS workflow_id
                     FROM com_sales_contracts c LEFT JOIN wf_instances w
                     ON w.related_biz_type='salesContract' AND w.related_biz_id=c.id
-                    WHERE c.project_id=? AND c.contract_no=? ORDER BY w.created_at DESC LIMIT 1`,
-					row.ID, buildRenewalContractNo(row.RenewalNo)).Scan(&saved).Error
+                    WHERE c.project_id=? ORDER BY c.created_at DESC,w.created_at DESC LIMIT 1`, row.ID).Scan(&saved).Error
 				contractCode, workflowID = saved.ContractNo, saved.WorkflowID
 				return err
 			}
@@ -478,7 +478,10 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 				return errContractDenied
 			}
 			contractID := uuid.NewString()
-			contractCode = buildRenewalContractNo(row.RenewalNo)
+			contractCode, err = commerce.NextNumber(tx, "renewal_contract", now, buildRenewalContractNo(row.RenewalNo))
+			if err != nil {
+				return err
+			}
 			brand := NormalizeVendorBrand(row.VendorBrand)
 			title := strings.TrimSpace(row.CustomerName + " " + brand + " 续约合同")
 			created := tx.Exec(`INSERT INTO com_sales_contracts

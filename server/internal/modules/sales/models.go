@@ -42,6 +42,7 @@ func (m money) Value() (driver.Value, error) { return m.String(), nil }
 func (m *money) Scan(v any) error { return m.parse(fmt.Sprint(v)) }
 
 type lead struct {
+	RecycleOverdue       bool      `json:"recycleOverdue" gorm:"->;-:migration"`
 	ID                   string    `json:"id"`
 	LeadNo               string    `json:"leadNo"`
 	Title                string    `json:"title"`

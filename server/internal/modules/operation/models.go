@@ -99,6 +99,7 @@ type customerOp struct {
 }
 
 type vendor struct {
+	IsStrategic        bool            `json:"isStrategic"`
 	CustomerNames      string          `json:"-"`
 	Customers          map[string]bool `json:"-" gorm:"-"`
 	VendorCode         string          `json:"vendorCode"`

@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
+	"zhonganoa-server/internal/modules/operation"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -79,7 +80,11 @@ func (s service) assetGroups(c *gin.Context) ([]customerGroup, error) {
 	if err := q.Order("customer.name, customer_id, service_end, crm_customer_assets.id").Find(&assets).Error; err != nil {
 		return nil, err
 	}
-	return groupAssets(assets, businessDay(time.Now()), c.DefaultQuery("vendorBrand", c.Query("brand")), status), nil
+	days, err := operation.RenewalNoticeDays(s.db(c))
+	if err != nil {
+		return nil, err
+	}
+	return groupAssets(assets, businessDay(time.Now()), c.DefaultQuery("vendorBrand", c.Query("brand")), status, days), nil
 }
 
 func (s service) lookup(c *gin.Context) {
@@ -102,7 +107,12 @@ func (s service) lookup(c *gin.Context) {
 		response.Fail(c, http.StatusConflict, 40902, "编号对应多台设备，请核对")
 		return
 	}
-	response.OK(c, warranty(rows[0], businessDay(time.Now())))
+	days, err := operation.RenewalNoticeDays(s.db(c))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	response.OK(c, warranty(rows[0], businessDay(time.Now()), days))
 }
 
 // The form sends POST for both new rows (temporary ast-<millis>-<random>)
@@ -248,8 +258,13 @@ func (s service) save(c *gin.Context, kind string, row interface{ prepare() erro
 
 func (s service) saveAsset(c *gin.Context) {
 	a := Asset{Quantity: 1}
+	days, err := operation.RenewalNoticeDays(s.db(c))
+	if err != nil {
+		fail(c, err)
+		return
+	}
 	if s.save(c, "asset", &a, &a.Record) {
-		response.OK(c, warranty(a, businessDay(time.Now())))
+		response.OK(c, warranty(a, businessDay(time.Now()), days))
 	}
 }
 
@@ -263,6 +278,17 @@ func (s service) savePartner(c *gin.Context) {
 	if s.save(c, "channel", &p, &p.Record) {
 		response.OK(c, s.partnerView(shared.CurrentUser(c), p))
 	}
+}
+
+func (s service) channelRules(c *gin.Context) (operation.CRMRule, error) {
+	if cached, ok := c.Get("channelRules"); ok {
+		return cached.(operation.CRMRule), nil
+	}
+	rules, err := operation.ReadCRM(s.db(c))
+	if err == nil {
+		c.Set("channelRules", rules)
+	}
+	return rules, err
 }
 
 func (s service) channelQuery(c *gin.Context) *gorm.DB {
@@ -283,7 +309,12 @@ func (s service) channelQuery(c *gin.Context) *gorm.DB {
 		q = q.Where("strpos(lower(concat_ws(' ',code,name,contact_name)),lower(?)) > 0", v)
 	}
 	if c.Query("overdueOnly") == "true" {
-		q = q.Where("(last_visit_at IS NULL OR " + visitGap + " > 14)")
+		rules, err := s.channelRules(c)
+		if err != nil {
+			q.AddError(err)
+			return q
+		}
+		q = q.Where("(last_visit_at IS NULL OR "+visitGap+" > ?)", rules.ChannelInactiveWarnDays)
 	}
 	return q
 }
@@ -608,7 +639,16 @@ func partnerCreditLevel(level string, creditLimitWan float64) string {
 	}
 }
 
-func partnerRebateRate(level string) string {
+func partnerRebateRate(level string, rates []operation.ChannelRate) string {
+	for _, r := range rates {
+		if r.Level == level {
+			pct := strconv.FormatFloat(r.RebatePct, 'f', -1, 64)
+			if !strings.Contains(pct, ".") {
+				pct += ".0"
+			}
+			return pct + "%"
+		}
+	}
 	switch level {
 	case "金牌总代":
 		return "6.0%"
@@ -632,7 +672,7 @@ func partnerOverdueDays(lastVisit *time.Time, now time.Time) int {
 	return days
 }
 
-func buildAnalyticsExtras(partners []partner, quarter string, now time.Time) (analyticsSummary, []analyticsMonthlyPoint, []analyticsPartnerRow) {
+func buildAnalyticsExtras(partners []partner, quarter string, now time.Time, rules operation.CRMRule) (analyticsSummary, []analyticsMonthlyPoint, []analyticsPartnerRow) {
 	scale := quarterScale(quarter)
 	var sum analyticsSummary
 	sum.PartnerCount = len(partners)
@@ -643,6 +683,12 @@ func buildAnalyticsExtras(partners []partner, quarter string, now time.Time) (an
 	for _, p := range partners {
 		annualActualWan := yuanToWan(p.AnnualOutput)
 		annualTargetWan := partnerTargetWan(p.Level, annualActualWan)
+		for _, v := range rules.ChannelRebateRates {
+			if v.Level == p.Level && v.DefaultTargetWan > 0 {
+				annualTargetWan = v.DefaultTargetWan
+				break
+			}
+		}
 		actual := round1(annualActualWan * scale)
 		target := round1(annualTargetWan * scale)
 		rate := 0
@@ -651,7 +697,7 @@ func buildAnalyticsExtras(partners []partner, quarter string, now time.Time) (an
 		}
 		gap := partnerOverdueDays(p.LastVisitAt, now)
 		gapSum += gap
-		if gap <= 14 {
+		if p.LastVisitAt != nil && gap <= rules.ChannelInactiveWarnDays {
 			sum.ActivePartnerCount++
 		} else {
 			sum.OverdueCount++
@@ -678,7 +724,7 @@ func buildAnalyticsExtras(partners []partner, quarter string, now time.Time) (an
 			Target:            target,
 			Actual:            actual,
 			AttainmentRate:    rate,
-			RebateRate:        partnerRebateRate(p.Level),
+			RebateRate:        partnerRebateRate(p.Level, rules.ChannelRebateRates),
 			ActiveCustomers:   0,
 			OverdueFollowDays: gap,
 		})
@@ -731,6 +777,12 @@ func buildAnalyticsExtras(partners []partner, quarter string, now time.Time) (an
 }
 
 func (s service) analytics(c *gin.Context) {
+	rules, err := s.channelRules(c)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	limit := rules.ChannelInactiveWarnDays
 	quarter := c.DefaultQuery("quarter", "ALL")
 	scale := quarterScale(quarter)
 
@@ -746,7 +798,7 @@ func (s service) analytics(c *gin.Context) {
 		return
 	}
 	// 多品牌伙伴按分均摊，余数按登记顺序分配，避免重复计算产出。
-	err := s.db(c).Raw(`WITH partners AS (?), split AS (
+	err = s.db(c).Raw(`WITH partners AS (?), split AS (
  SELECT brand, ord, jsonb_array_length(brands_json) AS n, annual_output*100 AS cents
  FROM partners CROSS JOIN LATERAL jsonb_array_elements_text(brands_json) WITH ORDINALITY AS b(brand,ord)
  )
@@ -758,8 +810,8 @@ func (s service) analytics(c *gin.Context) {
 		return
 	}
 	err = s.db(c).Table("(?) AS visits", s.channelQuery(c).Select(visitGap+" AS days")).
-		Select(`CASE WHEN days<=7 THEN 'active' WHEN days<=14 THEN 'normal'
- WHEN days<=30 THEN 'warn' ELSE 'dormant' END AS key, count(*) AS count`).Group("key").Order("key").Scan(&activityRaw).Error
+		Select(`CASE WHEN days<=? THEN 'active' WHEN days<=? THEN 'normal'
+ WHEN days<=? THEN 'warn' ELSE 'dormant' END AS key, count(*) AS count`, min(7, limit), limit, max(30, limit)).Group("key").Order("key").Scan(&activityRaw).Error
 	if err != nil {
 		fail(c, err)
 		return
@@ -790,7 +842,7 @@ func (s service) analytics(c *gin.Context) {
 		}
 	}
 
-	summary, monthlyTrend, partnerRows := buildAnalyticsExtras(partners, quarter, time.Now())
+	summary, monthlyTrend, partnerRows := buildAnalyticsExtras(partners, quarter, time.Now(), rules)
 	for i := range partnerRows {
 		if name, ok := ownerNames[partnerRows[i].Owner]; ok && name != "" {
 			partnerRows[i].Owner = name

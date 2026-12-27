@@ -51,7 +51,15 @@ func (m module) saveSale(c *gin.Context) {
 		if err := m.writeSale(tx, u, id, old, in); err != nil {
 			return err
 		}
-		return m.contracts(tx, u, f).Where("c.id=?", id).Take(&result).Error
+		if err := m.contracts(tx, u, f).Where("c.id=?", id).Take(&result).Error; err != nil {
+			return err
+		}
+		rules, err := loadCommerce(tx)
+		if err != nil {
+			return err
+		}
+		result.warn(time.Now(), rules.OverdueWarningDays)
+		return nil
 	})
 	reply(c, result, err)
 }
@@ -119,7 +127,12 @@ func (m module) writeSale(tx *gorm.DB, u *shared.AuthUser, id string, old contra
 	}
 	data := map[string]any{"title": in.Title, "project_id": in.LinkedProjectID, "customer_id": party.CustomerID, "customer_name": party.CustomerName, "brand": in.Brand, "contract_mode": in.BusinessType, "total_amount": in.Amount, "payment_term_days": in.PaymentTermDays, "due_date": due}
 	if old.ID == "" {
-		data["id"], data["contract_no"] = id, "ZA-XS-"+time.Now().In(beijing).Format("20060102")+"-"+strings.ToUpper(id[:8])
+		now := time.Now()
+		number, err := NextNumber(tx, "sales_contract", now, "ZA-XS-"+now.In(beijing).Format("20060102")+"-"+strings.ToUpper(id[:8]))
+		if err != nil {
+			return err
+		}
+		data["id"], data["contract_no"] = id, number
 		data["owner_id"], data["owner_name"], data["dept_id"] = u.ID, u.Name, u.DeptID
 		if err := tx.Table("com_sales_contracts").Create(data).Error; err != nil {
 			return err

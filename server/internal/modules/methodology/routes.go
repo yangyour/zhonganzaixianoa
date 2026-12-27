@@ -2,6 +2,7 @@ package methodology
 
 import (
 	"github.com/gin-gonic/gin"
+	"zhonganoa-server/internal/modules/commerce"
 	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
@@ -9,6 +10,15 @@ import (
 
 func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	s := service{deps}
+	admin := r.Group("/admin/rules", commerce.RuleAccess(true))
+	admin.GET("/sets/:key", s.ruleSet)
+	admin.PUT("/sets/:key", s.ruleSet)
+	admin.GET("/margin-redlines", s.margins)
+	admin.POST("/margin-redlines", s.margins)
+	admin.PUT("/margin-redlines/:id", s.margins)
+	admin.DELETE("/margin-redlines/:id", s.margins)
+	r.GET("/rules/public/:key", commerce.RuleAccess(false), s.ruleSet)
+	r.GET("/sales/margin-redlines", commerce.RuleAccess(false), s.margins)
 	requireAuth := func(c *gin.Context) {
 		if u := shared.CurrentUser(c); u == nil || u.ID == "" {
 			response.Unauthorized(c, "请先登录")

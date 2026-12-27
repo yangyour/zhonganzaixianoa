@@ -19,6 +19,7 @@ import (
 	"zhonganoa-server/internal/config"
 	"zhonganoa-server/internal/database"
 	"zhonganoa-server/internal/modules/commerce"
+	"zhonganoa-server/internal/modules/operation"
 	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/shared"
@@ -323,6 +324,7 @@ func TestPostgresRoutes(t *testing.T) {
 	RegisterRoutes(group, deps)
 	workflow.NewModule(deps).RegisterRoutes(group)
 	commerce.RegisterRoutes(group, deps)
+	operation.RegisterRoutes(group, deps)
 	call := func(method, path, body string, status int) string {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -341,6 +343,7 @@ func TestPostgresRoutes(t *testing.T) {
 		}
 		return string(envelope.Data)
 	}
+	t.Run("BusinessRules", func(t *testing.T) { testRuleRoutes(t, tx, u, call, run) })
 	configPath := "sales/methodology/config"
 	raw := call("GET", configPath, "", 200)
 	saved := call("PUT", configPath, strings.Replace(raw, "需求识别", "需求确认", 1), 200)

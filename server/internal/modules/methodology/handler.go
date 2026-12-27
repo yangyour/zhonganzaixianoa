@@ -531,12 +531,12 @@ func (s service) calculatePreview(c *gin.Context) {
 	var in struct {
 		TaxMode                                 string
 		ExpenseEstimate, EstimatedExpenseAmount json.Number
-		RedlineRate, CompanyMarginRedline       json.Number
-		Items                                   []struct {
+
+		Items []struct {
 			PriceItem
-			Brand, Model         string
-			Qty                  int
-			UnitPrice, CostPrice json.Number
+			Brand, Model, ProductName string
+			Qty                       int
+			UnitPrice, CostPrice      json.Number
 		}
 		Payments, PurchaseLines []Payment
 	}
@@ -551,17 +551,15 @@ func (s service) calculatePreview(c *gin.Context) {
 	if expense == "" {
 		expense = "0"
 	}
-	redline := in.RedlineRate
-	if redline == "" {
-		redline = in.CompanyMarginRedline
-	}
-	redline = normalizeRate(redline, "0.1800")
-
 	items := make([]PriceItem, len(in.Items))
 	for i, row := range in.Items {
 		item := row.PriceItem
+		if item.ProductLine == "" {
+			item.ProductLine = row.ProductName
+		}
 		if row.Qty != 0 && item.Quantity == 0 {
 			item.Quantity = row.Qty
+			item.TaxRate = percentToRate(item.TaxRate)
 		}
 		if item.VendorBrand == "" {
 			item.VendorBrand = row.Brand
@@ -580,12 +578,21 @@ func (s service) calculatePreview(c *gin.Context) {
 		}
 		items[i] = item
 	}
-	incl, err := CalculatePriceFinancials(items, expense, redline)
+	var db *gorm.DB
+	if s.deps.DB != nil {
+		db = s.deps.DB.WithContext(c.Request.Context())
+	}
+	pricing, redline, err := quoteRules(db, items)
 	if err != nil {
 		reply(c, nil, err)
 		return
 	}
-	excl, err := CalculateTaxExcludedFinancials(items, expense, redline)
+	incl, err := CalculatePriceFinancials(items, expense, redline, pricing.SpecialDiscountThresholdPct)
+	if err != nil {
+		reply(c, nil, err)
+		return
+	}
+	excl, err := CalculateTaxExcludedFinancials(items, expense, redline, pricing.SpecialDiscountThresholdPct)
 	if err != nil {
 		reply(c, nil, err)
 		return
@@ -595,6 +602,12 @@ func (s service) calculatePreview(c *gin.Context) {
 		payments = in.PurchaseLines
 		for i := range payments {
 			payments[i].PurchaseDiscountRate = normalizeRate(payments[i].PurchaseDiscountRate, "0")
+		}
+	}
+	for _, p := range payments {
+		if p.IsSpecialPurchase || strings.TrimSpace(p.VendorApprovalNo) != "" {
+			incl.IsSpecial = true
+			excl.IsSpecial = true
 		}
 	}
 	salesDisc, purchaseDisc := computeAggregateDiscounts(items, payments)

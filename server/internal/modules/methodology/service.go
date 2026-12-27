@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"zhonganoa-server/internal/modules/commerce"
 	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/shared"
 )
@@ -166,10 +167,14 @@ func (s service) CheckProjectPricingGate(ctx context.Context, tx *gorm.DB, p *pr
 	if latest.Stale || latest.Broken {
 		return invalid("报价或审批信息已变化，请重新提交报价")
 	}
-	// 未发起报价时也按核算器的八折规则检查项目，避免特价直接签约。
+	// 未报价项目和核算器使用相同的特价门槛。
+	pricing, err := loadPricing(tx)
+	if err != nil {
+		return err
+	}
 	var discounted bool
-	if err = tx.Raw(`SELECT coalesce(sum(subtotal)<sum(quantity*list_price)*0.8,false)
-        FROM sal_project_products WHERE project_id=? AND NOT is_gift`, p.ID).Row().Scan(&discounted); err != nil {
+	if err = tx.Raw(`SELECT coalesce(sum(subtotal)<sum(quantity*list_price)*?::numeric,false)
+        FROM sal_project_products WHERE project_id=? AND NOT is_gift`, percentToRate(pricing.SpecialDiscountThresholdPct), p.ID).Row().Scan(&discounted); err != nil {
 		return err
 	}
 	p.PriceApproved = latest.Status == "approved"
@@ -309,12 +314,18 @@ func scoreAnalysis(cfg Config, a *Analysis) error {
 }
 
 // 每行优先使用品牌和产品线精确匹配的规则，同级或混合报价取较高红线。
-func redlineFor(tx *gorm.DB, items []PriceItem) (json.Number, error) {
+func redlineFor(tx *gorm.DB, items []PriceItem, pricing pricingRules) (json.Number, error) {
+	fallback := percentToRate(pricing.DefaultMarginRedlinePct)
+	if tx == nil {
+		return fallback, nil
+	}
 	var rules []struct {
 		ProductLine, VendorBrand string
 		RedlineRate              json.Number
 	}
-	if err := tx.Table("sys_margin_redlines").Find(&rules).Error; err != nil {
+	if err := tx.Table("sys_margin_redlines AS r").
+		Select(`product_line,vendor_brand,coalesce(to_jsonb(r)->>'min_margin_rate',to_jsonb(r)->>'redline_rate') AS redline_rate`).
+		Where("coalesce((to_jsonb(r)->>'enabled')::boolean,true)").Find(&rules).Error; err != nil {
 		return "", err
 	}
 	var result json.Number
@@ -336,8 +347,9 @@ func redlineFor(tx *gorm.DB, items []PriceItem) (json.Number, error) {
 				best, rate = level, r.RedlineRate
 			}
 		}
-		if best < 0 {
-			return "", invalid("请先设置公司毛利红线")
+		// 009 的 18% 种子不能遮住管理员在系统参数中修改的公司默认值。
+		if best < 0 || (best == 0 && (rate == pricing.ruleDefault || rate == "0.1800")) {
+			rate = fallback
 		}
 		if result == "" || decimal(rate).Cmp(decimal(result)) > 0 {
 			result = rate
@@ -396,6 +408,19 @@ func startWorkflow(tx *gorm.DB, u *shared.AuthUser, a *Approval) error {
 	}
 	for _, person := range nodes[2].Assignees {
 		task := workflow.Task{ID: uuid.NewString(), InstanceID: inst.ID, NodeIndex: 2, NodeName: nodes[2].Label, AssigneeID: person.ID, AssigneeName: person.Name, TaskType: "APPROVE", State: "PENDING", Result: "待处理", Version: 1}
+		var delegation workflow.Delegation
+		d := tx.Where("delegator_id IN ?", userIDs(&shared.AuthUser{ID: person.ID})).
+			Where(`active AND CURRENT_DATE BETWEEN start_date AND end_date
+ AND (scope_templates='[]'::jsonb OR jsonb_exists(scope_templates,?))`, t.Code).
+			Order("created_at DESC,id").Limit(1).Find(&delegation)
+		if d.Error != nil {
+			return d.Error
+		}
+		if d.RowsAffected > 0 {
+			task.DelegatedFrom = "user:" + strings.TrimPrefix(person.ID, "user:")
+			task.AssigneeID = "user:" + strings.TrimPrefix(delegation.DelegateeID, "user:")
+			task.AssigneeName = delegation.DelegateeName
+		}
 		if err = tx.Create(&task).Error; err != nil {
 			return err
 		}
@@ -407,11 +432,11 @@ func createApproval(tx *gorm.DB, u *shared.AuthUser, p project, fields QuoteFiel
 	if p.Stage == "4-1" || p.Stage == "lost" {
 		return nil, invalid("项目已结束")
 	}
-	redline, err := redlineFor(tx, items)
+	pricing, redline, err := quoteRules(tx, items)
 	if err != nil {
 		return nil, err
 	}
-	fin, err := CalculatePriceFinancials(items, expense, redline)
+	fin, err := CalculatePriceFinancials(items, expense, redline, pricing.SpecialDiscountThresholdPct)
 	if err != nil {
 		return nil, err
 	}
@@ -425,10 +450,18 @@ func createApproval(tx *gorm.DB, u *shared.AuthUser, p project, fields QuoteFiel
 	if fields.ServiceType == "" {
 		fields.ServiceType = "我司服务"
 	}
-	a := &Approval{QuoteFields: fields, ID: id, ApprovalNo: "JGSP-" + time.Now().Format("20060102") + "-" + id[:12], ProjectID: p.ID, ProjectName: p.Name,
+	now := time.Now()
+	number, err := commerce.NextNumber(tx, "price_approval", now, "JGSP-"+now.Format("20060102")+"-"+id[:12])
+	if err != nil {
+		return nil, err
+	}
+	a := &Approval{QuoteFields: fields, ID: id, ApprovalNo: number, ProjectID: p.ID, ProjectName: p.Name,
 		CustomerName: p.CustomerName, OwnerID: p.OwnerID, Financials: fin, Status: "pending", WorkflowID: uuid.NewString(), Items: items, Payments: payments}
 	if err = prepareDetails(a); err != nil {
 		return nil, err
+	}
+	if a.IsSpecial && pricing.RequireVoucherForSpecial && !slices.ContainsFunc(a.Payments, Payment.validVoucher) {
+		return nil, invalid("请上传原厂特价批文")
 	}
 	if err = tx.Table("sal_price_approvals").Clauses(clause.Returning{}).Create(a).Error; err != nil {
 		return nil, err
@@ -452,6 +485,12 @@ func createApproval(tx *gorm.DB, u *shared.AuthUser, p project, fields QuoteFiel
 	return a, nil
 }
 
+// 原审批人保留处理权。受托人的报价可见性和待办入口随委托到期、撤销或范围变更同步收回。
+const priceReviewerSQL = `(COALESCE(NULLIF(t.delegated_from,''),t.assignee_id) IN ? OR EXISTS (
+ SELECT 1 FROM wf_delegations d WHERE d.active AND CURRENT_DATE BETWEEN d.start_date AND d.end_date
+ AND regexp_replace(d.delegator_id,'^user:','')=regexp_replace(COALESCE(NULLIF(t.delegated_from,''),t.assignee_id),'^user:','')
+ AND d.delegatee_id IN ? AND (d.scope_templates='[]'::jsonb OR jsonb_exists(d.scope_templates,'wf_price_approval'))))`
+
 func (s service) visibleApprovals(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
 	return approvalQuery(db).
 		Joins("LEFT JOIN sal_projects AS sp ON sp.id=a.project_id").
@@ -459,13 +498,13 @@ func (s service) visibleApprovals(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
 		Select(`a.id,a.approval_no,a.title,a.business_type,a.service_type,a.apply_reason,a.sales_payment_cycle,a.project_id,a.project_name,a.customer_name,a.owner_id,
  sp.owner_id AS project_owner,
  EXISTS(SELECT 1 FROM wf_tasks t WHERE t.instance_id=w.id AND t.task_type='APPROVE'
-    AND t.assignee_id IN ?) AS reviewer,
+    AND `+priceReviewerSQL+`) AS reviewer,
  COALESCE(NULLIF(sp.owner_name,''), a.owner_id) AS owner_name,
  COALESCE((SELECT nullif(i.vendor_brand,'') FROM sal_price_approval_items i WHERE i.approval_id=a.id ORDER BY i.id LIMIT 1),sp.vendor_brands_json->>0,'') AS brand,
  a.sales_total,a.purchase_cost,a.expense_estimate,a.net_margin,a.margin_rate,a.redline_rate,
  a.below_redline,a.strategic_amount,a.is_special,a.created_at,a.workflow_id,
  CASE WHEN w.status='RUNNING' THEN COALESCE(w.nodes_json->(w.current_node_index)->>'label','') ELSE '' END AS current_node_name,`+
-			effectiveStatus+" AS status", userIDs(u)).
+			effectiveStatus+" AS status", userIDs(u), userIDs(u)).
 		Order("a.created_at DESC,a.id DESC")
 }
 
@@ -521,7 +560,8 @@ func (s service) hydrateApprovals(db *gorm.DB, u *shared.AuthUser, rows []Approv
 	tasksByWf := make(map[string][]workflow.Task, len(wfIDs))
 	if len(wfIDs) > 0 {
 		var pendingTasks []workflow.Task
-		if err := db.Table("wf_tasks").Where("instance_id IN ? AND state='PENDING'", wfIDs).Order("id").Find(&pendingTasks).Error; err != nil {
+		if err := db.Table("wf_tasks AS t").Where("t.instance_id IN ? AND t.state='PENDING' AND t.task_type='APPROVE'", wfIDs).
+			Where("("+priceReviewerSQL+" OR ?)", userIDs(u), userIDs(u), u.IsAdmin).Order("id").Find(&pendingTasks).Error; err != nil {
 			return err
 		}
 		for _, t := range pendingTasks {
@@ -545,6 +585,7 @@ func (s service) hydrateApprovals(db *gorm.DB, u *shared.AuthUser, rows []Approv
 		row.SalesDiscountRate, row.PurchaseDiscountRate = computeAggregateDiscounts(row.Items, row.Payments)
 		if includeExcl && len(row.Items) > 0 {
 			if excl, err := CalculateTaxExcludedFinancials(row.Items, row.ExpenseEstimate, row.RedlineRate); err == nil {
+				excl.IsSpecial = row.IsSpecial
 				row.Excl = &excl
 			}
 		}
@@ -553,7 +594,7 @@ func (s service) hydrateApprovals(db *gorm.DB, u *shared.AuthUser, rows []Approv
 				row.CurrentNodeName = tasks[0].NodeName
 			}
 			for _, t := range tasks {
-				if sameUserAlias(u, t.AssigneeID) {
+				if !u.IsAdmin || sameUserAlias(u, t.AssigneeID) || sameUserAlias(u, t.DelegatedFrom) {
 					row.PendingTaskID = t.ID
 					row.PendingTaskAction = "approve"
 					break
