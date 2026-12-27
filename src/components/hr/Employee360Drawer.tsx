@@ -137,6 +137,7 @@ export const Employee360Drawer: React.FC = () => {
     renewEmployeeCertificate,
     applyLifecycleEvent,
     offboardEmployeeWithHandover,
+    refreshHrView,
   } = useHRStore();
 
   const originals = useHrOriginals('employees', emp?.id);
@@ -381,8 +382,11 @@ export const Employee360Drawer: React.FC = () => {
     return byEmp?.id || nameOrId;
   };
 
+  const canConfirmLifecycle = Boolean(lifeDetail.trim()) &&
+    (lifeModal !== '晋升调级' || Boolean(lifeNextTitle.trim())) && !submittingLifecycle;
+
   const handleConfirmLifecycle = async () => {
-    if (!lifeModal || !lifeDetail.trim() || submittingLifecycle) return;
+    if (!lifeModal || !canConfirmLifecycle) return;
     if (lifeModal === '离职归档' && !offboardConfirmed) {
       pushToast('请先勾选二次确认后再办理离职归档', 'warning');
       return;
@@ -423,6 +427,7 @@ export const Employee360Drawer: React.FC = () => {
           });
           if (!saved) return;
         } else {
+          refreshHrView('employeeArchive', true);
           pushToast(atomicRes.data.summary || `已完成 ${emp.name} 离职清算与资产移交`, 'success');
         }
         const transferredLabels = syncHandoverOnLeave
@@ -454,7 +459,7 @@ export const Employee360Drawer: React.FC = () => {
           );
         }
       } else {
-        if (!await applyLifecycleEvent(emp.id, lifeModal, lifeDetail.trim(), lifeNextTitle)) return;
+        if (!await applyLifecycleEvent(emp.id, lifeModal, lifeDetail.trim(), lifeNextTitle.trim())) return;
       }
       setLifeDetail('');
       setLifeNextTitle('');
@@ -1543,8 +1548,7 @@ export const Employee360Drawer: React.FC = () => {
               <button
                 type="button"
                 disabled={
-                  !lifeDetail.trim() ||
-                  submittingLifecycle ||
+                  !canConfirmLifecycle ||
                   (lifeModal === '离职归档' && !offboardConfirmed)
                 }
                 onClick={handleConfirmLifecycle}

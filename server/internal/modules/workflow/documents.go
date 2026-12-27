@@ -1,8 +1,10 @@
 package workflow
 
 import (
+	"encoding/json"
 	"errors"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"zhonganoa-server/internal/shared"
@@ -69,6 +71,32 @@ func bindDocument(tx *gorm.DB, u *shared.AuthUser, r *StartRequest) error {
 }
 
 func (s *Service) finishDocument(tx *gorm.DB, i *Instance) error {
+	// 人事办理通过档案里的申请流水关联流程，通用模板没有这条关联。
+	if i.TemplateCode == "wf_probation_convert" && i.Status == "APPROVED" {
+		var form struct{ EmployeeID, EffectiveDate string }
+		if err := json.Unmarshal(i.FormData, &form); err != nil {
+			return errInvalid
+		}
+		if form.EmployeeID == "" {
+			return nil
+		}
+		if s.deps.Features != nil && !s.deps.Features.IsEnabled(tx.Statement.Context, "hr.core") {
+			return errForbidden
+		}
+		result := tx.Exec(`UPDATE hr_employee_archives SET regular_date=?
+            WHERE id=? AND status='active' AND regular_date IS NULL AND hire_date<=?
+            AND EXISTS (SELECT 1 FROM hr_lifecycle_milestones
+                WHERE employee_id=hr_employee_archives.id AND event='申请转正' AND detail=?)`,
+			form.EffectiveDate, form.EmployeeID, form.EffectiveDate, i.InstanceNo)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errConflict
+		}
+		return tx.Exec("INSERT INTO hr_lifecycle_milestones(id,employee_id,event,detail) VALUES(?,?,'试用转正',?)",
+			uuid.NewString(), form.EmployeeID, i.InstanceNo).Error
+	}
 	// Advancing to the next approval node leaves the business document pending.
 	if i.Status == "RUNNING" || i.RelatedBizID == "" || i.RelatedBizType == "project" {
 		return nil
