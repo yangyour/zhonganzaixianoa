@@ -556,7 +556,8 @@ def test_m09_quote(page, login, base_url):
     drawer = page.get_by_role("dialog", name=title)
     for key, value in terms.items():
         assert detail[key] == value
-        expect(drawer.get_by_text(value, exact=True).filter(visible=True).first).to_be_visible()
+        scope = row if key == "businessType" else drawer
+        expect(scope.get_by_text(value, exact=True).filter(visible=True).first).to_be_visible()
     expect(page.get_by_text(reason, exact=True)).to_be_visible()
     expect(drawer.get_by_text("¥37.45", exact=True).filter(visible=True).first).to_be_visible()
     expect(page.get_by_text("赠品 1 项 · 成本 ¥37.45")).to_be_visible()
@@ -941,7 +942,7 @@ def test_m09_contract_gate(page, login, base_url):
 
 
 def approve_by_inbox(page, login, base_url, instance_id, approvers):
-    for username in approvers:
+    for step, username in enumerate(approvers, 1):
         page.context.clear_cookies()
         page.evaluate("localStorage.clear()")
         login(page, username)
@@ -950,15 +951,36 @@ def approve_by_inbox(page, login, base_url, instance_id, approvers):
             page.goto(base_url + "/workflow-center/my-unfinished-workitem")
         task, = [t for t in data(result.value)["items"] if t["instanceId"] == instance_id]
         title = task["title"]
-        page.get_by_placeholder("搜索标题、单号、客户或发起人").fill(title)
+        page.get_by_placeholder("搜索标题、单号或客户").fill(title)
         row = page.locator("tr").filter(has_text=title)
+        details = []
+        def observe_price(response):
+            if "/sales/price-approvals/" in response.url and response.request.method == "GET":
+                details.append(response)
+        page.on("response", observe_price)
         with page.expect_response(api("/workflows/instances/" + instance_id)) as detail:
             button(row, "审批").click()
-        assert data(detail.value)["instance"]["id"] == instance_id
+        info = data(detail.value)
+        assert info["instance"]["id"] == instance_id
+        current, = [t for t in info["tasks"] if t["id"] == task["id"]]
+        assert current["state"] == "PENDING"
+        approve = button(page, "同意")
+        expect(approve).to_be_enabled()
+        page.remove_listener("response", observe_price)
+        if info["instance"]["relatedBizType"] == "priceApproval":
+            approval = data(details[-1])
+            assert approval["workflowId"] == instance_id
+            assert approval["id"] == info["instance"]["relatedBizId"]
+            assert approval["pendingTaskId"] == task["id"]
         with page.expect_response(api("/workflows/tasks/" + task["id"] + "/action", "POST")) as approved:
-            button(page, "同意").click()
+            approve.click()
         data(approved.value)
         expect(row).to_have_count(0)
+        if step == len(approvers) and info["instance"]["relatedBizType"] == "priceApproval":
+            # 跨部门会签结束后恢复原可见范围。
+            assert page.evaluate("""async path => (await fetch('/api/v1' + path, {
+                headers: {Authorization: 'Bearer ' + localStorage.getItem('zhonganoa_jwt_token')}
+            })).status""", "/sales/price-approvals/" + approval["id"]) == 404
     page.context.clear_cookies()
     page.evaluate("localStorage.clear()")
     login(page, "admin")
@@ -996,13 +1018,13 @@ def test_m07_direct_project_and_strategy(page, login, base_url):
     row = page.locator("tr:visible").filter(has_text=title)
     edit = row.locator("button[title]").filter(has_text="下一步")
     edit.click()
-    strategy = page.get_by_placeholder("填写打单关键突破点、商务策略或风险化解方案...")
+    strategy = page.get_by_placeholder("填写打单关键突破点、商务策略或风险化解方案...").filter(visible=True)
     strategy.fill("不保留的方案")
     strategy.press("Escape")
     edit.click()
     expect(strategy).not_to_have_value("不保留的方案")
     strategy.fill("技术确认" + tag)
-    plan = page.get_by_placeholder("填写本周具体跟进动作与预计达成节点...")
+    plan = page.get_by_placeholder("填写本周具体跟进动作与预计达成节点...").filter(visible=True)
     plan.fill("周三交流" + tag)
     with page.expect_response(api("/sales/projects/" + project["id"], "PATCH")) as updated:
         button(page, "保存更新").click()
