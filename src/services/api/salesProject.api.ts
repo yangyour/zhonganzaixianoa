@@ -49,6 +49,7 @@ export type RhythmBucket = 'all' | 'thisWeek' | 'nextWeek' | 'thisMonth';
 export type EscalationLevel = 'platform' | 'analysis' | 'normal';
 
 export interface NormalizedLeadItem extends LeadItem {
+  recycleOverdue?: boolean;
   title?: string;
   customerId?: string;
   vendorBrand?: string;
@@ -621,6 +622,7 @@ export function normalizeLeadDto(
     isMine,
     createdAt,
     claimedAt,
+    recycleOverdue: obj.recycleOverdue === true,
     linkedProjectCode,
     comments,
   };

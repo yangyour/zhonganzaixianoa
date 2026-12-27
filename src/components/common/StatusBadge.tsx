@@ -174,6 +174,7 @@ const STYLE_MAP: Record<string, PillStyle> = {
 
   驳回: ERROR,
   流程异常: ERROR,
+  跟进超期: ERROR,
   已超时: ERROR,
   已过保: ERROR,
   未批复: ERROR,
@@ -389,6 +390,7 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
     // 异常 / 驳回 / 丢单
     case '驳回':
     case '流程异常':
+    case '跟进超期':
     case '已超时':
     case '已过保':
     case '未批复':
