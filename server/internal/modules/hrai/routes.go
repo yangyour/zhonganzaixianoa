@@ -121,6 +121,11 @@ func RegisterRoutesWithWebhook(r, public *gin.RouterGroup, deps *shared.Deps) {
 		talentHR.POST("/ai/"+kind, m.talentAdvice(kind))
 	}
 	ai := auth.Group("/ai", m.feature("synergy.portal"))
+	if public == r {
+		m.registerUpgrade(auth, core, ai, nil)
+	} else {
+		m.registerUpgrade(auth, core, ai, public)
+	}
 	ai.GET("/llm-config", admin, m.getLLMConfig)
 	ai.POST("/llm-config", admin, m.saveLLMConfig)
 	ai.PUT("/llm-config", admin, m.saveLLMConfig)

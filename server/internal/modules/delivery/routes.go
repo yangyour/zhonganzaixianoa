@@ -13,6 +13,7 @@ type handler struct{ *shared.Deps }
 
 func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	h := handler{deps}
+	RegisterPublicPortalRoutes(nil, r, deps)
 	g := r.Group("/delivery", func(c *gin.Context) {
 		if u := shared.CurrentUser(c); u == nil || strings.TrimSpace(u.ID) == "" {
 			c.Abort()

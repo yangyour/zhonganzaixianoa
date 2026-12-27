@@ -51,6 +51,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 			}
 		}
 	}
+	s.registerUpgrade(op, access)
 	op.GET("/renewals", access(renewalFeature, "view"), s.renewals)
 	op.PATCH("/renewals/:id", access(renewalFeature, "update"), s.updateRenewal)
 	op.POST("/renewals/generate", access(renewalFeature, "create"), s.generateRenewals)
