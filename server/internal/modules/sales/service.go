@@ -217,6 +217,12 @@ func (s service) createProject(db *gorm.DB, u *shared.AuthUser, in projectInput,
 			p.RiskType = first(p.RiskType, "待评估")
 			if len(rows) == 0 {
 				p.ExpectedAmount = l.EstimatedAmount
+				if in.ExpectedAmount != nil {
+					if *in.ExpectedAmount <= 0 {
+						return invalid("请填写预签金额")
+					}
+					p.ExpectedAmount = *in.ExpectedAmount
+				}
 				if l.VendorBrand != "" {
 					p.VendorBrands = []string{l.VendorBrand}
 				}

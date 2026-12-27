@@ -169,6 +169,7 @@ type productInput struct {
 }
 
 type projectInput struct {
+	ExpectedAmount   *money         `json:"expectedAmount"`
 	ProjectType      string         `json:"projectType"`
 	FollowMode       string         `json:"followMode"`
 	Source           string         `json:"source"`

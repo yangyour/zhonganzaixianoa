@@ -1308,6 +1308,7 @@ export async function convertLeadToProject(
         projectName: payload.projectName.trim(),
         customerId: payload.customerId || '',
         customerName: payload.customerName || '',
+        expectedAmount: products.length ? undefined : computedAmount,
         winStatus: payload.winStatus || '可控',
         expectedSignDate: formatIsoDateOnly(payload.expectedSignDate) || undefined,
         riskType: payload.riskType || '无风险',
