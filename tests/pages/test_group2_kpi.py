@@ -230,7 +230,7 @@ def test_kpi_library(page, login, base_url):
     metrics = request_data(page, path, page.reload)
     saved, = [m for m in metrics if m["code"] == metric["code"]]
     assert saved["defaultTarget"] == 23 and saved["desc"] == "按日报记录计数"
+    page.wait_for_load_state("networkidle")
     library.click()
     expect(text(page, name)).to_be_visible()
-    text(page, name).scroll_into_view_if_needed()
     capture(page, "m14-kpi-library")
