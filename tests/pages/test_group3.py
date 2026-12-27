@@ -73,7 +73,7 @@ def test_m05_missing_business_info(page, login, base_url):
     expect(field).to_have_value(name)
     expect(address).to_have_value("手工输入的办公地址")
     expect(page.get_by_placeholder("18位统一社会信用代码，自动查重")).to_be_empty()
-    expect(page.get_by_text("已一键回填工商资料")).to_have_count(0)
+    expect(page.get_by_text("已自动填入")).to_have_count(0)
     expect(page.get_by_text("暂无该企业的工商信息")).to_be_visible()
     capture(page, "M05-lookup")
     button(page, "取消").click()
@@ -253,7 +253,7 @@ def test_m06_master(page, login, base_url, kind):
         page.goto(target_url)
     assert record["id"] in str(data(result.value))
     page.get_by_placeholder("搜索列表内容...").fill(code)
-    expect(page.get_by_text(record["name"], exact=True).first).to_be_visible()
+    expect(page.locator("tr").filter(has_text=record["name"])).to_be_visible()
     capture(page, "M06-" + kind)
     button(page, "新建").click()
     if kind == "product":
@@ -494,7 +494,7 @@ def test_m09_quote(page, login, base_url):
     button(page, "发起审批").click()
     picker = page.locator("select").filter(has=page.locator(f'option[value="{project_id}"]'))
     picker.select_option(value=project_id)
-    cost = page.get_by_label("含税采购单价").first
+    cost = page.locator("tr").get_by_label("含税采购单价").first
     expect(cost).to_have_value("")
     button(page, "提交价格审批").click()
     expect(page.get_by_text("请填写各项采购单价")).to_be_visible()
@@ -581,7 +581,7 @@ def test_m09_project_quote(page, login, base_url):
     expect(page.get_by_label("报价标题")).not_to_have_value("已取消的报价")
     title = "项目报价" + uuid4().hex[:8]
     page.get_by_label("报价标题").fill(title)
-    cost = page.get_by_label("采购成本", exact=True).first
+    cost = page.locator("tr").get_by_label("采购成本", exact=True).first
     expect(cost).to_have_value("")
     expect(page.get_by_text("请填写每项含税采购单价以核算毛利").first).to_be_visible()
     cost.fill("70000")
@@ -716,10 +716,18 @@ def test_m07_comment_and_return(page, login, base_url):
         button(page, "确认退回公海").click()
     data(returned.value)
     expect(row).to_be_hidden()
+    page.locator("button:visible").filter(has_text="公海待认领").click()
+    comments.click()
+    expect(page.get_by_text("暂无跟进记录")).to_be_visible()
+    button(page, "关闭弹窗").click()
     page.reload()
     claim(page, name, lead)
     comments.click()
     expect(page.get_by_text(note, exact=True)).to_be_visible()
+    page.reload()
+    page.locator("button:visible").filter(has_text="我的线索").click()
+    comments.click()
+    expect(page.get_by_text(note, exact=True)).to_have_count(1)
 
 
 def test_m07_cancel_draft(page, login, base_url):
@@ -860,6 +868,12 @@ def test_m09_contract_gate(page, login, base_url):
         page.goto(base_url + BOARD + "?open=" + pid)
     stages = data(settings.value)["stages"]
     assert len(stages) == 7
+    button(page, "发起报价 / 价审").click()
+    page.locator("tr").get_by_label("采购成本", exact=True).first.fill("122000")
+    with page.expect_response(api("/sales/price-approvals", "POST")) as created:
+        button(page, "提交价格审批").click()
+    quote = data(created.value)
+    assert quote["belowRedline"]
     advance = page.get_by_role("button", name="推进至").first
     for i, stage in enumerate(stages[:6]):
         for index, check in enumerate(stage["checkpoints"]):
@@ -893,6 +907,35 @@ def test_m09_contract_gate(page, login, base_url):
     button(dialog, "关闭弹窗").click()
     expect(page.get_by_text("暂无关联销售合同")).to_be_visible()
     capture(page, "M09-contract")
+    approve_by_inbox(page, login, base_url, quote["workflowId"], ["admin", "chenzy", "admin", "chenzy"])
+    page.goto(base_url + BOARD + "?open=" + pid)
+    with page.expect_response(api(path + "/sync-quotation", "POST")) as synced:
+        button(page, "同步报价单价格").click()
+    assert data(synced.value)["quotationId"] == quote["id"]
+    button(page, "销售合同").click()
+    button(page, "发起合同审批").click()
+    title = "签约交接" + uuid4().hex[:8]
+    dialog.get_by_label("合同名称").fill(title)
+    days.fill("30")
+    with page.expect_response(api(path + "/sales-contract", "POST")) as sent:
+        submit.click()
+    contract = data(sent.value)
+    assert contract["relatedBizType"] == "salesContract" and contract["relatedBizId"]
+    assert float(contract["amount"]) == float(quote["salesTotal"])
+    expect(page.locator("tr").filter(has_text=title)).to_have_count(1)
+    expect(button(page, "发起合同审批")).to_have_count(0)
+    with page.expect_response(api(path + "/advance-stage", "POST")) as blocked:
+        advance.click()
+    assert blocked.value.status == 400
+    approve_by_inbox(page, login, base_url, contract["id"], ["admin", "wusq", "chenzy", "wusq"])
+    page.goto(base_url + BOARD + "?open=" + pid)
+    with page.expect_response(api(path + "/advance-stage", "POST")) as unsigned:
+        advance.click()
+    assert unsigned.value.status == 400
+    expect(advance).to_contain_text("合同签约")
+    button(page, "销售合同").click()
+    expect(page.locator("tr").filter(has_text=title)).to_have_count(1)
+    capture(page, "M09-unsigned")
 
 
 

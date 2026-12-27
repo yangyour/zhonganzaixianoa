@@ -174,7 +174,9 @@ function inferConvertPreset(lead: NormalizedLeadItem): {
   unitPrice: number;
   projectSuffix: string;
 } {
-  const realAmount = lead.estimatedAmount && lead.estimatedAmount > 0 ? lead.estimatedAmount : 0;
+  // 未确认预算时不把演示金额带入真实项目。
+  const realAmount = lead.estimatedAmount || 0;
+  const unitPrice = (example: number) => API_MODE === 'remote' ? realAmount : realAmount || example;
   const realBrand = lead.vendorBrand && isKnownVendor(lead.vendorBrand) ? lead.vendorBrand : '';
   const text = `${lead.customer} ${lead.title || ''} ${lead.vendorBrand || ''} ${lead.comments.join(' ')}`.toLowerCase();
   if (realBrand === 'IP-guard' || /加密|终端|防泄密|dlp|ip-?guard|ipg/.test(text)) {
@@ -182,7 +184,7 @@ function inferConvertPreset(lead: NormalizedLeadItem): {
       brand: realBrand || 'IP-guard',
       productName: lead.title || '终端安全与数据防泄密平台',
       model: 'IPG-V4-ENT',
-      unitPrice: realAmount || 360000,
+      unitPrice: unitPrice(360000),
       projectSuffix: lead.title || '终端防泄密建设',
     };
   }
@@ -191,7 +193,7 @@ function inferConvertPreset(lead: NormalizedLeadItem): {
       brand: realBrand || '深信服',
       productName: lead.title || '边界安全与零信任网关',
       model: 'AF-2000-FH',
-      unitPrice: realAmount || 280000,
+      unitPrice: unitPrice(280000),
       projectSuffix: lead.title || '安全网关与组网建设',
     };
   }
@@ -200,7 +202,7 @@ function inferConvertPreset(lead: NormalizedLeadItem): {
       brand: realBrand || '华为',
       productName: lead.title || '数据中心核心交换机',
       model: 'CE16804-B',
-      unitPrice: realAmount || 420000,
+      unitPrice: unitPrice(420000),
       projectSuffix: lead.title || '数据中心网络建设',
     };
   }
@@ -208,7 +210,7 @@ function inferConvertPreset(lead: NormalizedLeadItem): {
     brand: realBrand || '华为',
     productName: lead.title || '网络与安全集成设备',
     model: 'STD-2026',
-    unitPrice: realAmount || 340000,
+    unitPrice: unitPrice(340000),
     projectSuffix: lead.title || '网络与安全建设',
   };
 }
@@ -542,6 +544,7 @@ export const SalesLeadsPage: React.FC = () => {
                       ...l,
                       status: '待认领',
                       owner: '-',
+                      comments: [],
                       salesOwner: '',
                       isMine: false,
                       claimedAt: '-',
@@ -563,17 +566,28 @@ export const SalesLeadsPage: React.FC = () => {
     }
   };
 
+  const closeCreateLead = () => {
+    setNewCustomer('');
+    setNewTitle('');
+    setNewEstimatedWan('');
+    setNewNote('');
+    setNewSource(leadSources[0] || '原厂生态协同');
+    setNewBrand('华为');
+    setCreateOpen(false);
+  };
+
   const handleCreateLead = async () => {
     const cus = newCustomer.trim();
     if (!cus || creatingLead) return;
     setCreatingLead(true);
     try {
       const wanVal = Number(newEstimatedWan);
-      if (!Number.isFinite(wanVal) || wanVal < 0 || !Number.isSafeInteger(Math.round(wanVal * 1000000))) {
+      const cents = Math.round(wanVal * 1_000_000);
+      if (wanVal < 0 || !Number.isSafeInteger(cents) || cents / 1_000_000 !== wanVal) {
         pushToast('请核对预估金额', 'warning');
         return;
       }
-      const estimatedYuan = Number.isFinite(wanVal) && wanVal > 0 ? Math.round(wanVal * 10000) : 0;
+      const estimatedYuan = cents / 100;
       const res = await createLeadApi({
         customer: cus,
         title: newTitle.trim() || undefined,
@@ -592,11 +606,7 @@ export const SalesLeadsPage: React.FC = () => {
       } else {
         addLeadInStore(cus, newSource, newNote);
       }
-      setNewCustomer('');
-      setNewTitle('');
-      setNewEstimatedWan('');
-      setNewNote('');
-      setCreateOpen(false);
+      closeCreateLead();
       setTab('pool');
     } finally {
       setCreatingLead(false);
@@ -1399,11 +1409,11 @@ export const SalesLeadsPage: React.FC = () => {
       {/* 新增线索弹窗 */}
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => { if (!creatingLead) closeCreateLead(); }}
         title="新增公海线索"
         footer={
           <>
-            <button type="button" onClick={() => setCreateOpen(false)} className="oa-btn-ghost text-xs">
+            <button type="button" disabled={creatingLead} onClick={closeCreateLead} className="oa-btn-ghost text-xs">
               取消
             </button>
             <button
@@ -1534,7 +1544,7 @@ export const SalesLeadsPage: React.FC = () => {
               <input
                 type="number"
                 min={0}
-                step="0.1"
+                step="0.000001"
                 value={newEstimatedWan}
                 onChange={(e) => setNewEstimatedWan(e.target.value)}
                 placeholder="如：50"
@@ -1558,7 +1568,11 @@ export const SalesLeadsPage: React.FC = () => {
       {/* 跟进评论弹窗 */}
       <Modal
         open={Boolean(commentTarget)}
-        onClose={() => setCommentTargetId(null)}
+        onClose={() => {
+          if (submittingComment) return;
+          setCommentInput('');
+          setCommentTargetId(null);
+        }}
         title={`跟进记录 · ${commentTarget?.customer || ''}`}
         footerLeft={
           <span className="text-[11px] text-slate-400">
