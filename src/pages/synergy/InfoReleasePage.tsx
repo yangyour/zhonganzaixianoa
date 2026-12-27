@@ -156,8 +156,10 @@ function hashSeed(str: string): number {
 export const InfoReleasePage: React.FC = () => {
   const { articles, addArticle, updateArticle, deleteArticle, markArticleRead, user, pushToast } =
     useOAStore();
-  const { staff: activeStaff } = useStaffDirectory(true);
   const isRemote = API_MODE === 'remote';
+  const { staff } = useStaffDirectory(true);
+  // 真实接口仅返回本人阅读状态和阅读量，不能据此推算同事的回执名单。
+  const activeStaff = useMemo(() => (isRemote ? [] : staff), [isRemote, staff]);
   const [remoteArticles, setRemoteArticles] = useState<InfoArticle[]>([]);
   const [loadingRemote, setLoadingRemote] = useState<boolean>(isRemote);
   const [remoteLoadError, setRemoteLoadError] = useState<string | null>(null);

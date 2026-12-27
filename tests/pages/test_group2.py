@@ -125,6 +125,7 @@ def test_m02_read_receipt(page, login, base_url):
     assert next(a for a in items if a["id"] == article["id"])["unread"]
     row = page.locator("tr").filter(has_text=title)
     expect(row).to_contain_text("未读")
+    expect(text(page, "平均已读率")).to_have_count(0)
     receipt = request_data(page, read, row.click, "POST")
     assert receipt["id"] == article["id"] and not receipt["unread"]
     expect(text(page, "已确认阅读")).to_be_visible()
@@ -134,6 +135,24 @@ def test_m02_read_receipt(page, login, base_url):
     assert not saved["unread"] and saved["views"] == 1
     expect(row).to_contain_text("已读")
     capture(page, "m02-receipts")
+    row.click()
+    expect(text(page, "已确认阅读")).to_be_visible()
+    items = request_data(page, path, page.reload)
+    assert next(a for a in items if a["id"] == article["id"])["views"] == 1
+    record = path + "/" + article["id"]
+    button(row, "编辑").click()
+    title_field = page.get_by_placeholder("输入公告或资讯标题")
+    title_field.fill(title + "修订")
+    failed_request(page, record, button(page, "保存修改").click)
+    expect(title_field).to_have_value(title + "修订")
+    with page.expect_response(lambda r: r.url.endswith(path) and r.request.method == "GET"):
+        request_data(page, record, button(page, "保存修改").click, "PUT")
+    expect(row).to_contain_text(title + "修订")
+    button(row, "删除").click()
+    confirm = page.locator(".ant-popconfirm").get_by_role("button", name=re.compile(r"删\s*除"))
+    request_data(page, record, confirm.click, "DELETE")
+    expect(row).to_have_count(0)
+    assert not any(a["id"] == article["id"] for a in request_data(page, path, page.reload))
 
 
 REPORT = "/synergy/daily-reports"
@@ -158,6 +177,23 @@ def failed_request(page, path, action):
     with page.expect_event("requestfailed", predicate=lambda req: urlsplit(req.url).path.endswith(path.rstrip("*"))):
         action()
     page.unroute(pattern)
+
+
+def lose_committed_response(page, path, action):
+    committed = []
+
+    def lose_response(route):
+        response = route.fetch(max_redirects=0)
+        assert response.status == 200
+        committed.append(response.json()["data"]["id"])
+        route.abort("internetdisconnected")
+
+    pattern = "**/api/v1" + path
+    page.route(pattern, lose_response)
+    with page.expect_event("requestfailed", predicate=lambda r: r.url.endswith(path)):
+        action()
+    page.unroute(pattern)
+    return committed
 
 
 def fill_report(page, title):
@@ -201,7 +237,7 @@ def test_m03_create_and_cancel(page, login):
     plans = request_data(page, PLANS, page.reload)
     assert [p["id"] for p in plans if p["title"] == plan_title] == [plan["id"]]
     text(page, "工作计划").first.click()
-    expect(text(page, plan_title)).to_be_visible()
+    expect(page.get_by_role("cell", name=plan_title, exact=True)).to_be_visible()
     capture(page, "m03-plan")
 
 
@@ -283,16 +319,18 @@ def wf_view(page, base_url, mode, slug):
 
 def start_form(page, base_url, title):
     data = request_data(page, TEMPLATES, lambda: page.goto(base_url + "/workflow-center/start-workflow"))
-    assert len(data) == 33
+    codes = {t["code"] for t in data}
+    assert len(data) == len(codes) == 34
+    assert {"wf_weekly", "wf_probation_convert", "wf_expense"} <= codes
     expect(text(page, "销售借测申请")).to_have_count(0)
     expect(text(page, "采购借测流程")).to_have_count(0)
-    text(page, "周报流程").first.click()
+    text(page, "周报流程").filter(visible=True).first.click()
     page.locator("form input[required]").fill(title)
     page.get_by_placeholder("填写本期工作进展、关键成果与下阶段计划").fill(title + "正文")
 
 
 def find_task(page, title):
-    page.get_by_placeholder("搜索标题、单号、客户或发起人").fill(title)
+    page.get_by_placeholder("搜索标题、单号或客户").fill(title)
     row = page.locator("tr").filter(has_text=title)
     expect(row).to_have_count(1)
     return row
@@ -306,19 +344,7 @@ def test_m04_start_retry_and_withdraw(page, login, base_url):
     items = wf_view(page, base_url, "mine", "my-workflow")
     assert not any(x["title"] == title for x in items)
     start_form(page, base_url, title)
-    committed = []
-
-    def lose_response(route):
-        response = route.fetch(max_redirects=0)
-        assert response.status == 200
-        committed.append(response.json()["data"]["id"])
-        route.abort("internetdisconnected")
-
-    pattern = "**/api/v1" + INSTANCES
-    page.route(pattern, lose_response)
-    with page.expect_event("requestfailed", predicate=lambda r: r.url.endswith(INSTANCES)):
-        button(page, "提交审批").click()
-    page.unroute(pattern)
+    committed = lose_committed_response(page, INSTANCES, button(page, "提交审批").click)
     instance = request_data(page, INSTANCES, button(page, "提交审批").dblclick, "POST")
     assert committed == [instance["id"]]
     items = wf_view(page, base_url, "mine", "my-workflow")
@@ -363,7 +389,7 @@ def test_m04_approval_order(page, login, base_url):
         assert [x["nodeIndex"] for x in result["logs"] if x["action"] == "approve"] == list(range(2, i + 1))
         expect(button(page, "同意")).to_have_count(0)
         if i == 3:
-            text(page, "审批记录").first.click()
+            text(page, "审批记录").filter(visible=True).first.click()
             capture(page, "m04-approved")
         button(page, "关闭").last.click()
 
@@ -377,8 +403,34 @@ def test_m04_interrupted_catalog(page, login, base_url):
     expect(text(page, "流程加载失败")).to_be_visible()
     expect(text(page, "周报流程")).to_have_count(0)
     request_data(page, TEMPLATES, button(page, "重试").click)
-    expect(text(page, "周报流程").first).to_be_visible()
+    expect(text(page, "周报流程").filter(visible=True).first).to_be_visible()
     assert calls == ["GET", "GET"]
+
+
+def test_m04_catalog_forms(page, login, base_url):
+    login(page, "admin")
+    writes = []
+    page.on("request", lambda req: writes.append(urlsplit(req.url).path)
+            if req.method == "POST" and urlsplit(req.url).path in
+            ("/api/v1" + INSTANCES, "/api/v1/synergy/expenses") else None)
+    data = request_data(page, TEMPLATES, lambda: page.goto(base_url + "/workflow-center/start-workflow"))
+    search = page.get_by_placeholder("搜索流程名称或拼音").filter(visible=True)
+    search.fill("无匹配" + uuid4().hex)
+    expect(text(page, "未找到匹配的流程模板")).to_be_visible()
+    button(page, "重置筛选").click()
+    forms = page.get_by_role("button").filter(has_text="立即发起")
+    expect(forms.first).to_be_visible()
+    visible = [t for t in data if forms.filter(has=text(page, t["name"])).count()]
+    assert len(visible) == forms.count() and len(visible) > 0
+    for template in visible:
+        assert template["enabled"] and not template["hidden"]
+        forms.filter(has=text(page, template["name"])).click()
+        expect(text(page, "发起 · " + template["name"])).to_be_visible()
+        expect(button(page, "提交审批")).to_be_visible()
+        button(page, "取消").click()
+        expect(button(page, "提交审批")).to_have_count(0)
+    print(f"已检查发起表单 {len(visible)} / 目录 {len(data)}")
+    assert not writes
 
 
 def delegation_form(page, name, start, end):
@@ -386,11 +438,8 @@ def delegation_form(page, name, start, end):
     picker = page.locator("label", has_text="受托人 *").locator("..").get_by_role("combobox")
     picker.fill(name)
     page.locator(".ant-select-item-option").filter(has_text=name).first.click()
-    for field, date in [("开始日期", start), ("结束日期", end)]:
-        editor = page.get_by_placeholder(field, exact=True)
-        editor.click()
-        editor.fill(date)
-        editor.press("Enter")
+    for field, value in [("开始日期", start), ("结束日期", end)]:
+        text(page, field).locator("..").locator('input[type="date"]').fill(value)
 
 
 def test_m04_delegation(page, login, base_url):
@@ -400,6 +449,11 @@ def test_m04_delegation(page, login, base_url):
     start = (date.today() + timedelta(days=7)).isoformat()
     end = (date.today() + timedelta(days=12)).isoformat()
     delegation_form(page, "王海洋", start, end)
+    end_date = text(page, "结束日期").locator("..").locator('input[type="date"]')
+    end_date.fill(date.today().isoformat())
+    expect(button(page, "保存委托")).to_be_disabled()
+    expect(text(page, "结束日期不能早于开始日期")).to_be_visible()
+    end_date.fill(end)
     created = request_data(page, DELEGATIONS, button(page, "保存委托").dblclick, "POST")
     assert created["startDate"].startswith(start) and created["endDate"].startswith(end)
     try:
@@ -476,7 +530,7 @@ def test_m04_effective_delegation(page, login, base_url):
     title = "受托" + uuid4().hex[:10]
     try:
         request_data(page, TEMPLATES, lambda: page.goto(base_url + "/workflow-center/start-workflow"))
-        text(page, "费用报销").first.click()
+        text(page, "费用报销").filter(visible=True).first.click()
         page.locator("form input[required]").first.fill(title)
         page.get_by_label("客户 *", exact=True).fill("受托报销客户")
         page.get_by_placeholder("0.00", exact=True).fill("20.50")
@@ -570,7 +624,7 @@ def test_m02_notification_filters_and_receipts(page, login):
     expect(text(page, "未读 1")).to_be_visible()
     request_data(page, path + "/read-all", button(page, "全部已读").click, "POST")
     expect(button(page, "全部已读")).to_be_disabled()
-    expect(text(page, "已全部读完")).to_be_visible()
+    expect(text(page, "未读 1")).to_have_count(0)
     button(page, "前往流程中心").click()
     page.wait_for_url("**/workflow-center/my-unfinished-workitem")
 
@@ -673,7 +727,7 @@ def test_m04_cc_receipt_and_queries(page, login, base_url):
     tasks = wf_view(page, base_url, "query-task", "query-participant-workItem")
     rows = [x for x in tasks if x["instanceId"] == inst["id"]]
     assert sorted((x["taskType"], x["state"]) for x in rows) == [("APPROVE", "PENDING"), ("CC", "DONE")]
-    search = page.get_by_placeholder("搜索标题、单号、客户或发起人")
+    search = page.get_by_placeholder("搜索标题、单号或客户")
     search.fill(title + "不存在")
     expect(page.locator("tr").filter(has_text=title)).to_have_count(0)
     search.fill(title)
@@ -702,7 +756,7 @@ def test_m04_transfer_reject(page, login, base_url):
     task, = [r for r in todo if r["instanceId"] == inst["id"]]
     assert task["id"] != old["id"] and task["nodeIndex"] == old["nodeIndex"]
     request_data(page, path, button(find_task(page, title), "审批").click)
-    page.get_by_placeholder("填写审批意见（选填）").fill("请补齐本周成果")
+    page.get_by_placeholder("填写审批意见").fill("请补齐本周成果")
     button(page, "退回").click()
     action = TASKS + "/" + task["id"] + "/action"
     request_data(page, action, button(page, "确认退回").click, "POST")
@@ -740,6 +794,12 @@ def test_m04_workflow_studio(page, login, base_url):
     key.select_text()
     page.keyboard.type("tripDays")
     expect(key).to_have_value("tripDays")
+    button(page, "单行文本").click()
+    key.last.fill("tripDays")
+    button(page, "保存配置").click()
+    expect(text(page, "表单字段标识「tripDays」重复")).to_be_visible()
+    page.get_by_title("删除字段").last.click()
+    expect(key).to_have_count(1)
     text(page, "基础与超时").click()
     hours = page.locator("label", has_text="审批时限").locator("..").get_by_role("spinbutton")
     hours.fill("720")
@@ -750,19 +810,20 @@ def test_m04_workflow_studio(page, login, base_url):
     updated = request_data(page, target, save.click, "PUT")
     assert updated["slaHours"] == 720 and updated["version"] > created["version"]
     assert updated["formSchema"][0]["key"] == "tripDays"
+    assert "editorId" not in updated["formSchema"][0]
     preview = request_data(page, target + "/preview-route", button(page, "审批预览").click, "POST")
     assert any(n["type"] == "APPROVE" and not n["skipped"] for n in preview["matchedNodes"])
     expect(text(page, "命中 1")).to_be_visible()
     capture(page, "m04-studio")
     request_data(page, TEMPLATES, lambda: page.goto(start))
-    expect(text(page, name).first).to_be_visible()
+    expect(text(page, name).filter(visible=True).first).to_be_visible()
     request_data(page, path, lambda: page.goto(studio))
     page.get_by_placeholder("搜索流程名称或编码").fill(code)
     card = page.locator(".cursor-pointer").filter(has=text(page, code)).first
     disabled = request_data(page, target, card.get_by_role("switch").click, "PUT")
     assert not disabled["enabled"]
     request_data(page, TEMPLATES, lambda: page.goto(start))
-    expect(text(page, "周报流程").first).to_be_visible()
+    expect(text(page, "周报流程").filter(visible=True).first).to_be_visible()
     expect(text(page, name)).to_have_count(0)
     request_data(page, path, lambda: page.goto(studio))
     page.get_by_placeholder("搜索流程名称或编码").fill(code)
@@ -785,21 +846,9 @@ def test_m03_expense_lost_response(page, login, base_url):
     page.locator("form select").select_option(label="项目差旅费")
     page.locator("form textarea").fill("现场回访")
     page.get_by_placeholder("报销金额(元)").fill("10.53")
-    committed = []
-
-    def lost(route):
-        response = route.fetch(max_redirects=0)
-        assert response.status == 200
-        committed.append(response.json()["data"]["id"])
-        route.abort("internetdisconnected")
-
-    pattern = "**/api/v1" + path
-    page.route(pattern, lost)
-    with page.expect_event("requestfailed", predicate=lambda req: req.url.endswith(path)):
-        button(page, "保存").click()
-    page.unroute(pattern)
+    committed = lose_committed_response(page, path, button(page, "保存").click)
     saved = request_data(page, path, button(page, "保存").click, "POST")
-    expect(button(page, "保存")).to_be_hidden()
+    expect(page.locator("tr").filter(has_text=customer)).to_contain_text("审批中")
     rows = request_data(page, path, page.reload)
     assert [r["id"] for r in rows if r["customer"] == customer] == committed == [saved["id"]]
     mine = wf_view(page, base_url, "mine", "my-workflow")
@@ -818,7 +867,7 @@ def test_m03_field_claim_reopen(page, login, base_url):
     rows = request_data(page, source, open_drawer.click)
     line = next(r for r in rows if r["id"] == report["id"])
     button(page, "取消全选").click()
-    submit = button(page, "一键生成报销单")
+    submit = page.get_by_role("button", name=re.compile("生成报销单$"))
     expect(submit).to_be_disabled()
     button(page, "选择 " + title).click()
     amount = page.get_by_role("dialog").get_by_role("spinbutton")
@@ -848,7 +897,7 @@ def test_m03_quick_memo(page, login):
     login(page, "wanghy")
     daily(page)
     button(page, "外勤速记").click()
-    extract = button(page, "整理纪要")
+    extract = page.get_by_role("button", name=re.compile("^(整理|提取)纪要$"))
     expect(extract).to_be_disabled()
     memo = "电话沟通方案，确认后续计划" + uuid4().hex[:10]
     raw = page.get_by_placeholder(re.compile("^例如：今天上午拜访"))
@@ -856,10 +905,10 @@ def test_m03_quick_memo(page, login):
     path = "/synergy/field-memo"
     draft = request_data(page, path + "/extract", extract.click, "POST")
     assert draft["dailyReportDraft"]["workMode"] == "电话沟通"
-    result = page.locator("label", has_text="工作结果").locator("..").locator("textarea")
+    result = page.locator('label', has_text="工作结果").locator("xpath=following::textarea[1]")
     expect(result).to_have_value(memo)
     result.fill(" ")
-    submit = button(page, "确认同步")
+    submit = page.get_by_role("button", name=re.compile("^(确认同步|一次提交)$"))
     submit.click()
     expect(text(page, "请补全工作结果")).to_be_visible()
     result.fill(memo)
@@ -871,4 +920,4 @@ def test_m03_quick_memo(page, login):
     rows = refresh.value.json()["data"]["reports"]
     assert [r["id"] for r in rows if r["result"] == memo] == [saved["dailyReportId"]]
     expect(text(page, "日报已提交")).to_be_visible()
-    expect(text(page, memo).first).to_be_visible()
+    expect(text(page, memo).filter(visible=True).first).to_be_visible()
