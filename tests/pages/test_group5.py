@@ -145,7 +145,7 @@ def test_m15_adjust_cancel_and_confirm(page, login, base_url):
     assert logs[0]["employeeId"] == employee_id and logs[0]["newSalary"] == amount
     slip = next(p for p in snapshot["payroll"] if p["id"] == pending["id"])
     assert slip["baseSalary"] == amount and not slip["published"]
-    page.get_by_text("调薪与荣誉", exact=True).click()
+    page.get_by_role("button", name=re.compile("^调薪与荣誉")).click()
     expect(page.locator("tbody")).to_contain_text(reason)
     open_hr(page, base_url, "compensation")
     row = page.locator("tbody tr").filter(has_text=name)
@@ -444,7 +444,7 @@ def test_m15_recruit_to_offer_once(page, login, base_url):
         with page.expect_response("**/advance") as event:
             row.get_by_text("下一阶段", exact=True).click()
         assert data(event.value)["stage"] == stage
-        expect(row).to_contain_text(stage)
+        expect(row.get_by_label("招聘进度：" + stage, exact=True)).to_be_visible()
     concurrent = page.context.new_page()
     try:
         open_hr(concurrent, base_url, "recruitment")
@@ -497,6 +497,9 @@ def test_m15_probation_approval_and_promotion(page, login, base_url):
     data(approved.value)
     snapshot = open_hr(page, base_url, "employeeArchive")
     assert next(e for e in snapshot["employees"] if e["id"] == employee_id).get("regularDate") == pending["regularDate"]
+    milestones = [m for m in snapshot["milestones"] if m["employeeId"] == employee_id]
+    applied, = [m for m in milestones if m["event"] == "申请转正"]
+    assert [m["detail"] for m in milestones if m["event"] == "试用转正"] == [applied["detail"]]
     page.locator("tbody tr").filter(has_text=name).click()
     expect(button(page, "办理转正")).to_have_count(0)
     button(page, "晋升调岗").click()
