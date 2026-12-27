@@ -45,6 +45,7 @@ export default {
         },
       },
       boxShadow: {
+        xs: '0 1px 2px 0 rgba(15, 23, 42, 0.05)',
         'ax-low': '0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 4px rgba(35, 86, 216, 0.05)',
         'ax-med': '0 4px 12px rgba(15, 23, 42, 0.07), 0 2px 4px rgba(35, 86, 216, 0.04)',
         'ax-high': '0 14px 36px rgba(15, 23, 42, 0.14), 0 4px 12px rgba(15, 23, 42, 0.06)',

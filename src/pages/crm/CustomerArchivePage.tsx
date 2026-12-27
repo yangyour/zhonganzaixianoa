@@ -11,6 +11,7 @@ import {
   Eye,
   HeartPulse,
   History,
+  Loader2,
   Lock,
   Plus,
   Send,
@@ -35,17 +36,13 @@ import { recommendCustomerHandoverSuccessor } from '@/utils/hrAiEngine';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { IronTriangleBadge, MspBadge } from '@/components/common/VisualBadges';
-import {
-  DuoAddSignerIcon,
-  DuoPaperJetIcon,
-  DuoPlusStarIcon,
-} from '@/components/common/ArtisanIcons';
+import { DuoPaperJetIcon } from '@/components/common/ArtisanIcons';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import { CustomerFormDrawer } from '@/components/forms/CustomerFormDrawer';
 import { Customer360Drawer } from '@/components/crm/Customer360Drawer';
+import { SavedViewBar } from '@/components/ui/SavedViewBar';
 import {
-  ActionPill,
   AvatarChip,
   DataTableCard,
   FilterToolbar,
@@ -145,6 +142,7 @@ const CustomerArchiveContent: React.FC = () => {
   );
   const [remoteFilteredRows, setRemoteFilteredRows] = useState<RemoteCustomerRecord[] | null>(null);
   const [remoteScopedIds, setRemoteScopedIds] = useState<Set<string> | null>(null);
+  const [directoryLoading, setDirectoryLoading] = useState<boolean>(isRemoteApiMode());
   const [reloadSeq, setReloadSeq] = useState(0);
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -268,6 +266,7 @@ const CustomerArchiveContent: React.FC = () => {
   // remote 模式下先加载全司真实目录基线 + 当前账号权限内完整档案（用于精准统计、下拉选项与 360° 权限对齐）
   useEffect(() => {
     const controller = new AbortController();
+    if (remote) setDirectoryLoading(true);
     void Promise.all([
       customerApi.searchCustomerDirectory(
         { currentUserName: meName },
@@ -314,7 +313,10 @@ const CustomerArchiveContent: React.FC = () => {
           setRemoteScopedIds(null);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setDirectoryLoading(false);
+      });
     return () => controller.abort();
   }, [user?.id, meName, reloadSeq, canViewRecord]);
 
@@ -328,15 +330,26 @@ const CustomerArchiveContent: React.FC = () => {
       if (changes) {
         setPolicies(null);
         setReloadSeq(n => n + 1);
-        pushToast('回收规则已保存', 'success');
+        pushToast('公海回收规则已保存', 'success');
       } else setPolicies(rows);
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '回收规则操作失败', 'error');
     } finally { setPolicyBusy(false); }
   };
   const policyAction = remote && user?.isAdmin && scopeTab === 'publicSea' && (
-    <button type="button" className="oa-btn-ghost h-8 shrink-0 px-2 text-xs" disabled={policyBusy}
-      onClick={() => void editPolicies()}>回收规则</button>
+    <button
+      type="button"
+      className="oa-btn-ghost h-8 shrink-0 px-2.5 text-xs active:scale-[0.98]"
+      disabled={policyBusy}
+      onClick={() => void editPolicies()}
+    >
+      {policyBusy ? (
+        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2356D8]" />
+      ) : (
+        <SlidersHorizontal className="h-3.5 w-3.5 text-[#2356D8]" />
+      )}
+      <span>回收规则</span>
+    </button>
   );
   const [seaRows, setSeaRows] = useState<RemoteCustomerRecord[]>([]);
   useEffect(() => {
@@ -1225,40 +1238,151 @@ const CustomerArchiveContent: React.FC = () => {
         </div>
       </FilterToolbar>
 
-      <Modal open={policies !== null} title="公海回收规则" onClose={() => !policyBusy && setPolicies(null)}
-        footer={<button type="button" className="oa-btn-brand h-8 text-xs" disabled={policyBusy || !policies?.length}
-          onClick={() => {
-            if (!policies) return;
-            if (policies.some(p => !Number.isInteger(p.maxUnfollowedDays) || p.maxUnfollowedDays < 1 ||
-              !Number.isInteger(p.warnBeforeDays) || p.warnBeforeDays < 0 || p.warnBeforeDays >= p.maxUnfollowedDays ||
-              !Number.isInteger(p.cooldownDays) || p.cooldownDays < 0)) {
-              pushToast('请填写有效天数，提前提醒须早于回收日', 'warning');
-              return;
-            }
-            void editPolicies(policies);
-          }}>{policyBusy ? '保存中…' : '保存'}</button>}>
+      <Modal
+        open={policies !== null}
+        title="公海回收规则"
+        subtitle="按客户层级配置超期自动回收与冷却期"
+        icon={<SlidersHorizontal className="h-4 w-4" />}
+        tone="brand"
+        maxWidthClass="max-w-lg"
+        onClose={() => !policyBusy && setPolicies(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={policyBusy}
+              onClick={() => setPolicies(null)}
+              className="oa-btn-ghost h-8 text-xs active:scale-[0.98]"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="oa-btn-brand h-8 text-xs active:scale-[0.98]"
+              disabled={policyBusy || !policies?.length}
+              onClick={() => {
+                if (!policies) return;
+                if (
+                  policies.some(
+                    (p) =>
+                      p.enabled &&
+                      (!Number.isInteger(p.maxUnfollowedDays) ||
+                        p.maxUnfollowedDays < 1 ||
+                        !Number.isInteger(p.warnBeforeDays) ||
+                        p.warnBeforeDays < 0 ||
+                        p.warnBeforeDays >= p.maxUnfollowedDays ||
+                        !Number.isInteger(p.cooldownDays) ||
+                        p.cooldownDays < 0)
+                  )
+                ) {
+                  pushToast('请填写有效天数，提前提醒须早于回收日', 'warning');
+                  return;
+                }
+                void editPolicies(policies);
+              }}
+            >
+              {policyBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {policyBusy ? '保存中...' : '保存规则'}
+            </button>
+          </>
+        }
+      >
         <div className="divide-y divide-[#EDF2F7] text-xs tabular-nums">
           {policies?.map((row, i) => {
-            const patch = (value: Partial<PublicSeaPolicy>) => setPolicies(policies.map((p, k) => k === i ? { ...p, ...value } : p));
-            return <div key={row.tier} className="space-y-2 py-3">
-              <div className="flex items-center justify-between font-medium">
-                {row.tier}
-                <Switch size="small" aria-label={row.tier} checked={row.enabled} onChange={enabled => patch({ enabled })} />
+            const patch = (value: Partial<PublicSeaPolicy>) =>
+              setPolicies(policies.map((p, k) => (k === i ? { ...p, ...value } : p)));
+            const invalidWarn =
+              row.enabled &&
+              Number.isFinite(row.warnBeforeDays) &&
+              Number.isFinite(row.maxUnfollowedDays) &&
+              row.warnBeforeDays >= row.maxUnfollowedDays;
+            return (
+              <div key={row.tier} className="space-y-2.5 py-3 first:pt-0 last:pb-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <StatusBadge value={row.tier} />
+                    <span className="text-[11px] text-slate-400">
+                      {row.enabled ? '开启超期自动回收' : '不自动回收'}
+                    </span>
+                  </div>
+                  <Switch
+                    size="small"
+                    aria-label={row.tier}
+                    checked={row.enabled}
+                    onChange={(enabled) => patch({ enabled })}
+                  />
+                </div>
+                {row.enabled && (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    {(
+                      [
+                        ['maxUnfollowedDays', '未跟进回收'],
+                        ['warnBeforeDays', '提前提醒'],
+                        ['cooldownDays', '认领冷却'],
+                      ] as const
+                    ).map(([field, label]) => (
+                      <label key={field} className="block text-[11px] font-medium text-slate-600">
+                        <span>{label}</span>
+                        <div className="relative mt-1">
+                          <input
+                            className={`oa-input h-8 w-full pr-7 text-right font-mono tabular-nums ${
+                              field === 'warnBeforeDays' && invalidWarn
+                                ? '!border-[#DC2626] focus:!ring-rose-500/15'
+                                : ''
+                            }`}
+                            type="number"
+                            min={field === 'maxUnfollowedDays' ? 1 : 0}
+                            value={Number.isFinite(row[field]) ? row[field] : ''}
+                            onChange={(e) => patch({ [field]: e.currentTarget.valueAsNumber })}
+                          />
+                          <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
+                            天
+                          </span>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                )}
+                {invalidWarn && (
+                  <div className="text-[11px] font-medium text-[#DC2626]">
+                    提前提醒天数需小于未跟进回收天数
+                  </div>
+                )}
               </div>
-              {row.enabled && <div className="grid grid-cols-3 gap-3">
-                {([['maxUnfollowedDays', '未跟进天数'], ['warnBeforeDays', '提前提醒天数'], ['cooldownDays', '认领冷却天数']] as const).map(([field, label]) =>
-                  <label key={field} className="text-slate-600">{label}
-                    <input className="oa-input mt-1 h-8 w-full text-right" type="number" min={field === 'maxUnfollowedDays' ? 1 : 0}
-                      value={Number.isFinite(row[field]) ? row[field] : ''} onChange={e => patch({ [field]: e.currentTarget.valueAsNumber })} />
-                  </label>)}
-              </div>}
-            </div>;
+            );
           })}
         </div>
       </Modal>
 
-      {/* 全司防撞单客户台账：手机端商业档案卡片流 + 平板列分层 + 桌面全列 */}
+      {/* 全司客户台账：SavedViewBar + 手机端商业档案卡片流 + 平板列分层 + 桌面全列 */}
       <DataTableCard className="!mx-3 sm:!mx-4 lg:!mx-6">
+        <div className="border-b border-[#EDF2F7] bg-[#FAFBFD]/75 px-3.5 py-1.5 sm:px-4">
+          <SavedViewBar
+            pageCode="customer-archive"
+            currentFilters={{
+              scopeTab,
+              deptFilter,
+              ownerFilter,
+              keyword: keyword.trim(),
+            }}
+            onApplyView={(f) => {
+              const validScopes: ArchiveScopeTab[] = [
+                'all',
+                'mine',
+                'others',
+                'pendingHandover',
+                'publicSea',
+              ];
+              const nextScope = validScopes.includes(f.scopeTab as ArchiveScopeTab)
+                ? (f.scopeTab as ArchiveScopeTab)
+                : 'all';
+              setScopeTab(nextScope);
+              setDeptFilter(typeof f.deptFilter === 'string' && f.deptFilter ? f.deptFilter : '全部部门');
+              setOwnerFilter(typeof f.ownerFilter === 'string' && f.ownerFilter ? f.ownerFilter : '全部负责人');
+              setKeyword(typeof f.keyword === 'string' ? f.keyword : '');
+            }}
+          />
+        </div>
         {/* 手机端批量选择交接条 */}
         {isMobile && selectedIds.length > 0 && (
           <div className="flex items-center justify-between gap-2 border-b border-[#C7D8FE] bg-[#EEF3FF] px-3.5 py-2 text-xs">
@@ -1287,7 +1411,21 @@ const CustomerArchiveContent: React.FC = () => {
 
         {/* 手机端（<768px）：商业客户档案卡片流 */}
         <div className="divide-y divide-[#EDF2F7] md:hidden">
-          {filtered.length === 0 ? (
+          {directoryLoading && remote && remoteDirectoryBase === null ? (
+            Array.from({ length: 4 }).map((_, idx) => (
+              <div key={`mob-sk-${idx}`} className="space-y-2.5 px-3.5 py-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="h-4 w-3/5 animate-pulse rounded bg-slate-200/80" />
+                  <div className="h-5 w-14 animate-pulse rounded-full bg-slate-100" />
+                </div>
+                <div className="grid grid-cols-3 gap-2 pt-1">
+                  <div className="h-7 animate-pulse rounded bg-slate-100" />
+                  <div className="h-7 animate-pulse rounded bg-slate-100" />
+                  <div className="h-7 animate-pulse rounded bg-slate-100" />
+                </div>
+              </div>
+            ))
+          ) : filtered.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2.5 px-4 py-12 text-center text-xs text-slate-400">
               <span>未查到匹配客户，可直接新建建档</span>
               {(keyword ||
@@ -1407,8 +1545,8 @@ const CustomerArchiveContent: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* 中区：客户层级 + 在跟项目 + 最近跟进微条（不重复归属人） */}
-                  <div className="mt-2.5 grid grid-cols-3 gap-1.5 rounded-lg bg-[#F8FAFC] px-2.5 py-2">
+                  {/* 中区：客户层级 + 在跟项目 + 最近跟进微条（单层细分割线，无嵌套灰盒） */}
+                  <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-[#EDF2F7] pt-2">
                     <div className="min-w-0">
                       <div className="text-[10px] text-slate-400">客户层级</div>
                       <div className="mt-0.5">
@@ -1419,7 +1557,7 @@ const CustomerArchiveContent: React.FC = () => {
                         ) : (
                           <span className="inline-flex items-center gap-0.5 font-medium text-slate-400">
                             <Lock className="h-2.5 w-2.5" />
-                            已脱敏
+                            受限
                           </span>
                         )}
                       </div>
@@ -1485,9 +1623,13 @@ const CustomerArchiveContent: React.FC = () => {
                           type="button"
                           disabled={claimingCustomerId === c.id}
                           onClick={() => void handleOneClickPublicSeaClaim(c)}
-                          className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#2356D8] px-2.5 text-[11.5px] font-semibold text-white active:bg-[#1B44B0] disabled:opacity-50"
+                          className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#2356D8] px-2.5 text-[11.5px] font-semibold text-white transition active:scale-[0.97] active:bg-[#1B44B0] disabled:opacity-50"
                         >
-                          <UserCheck className="h-3.5 w-3.5" />
+                          {claimingCustomerId === c.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <UserCheck className="h-3.5 w-3.5" />
+                          )}
                           {claimingCustomerId === c.id ? '认领中...' : '一键认领'}
                         </button>
                       ) : pendingReq ? (
@@ -1553,7 +1695,37 @@ const CustomerArchiveContent: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
+              {directoryLoading && remote && remoteDirectoryBase === null ? (
+                Array.from({ length: 6 }).map((_, idx) => (
+                  <tr key={`dt-sk-${idx}`} className="border-t border-[#EDF2F7]">
+                    <td className="py-3 pl-3.5 pr-1">
+                      <div className="h-3.5 w-3.5 animate-pulse rounded bg-slate-200/80" />
+                    </td>
+                    <td className="px-2 py-3">
+                      <div className="h-4 w-44 animate-pulse rounded bg-slate-200/80" />
+                      <div className="mt-1.5 h-3 w-28 animate-pulse rounded bg-slate-100" />
+                    </td>
+                    <td className="px-2 py-3">
+                      <div className="h-4 w-24 animate-pulse rounded bg-slate-100" />
+                    </td>
+                    <td className="hidden px-2 py-3 lg:table-cell">
+                      <div className="h-5 w-20 animate-pulse rounded-full bg-slate-100" />
+                    </td>
+                    <td className="hidden px-2 py-3 xl:table-cell">
+                      <div className="h-5 w-14 animate-pulse rounded-full bg-slate-100" />
+                    </td>
+                    <td className="hidden px-2 py-3 xl:table-cell">
+                      <div className="mx-auto h-4 w-8 animate-pulse rounded bg-slate-100" />
+                    </td>
+                    <td className="hidden px-2 py-3 xl:table-cell">
+                      <div className="h-4 w-20 animate-pulse rounded bg-slate-100" />
+                    </td>
+                    <td className="py-3 pl-2 pr-4">
+                      <div className="ml-auto h-6 w-24 animate-pulse rounded-full bg-slate-100" />
+                    </td>
+                  </tr>
+                ))
+              ) : filtered.length === 0 ? (
                 <TableEmptyState
                   colSpan={8}
                   title="未查到匹配客户，可直接新建建档"
@@ -1711,10 +1883,10 @@ const CustomerArchiveContent: React.FC = () => {
                             <StatusBadge value={c.tier} />
                           </span>
                         ) : (
-                          <Tooltip title="他人名下客户仅展示防撞单与活跃度信息">
+                          <Tooltip title="他人名下客户仅展示归属与活跃度">
                             <span className="inline-flex items-center gap-1 rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-500">
                               <Lock className="h-2.5 w-2.5" />
-                              已脱敏
+                              受限
                             </span>
                           </Tooltip>
                         )}
@@ -1778,9 +1950,13 @@ const CustomerArchiveContent: React.FC = () => {
                               type="button"
                               disabled={claimingCustomerId === c.id}
                               onClick={() => void handleOneClickPublicSeaClaim(c)}
-                              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#2356D8] px-2.5 text-[11px] font-semibold text-white transition hover:bg-[#1B44B0] disabled:opacity-50"
+                              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#2356D8] px-2.5 text-[11px] font-semibold text-white transition hover:bg-[#1B44B0] active:scale-[0.97] disabled:opacity-50"
                             >
-                              <UserCheck className="h-3 w-3 shrink-0" />
+                              {claimingCustomerId === c.id ? (
+                                <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                              ) : (
+                                <UserCheck className="h-3 w-3 shrink-0" />
+                              )}
                               <span>{claimingCustomerId === c.id ? '认领中...' : '一键认领'}</span>
                             </button>
                           ) : pendingReq ? (

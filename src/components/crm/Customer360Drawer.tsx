@@ -6,6 +6,8 @@ import { Input, InputNumber, Popconfirm, Select } from 'antd';
 import {
   Activity,
   ArrowUpRight,
+  Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -13,6 +15,7 @@ import {
   FileDown,
   FileText,
   HeartPulse,
+  Loader2,
   Plus,
   ReceiptText,
   ShieldAlert,
@@ -47,6 +50,7 @@ import {
   type DecisionContactNode,
 } from '@/components/ui/DecisionTreeOrgChart';
 import { AmountCell, CodeChip } from '@/components/ui/TableKit';
+import { RingGauge } from '@/components/ui/DataVizKit';
 import { AvatarChip, FormattedMetricValue, ProgressBar } from '@/components/ui/StripeKit';
 import { useViewport } from '@/hooks/useViewport';
 import { useOAStore } from '@/store/OAStoreContext';
@@ -199,6 +203,28 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
   const [ironAfterSalesDraft, setIronAfterSalesDraft] = useState('');
   const [ironNoteDraft, setIronNoteDraft] = useState(ADMISSION_OPTIONS[0].value);
   const [downloadingAnnualReport, setDownloadingAnnualReport] = useState(false);
+  const [reportDownloaded, setReportDownloaded] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const reportTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (reportTimerRef.current) window.clearTimeout(reportTimerRef.current);
+    };
+  }, []);
+
+  const copyFieldValue = (key: string, text: string, label: string) => {
+    if (!text) return;
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedKey(key);
+    pushToast(`已复制${label}`, 'info');
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedKey((cur) => (cur === key ? null : cur));
+    }, 1800);
+  };
 
   const storeCustomer: CustomerRecord | null = useMemo(
     () => customers.find((c) => c.id === customerId) || null,
@@ -970,6 +996,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
   const handleDownloadAnnualReport = async () => {
     if (downloadingAnnualReport) return;
     setDownloadingAnnualReport(true);
+    setReportDownloaded(false);
     try {
       const res = await downloadAnnualServiceReportPdf(customer.id, {
         customerName: customer.name,
@@ -981,6 +1008,9 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
         serviceHours: summary.serviceHours,
         assetCount: relatedAssets.length,
       });
+      setReportDownloaded(true);
+      if (reportTimerRef.current) window.clearTimeout(reportTimerRef.current);
+      reportTimerRef.current = window.setTimeout(() => setReportDownloaded(false), 2400);
       pushToast(`已生成并下载《${res.data.filename}》`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '年度服务报告生成失败', 'warning');
@@ -999,8 +1029,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
       `开票地址：${taxBilling.billingAddress || '待补充'}`,
       `收票邮箱：${taxBilling.invoiceEmail || '待补充'}`,
     ];
-    navigator.clipboard?.writeText(lines.join('\n')).catch(() => {});
-    pushToast('已复制全部财税开票资料', 'info');
+    copyFieldValue('billing-all', lines.join('\n'), '全部财税开票资料');
   };
 
   return (
@@ -1029,10 +1058,22 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                 type="button"
                 disabled={downloadingAnnualReport}
                 onClick={handleDownloadAnnualReport}
-                className="oa-btn-ghost h-7 px-2.5 text-[11px] disabled:opacity-50"
+                className={`oa-btn-ghost h-7 px-2.5 text-[11px] active:scale-[0.98] disabled:opacity-55 ${
+                  reportDownloaded ? '!border-emerald-200 !bg-emerald-50 !text-[#0F8A5F]' : ''
+                }`}
               >
-                <FileDown className="h-3.5 w-3.5 text-[#2356D8]" />
-                {downloadingAnnualReport ? '生成中...' : '生成年度服务报告'}
+                {downloadingAnnualReport ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2356D8]" />
+                ) : reportDownloaded ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#0F8A5F]" />
+                ) : (
+                  <FileDown className="h-3.5 w-3.5 text-[#2356D8]" />
+                )}
+                {downloadingAnnualReport
+                  ? '生成报告中...'
+                  : reportDownloaded
+                  ? '已下载报告'
+                  : '年度服务报告'}
               </button>
               {canDispatchService && (
                 <button
@@ -1162,10 +1203,22 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                   type="button"
                   disabled={downloadingAnnualReport}
                   onClick={handleDownloadAnnualReport}
-                  className="oa-btn-ghost h-8 px-2.5 text-xs disabled:opacity-50"
+                  className={`oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98] disabled:opacity-55 ${
+                    reportDownloaded ? '!border-emerald-200 !bg-emerald-50 !text-[#0F8A5F]' : ''
+                  }`}
                 >
-                  <FileDown className="h-3.5 w-3.5 text-[#2356D8]" />
-                  {downloadingAnnualReport ? '生成中...' : '年度服务报告'}
+                  {downloadingAnnualReport ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2356D8]" />
+                  ) : reportDownloaded ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-[#0F8A5F]" />
+                  ) : (
+                    <FileDown className="h-3.5 w-3.5 text-[#2356D8]" />
+                  )}
+                  {downloadingAnnualReport
+                    ? '生成报告中...'
+                    : reportDownloaded
+                    ? '已下载报告'
+                    : '年度服务报告'}
                 </button>
                 {canDispatchService && (
                   <button
@@ -1497,47 +1550,61 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                               <HeartPulse className="h-3.5 w-3.5 text-[#2356D8]" />
                               客户健康度
                             </span>
-                            <div className="flex items-baseline gap-1.5 tabular-nums">
-                              <span
-                                className={`text-lg font-bold leading-none ${
-                                  healthInfo.tone === 'emerald'
-                                    ? 'text-[#0F8A5F]'
-                                    : healthInfo.tone === 'amber'
-                                    ? 'text-[#D97706]'
-                                    : 'text-[#DC2626]'
-                                }`}
-                              >
-                                {healthInfo.score}
-                              </span>
-                              <span className="text-[11px] text-slate-400">/ 100</span>
-                            </div>
+                            <span
+                              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset ${
+                                healthInfo.tone === 'emerald'
+                                  ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
+                                  : healthInfo.tone === 'amber'
+                                  ? 'bg-amber-50 text-[#B45309] ring-amber-200'
+                                  : 'bg-rose-50 text-[#DC2626] ring-rose-200'
+                              }`}
+                            >
+                              {healthInfo.level}
+                            </span>
                           </div>
-                          <div className="mt-3 space-y-2.5">
-                            {healthInfo.factors.map((f) => {
-                              const pct = Math.round((f.score / f.max) * 100);
-                              return (
-                                <div key={f.label} className="space-y-1">
-                                  <div className="flex items-center justify-between text-[11px]">
-                                    <span className="font-medium text-slate-700">{f.label}</span>
-                                    <span className="tabular-nums text-slate-500">
-                                      {f.note} · <strong className="text-slate-800">{f.score}/{f.max}</strong>
-                                    </span>
+                          <div className="mt-3 flex items-center gap-3.5">
+                            <RingGauge
+                              value={healthInfo.score}
+                              size={62}
+                              strokeWidth={6}
+                              color={
+                                healthInfo.tone === 'emerald'
+                                  ? '#0F8A5F'
+                                  : healthInfo.tone === 'amber'
+                                  ? '#D97706'
+                                  : '#DC2626'
+                              }
+                              subLabel="综合分"
+                            />
+                            <div className="min-w-0 flex-1 space-y-2">
+                              {healthInfo.factors.map((f) => {
+                                const pct = Math.round((f.score / f.max) * 100);
+                                return (
+                                  <div key={f.label} className="space-y-1">
+                                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                                      <span className="truncate font-medium text-slate-700">{f.label}</span>
+                                      <span className="shrink-0 tabular-nums text-slate-500">
+                                        {f.note} · <strong className="text-slate-800">{f.score}/{f.max}</strong>
+                                      </span>
+                                    </div>
+                                    <div className="h-1.5 overflow-hidden rounded-full bg-[#EDF2F7]">
+                                      <motion.div
+                                        initial={{ width: 0 }}
+                                        animate={{ width: `${pct}%` }}
+                                        transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                                        className={`h-full rounded-full ${
+                                          pct >= 80
+                                            ? 'bg-[#0F8A5F]'
+                                            : pct >= 55
+                                            ? 'bg-[#2356D8]'
+                                            : 'bg-[#D97706]'
+                                        }`}
+                                      />
+                                    </div>
                                   </div>
-                                  <div className="h-1.5 overflow-hidden rounded-full bg-[#EDF2F7]">
-                                    <div
-                                      className={`h-full rounded-full transition-all ${
-                                        pct >= 80
-                                          ? 'bg-[#0F8A5F]'
-                                          : pct >= 55
-                                          ? 'bg-[#2356D8]'
-                                          : 'bg-[#D97706]'
-                                      }`}
-                                      style={{ width: `${pct}%` }}
-                                    />
-                                  </div>
-                                </div>
-                              );
-                            })}
+                                );
+                              })}
+                            </div>
                           </div>
                         </div>
 
@@ -1550,29 +1617,93 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                             <button
                               type="button"
                               onClick={handleCopyBillingInfo}
-                              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#2356D8] transition hover:bg-[#EEF3FF]"
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition active:scale-[0.97] ${
+                                copiedKey === 'billing-all'
+                                  ? 'bg-emerald-50 text-[#0F8A5F]'
+                                  : 'text-[#2356D8] hover:bg-[#EEF3FF]'
+                              }`}
                             >
-                              <Copy className="h-3 w-3" />
-                              一键复制
+                              {copiedKey === 'billing-all' ? (
+                                <>
+                                  <Check className="h-3 w-3" />
+                                  已复制全部
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3" />
+                                  一键复制
+                                </>
+                              )}
                             </button>
                           </div>
-                          <div className="mt-2.5 grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-2">
+                          <div className="mt-2.5 grid grid-cols-1 gap-x-4 gap-y-2.5 text-xs sm:grid-cols-2">
                             <div className="min-w-0">
                               <div className="text-[11px] text-slate-400">纳税人识别号</div>
-                              <div className="mt-0.5 break-all font-mono font-medium text-slate-800 tabular-nums">
-                                {taxBilling.taxNo || '待补充'}
+                              <div className="mt-0.5 flex items-center gap-1.5">
+                                <span className="min-w-0 break-all font-mono font-medium text-slate-800 tabular-nums">
+                                  {taxBilling.taxNo || '待补充'}
+                                </span>
+                                {taxBilling.taxNo && (
+                                  <button
+                                    type="button"
+                                    onClick={() => copyFieldValue('taxNo', taxBilling.taxNo, '纳税人识别号')}
+                                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-400 transition hover:bg-[#EEF3FF] hover:text-[#2356D8]"
+                                    aria-label="复制纳税人识别号"
+                                    title="复制税号"
+                                  >
+                                    {copiedKey === 'taxNo' ? (
+                                      <Check className="h-3 w-3 text-[#0F8A5F]" />
+                                    ) : (
+                                      <Copy className="h-3 w-3" />
+                                    )}
+                                  </button>
+                                )}
                               </div>
                             </div>
                             <div className="min-w-0">
                               <div className="text-[11px] text-slate-400">开户银行</div>
-                              <div className="mt-0.5 truncate font-medium text-slate-800">
-                                {taxBilling.bankName || '待补充'}
+                              <div className="mt-0.5 flex items-center gap-1.5">
+                                <span className="min-w-0 truncate font-medium text-slate-800" title={taxBilling.bankName}>
+                                  {taxBilling.bankName || '待补充'}
+                                </span>
+                                {taxBilling.bankName && (
+                                  <button
+                                    type="button"
+                                    onClick={() => copyFieldValue('bankName', taxBilling.bankName, '开户银行')}
+                                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-400 transition hover:bg-[#EEF3FF] hover:text-[#2356D8]"
+                                    aria-label="复制开户银行"
+                                    title="复制开户行"
+                                  >
+                                    {copiedKey === 'bankName' ? (
+                                      <Check className="h-3 w-3 text-[#0F8A5F]" />
+                                    ) : (
+                                      <Copy className="h-3 w-3" />
+                                    )}
+                                  </button>
+                                )}
                               </div>
                             </div>
                             <div className="min-w-0">
                               <div className="text-[11px] text-slate-400">银行账号</div>
-                              <div className="mt-0.5 break-all font-mono font-medium text-slate-800 tabular-nums">
-                                {taxBilling.bankAccount || '待补充'}
+                              <div className="mt-0.5 flex items-center gap-1.5">
+                                <span className="min-w-0 break-all font-mono font-medium text-slate-800 tabular-nums">
+                                  {taxBilling.bankAccount || '待补充'}
+                                </span>
+                                {taxBilling.bankAccount && (
+                                  <button
+                                    type="button"
+                                    onClick={() => copyFieldValue('bankAccount', taxBilling.bankAccount, '银行账号')}
+                                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-400 transition hover:bg-[#EEF3FF] hover:text-[#2356D8]"
+                                    aria-label="复制银行账号"
+                                    title="复制账号"
+                                  >
+                                    {copiedKey === 'bankAccount' ? (
+                                      <Check className="h-3 w-3 text-[#0F8A5F]" />
+                                    ) : (
+                                      <Copy className="h-3 w-3" />
+                                    )}
+                                  </button>
+                                )}
                               </div>
                             </div>
                             <div className="min-w-0">
@@ -1583,7 +1714,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                             </div>
                             <div className="min-w-0">
                               <div className="text-[11px] text-slate-400">收票邮箱</div>
-                              <div className="mt-0.5 truncate font-mono text-slate-700">
+                              <div className="mt-0.5 truncate font-mono text-slate-700" title={taxBilling.invoiceEmail}>
                                 {taxBilling.invoiceEmail || '待补充'}
                               </div>
                             </div>
@@ -2808,9 +2939,29 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
 
               {/* TAB 7: 客户服务 & MSP */}
               {mainTab === 'service' && !serviceReady && (
-                <div className="flex items-center gap-3 p-5 text-sm text-slate-600" role="status">
-                  {serviceError || '正在读取服务记录…'}
-                  {serviceError && <button className="oa-btn-ghost text-xs" onClick={() => setServiceRefresh(n => n + 1)}>重试</button>}
+                <div className="rounded-xl border border-[#E2E8F0] bg-white p-4" role="status">
+                  {serviceError ? (
+                    <div className="flex items-center justify-between gap-3 text-xs text-slate-600">
+                      <span>{serviceError}</span>
+                      <button
+                        type="button"
+                        className="oa-btn-ghost h-7 px-2.5 text-xs"
+                        onClick={() => setServiceRefresh((n) => n + 1)}
+                      >
+                        重试
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-3" aria-busy="true">
+                      <div className="h-4 w-36 animate-pulse rounded bg-slate-200/80" />
+                      {[0, 1, 2].map((i) => (
+                        <div key={i} className="flex items-center justify-between gap-3 border-t border-[#EDF2F7] pt-3">
+                          <div className="h-3.5 w-1/2 animate-pulse rounded bg-slate-100" />
+                          <div className="h-5 w-16 animate-pulse rounded-full bg-slate-100" />
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
               {mainTab === 'service' && serviceReady && (ticket400Enabled || mspEnabled) && (

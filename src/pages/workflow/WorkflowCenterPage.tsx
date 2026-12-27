@@ -5,6 +5,7 @@ import { getTodayStr } from '@/utils/date';
 import { Select } from 'antd';
 import {
   AlertTriangle,
+  ArrowRight,
   BellRing,
   CheckCheck,
   ChevronLeft,
@@ -93,14 +94,14 @@ const VIEW_TITLE: Record<WorkflowViewMode, string> = {
 };
 
 const KPI_COUNT_LABEL: Record<WorkflowViewMode, string> = {
-  todo: '当前我的待办',
-  unread: '当前我的待阅',
-  finished: '当前我的已办',
-  read: '当前我的已阅',
-  mine: '当前我的流程',
-  delegation: '生效委托规则',
-  'query-instance': '流程实例总数',
-  'query-task': '任务记录总数',
+  todo: '我的待办',
+  unread: '我的待阅',
+  finished: '我的已办',
+  read: '我的已阅',
+  mine: '我的流程',
+  delegation: '生效委托',
+  'query-instance': '流程实例',
+  'query-task': '任务记录',
 };
 
 const EMPTY_LIST_TITLE: Record<WorkflowViewMode, string> = {
@@ -1049,7 +1050,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                     <div className="flex min-w-0 items-center gap-2">
                       <AvatarChip name={d.delegator} size="sm" />
                       <span className="text-xs font-semibold text-slate-800">{d.delegator}</span>
-                      <span className="text-xs text-slate-300">→</span>
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-300" />
                       <AvatarChip name={d.delegatee} size="sm" />
                       <div className="min-w-0">
                         <div className="truncate text-xs font-bold text-[#1D46B8]">{d.delegatee}</div>
@@ -1304,8 +1305,15 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
               </button>
               <button
                 type="button"
-                disabled={delSaving || cycleCheck.hasCycle || !delDelegatee || !delStart || !delEnd ||
-                  (delType === '指定模板委托' && !delScopeCodes.length)}
+                disabled={
+                  delSaving ||
+                  cycleCheck.hasCycle ||
+                  !delDelegatee ||
+                  !delStart ||
+                  !delEnd ||
+                  delEnd < delStart ||
+                  (delType === '指定模板委托' && !delScopeCodes.length)
+                }
                 onClick={() => void handleSaveDelegation()}
                 className="oa-btn-primary h-9 text-xs sm:h-8"
               >
@@ -1384,10 +1392,17 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                     min={delStart || undefined}
                     value={delEnd}
                     onChange={(e) => setDelEnd(e.target.value)}
-                    className="oa-input h-9 text-xs tabular-nums"
+                    className={`oa-input h-9 text-xs tabular-nums ${
+                      delStart && delEnd && delEnd < delStart ? 'oa-input-error' : ''
+                    }`}
                   />
                 </div>
               </div>
+              {delStart && delEnd && delEnd < delStart && (
+                <div className="mt-1.5 text-[11px] font-medium text-[#DC2626]">
+                  结束日期不能早于开始日期
+                </div>
+              )}
             </div>
 
             <div>
@@ -1842,7 +1857,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             )}
           </div>
 
-          <div className="ml-auto flex min-w-[395px] flex-1 flex-nowrap items-center justify-end gap-2 xl:min-w-0 xl:flex-none">
+          <div className="ml-auto flex min-w-[320px] flex-1 flex-nowrap items-center justify-end gap-2 xl:min-w-0 xl:flex-none">
             <SearchPillInput
               value={keyword}
               onChange={(v) => {
@@ -1850,8 +1865,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                 setPage(1);
               }}
               placeholder="搜索标题、单号或客户"
-              widthClass="w-full xl:w-64"
-              className="min-w-[160px] max-w-[260px] flex-1 xl:flex-none"
+              widthClass="w-full xl:w-60"
+              className="min-w-[148px] max-w-[240px] flex-1 xl:flex-none"
             />
             <DensityToggle value={density} onChange={setDensity} className="hidden shrink-0 xl:inline-flex" />
             <button
@@ -2647,10 +2662,18 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                         <div className="inline-flex items-center gap-1.5">
                           {mode === 'mine' && task.workflowStatus === '进行中' && (
                             <>
-                              <ActionPill variant="urge" onClick={() => void handleUrge(task.id)}>
-                                催办
+                              <ActionPill
+                                variant="urge"
+                                disabled={rowBusyId === task.id}
+                                onClick={() => void handleUrge(task.id)}
+                              >
+                                {rowBusyId === task.id ? '处理中' : '催办'}
                               </ActionPill>
-                              <ActionPill variant="withdraw" onClick={() => void handleWithdraw(task.id)}>
+                              <ActionPill
+                                variant="withdraw"
+                                disabled={rowBusyId === task.id}
+                                onClick={() => void handleWithdraw(task.id)}
+                              >
                                 撤回
                               </ActionPill>
                             </>

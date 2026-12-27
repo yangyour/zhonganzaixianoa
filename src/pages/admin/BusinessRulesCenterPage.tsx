@@ -23,8 +23,8 @@ const RULE_TABS: TabOption[] = [
   { value: 'numbering', label: '单号规则', icon: <Hash className="h-3.5 w-3.5" /> },
   { value: 'commerce', label: '合同与财务', icon: <FileSignature className="h-3.5 w-3.5" /> },
   { value: 'vendors', label: '原厂矩阵', icon: <Building2 className="h-3.5 w-3.5" /> },
-  { value: 'delivery', label: '交付与工单SLA', icon: <Wrench className="h-3.5 w-3.5" /> },
-  { value: 'calendar', label: '日历与绩效人资', icon: <CalendarClock className="h-3.5 w-3.5" /> },
+  { value: 'delivery', label: '交付与 SLA', icon: <Wrench className="h-3.5 w-3.5" /> },
+  { value: 'calendar', label: '日历与人资', icon: <CalendarClock className="h-3.5 w-3.5" /> },
 ];
 
 export const BusinessRulesCenterPage: React.FC = () => {
@@ -33,7 +33,7 @@ export const BusinessRulesCenterPage: React.FC = () => {
   return (
     <PageShell>
       <FilterToolbar className="sticky top-0 z-20">
-        <div className="flex w-full items-center justify-between gap-2">
+        <div className="relative flex w-full min-w-0 items-center justify-between gap-2">
           <SegmentedTabs
             options={RULE_TABS}
             value={activeTab}
@@ -50,7 +50,7 @@ export const BusinessRulesCenterPage: React.FC = () => {
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -4 }}
-          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
         >
           {activeTab === 'pricing' && <MarginPricingRulesTab />}
           {activeTab === 'numbering' && <NumberingRulesTab />}

@@ -6,10 +6,13 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock3,
   Download,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   ShieldAlert,
   Sliders,
@@ -18,9 +21,9 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import { SpringSwitch } from '@/components/admin/AdminCraftKit';
 import {
   FilterPillGroup,
-  FilterToolbar,
   MetricBand,
   MetricTile,
   SegmentedTabs,
@@ -392,40 +395,56 @@ export const WorkCalendarRulesTab: React.FC = () => {
 
   // 模块 1：通用节假日与日报规则
   const [calendar, setCalendar] = useState<WorkCalendarPayload>(() => buildDefaultCalendar(currentYear));
+  const [savedCalendarSnap, setSavedCalendarSnap] = useState<WorkCalendarPayload>(() => buildDefaultCalendar(currentYear));
   const [dayTypeFilter, setDayTypeFilter] = useState<'ALL' | 'HOLIDAY' | 'WORKDAY'>('ALL');
   const [monthFilter, setMonthFilter] = useState<number | null>(null);
+  const [activeGridMonth, setActiveGridMonth] = useState<number>(() => new Date().getMonth() + 1);
   const [newDate, setNewDate] = useState(`${currentYear}-01-01`);
   const [newDayType, setNewDayType] = useState<'HOLIDAY' | 'WORKDAY'>('HOLIDAY');
   const [newDayLabel, setNewDayLabel] = useState('');
 
   // 模块 2：人事绩效与九宫格规则
   const [hrRules, setHrRules] = useState<HrRuleSet>(() => ({ ...DEFAULT_HR_RULES }));
+  const [savedHrSnap, setSavedHrSnap] = useState<HrRuleSet>(() => ({ ...DEFAULT_HR_RULES }));
 
   // 模块 3：KPI 考核规则
   const [kpiRules, setKpiRules] = useState<KpiRuleSet>(() => ({ ...DEFAULT_KPI_RULES }));
+  const [savedKpiSnap, setSavedKpiSnap] = useState<KpiRuleSet>(() => ({ ...DEFAULT_KPI_RULES }));
 
   const loadCalendar = useCallback(async (targetYear: number) => {
     if (API_MODE !== 'remote') {
       const local = readLocalJson<WorkCalendarPayload>(`${CALENDAR_STORAGE_PREFIX}${targetYear}`);
-      setCalendar(normalizeCalendarPayload(local, targetYear));
+      const norm = normalizeCalendarPayload(local, targetYear);
+      setCalendar(norm);
+      setSavedCalendarSnap(norm);
       return;
     }
     const res = await request<WorkCalendarPayload>(`/rules/public/calendar?year=${targetYear}`);
-    setCalendar(normalizeCalendarPayload(res.data, targetYear));
+    const norm = normalizeCalendarPayload(res.data, targetYear);
+    setCalendar(norm);
+    setSavedCalendarSnap(norm);
   }, []);
 
   const loadHrAndKpi = useCallback(async () => {
     if (API_MODE !== 'remote') {
-      setHrRules(normalizeHrRuleSet(readLocalJson<HrRuleSet>(HR_RULES_STORAGE_KEY)));
-      setKpiRules(normalizeKpiRuleSet(readLocalJson<KpiRuleSet>(KPI_RULES_STORAGE_KEY)));
+      const hr = normalizeHrRuleSet(readLocalJson<HrRuleSet>(HR_RULES_STORAGE_KEY));
+      const kpi = normalizeKpiRuleSet(readLocalJson<KpiRuleSet>(KPI_RULES_STORAGE_KEY));
+      setHrRules(hr);
+      setSavedHrSnap(hr);
+      setKpiRules(kpi);
+      setSavedKpiSnap(kpi);
       return;
     }
     const [hrRes, kpiRes] = await Promise.all([
       request<HrRuleSet>('/admin/rules/sets/hr').catch(() => request<HrRuleSet>('/rules/public/hr')),
       request<KpiRuleSet>('/admin/rules/sets/kpi').catch(() => request<KpiRuleSet>('/rules/public/kpi')),
     ]);
-    setHrRules(normalizeHrRuleSet(hrRes.data));
-    setKpiRules(normalizeKpiRuleSet(kpiRes.data));
+    const hr = normalizeHrRuleSet(hrRes.data);
+    const kpi = normalizeKpiRuleSet(kpiRes.data);
+    setHrRules(hr);
+    setSavedHrSnap(hr);
+    setKpiRules(kpi);
+    setSavedKpiSnap(kpi);
   }, []);
 
   const loadAll = useCallback(async (targetYear: number) => {
@@ -446,7 +465,99 @@ export const WorkCalendarRulesTab: React.FC = () => {
   useEffect(() => {
     setNewDate(`${year}-01-01`);
     setMonthFilter(null);
-  }, [year]);
+    setActiveGridMonth(year === currentYear ? new Date().getMonth() + 1 : 1);
+  }, [currentYear, year]);
+
+  const isCalendarDirty = useMemo(
+    () => JSON.stringify(calendar) !== JSON.stringify(savedCalendarSnap),
+    [calendar, savedCalendarSnap]
+  );
+  const isHrDirty = useMemo(
+    () => JSON.stringify(hrRules) !== JSON.stringify(savedHrSnap),
+    [hrRules, savedHrSnap]
+  );
+  const isKpiDirty = useMemo(
+    () => JSON.stringify(kpiRules) !== JSON.stringify(savedKpiSnap),
+    [kpiRules, savedKpiSnap]
+  );
+  const isCurrentDirty =
+    section === 'calendar' ? isCalendarDirty : section === 'hr' ? isHrDirty : isKpiDirty;
+
+  const calendarDayMap = useMemo(() => {
+    const map = new Map<string, WorkCalendarDay>();
+    for (const d of calendar.days) map.set(d.date, d);
+    return map;
+  }, [calendar.days]);
+
+  const activeMonthCells = useMemo(() => {
+    const firstDate = new Date(year, activeGridMonth - 1, 1);
+    const totalDays = new Date(year, activeGridMonth, 0).getDate();
+    const firstWeekdayMon = (firstDate.getDay() + 6) % 7; // Mon = 0 .. Sun = 6
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const cells: Array<
+      | { empty: true; key: string }
+      | {
+          empty: false;
+          key: string;
+          day: number;
+          dateStr: string;
+          isWeekend: boolean;
+          isToday: boolean;
+          entry?: WorkCalendarDay;
+        }
+    > = [];
+    for (let i = 0; i < firstWeekdayMon; i += 1) {
+      cells.push({ empty: true, key: `pad-${i}` });
+    }
+    for (let day = 1; day <= totalDays; day += 1) {
+      const dateStr = `${year}-${String(activeGridMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const wd = new Date(year, activeGridMonth - 1, day).getDay();
+      cells.push({
+        empty: false,
+        key: dateStr,
+        day,
+        dateStr,
+        isWeekend: wd === 0 || wd === 6,
+        isToday: dateStr === todayIso,
+        entry: calendarDayMap.get(dateStr),
+      });
+    }
+    return cells;
+  }, [activeGridMonth, calendarDayMap, year]);
+
+  const handleToggleCalendarCell = (dateStr: string, isWeekend: boolean) => {
+    const existing = calendarDayMap.get(dateStr);
+    setNewDate(dateStr);
+    if (!existing) {
+      const nextType: 'HOLIDAY' | 'WORKDAY' = isWeekend ? 'WORKDAY' : 'HOLIDAY';
+      const nextLabel = nextType === 'WORKDAY' ? '调休上班' : '法定节假日';
+      setCalendar((prev) => ({
+        ...prev,
+        days: [...prev.days, { date: dateStr, dayType: nextType, label: nextLabel }].sort((a, b) =>
+          a.date.localeCompare(b.date)
+        ),
+      }));
+    } else if (isWeekend && existing.dayType === 'WORKDAY') {
+      setCalendar((prev) => ({
+        ...prev,
+        days: prev.days.map((d) =>
+          d.date === dateStr ? { ...d, dayType: 'HOLIDAY', label: '法定节假日' } : d
+        ),
+      }));
+    } else {
+      setCalendar((prev) => ({
+        ...prev,
+        days: prev.days.filter((d) => d.date !== dateStr),
+      }));
+    }
+  };
+
+  const handleRevertCurrent = () => {
+    if (section === 'calendar') setCalendar(savedCalendarSnap);
+    else if (section === 'hr') setHrRules(savedHrSnap);
+    else setKpiRules(savedKpiSnap);
+    pushToast('已还原未保存的修改', 'info');
+  };
 
   // 日历统计
   const calendarStats = useMemo(() => {
@@ -590,9 +701,13 @@ export const WorkCalendarRulesTab: React.FC = () => {
             method: 'PUT',
             body: JSON.stringify(payload),
           });
-          if (res.data) setCalendar(normalizeCalendarPayload(res.data, year));
+          const saved = res.data ? normalizeCalendarPayload(res.data, year) : payload;
+          setCalendar(saved);
+          setSavedCalendarSnap(saved);
         } else {
           writeLocalJson(`${CALENDAR_STORAGE_PREFIX}${year}`, payload);
+          setCalendar(payload);
+          setSavedCalendarSnap(payload);
         }
         pushToast(`${year} 年工作日历与日报规则已保存`, 'success');
       } else if (section === 'hr') {
@@ -606,10 +721,13 @@ export const WorkCalendarRulesTab: React.FC = () => {
             method: 'PUT',
             body: JSON.stringify(sortedHr),
           });
-          if (res.data) setHrRules(normalizeHrRuleSet(res.data));
+          const saved = res.data ? normalizeHrRuleSet(res.data) : sortedHr;
+          setHrRules(saved);
+          setSavedHrSnap(saved);
         } else {
           writeLocalJson(HR_RULES_STORAGE_KEY, sortedHr);
           setHrRules(sortedHr);
+          setSavedHrSnap(sortedHr);
         }
         pushToast('人事绩效与九宫格规则已保存', 'success');
       } else {
@@ -622,10 +740,13 @@ export const WorkCalendarRulesTab: React.FC = () => {
             method: 'PUT',
             body: JSON.stringify(sortedKpi),
           });
-          if (res.data) setKpiRules(normalizeKpiRuleSet(res.data));
+          const saved = res.data ? normalizeKpiRuleSet(res.data) : sortedKpi;
+          setKpiRules(saved);
+          setSavedKpiSnap(saved);
         } else {
           writeLocalJson(KPI_RULES_STORAGE_KEY, sortedKpi);
           setKpiRules(sortedKpi);
+          setSavedKpiSnap(sortedKpi);
         }
         pushToast('KPI 考核规则已保存', 'success');
       }
@@ -639,7 +760,7 @@ export const WorkCalendarRulesTab: React.FC = () => {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="pb-6">
       {/* 顶部四联摘要指标带 */}
       <MetricBand cols={4}>
         <MetricTile
@@ -649,6 +770,7 @@ export const WorkCalendarRulesTab: React.FC = () => {
           subLabel={`周末调休上班 ${calendarStats.workdays} 天`}
           icon={<CalendarDays className="h-3.5 w-3.5" />}
           tone="brand"
+          active={section === 'calendar'}
           onClick={() => setSection('calendar')}
         />
         <MetricTile
@@ -669,6 +791,7 @@ export const WorkCalendarRulesTab: React.FC = () => {
           subLabel={`紧急 ${hrRules.certExpiryCriticalDays}天 · 能力高线 ≥${hrRules.nineBoxCutoffs.compHigh}`}
           icon={<ShieldAlert className="h-3.5 w-3.5" />}
           tone="amber"
+          active={section === 'hr'}
           onClick={() => setSection('hr')}
         />
         <MetricTile
@@ -677,74 +800,97 @@ export const WorkCalendarRulesTab: React.FC = () => {
           subLabel={`必签覆盖 ${kpiRules.coverageAlertMultiplier}x · ${kpiRules.gradeBands.length} 档评级`}
           icon={<Target className="h-3.5 w-3.5" />}
           tone="violet"
+          active={section === 'kpi'}
           onClick={() => setSection('kpi')}
         />
       </MetricBand>
 
-      {/* 单行切换与操作工具条 */}
-      <FilterToolbar className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-          <SegmentedTabs
-            layoutId="work-calendar-rules-subtab"
-            value={section}
-            onChange={(v) => setSection(v as SectionKey)}
-            className="shrink-0 flex-nowrap"
-            options={[
-              { value: 'calendar', label: '节假日与日报规则', count: calendar.days.length },
-              { value: 'hr', label: '人事绩效与九宫格' },
-              { value: 'kpi', label: 'KPI 考核规则' },
-            ]}
-          />
-        </div>
+      {/* 内嵌式单行子模块切换与保存条（避免双层全宽顶栏） */}
+      <div className="mb-4 px-3 sm:px-4 lg:px-6">
+        <div className="flex flex-col gap-2 rounded-xl border border-[#DCE4F0] bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+            <SegmentedTabs
+              layoutId="work-calendar-rules-subtab"
+              value={section}
+              onChange={(v) => setSection(v as SectionKey)}
+              className="shrink-0 flex-nowrap"
+              options={[
+                { value: 'calendar', label: '节假日与日报', count: calendar.days.length },
+                { value: 'hr', label: '人事与九宫格' },
+                { value: 'kpi', label: 'KPI 考核' },
+              ]}
+            />
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {section === 'calendar' && (
-            <select
-              aria-label="配置年度"
-              value={year}
-              onChange={(e) => setYear(Number(e.target.value))}
-              className="oa-input h-8 w-auto py-1 text-xs font-semibold tabular-nums"
-            >
-              {[currentYear - 1, currentYear, currentYear + 1, currentYear + 2].map((y) => (
-                <option key={y} value={y}>
-                  {y} 年
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => void loadAll(year)}
-            className="oa-btn-ghost h-8 px-2.5 text-xs"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            刷新
-          </button>
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.97 }}
-            disabled={saving || Boolean(currentValidationError)}
-            onClick={() => void handleSaveCurrent()}
-            className="oa-btn-brand h-8 px-3.5 text-xs disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {savedFlash ? (
-              <>
-                <Check className="h-3.5 w-3.5" />
-                已保存
-              </>
-            ) : (
-              <>
-                <Save className="h-3.5 w-3.5" />
-                {saving ? '保存中...' : '保存规则'}
-              </>
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+            {isCurrentDirty && (
+              <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200">
+                未保存
+              </span>
             )}
-          </motion.button>
+            {section === 'calendar' && (
+              <select
+                aria-label="配置年度"
+                value={year}
+                onChange={(e) => setYear(Number(e.target.value))}
+                className="oa-input h-8 w-auto py-1 text-xs font-semibold tabular-nums"
+              >
+                {[currentYear - 1, currentYear, currentYear + 1, currentYear + 2].map((y) => (
+                  <option key={y} value={y}>
+                    {y} 年
+                  </option>
+                ))}
+              </select>
+            )}
+            {isCurrentDirty && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleRevertCurrent}
+                className="oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                还原
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void loadAll(year)}
+              className="oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98]"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              刷新
+            </button>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.97 }}
+              disabled={saving || Boolean(currentValidationError)}
+              onClick={() => void handleSaveCurrent()}
+              className={`h-8 px-3.5 text-xs ${
+                savedFlash
+                  ? 'inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 font-semibold text-[#0F8A5F]'
+                  : 'oa-btn-brand disabled:cursor-not-allowed disabled:opacity-50'
+              }`}
+            >
+              {savedFlash ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  已保存
+                </>
+              ) : (
+                <>
+                  <Save className="h-3.5 w-3.5" />
+                  {saving ? '保存中...' : '保存规则'}
+                </>
+              )}
+            </motion.button>
+          </div>
         </div>
-      </FilterToolbar>
+      </div>
 
       {currentValidationError && (
-        <div className="mx-3 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50/85 px-4 py-2.5 text-xs font-medium text-[#DC2626] sm:mx-4 lg:mx-6">
+        <div className="mx-3 mb-4 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50/85 px-4 py-2.5 text-xs font-medium text-[#DC2626] sm:mx-4 lg:mx-6">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <span>{currentValidationError}</span>
         </div>
@@ -790,25 +936,32 @@ export const WorkCalendarRulesTab: React.FC = () => {
               }
             >
               <div className="space-y-4 text-xs">
-                {/* 12 个月排期概览条（点击筛选单月） */}
+                {/* 12 个月排期概览条（点击切换下方月历格子并筛选清单） */}
                 <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6 lg:grid-cols-12">
                   {calendarStats.byMonth.map((m) => {
-                    const active = monthFilter === m.month;
+                    const active = activeGridMonth === m.month;
+                    const filtered = monthFilter === m.month;
                     const hasAny = m.holidays > 0 || m.workdays > 0;
                     return (
                       <button
                         key={m.month}
                         type="button"
-                        onClick={() => setMonthFilter((cur) => (cur === m.month ? null : m.month))}
-                        className={`flex flex-col items-center rounded-lg border px-2 py-2 transition ${
+                        onClick={() => {
+                          setActiveGridMonth(m.month);
+                          setMonthFilter((cur) => (cur === m.month ? null : m.month));
+                        }}
+                        className={`flex flex-col items-center rounded-lg border px-2 py-2 transition active:scale-[0.97] ${
                           active
-                            ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
+                            ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8] shadow-[inset_0_1px_0_#FFFFFF]'
                             : hasAny
                             ? 'border-[#E2E8F0] bg-[#FAFBFD] text-slate-700 hover:border-[#9BB8FD]'
                             : 'border-[#EDF2F7] bg-white text-slate-400 hover:border-[#CBD5E1]'
                         }`}
                       >
-                        <span className="font-semibold tabular-nums">{m.month}月</span>
+                        <span className="inline-flex items-center gap-1 font-semibold tabular-nums">
+                          {m.month}月
+                          {filtered && <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" />}
+                        </span>
                         <div className="mt-1 flex items-center gap-1 font-mono text-[10px] tabular-nums">
                           {m.holidays > 0 && (
                             <span className="rounded bg-rose-50 px-1 text-[#DC2626]">休{m.holidays}</span>
@@ -821,6 +974,100 @@ export const WorkCalendarRulesTab: React.FC = () => {
                       </button>
                     );
                   })}
+                </div>
+
+                {/* 可视化月历格子交互区（点击任意日期快速切换 休 / 班 / 清除） */}
+                <div className="border-t border-[#EDF2F7] pt-3.5">
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-label="上一月"
+                        disabled={activeGridMonth <= 1}
+                        onClick={() => setActiveGridMonth((m) => Math.max(1, m - 1))}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#DCE4F0] bg-white text-slate-600 transition hover:border-[#93B4FD] hover:text-[#2356D8] active:scale-95 disabled:opacity-35"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="min-w-[84px] text-center font-mono text-xs font-bold tabular-nums text-slate-900">
+                        {year} 年 {activeGridMonth} 月
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="下一月"
+                        disabled={activeGridMonth >= 12}
+                        onClick={() => setActiveGridMonth((m) => Math.min(12, m + 1))}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#DCE4F0] bg-white text-slate-600 transition hover:border-[#93B4FD] hover:text-[#2356D8] active:scale-95 disabled:opacity-35"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-500">
+                      <span className="inline-flex items-center gap-1">
+                        <span className="h-2.5 w-2.5 rounded-[3px] border border-rose-200 bg-rose-50" />
+                        法定节假日
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="h-2.5 w-2.5 rounded-[3px] border border-amber-200 bg-amber-50" />
+                        调休上班
+                      </span>
+                      <span className="hidden text-slate-400 sm:inline">点击日期切换状态</span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-slate-400 sm:gap-1.5">
+                    {['一', '二', '三', '四', '五', '六', '日'].map((wd, idx) => (
+                      <div key={wd} className={`py-1 ${idx >= 5 ? 'text-slate-400/80' : 'text-slate-500'}`}>
+                        {wd}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-1 grid grid-cols-7 gap-1 sm:gap-1.5">
+                    {activeMonthCells.map((cell) => {
+                      if (cell.empty) {
+                        return <div key={cell.key} className="h-11 sm:h-[54px]" />;
+                      }
+                      const isHoliday = cell.entry?.dayType === 'HOLIDAY';
+                      const isWorkday = cell.entry?.dayType === 'WORKDAY';
+                      return (
+                        <motion.button
+                          key={cell.key}
+                          type="button"
+                          whileTap={{ scale: 0.94 }}
+                          onClick={() => handleToggleCalendarCell(cell.dateStr, cell.isWeekend)}
+                          title={`${cell.dateStr} ${cell.entry ? cell.entry.label : cell.isWeekend ? '周末' : '工作日'}（点击切换）`}
+                          className={`relative flex h-11 flex-col items-start justify-between rounded-lg border p-1.5 text-left transition sm:h-[54px] sm:p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/35 ${
+                            isHoliday
+                              ? 'border-rose-200 bg-rose-50/85 text-[#BE123C] hover:border-rose-300'
+                              : isWorkday
+                              ? 'border-amber-200 bg-amber-50/85 text-[#B45309] hover:border-amber-300'
+                              : cell.isWeekend
+                              ? 'border-[#EDF2F7] bg-[#F8FAFC] text-slate-400 hover:border-[#CBD5E1] hover:text-slate-600'
+                              : 'border-[#E2E8F0] bg-white text-slate-800 hover:border-[#93B4FD] hover:bg-[#F5F8FF]'
+                          } ${cell.isToday ? 'ring-1 ring-[#2356D8]' : ''}`}
+                        >
+                          <div className="flex w-full items-center justify-between gap-0.5">
+                            <span className="font-mono text-[11.5px] font-semibold leading-none tabular-nums sm:text-xs">
+                              {cell.day}
+                            </span>
+                            {isHoliday && (
+                              <span className="rounded bg-[#DC2626] px-1 py-[1px] text-[9.5px] font-bold leading-none text-white">
+                                休
+                              </span>
+                            )}
+                            {isWorkday && (
+                              <span className="rounded bg-[#D97706] px-1 py-[1px] text-[9.5px] font-bold leading-none text-white">
+                                班
+                              </span>
+                            )}
+                          </div>
+                          <span className="hidden w-full truncate text-[10px] leading-tight opacity-85 sm:block">
+                            {cell.entry?.label || (cell.isWeekend ? '周末' : '')}
+                          </span>
+                        </motion.button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* 新增单日快捷栏 */}
@@ -971,26 +1218,17 @@ export const WorkCalendarRulesTab: React.FC = () => {
                       工作日 {calendar.dailyReportDeadline} 前未提交时提醒
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={calendar.autoRemindMissingReport}
-                    onClick={() =>
+                  <SpringSwitch
+                    size="md"
+                    checked={calendar.autoRemindMissingReport}
+                    onChange={(checked) =>
                       setCalendar((prev) => ({
                         ...prev,
-                        autoRemindMissingReport: !prev.autoRemindMissingReport,
+                        autoRemindMissingReport: checked,
                       }))
                     }
-                    className={`relative flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                      calendar.autoRemindMissingReport ? 'justify-end bg-[#2356D8]' : 'justify-start bg-slate-300'
-                    }`}
-                  >
-                    <motion.span
-                      layout
-                      transition={{ type: 'spring', stiffness: 520, damping: 32 }}
-                      className="h-4 w-4 rounded-full bg-white shadow-sm"
-                    />
-                  </button>
+                    ariaLabel="未填自动提醒"
+                  />
                 </div>
               </div>
             </SurfaceCard>
@@ -1494,26 +1732,17 @@ export const WorkCalendarRulesTab: React.FC = () => {
                     <div className="font-semibold text-slate-800">全指标基线归零</div>
                     <div className="mt-0.5 text-[11px] text-slate-400">实绩低于基线值时该项得分为 0</div>
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={kpiRules.enforceBaselineFloor}
-                    onClick={() =>
+                  <SpringSwitch
+                    size="md"
+                    checked={kpiRules.enforceBaselineFloor}
+                    onChange={(checked) =>
                       setKpiRules((prev) => ({
                         ...prev,
-                        enforceBaselineFloor: !prev.enforceBaselineFloor,
+                        enforceBaselineFloor: checked,
                       }))
                     }
-                    className={`relative flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                      kpiRules.enforceBaselineFloor ? 'justify-end bg-[#2356D8]' : 'justify-start bg-slate-300'
-                    }`}
-                  >
-                    <motion.span
-                      layout
-                      transition={{ type: 'spring', stiffness: 520, damping: 32 }}
-                      className="h-4 w-4 rounded-full bg-white shadow-sm"
-                    />
-                  </button>
+                    ariaLabel="全指标基线归零"
+                  />
                 </div>
               </div>
             </SurfaceCard>

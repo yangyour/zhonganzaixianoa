@@ -107,6 +107,25 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
   const [licensePasteOpen, setLicensePasteOpen] = useState(false);
   const [licenseRawText, setLicenseRawText] = useState('');
   const [licenseParsing, setLicenseParsing] = useState(false);
+  const [highlightedFields, setHighlightedFields] = useState<string[]>([]);
+  const [nameError, setNameError] = useState(false);
+  const highlightTimerRef = useRef<number | null>(null);
+
+  const flashRecognizedFields = (keys: string[]) => {
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    setHighlightedFields(keys);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedFields([]);
+    }, 2800);
+  };
+
+  const isFieldHit = (key: string) => highlightedFields.includes(key);
+  const hitFieldWrapCls = (key: string) =>
+    isFieldHit(key)
+      ? 'rounded-lg bg-emerald-50/55 ring-2 ring-emerald-400/50 transition-all duration-300'
+      : 'transition-all duration-300';
 
   const [isListed, setIsListed] = useState<'是' | '否' | undefined>(isRemoteApiMode() ? undefined : '是');
   const [source, setSource] = useState(sourceOptions[0] || '原厂生态协同');
@@ -264,6 +283,8 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
     setQixinFeedback(null);
     setLicensePasteOpen(false);
     setLicenseRawText('');
+    setHighlightedFields([]);
+    setNameError(false);
     setAddress('');
     if (isRemoteApiMode()) {
       setScale('');
@@ -303,7 +324,10 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
       clearLookup();
       resetForm();
     }
-    return () => lookup.current?.abort();
+    return () => {
+      lookup.current?.abort();
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    };
   }, [open]);
 
   const lookupQixin = async () => {
@@ -322,22 +346,47 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
       });
       if (controller.signal.aborted) return;
       const info = res.data;
+      const hitKeys: string[] = [];
       setQixinMeta(info);
       setName(info.name);
-      if (info.shortName) setShortName(info.shortName);
-      if (info.creditCode) setCreditCode(info.creditCode);
-      if (info.address) setAddress(info.address);
-      if (info.scale) setScale(info.scale);
-      if (info.isListed === '是' || info.isListed === '否') setIsListed(info.isListed);
-      if (info.industry1) setIndustry1(info.industry1);
-      if (info.industry2) setIndustry2(info.industry2);
+      setNameError(false);
+      hitKeys.push('name');
+      if (info.shortName) {
+        setShortName(info.shortName);
+        hitKeys.push('shortName');
+      }
+      if (info.creditCode) {
+        setCreditCode(info.creditCode);
+        hitKeys.push('creditCode');
+      }
+      if (info.address) {
+        setAddress(info.address);
+        hitKeys.push('address');
+      }
+      if (info.scale) {
+        setScale(info.scale);
+        hitKeys.push('scale');
+      }
+      if (info.isListed === '是' || info.isListed === '否') {
+        setIsListed(info.isListed);
+        hitKeys.push('isListed');
+      }
+      if (info.industry1) {
+        setIndustry1(info.industry1);
+        hitKeys.push('industry1');
+      }
+      if (info.industry2) {
+        setIndustry2(info.industry2);
+        hitKeys.push('industry2');
+      }
+      flashRecognizedFields(hitKeys);
 
       const hit = findCustomerCollision(
         { name: info.name, creditCode: info.creditCode },
         collisionPool
       );
       setQixinFeedback(
-        hit ? null : { type: 'success', text: '已一键回填工商资料' }
+        hit ? null : { type: 'success', text: `已自动填入 ${hitKeys.length} 项工商资料` }
       );
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -364,12 +413,33 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
         pushToast('未提取到企业名称或信用代码，请核对粘贴内容', 'warning');
         return;
       }
-      if (info.name) setName(info.name);
-      if (info.shortName) setShortName(info.shortName);
-      if (info.creditCode) setCreditCode(normalizeCreditCode(info.creditCode));
-      if (info.address) setAddress(info.address);
-      if (info.industry1 && INDUSTRY_OPTIONS.includes(info.industry1)) setIndustry1(info.industry1);
-      if (info.scale && SCALE_OPTIONS.includes(info.scale)) setScale(info.scale);
+      const hitKeys: string[] = [];
+      if (info.name) {
+        setName(info.name);
+        setNameError(false);
+        hitKeys.push('name');
+      }
+      if (info.shortName) {
+        setShortName(info.shortName);
+        hitKeys.push('shortName');
+      }
+      if (info.creditCode) {
+        setCreditCode(normalizeCreditCode(info.creditCode));
+        hitKeys.push('creditCode');
+      }
+      if (info.address) {
+        setAddress(info.address);
+        hitKeys.push('address');
+      }
+      if (info.industry1 && INDUSTRY_OPTIONS.includes(info.industry1)) {
+        setIndustry1(info.industry1);
+        hitKeys.push('industry1');
+      }
+      if (info.scale && SCALE_OPTIONS.includes(info.scale)) {
+        setScale(info.scale);
+        hitKeys.push('scale');
+      }
+      flashRecognizedFields(hitKeys);
       setQixinMeta({
         name: info.name,
         creditCode: info.creditCode,
@@ -378,7 +448,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
         registeredCapital: info.registeredCapital || undefined,
         establishedDate: info.establishedDate || undefined,
       });
-      setQixinFeedback({ type: 'success', text: '已从粘贴文本识别并回填工商资料' });
+      setQixinFeedback({ type: 'success', text: `已识别并填入 ${hitKeys.length} 项工商信息` });
       setLicensePasteOpen(false);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '识别工商文本失败', 'error');
@@ -436,9 +506,11 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
 
   const handleSave = async () => {
     if (!name.trim()) {
+      setNameError(true);
       pushToast('请输入客户全称', 'warning');
       return;
     }
+    setNameError(false);
     if (collision) {
       pushToast(
         collisionIsMine
@@ -567,27 +639,110 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
       }
     >
       <div className="space-y-4">
-        <DrawerSection title="企业档案与归属" icon={<Building2 className="h-3.5 w-3.5" />} tone="brand">
+        <DrawerSection
+          title="企业档案与归属"
+          icon={<Building2 className="h-3.5 w-3.5" />}
+          tone="brand"
+          extra={
+            <button
+              type="button"
+              onClick={() => setLicensePasteOpen((v) => !v)}
+              className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-medium transition active:scale-[0.98] ${
+                licensePasteOpen
+                  ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
+                  : 'text-slate-500 hover:bg-[#F3F6FA] hover:text-[#1D46B8]'
+              }`}
+            >
+              <ClipboardPaste className="h-3.5 w-3.5" />
+              <span>粘贴工商文本</span>
+              <ChevronDown
+                className={`h-3 w-3 transition-transform ${licensePasteOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+          }
+        >
+          {/* 轻量可折叠工商文本一键识别条 */}
+          <AnimatePresence initial={false}>
+            {licensePasteOpen && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden"
+              >
+                <div className="mb-4 space-y-2 border-b border-[#EDF2F7] pb-3.5">
+                  <Input.TextArea
+                    rows={3}
+                    value={licenseRawText}
+                    onChange={(e) => setLicenseRawText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && licenseRawText.trim() && !licenseParsing) {
+                        e.preventDefault();
+                        void handleParseLicenseText();
+                      }
+                    }}
+                    placeholder="粘贴企查查 / 天眼查 / 营业执照文本（含企业全称、18位信用代码、住所等，Ctrl+Enter 快捷识别）"
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setLicenseRawText('')}
+                      className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+                    >
+                      清空
+                    </button>
+                    <button
+                      type="button"
+                      disabled={licenseParsing || !licenseRawText.trim()}
+                      onClick={() => void handleParseLicenseText()}
+                      className="oa-btn-brand h-7 px-3 text-[11px] active:scale-[0.98] disabled:opacity-45"
+                    >
+                      {licenseParsing ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3 w-3" />
+                      )}
+                      <span>{licenseParsing ? '识别中...' : '识别并填入'}</span>
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <div className="sm:col-span-2">
-              <label className="mb-1.5 block text-xs font-medium text-slate-600">客户全称 *</label>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-slate-600">客户全称 *</label>
+                {isFieldHit('name') ? (
+                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F]">
+                    已识别
+                  </span>
+                ) : nameError ? (
+                  <span className="text-[11px] font-medium text-[#DC2626]">请输入客户全称</span>
+                ) : null}
+              </div>
               <div className="flex items-center gap-2">
-                <Input
-                  value={name}
-                  onChange={(e) => {
-                    clearLookup();
-                    setName(e.target.value);
-                    setInlineClaimOpen(false);
-                  }}
-                  placeholder="输入企业工商全称或简称"
-                  status={collision ? 'warning' : undefined}
-                  className="min-w-0 flex-1"
-                />
+                <div className={`min-w-0 flex-1 ${hitFieldWrapCls('name')}`}>
+                  <Input
+                    value={name}
+                    onChange={(e) => {
+                      clearLookup();
+                      setName(e.target.value);
+                      setNameError(false);
+                      setInlineClaimOpen(false);
+                    }}
+                    placeholder="输入企业工商全称或简称"
+                    status={nameError ? 'error' : collision ? 'warning' : undefined}
+                    className="w-full"
+                  />
+                </div>
                 <button
                   type="button"
                   disabled={qixinLoading}
                   onClick={lookupQixin}
-                  className="oa-btn-subtle h-[34px] shrink-0 px-3 text-xs sm:h-8"
+                  className="oa-btn-subtle h-[34px] shrink-0 px-3 text-xs active:scale-[0.98] sm:h-8"
                 >
                   {qixinLoading ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -597,7 +752,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                   <span>{qixinLoading ? '查验中' : '启信补全'}</span>
                 </button>
               </div>
-              {/* 启信工商查验内联反馈条：紧贴输入与查验按钮下方，即时呈现结果且不遮挡标题 */}
+              {/* 启信工商查验内联反馈条 */}
               <AnimatePresence>
                 {qixinMeta && !collision && (
                   <motion.div
@@ -605,11 +760,11 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -4 }}
                     transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                    className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-[#C7D8FE] bg-[#F5F8FF] px-3 py-1.5 text-[11.5px] text-slate-600"
+                    className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-emerald-200/80 bg-emerald-50/55 px-3 py-1.5 text-[11.5px] text-slate-600"
                   >
-                    <span className="inline-flex items-center gap-1 font-semibold text-[#1D46B8]">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-[#0F8A5F]" />
-                      {qixinFeedback?.text || '已一键回填工商资料'}
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#0F8A5F]">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      {qixinFeedback?.text || '已自动填入工商资料'}
                     </span>
                     {qixinMeta.legalRepresentative && (
                       <span>法定代表人：{qixinMeta.legalRepresentative}</span>
@@ -657,63 +812,6 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                   </motion.div>
                 )}
               </AnimatePresence>
-
-              {/* 零依赖折叠工商/执照文本一键识别 */}
-              <div className="mt-2">
-                <button
-                  type="button"
-                  onClick={() => setLicensePasteOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#2356D8] transition hover:text-[#1B44B0]"
-                >
-                  <ClipboardPaste className="h-3.5 w-3.5" />
-                  <span>粘贴工商/执照文本一键识别</span>
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 transition-transform ${licensePasteOpen ? 'rotate-180' : ''}`}
-                  />
-                </button>
-                <AnimatePresence initial={false}>
-                  {licensePasteOpen && (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                      className="overflow-hidden"
-                    >
-                      <div className="mt-2 space-y-2 rounded-xl border border-[#DCE3EE] bg-[#F7F9FC] p-3">
-                        <Input.TextArea
-                          rows={3}
-                          value={licenseRawText}
-                          onChange={(e) => setLicenseRawText(e.target.value)}
-                          placeholder="粘贴企查查/天眼查/营业执照文本（含企业全称、18位信用代码、住所、法定代表人等）"
-                        />
-                        <div className="flex items-center justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setLicenseRawText('')}
-                            className="oa-btn-ghost h-7 px-2.5 text-[11px]"
-                          >
-                            清空
-                          </button>
-                          <button
-                            type="button"
-                            disabled={licenseParsing || !licenseRawText.trim()}
-                            onClick={() => void handleParseLicenseText()}
-                            className="oa-btn-brand h-7 px-3 text-[11px] disabled:opacity-45"
-                          >
-                            {licenseParsing ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <Sparkles className="h-3 w-3" />
-                            )}
-                            <span>{licenseParsing ? '识别中...' : '一键识别并回填'}</span>
-                          </button>
-                        </div>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
             </div>
 
             <div>
@@ -732,20 +830,36 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-600">客户简称</label>
-              <Input
-                value={shortName}
-                onChange={(e) => setShortName(e.target.value)}
-                placeholder="便于列表速览"
-              />
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-xs font-medium text-slate-600">客户简称</label>
+                {isFieldHit('shortName') && (
+                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F8A5F]">
+                    已识别
+                  </span>
+                )}
+              </div>
+              <div className={hitFieldWrapCls('shortName')}>
+                <Input
+                  value={shortName}
+                  onChange={(e) => setShortName(e.target.value)}
+                  placeholder="便于列表速览"
+                />
+              </div>
             </div>
 
             <div className="sm:col-span-2">
               <label className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-600">
-                <span>统一社会信用代码</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span>统一社会信用代码</span>
+                  {isFieldHit('creditCode') && (
+                    <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F8A5F]">
+                      已识别
+                    </span>
+                  )}
+                </span>
                 {normalizedCredit.length > 0 && (
                   <span
-                    className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                    className={`inline-flex items-center gap-1 text-[11px] font-medium tabular-nums ${
                       creditFormatValid ? 'text-[#0F8A5F]' : 'text-[#D97706]'
                     }`}
                   >
@@ -760,25 +874,30 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                   </span>
                 )}
               </label>
-              <Input
-                value={creditCode}
-                onChange={(e) => {
-                  clearLookup();
-                  setCreditCode(normalizeCreditCode(e.target.value));
-                  setInlineClaimOpen(false);
-                }}
-                maxLength={18}
-                placeholder="18位统一社会信用代码，自动查重"
-                status={collision?.matchedBy === 'creditCode' ? 'warning' : undefined}
-                className="font-mono"
-              />
+              <div className={hitFieldWrapCls('creditCode')}>
+                <Input
+                  value={creditCode}
+                  onChange={(e) => {
+                    clearLookup();
+                    setCreditCode(normalizeCreditCode(e.target.value));
+                    setInlineClaimOpen(false);
+                  }}
+                  maxLength={18}
+                  placeholder="18位统一社会信用代码，自动查重"
+                  status={collision?.matchedBy === 'creditCode' ? 'warning' : undefined}
+                  className="font-mono"
+                />
+              </div>
             </div>
 
             {!collision && similar.length > 0 && (
-              <div className="space-y-1 border-t border-[#EDF2F7] py-2 text-xs text-amber-700">
-                {similar.slice(0, 3).map(hit => <div key={hit.type + hit.id}>
-                  可能重复 · {hit.companyName}{hit.ownerName && ` · ${hit.ownerName}`}
-                </div>)}
+              <div className="space-y-1 rounded-lg border border-amber-200/80 bg-amber-50/55 px-3 py-2 text-xs text-amber-800 sm:col-span-2 lg:col-span-3">
+                {similar.slice(0, 3).map((hit) => (
+                  <div key={hit.type + hit.id} className="truncate">
+                    可能重复 · {hit.companyName}
+                    {hit.ownerName && ` · ${hit.ownerName}`}
+                  </div>
+                ))}
               </div>
             )}
             {/* 唯一信用代码 / 名称防撞单提示与划转引导 */}
@@ -900,16 +1019,25 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
             )}
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-600">上市情况</label>
-              <Select
-                className="w-full"
-                value={isListed}
-                onChange={(v) => setIsListed(v)}
-                options={[
-                  { value: '是', label: '上市企业' },
-                  { value: '否', label: '非上市' },
-                ]}
-              />
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-xs font-medium text-slate-600">上市情况</label>
+                {isFieldHit('isListed') && (
+                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F8A5F]">
+                    已识别
+                  </span>
+                )}
+              </div>
+              <div className={hitFieldWrapCls('isListed')}>
+                <Select
+                  className="w-full"
+                  value={isListed}
+                  onChange={(v) => setIsListed(v)}
+                  options={[
+                    { value: '是', label: '上市企业' },
+                    { value: '否', label: '非上市' },
+                  ]}
+                />
+              </div>
             </div>
 
             <div>
@@ -923,28 +1051,55 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-600">企业规模</label>
-              <Select
-                className="w-full"
-                value={scale}
-                onChange={(v) => setScale(v)}
-                options={SCALE_OPTIONS.map((s) => ({ value: s, label: s }))}
-              />
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-xs font-medium text-slate-600">企业规模</label>
+                {isFieldHit('scale') && (
+                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F8A5F]">
+                    已识别
+                  </span>
+                )}
+              </div>
+              <div className={hitFieldWrapCls('scale')}>
+                <Select
+                  className="w-full"
+                  value={scale}
+                  onChange={(v) => setScale(v)}
+                  options={SCALE_OPTIONS.map((s) => ({ value: s, label: s }))}
+                />
+              </div>
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-600">一级行业</label>
-              <Select
-                className="w-full"
-                value={industry1}
-                onChange={(v) => setIndustry1(v)}
-                options={INDUSTRY_OPTIONS.map((i) => ({ value: i, label: i }))}
-              />
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-xs font-medium text-slate-600">一级行业</label>
+                {isFieldHit('industry1') && (
+                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F8A5F]">
+                    已识别
+                  </span>
+                )}
+              </div>
+              <div className={hitFieldWrapCls('industry1')}>
+                <Select
+                  className="w-full"
+                  value={industry1}
+                  onChange={(v) => setIndustry1(v)}
+                  options={INDUSTRY_OPTIONS.map((i) => ({ value: i, label: i }))}
+                />
+              </div>
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-600">二级行业</label>
-              <Input value={industry2} onChange={(e) => setIndustry2(e.target.value)} />
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-xs font-medium text-slate-600">二级行业</label>
+                {isFieldHit('industry2') && (
+                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F8A5F]">
+                    已识别
+                  </span>
+                )}
+              </div>
+              <div className={hitFieldWrapCls('industry2')}>
+                <Input value={industry2} onChange={(e) => setIndustry2(e.target.value)} />
+              </div>
             </div>
 
             <div>
@@ -1004,12 +1159,21 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               </div>
             )}
             <div className="sm:col-span-2 lg:col-span-3">
-              <label className="mb-1.5 block text-xs font-medium text-slate-600">办公地址</label>
-              <Input
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="省市区及详细办公地址"
-              />
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-xs font-medium text-slate-600">办公地址</label>
+                {isFieldHit('address') && (
+                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F8A5F]">
+                    已识别
+                  </span>
+                )}
+              </div>
+              <div className={hitFieldWrapCls('address')}>
+                <Input
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="省市区及详细办公地址"
+                />
+              </div>
             </div>
           </div>
         </DrawerSection>

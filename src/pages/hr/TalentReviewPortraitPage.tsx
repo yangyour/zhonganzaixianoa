@@ -9,6 +9,7 @@ import {
   GraduationCap,
   Grid3X3,
   History,
+  Loader2,
   Minus,
   Plus,
   RefreshCw,
@@ -36,7 +37,6 @@ import {
   HrHScrollFade,
   HrMobileCard,
   HrMobileEmptyCard,
-  HrMobilePager,
 } from '@/components/hr/HrMobileKit';
 import { DualPortraitRadar, TrackLevelChip } from '@/components/hr/HrVizWidgets';
 import { useViewport } from '@/hooks/useViewport';
@@ -319,6 +319,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
   const [density, setDensity] = useState<TableDensity>('comfortable');
 
   const [editMoldOpen, setEditMoldOpen] = useState(false);
+  const [miningStars, setMiningStars] = useState(false);
   const [minedProfile, setMinedProfile] = useState<SuccessProfileMiningResult | null>(null);
   const [roiOpen, setRoiOpen] = useState(false);
   const [idpEmpId, setIdpEmpId] = useState<string | null>(null);
@@ -341,16 +342,22 @@ export const TalentReviewPortraitPage: React.FC = () => {
   );
 
   const handleMine = async () => {
-    const res = await hrApi.minePortraitFromStarsAi(activePortraitTrack, employees, activeMold);
-    if (res.source === 'fallback') {
-      pushToast('暂时无法读取标杆数据', 'error');
-      return;
+    if (miningStars) return;
+    setMiningStars(true);
+    try {
+      const res = await hrApi.minePortraitFromStarsAi(activePortraitTrack, employees, activeMold);
+      if (res.source === 'fallback') {
+        pushToast('暂时无法读取标杆数据', 'error');
+        return;
+      }
+      if (!res.data.result.starNames.length) {
+        pushToast('本年度暂无已完成能力评估的 A 或 S 级员工', 'info');
+        return;
+      }
+      setMinedProfile(res.data.result);
+    } finally {
+      setMiningStars(false);
     }
-    if (!res.data.result.starNames.length) {
-      pushToast('本年度暂无已完成能力评估的 A 或 S 级员工', 'info');
-      return;
-    }
-    setMinedProfile(res.data.result);
   };
 
   const handleTrackFilterChange = (val: '全部序列' | PortraitTrackKey) => {
@@ -672,11 +679,16 @@ export const TalentReviewPortraitPage: React.FC = () => {
           )}
           <button
             type="button"
+            disabled={miningStars}
             onClick={handleMine}
-            className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+            className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs active:scale-[0.98] disabled:opacity-55"
           >
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
-            特征反推
+            {miningStars ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0F8A5F]" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
+            )}
+            {miningStars ? '反推中...' : '特征反推'}
           </button>
           <button
             type="button"
@@ -791,16 +803,26 @@ export const TalentReviewPortraitPage: React.FC = () => {
                     : 'border-[#DCE4F0] bg-white';
 
                 return (
-                  <button
+                  <motion.button
                     key={cell.id}
                     type="button"
+                    whileTap={{ scale: 0.96 }}
+                    transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                    aria-pressed={isSelected}
                     onClick={() =>
                       setSelectedCellId((prev) => (prev === cell.id ? null : cell.id))
                     }
-                    className={`relative flex min-h-[76px] flex-col justify-between overflow-hidden rounded-lg border p-2 text-left transition active:scale-[0.98] ${heatBg} ${
+                    className={`relative flex min-h-[76px] flex-col justify-between overflow-hidden rounded-lg border p-2 text-left transition-colors ${heatBg} ${
                       isDimmed ? 'opacity-50' : 'opacity-100'
                     }`}
                   >
+                    {isSelected && (
+                      <motion.span
+                        layoutId="talent-mobile-cell-ring"
+                        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                        className="pointer-events-none absolute inset-0 rounded-lg ring-2 ring-inset ring-[#2356D8]"
+                      />
+                    )}
                     <span className={`absolute inset-x-0 top-0 h-[2.5px] ${cell.topAccent}`} />
                     <div className="truncate pt-0.5 text-[11px] font-bold leading-tight text-slate-900">
                       {cell.title}
@@ -820,7 +842,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
                         <span className="font-mono text-[10px] text-slate-400">{sharePct}%</span>
                       )}
                     </div>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -880,19 +902,35 @@ export const TalentReviewPortraitPage: React.FC = () => {
                     return (
                       <div
                         key={cell.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-pressed={isSelected}
                         onClick={() =>
                           setSelectedCellId((prev) => (prev === cell.id ? null : cell.id))
                         }
-                        className={`relative flex min-h-[112px] cursor-pointer flex-col justify-between p-2.5 transition-colors duration-150 ${
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedCellId((prev) => (prev === cell.id ? null : cell.id));
+                          }
+                        }}
+                        className={`relative flex min-h-[112px] cursor-pointer flex-col justify-between p-2.5 transition-all duration-150 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2356D8] ${
                           cell.cellCls
                         } ${
                           isSelected
-                            ? 'z-10 bg-[#EEF3FF]/60 ring-2 ring-inset ring-[#2356D8]'
+                            ? 'z-10 bg-[#EEF3FF]/65'
                             : isDimmed
                             ? 'opacity-50 hover:opacity-95'
                             : ''
                         }`}
                       >
+                        {isSelected && (
+                          <motion.span
+                            layoutId="talent-desktop-cell-ring"
+                            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                            className="pointer-events-none absolute inset-0 ring-2 ring-inset ring-[#2356D8]"
+                          />
+                        )}
                         <div>
                           <div className="flex items-center justify-between gap-1">
                             <span className="inline-flex items-center gap-1.5 truncate text-xs font-bold text-slate-900">
@@ -1000,6 +1038,9 @@ export const TalentReviewPortraitPage: React.FC = () => {
                   <span className="truncate font-bold text-slate-900">{selectedCellMeta.title}</span>
                   <span className="shrink-0 font-mono text-[11px] font-semibold text-[#2356D8] tabular-nums">
                     {tableRows.length} 人
+                  </span>
+                  <span className="hidden truncate text-[11px] text-slate-400 sm:inline">
+                    · {selectedCellMeta.actionHint}
                   </span>
                 </>
               ) : (
@@ -1238,8 +1279,38 @@ export const TalentReviewPortraitPage: React.FC = () => {
         </SurfaceCard>
       </div>
 
-      {/* 下半区：平板与桌面端盘点落位与画像契合度明细表（平板竖/横屏优先列分层零挤压） */}
+      {/* 下半区：平板与桌面端盘点落位与画像契合度明细表 */}
       <DataTableCard className="hidden md:block">
+        <AnimatePresence>
+          {selectedCellMeta && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden border-b border-[#EDF2F7] bg-[#F4F7FF]"
+            >
+              <div className="flex items-center justify-between gap-3 px-4 py-2 text-xs xl:px-5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${selectedCellMeta.topAccent}`} />
+                  <span className="font-bold text-slate-900">{selectedCellMeta.title}</span>
+                  <span className="text-slate-500">· {selectedCellMeta.actionHint}</span>
+                  <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-[#1D46B8] tabular-nums ring-1 ring-inset ring-[#C7D8FE]">
+                    {tableRows.length} 人
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCellId(null)}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold text-[#2356D8] transition hover:bg-white"
+                >
+                  <X className="h-3 w-3" />
+                  查看全部 {activeScopeList.length} 人
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
         <div className="overflow-x-auto">
           <table className="oa-table w-full text-xs xl:min-w-[960px]">
             <thead>

@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { InputNumber, Select } from 'antd';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
   Briefcase,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Filter,
   Flag,
@@ -109,6 +111,15 @@ function summarizeCondition(cond: WorkflowNodeCondition | null | undefined): str
   return null;
 }
 
+function isAssigneeIncomplete(node: WorkflowNodeConfig): boolean {
+  if (node.type !== 'APPROVE' && node.type !== 'CC') return false;
+  const kind = node.assigneeType || 'USER';
+  if (kind === 'USER') return !node.assignees || node.assignees.length === 0;
+  if (kind === 'ROLE') return !node.roleIds || node.roleIds.length === 0;
+  if (kind === 'POST') return !node.postNames || node.postNames.length === 0;
+  return false;
+}
+
 function createEditableNode(type: 'APPROVE' | 'CC', seq: number): WorkflowNodeConfig {
   const uid = `node-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
   if (type === 'CC') {
@@ -161,6 +172,25 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
       setSelectedIndex(firstEditableIndex >= 0 ? firstEditableIndex : -1);
     }
   }, [nodes, selectedIndex, firstEditableIndex]);
+
+  useEffect(() => {
+    if (insertOpenAt === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setInsertOpenAt(null);
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('[data-node-insert-popover="true"]')) {
+        setInsertOpenAt(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [insertOpenAt]);
 
   const roleMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -315,7 +345,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
             <button
               type="button"
               onClick={() => handleInsertAt(editableEndIdx, 'APPROVE')}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-xs font-semibold text-[#1D46B8] transition hover:bg-[#E1EBFF]"
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-xs font-semibold text-[#1D46B8] transition hover:bg-[#E1EBFF] active:scale-[0.98]"
             >
               <Plus className="h-3.5 w-3.5" />
               审批节点
@@ -323,7 +353,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
             <button
               type="button"
               onClick={() => handleInsertAt(editableEndIdx, 'CC')}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-cyan-200 bg-cyan-50/80 px-2.5 text-xs font-semibold text-[#0E7490] transition hover:bg-cyan-100/70"
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-cyan-200 bg-cyan-50/80 px-2.5 text-xs font-semibold text-[#0E7490] transition hover:bg-cyan-100/70 active:scale-[0.98]"
             >
               <Plus className="h-3.5 w-3.5" />
               抄送节点
@@ -343,6 +373,10 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                 const canMoveUp = !isFixed && idx > editableStartIdx;
                 const canMoveDown = !isFixed && idx < editableEndIdx - 1;
                 const condLabel = summarizeCondition(node.condition);
+                const incomplete = isAssigneeIncomplete(node);
+                const editableSeq = !isFixed
+                  ? nodes.slice(0, idx + 1).filter((n) => n.type === 'APPROVE' || n.type === 'CC').length
+                  : 0;
 
                 return (
                   <motion.div
@@ -407,6 +441,9 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                         <div className="flex items-start justify-between gap-2 px-3.5 py-2.5 pl-4">
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-[10.5px] font-semibold tabular-nums text-slate-400">
+                                {String(editableSeq).padStart(2, '0')}
+                              </span>
                               <span
                                 className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
                                   isApprove
@@ -422,7 +459,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                                 {isApprove ? '审批' : '抄送'}
                               </span>
                               <span className="truncate text-[13px] font-semibold text-slate-900">
-                                {node.label}
+                                {node.label || '未命名节点'}
                               </span>
                               {isApprove && (
                                 <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-600">
@@ -432,13 +469,19 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                             </div>
 
                             <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-slate-600">
-                              <span className="truncate">
+                              <span className={`truncate ${incomplete ? 'font-medium text-[#B45309]' : ''}`}>
                                 {summarizeAssignee(node, roleMap)}
                               </span>
                             </div>
 
-                            {(condLabel || node.slaHours) && (
+                            {(condLabel || node.slaHours || incomplete) && (
                               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                {incomplete && (
+                                  <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-medium text-[#B45309] ring-1 ring-inset ring-amber-200/80">
+                                    <AlertCircle className="h-2.5 w-2.5" />
+                                    待完善处理人
+                                  </span>
+                                )}
                                 {condLabel && (
                                   <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-medium text-[#B45309] ring-1 ring-inset ring-amber-200/70">
                                     <Filter className="h-2.5 w-2.5" />
@@ -494,19 +537,27 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
 
                     {/* 节点间连线 + 就地插入按钮 */}
                     {idx < nodes.length - 1 && (
-                      <div className="relative flex flex-col items-center py-1">
-                        <span className="h-3 w-[1.5px] bg-[#CBD5E1]" />
+                      <div className="relative flex flex-col items-center py-0.5">
+                        <span
+                          className={`h-3 w-[1.5px] transition-colors ${
+                            isSelected ? 'bg-[#2356D8]/60' : 'bg-[#CBD5E1]'
+                          }`}
+                        />
                         {canInsertAfter ? (
-                          <div className="relative flex items-center justify-center">
+                          <div
+                            data-node-insert-popover="true"
+                            className="relative flex items-center justify-center"
+                          >
                             <button
                               type="button"
+                              aria-label="在此处插入节点"
                               onClick={() =>
                                 setInsertOpenAt((prev) => (prev === idx + 1 ? null : idx + 1))
                               }
                               title="在此处插入节点"
-                              className={`flex h-5 w-5 items-center justify-center rounded-full border transition ${
+                              className={`flex h-5 w-5 items-center justify-center rounded-full border transition active:scale-95 ${
                                 insertOpenAt === idx + 1
-                                  ? 'border-[#2356D8] bg-[#2356D8] text-white'
+                                  ? 'border-[#2356D8] bg-[#2356D8] text-white shadow-[0_2px_6px_rgba(35,86,216,0.3)]'
                                   : 'border-[#CBD5E1] bg-white text-slate-400 hover:border-[#2356D8] hover:text-[#2356D8]'
                               }`}
                             >
@@ -518,13 +569,13 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                                   initial={{ opacity: 0, scale: 0.94, y: -4 }}
                                   animate={{ opacity: 1, scale: 1, y: 0 }}
                                   exit={{ opacity: 0, scale: 0.94, y: -4 }}
-                                  transition={{ duration: 0.14 }}
-                                  className="absolute left-7 top-1/2 z-20 flex -translate-y-1/2 items-center gap-1 rounded-lg border border-[#DCE4F0] bg-white p-1 shadow-[0_8px_24px_rgba(15,23,42,0.12)]"
+                                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                                  className="absolute left-1/2 top-7 z-20 flex -translate-x-1/2 items-center gap-1 rounded-lg border border-[#DCE4F0] bg-white p-1 shadow-[0_8px_24px_rgba(15,23,42,0.12)] sm:left-7 sm:top-1/2 sm:translate-x-0 sm:-translate-y-1/2"
                                 >
                                   <button
                                     type="button"
                                     onClick={() => handleInsertAt(idx + 1, 'APPROVE')}
-                                    className="inline-flex whitespace-nowrap items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#EEF3FF]"
+                                    className="inline-flex whitespace-nowrap items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#EEF3FF] active:scale-[0.98]"
                                   >
                                     <UserCheck className="h-3 w-3" />
                                     审批
@@ -532,7 +583,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => handleInsertAt(idx + 1, 'CC')}
-                                    className="inline-flex whitespace-nowrap items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-[#0E7490] transition hover:bg-cyan-50"
+                                    className="inline-flex whitespace-nowrap items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-[#0E7490] transition hover:bg-cyan-50 active:scale-[0.98]"
                                   >
                                     <Mail className="h-3 w-3" />
                                     抄送
@@ -542,7 +593,17 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                             </AnimatePresence>
                           </div>
                         ) : null}
-                        <span className="h-3 w-[1.5px] bg-[#CBD5E1]" />
+                        <span
+                          className={`h-2.5 w-[1.5px] transition-colors ${
+                            isSelected ? 'bg-[#2356D8]/60' : 'bg-[#CBD5E1]'
+                          }`}
+                        />
+                        <ChevronDown
+                          className={`-mt-1.5 h-3.5 w-3.5 transition-colors ${
+                            isSelected ? 'text-[#2356D8]' : 'text-[#94A3B8]'
+                          }`}
+                          strokeWidth={2.2}
+                        />
                       </div>
                     )}
                   </motion.div>
@@ -573,7 +634,21 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
               点击左侧审批或抄送节点进行配置
             </div>
           ) : (
-            <div className="space-y-3.5 p-4 text-xs">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={selectedNode.id || selectedIndex}
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="space-y-3.5 p-4 text-xs"
+              >
+              {isAssigneeIncomplete(selectedNode) && (
+                <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-[11.5px] font-medium text-[#B45309]">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>当前节点尚未指定具体处理对象，请在下方补全。</span>
+                </div>
+              )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">节点名称 *</label>
@@ -830,7 +905,8 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                   />
                 </div>
               </div>
-            </div>
+              </motion.div>
+            </AnimatePresence>
           )}
         </div>
       </div>
