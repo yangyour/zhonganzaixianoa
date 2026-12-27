@@ -11,7 +11,7 @@ type service struct{ deps *shared.Deps }
 
 func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	s := service{deps}
-	sales := r.Group("/sales", func(c *gin.Context) {
+	auth := func(c *gin.Context) {
 		if u := shared.CurrentUser(c); u == nil || u.ID == "" {
 			response.Unauthorized(c, "请先登录")
 			c.Abort()
@@ -21,7 +21,8 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 			response.Forbidden(c, "权限服务不可用")
 			c.Abort()
 		}
-	})
+	}
+	sales := r.Group("/sales", auth)
 	access := func(feature, action string) gin.HandlerFunc {
 		return func(c *gin.Context) {
 			if !deps.Features.IsEnabled(c.Request.Context(), feature) || !deps.Perm.HasAction(c.Request.Context(), shared.CurrentUser(c), feature, action) {
@@ -38,6 +39,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	leads.POST("/:id/return", access("sales.leads", "claim"), s.returnLead)
 	leads.POST("/:id/convert", rbac.RequireMenu(deps, "projectManage"), access("sales.leads", "convert"), access("sales.projects", "create"), s.addProject)
 	projects := sales.Group("/projects", rbac.RequireMenu(deps, "sales", "sales-core", "projectManage"))
+	s.registerUpgradeRoutes(r, leads, projects, auth, access)
 	projects.GET("/board", access("sales.projects", "view"), s.board)
 	projects.POST("", access("sales.projects", "create"), s.addProject)
 	projects.PATCH("/:id/quick-strategy", access("sales.projects", "update"), s.quickStrategy)

@@ -53,6 +53,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	p.GET("/attachments", requireAction("sales.projects", "view"), s.withProject(s.attachments))
 	p.GET("/attachments/:file", requireAction("sales.projects", "view"), s.downloadAttachment)
 	p.GET("/daily-reports", feature("synergy.dailyReport"), requireAction("sales.projects", "view"), s.withProject(s.reports))
+	s.registerUpgradeRoutes(sales, p, feature, requireAction)
 	p.Use(requireAction("sales.projects", "update"))
 	p.POST("/checkpoints", s.withProject(s.checkpoint))
 	p.PUT("/checkpoints", s.withProject(s.checkpoint))
