@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowLeft, ArrowRightLeft, FileSearch } from 'lucide-react';
@@ -10,6 +10,7 @@ import { useOAStore } from '@/store/OAStoreContext';
 import { API_MODE } from '@/services/http';
 import { remoteJsonRequest, synergyApi } from '@/services/api/synergy.api';
 import { dailyReportApi } from '@/services/api/dailyReport.api';
+import { generateIdempotencyKey, notifyWorkflowMutated } from '@/services/api/workflow.api';
 import {
   ASSET_CHANNEL_ENDPOINTS,
   canonicalBrandName,
@@ -222,6 +223,7 @@ const RemoteGenericLedgerPage: React.FC<RemoteGenericLedgerPageProps> = ({ code,
   const [rows, setRows] = useState<GenericRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const pendingExpense = useRef<{ payload: string; key: string } | null>(null);
 
   const fetchRows = useCallback(
     async (signal?: AbortSignal, options?: { silentError?: boolean }): Promise<boolean> => {
@@ -458,18 +460,29 @@ const RemoteGenericLedgerPage: React.FC<RemoteGenericLedgerPageProps> = ({ code,
     async (row: Record<string, unknown>) => {
       switch (code) {
         case 'lx_expense_account': {
-          const amount = toTwoDecimalNumber(row.amount);
-          if (amount === null || amount <= 0) {
+          const amount = Number(row.amount);
+          if (!Number.isFinite(amount) || amount <= 0) {
             throw new Error('报销金额须大于 0');
           }
-          await synergyApi.createExpense({
+          if (amount !== Number(amount.toFixed(2))) {
+            throw new Error('报销金额最多保留两位小数');
+          }
+          const expense = {
             date: String(row.date || getTodayStr()).slice(0, 10),
             applicant: user?.name || '',
             customer: String(row.customer || '').trim(),
             category: String(row.category || '').trim(),
             amount,
             remark: String(row.remark || '').trim(),
-          });
+          };
+          // 提交后若响应丢失，原单重试沿用请求号，避免再次发起审批。
+          const payload = JSON.stringify(expense);
+          if (pendingExpense.current?.payload !== payload) {
+            pendingExpense.current = { payload, key: generateIdempotencyKey('expense') };
+          }
+          await synergyApi.createExpense({ ...expense, idempotencyKey: pendingExpense.current.key });
+          pendingExpense.current = null;
+          notifyWorkflowMutated();
           await reloadAfterMutation('费用报销单已提交');
           return true;
         }

@@ -46,6 +46,9 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
     if (!open) return;
     const controller = new AbortController();
     setLoading(true);
+    setReports([]);
+    setLines({});
+    setProjectId(undefined);
     listReimbursableDailyReports(month, visibleDailyReports, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
@@ -55,7 +58,7 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
           initLines[r.id] = {
             checked: true,
             category: r.suggestedCategory || '市内交通费',
-            amount: r.suggestedAmount || 80,
+            amount: r.suggestedAmount,
             remark: `${r.date} ${r.customerShort}（${r.workMode}）`,
           };
         }
@@ -104,7 +107,7 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
         const cur = prev[r.id] || {
           checked: nextVal,
           category: r.suggestedCategory || '市内交通费',
-          amount: r.suggestedAmount || 80,
+          amount: r.suggestedAmount,
           remark: `${r.date} ${r.customerShort}`,
         };
         next[r.id] = { ...cur, checked: nextVal };
@@ -116,7 +119,7 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
   const patchLine = (id: string, patch: Partial<DraftExpenseLine>) => {
     setLines((prev) => ({
       ...prev,
-      [id]: { ...(prev[id] || { checked: true, category: '市内交通费', amount: 80, remark: '' }), ...patch },
+      [id]: { ...(prev[id] || { checked: true, category: '市内交通费', amount: 0, remark: '' }), ...patch },
     }));
   };
 
@@ -205,7 +208,7 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
             </button>
             <button
               type="button"
-              disabled={submitting || checkedList.length === 0 || invalidCount > 0}
+              disabled={loading || submitting || checkedList.length === 0 || invalidCount > 0}
               onClick={() => void handleSubmit()}
               className="oa-btn-brand h-8 text-xs active:scale-[0.98] disabled:opacity-45"
             >
@@ -378,7 +381,7 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
                               <div className="sm:col-span-3">
                                 <InputNumber
                                   size="small"
-                                  min={0.01}
+                                  min={0}
                                   precision={2}
                                   prefix="¥"
                                   status={amountInvalid ? 'error' : undefined}

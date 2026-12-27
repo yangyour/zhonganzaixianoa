@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { InputNumber, Popconfirm, Select, Switch, Tooltip } from 'antd';
 import {
@@ -105,7 +105,7 @@ interface DraftTemplateState {
   allowSelfSelectCc: boolean;
   timeoutAction: WorkflowTimeoutAction;
   nodes: WorkflowNodeConfig[];
-  formSchema: WorkflowFormFieldConfig[];
+  formSchema: (WorkflowFormFieldConfig & { editorId: string })[];
 }
 
 function toDraft(tpl: WorkflowTemplateAdminDTO): DraftTemplateState {
@@ -128,8 +128,9 @@ function toDraft(tpl: WorkflowTemplateAdminDTO): DraftTemplateState {
       postNames: n.postNames ? [...n.postNames] : [],
       condition: n.condition ? { ...n.condition } : null,
     })),
-    formSchema: tpl.formSchema.map((f) => ({
+    formSchema: tpl.formSchema.map((f, index) => ({
       ...f,
+      editorId: `${tpl.code}-${index}`,
       options: f.options ? [...f.options] : [],
     })),
   };
@@ -197,6 +198,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
   const [mobileEditorOpen, setMobileEditorOpen] = useState(false);
   const [editorTab, setEditorTab] = useState<'basic' | 'nodes' | 'form'>('nodes');
+  const nextFieldId = useRef(0);
   const [draft, setDraft] = useState<DraftTemplateState | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -382,7 +384,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
         allowSelfSelectCc: draft.allowSelfSelectCc,
         timeoutAction: draft.timeoutAction,
         nodes: draft.nodes,
-        formSchema: draft.formSchema.map((f) => ({
+        formSchema: draft.formSchema.map(({ editorId: _editorId, ...f }) => ({
           ...f,
           key: f.key.trim(),
           label: f.label.trim(),
@@ -536,7 +538,10 @@ export const WorkflowConfigStudioPage: React.FC = () => {
   const handleAddField = (type: WorkflowFormFieldConfig['type']) => {
     if (!draft) return;
     updateDraft({
-      formSchema: [...draft.formSchema, createFieldItem(type, draft.formSchema.length)],
+      formSchema: [
+        ...draft.formSchema,
+        { ...createFieldItem(type, draft.formSchema.length), editorId: `new:${++nextFieldId.current}` },
+      ],
     });
   };
 
@@ -903,7 +908,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                       const labelEmpty = !field.label.trim();
                       return (
                       <motion.div
-                        key={`${field.key}-${idx}`}
+                        key={field.editorId}
                         layout="position"
                         initial={{ opacity: 0, y: -4 }}
                         animate={{ opacity: 1, y: 0 }}

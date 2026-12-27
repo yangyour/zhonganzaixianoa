@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -94,18 +94,22 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
   const [unreadCount, setUnreadCount] = useState(0);
   const [categoryUnread, setCategoryUnread] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(false);
+  const inboxRequest = useRef(0);
   const [markingAll, setMarkingAll] = useState(false);
   const [markingId, setMarkingId] = useState<string | null>(null);
 
   const loadInbox = useCallback(
-    async (opts?: { silent?: boolean }) => {
-      if (!opts?.silent) setLoading(true);
+    async () => {
+      const request = ++inboxRequest.current;
+      setLoading(true);
+      setItems([]);
       try {
         const res = await listNotifications({
           category,
           unreadOnly,
           limit: 60,
         });
+        if (request !== inboxRequest.current) return;
         setItems(res.items);
         setUnreadCount(res.unreadCount);
         onUnreadCountChange?.(res.unreadCount);
@@ -119,11 +123,11 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
           setCategoryUnread(counts);
         }
       } catch (err) {
-        if (!opts?.silent) {
+        if (request === inboxRequest.current) {
           pushToast(err instanceof Error ? err.message : '加载通知失败', 'error');
         }
       } finally {
-        if (!opts?.silent) setLoading(false);
+        if (request === inboxRequest.current) setLoading(false);
       }
     },
     [category, unreadOnly, onUnreadCountChange, pushToast]
@@ -132,6 +136,9 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
   useEffect(() => {
     if (!open) return;
     void loadInbox();
+    return () => {
+      inboxRequest.current++;
+    };
   }, [open, loadInbox]);
 
   const handleMarkOneRead = async (

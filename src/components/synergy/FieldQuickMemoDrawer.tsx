@@ -161,7 +161,7 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
           });
         }
       }
-      pushToast('已同步写入工作日报、客户跟进与商机进展', 'success');
+      pushToast('日报已提交', 'success');
       onCommitted?.(localReport);
       onClose();
     } catch (err) {
@@ -183,13 +183,12 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
       open={open}
       onClose={() => !committing && onClose()}
       title="外勤速记"
-      badge={<span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">三处同步</span>}
       tone="brand"
       widthClass="max-w-2xl"
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <span className="text-[11.5px] text-slate-500">
-            {draft ? '核对无误后一次写入日报、客户与商机' : '输入或口述拜访内容（Ctrl+Enter 快捷整理）'}
+            {draft ? '请核对工作结果' : '按 Ctrl+Enter 提取纪要'}
           </span>
           <div className="ml-auto flex items-center gap-2">
             <button type="button" disabled={committing} onClick={onClose} className="oa-btn-ghost h-8 text-xs">取消</button>
