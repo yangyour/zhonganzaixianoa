@@ -1,3 +1,4 @@
+import { listPublicContractTemplates, type ContractTemplateItem } from './businessRules.api';
 import type { FeatureKey } from '@/config/editions';
 import { INITIAL_HUB_DATA } from '@/mock/hubSeedData';
 import { MODULE_SCHEMAS } from '@/mock/schemas';
@@ -97,6 +98,7 @@ export interface SalesContractListResult {
 }
 
 export interface ContractSealSnapshot {
+  templateSnapshot?: ContractTemplateItem;
   contractId: string;
   contractCode: string;
   sealNo: string;
@@ -109,6 +111,9 @@ export interface ContractSealSnapshot {
 }
 
 export interface SignStandardContractPayload {
+  templateId?: string;
+  templateCode?: string;
+  templateUpdatedAt?: string;
   contractCode?: string;
   templateType: 'sales' | 'service';
   includePerforationSeal?: boolean;
@@ -1457,6 +1462,7 @@ export async function getSalesContractFulfillment(
     ? {
         contractId: String(rawSeal.contractId ?? id),
         contractCode: String(rawSeal.contractCode ?? normalizedContract?.code ?? id),
+        templateSnapshot: rawSeal.templateSnapshot as ContractTemplateItem | undefined,
         sealNo: String(rawSeal.sealNo ?? '4403050892118'),
         templateType: rawSeal.templateType === 'service' ? 'service' : 'sales',
         includePerforationSeal: rawSeal.includePerforationSeal !== false,
@@ -1524,6 +1530,7 @@ export async function signStandardContract(
     };
 
     if (API_MODE !== 'remote') {
+      localSnapshot.templateSnapshot = (await listPublicContractTemplates()).find(t => t.id === payload.templateId);
       writeSealSnapshot(localSnapshot);
       return { data: localSnapshot, source: 'mock' };
     }
@@ -1543,6 +1550,7 @@ export async function signStandardContract(
     const snapshot: ContractSealSnapshot = {
       contractId: String(raw.contractId ?? id),
       contractCode: String(raw.contractCode ?? contractCode),
+      templateSnapshot: raw.templateSnapshot as ContractTemplateItem | undefined,
       sealNo: String(raw.sealNo ?? localSnapshot.sealNo),
       templateType: raw.templateType === 'service' ? 'service' : 'sales',
       includePerforationSeal: raw.includePerforationSeal !== false,

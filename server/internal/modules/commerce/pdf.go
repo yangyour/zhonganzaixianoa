@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf16"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +16,7 @@ import (
 )
 
 type sealInput struct {
+	TemplateUpdatedAt                      *time.Time `json:"templateUpdatedAt"`
 	TemplateType, TemplateID, TemplateCode string
 	IncludePerforationSeal                 *bool
 }
@@ -59,6 +61,9 @@ func sealTemplate(tx *gorm.DB, in sealInput) (contractTemplate, error) {
 	}
 	if result.RowsAffected == 0 {
 		return t, badRequest("请选择可用的合同模板")
+	}
+	if (in.TemplateCode != "" && t.Code != in.TemplateCode) || (in.TemplateUpdatedAt != nil && !t.UpdatedAt.Equal(*in.TemplateUpdatedAt)) {
+		return t, badRequest("模板已更新，请重新预览后签章")
 	}
 	return t, nil
 }

@@ -126,6 +126,13 @@ import {
   type OrgAccountOption,
 } from '@/services/api/hr.api';
 import { isRemoteApiMode } from '@/services/api/auth.api';
+import { request } from '@/services/http';
+import type {
+  HrRuleSet,
+  WorkCalendarDay,
+  WorkCalendarPayload,
+} from '@/components/admin/rules/WorkCalendarRulesTab';
+import { getTodayStr } from '@/utils/date';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
 import type {
@@ -204,6 +211,39 @@ export const EmployeeArchivePage: React.FC = () => {
   const [fResumeSummary, setFResumeSummary] = useState('');
   const [fVendors, setFVendors] = useState<string[]>([]);
   const [fParsedScores, setFParsedScores] = useState<CompetencyFiveScores | undefined>(undefined);
+  const [certWarnDays, setCertWarnDays] = useState<number>(120);
+
+  useEffect(() => {
+    let active = true;
+    const loadHrCertRules = async () => {
+      if (!isRemoteApiMode()) {
+        try {
+          const raw = localStorage.getItem('zhonganoa_hr_rules_v1');
+          if (raw) {
+            const parsed = JSON.parse(raw) as Partial<HrRuleSet>;
+            if (active && Number.isFinite(Number(parsed.certExpiryWarnDays))) {
+              setCertWarnDays(Math.max(7, Number(parsed.certExpiryWarnDays)));
+            }
+          }
+        } catch {
+          // 忽略本地异常
+        }
+        return;
+      }
+      try {
+        const res = await request<Partial<HrRuleSet>>('/rules/public/hr');
+        if (active && Number.isFinite(Number(res.data?.certExpiryWarnDays))) {
+          setCertWarnDays(Math.max(7, Number(res.data.certExpiryWarnDays)));
+        }
+      } catch {
+        // 保持默认 120 天
+      }
+    };
+    void loadHrCertRules();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!newOpen || !user?.isAdmin) return;
@@ -217,10 +257,21 @@ export const EmployeeArchivePage: React.FC = () => {
     };
   }, [newOpen, user?.isAdmin, employees]);
 
-  const inspectAlertCount = useMemo(
-    () => auditOrgCredentials(employees, portraitMolds).expiringCerts.length,
-    [employees, portraitMolds]
-  );
+  const inspectAlertCount = useMemo(() => {
+    const todayMs = new Date(`${getTodayStr()}T00:00:00`).getTime();
+    let count = 0;
+    employees.forEach((emp) => {
+      if (emp.status === '已离职') return;
+      emp.certificates.forEach((cert) => {
+        if (!cert.expireDate) return;
+        const expMs = new Date(`${cert.expireDate.slice(0, 10)}T00:00:00`).getTime();
+        if (Number.isNaN(expMs)) return;
+        const daysLeft = Math.ceil((expMs - todayMs) / 86_400_000);
+        if (daysLeft <= certWarnDays) count += 1;
+      });
+    });
+    return count;
+  }, [employees, certWarnDays]);
 
   const stats = useMemo(() => {
     const onJob = employees.filter((e) => e.status !== '已离职');
@@ -563,6 +614,7 @@ export const EmployeeArchivePage: React.FC = () => {
           <button
             type="button"
             onClick={() => setInspectOpen(true)}
+            title={`按 HR 规则提前 ${certWarnDays} 天预警到期证书`}
             className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
           >
             <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
@@ -2443,29 +2495,33 @@ export const RecruitmentPage: React.FC = () => {
 };
 
 /* ============================================================================
- * 3. 假勤管理系统 —— 23 日全员出勤健康追踪条 + 外勤联动 + 请休假/重保审批
+ * 3. 假勤管理系统 —— 动态工作日历出勤健康追踪 + 外勤联动 + 请休假/重保审批
  * ========================================================================== */
-const TEAM_MONTH_TRACKER: TrackerItem[] = Array.from({ length: 23 }, (_, i) => {
-  const day = i + 1;
-  const dateLabel = `12月${day}日`;
-  if (day === 9 || day === 16) {
-    return { id: `d-${day}`, label: dateLabel, status: 'amber', detail: '含 1 人请休假备案' };
-  }
-  if (day % 4 === 0 || day === 18 || day === 22) {
-    return { id: `d-${day}`, label: dateLabel, status: 'brand', detail: '大客户现场外勤 / 交付高峰' };
-  }
-  return { id: `d-${day}`, label: dateLabel, status: 'emerald', detail: '全员正常出勤' };
-});
-
 type AttendanceCellKind = 'normal' | 'onsite' | 'overtime' | 'leave';
 type AttendanceSpotlight = 'all' | AttendanceCellKind;
 
 interface AttendanceDayMeta {
   idx: number;
   day: number;
+  month: number;
   dateStr: string;
   weekday: string;
   isToday: boolean;
+  isMakeupWorkday?: boolean;
+  holidayLabel?: string;
+}
+
+interface MonthHolidayTag {
+  date: string;
+  day: number;
+  label: string;
+}
+
+interface CalendarWeekBucket {
+  key: string;
+  label: string;
+  range: string;
+  indices: number[];
 }
 
 interface AttendanceDayCell {
@@ -2496,31 +2552,116 @@ interface AttendanceTipState {
   rect: DOMRect;
 }
 
-const DEC_2026_WORKDAYS: AttendanceDayMeta[] = [
-  { idx: 0, day: 1, dateStr: '2026-12-01', weekday: '二', isToday: false },
-  { idx: 1, day: 2, dateStr: '2026-12-02', weekday: '三', isToday: false },
-  { idx: 2, day: 3, dateStr: '2026-12-03', weekday: '四', isToday: false },
-  { idx: 3, day: 4, dateStr: '2026-12-04', weekday: '五', isToday: false },
-  { idx: 4, day: 7, dateStr: '2026-12-07', weekday: '一', isToday: false },
-  { idx: 5, day: 8, dateStr: '2026-12-08', weekday: '二', isToday: false },
-  { idx: 6, day: 9, dateStr: '2026-12-09', weekday: '三', isToday: false },
-  { idx: 7, day: 10, dateStr: '2026-12-10', weekday: '四', isToday: false },
-  { idx: 8, day: 11, dateStr: '2026-12-11', weekday: '五', isToday: false },
-  { idx: 9, day: 14, dateStr: '2026-12-14', weekday: '一', isToday: false },
-  { idx: 10, day: 15, dateStr: '2026-12-15', weekday: '二', isToday: false },
-  { idx: 11, day: 16, dateStr: '2026-12-16', weekday: '三', isToday: false },
-  { idx: 12, day: 17, dateStr: '2026-12-17', weekday: '四', isToday: false },
-  { idx: 13, day: 18, dateStr: '2026-12-18', weekday: '五', isToday: false },
-  { idx: 14, day: 21, dateStr: '2026-12-21', weekday: '一', isToday: false },
-  { idx: 15, day: 22, dateStr: '2026-12-22', weekday: '二', isToday: false },
-  { idx: 16, day: 23, dateStr: '2026-12-23', weekday: '三', isToday: false },
-  { idx: 17, day: 24, dateStr: '2026-12-24', weekday: '四', isToday: false },
-  { idx: 18, day: 25, dateStr: '2026-12-25', weekday: '五', isToday: true },
-  { idx: 19, day: 28, dateStr: '2026-12-28', weekday: '一', isToday: false },
-  { idx: 20, day: 29, dateStr: '2026-12-29', weekday: '二', isToday: false },
-  { idx: 21, day: 30, dateStr: '2026-12-30', weekday: '三', isToday: false },
-  { idx: 22, day: 31, dateStr: '2026-12-31', weekday: '四', isToday: false },
-];
+const WEEKDAY_LABELS_CN = ['日', '一', '二', '三', '四', '五', '六'];
+
+function buildMonthCalendarData(
+  yearMonth: string,
+  calendarDays: WorkCalendarDay[],
+  todayStr: string
+): {
+  year: number;
+  month: number;
+  workdays: AttendanceDayMeta[];
+  monthHolidays: MonthHolidayTag[];
+  weeks: CalendarWeekBucket[];
+  teamMonthTracker: TrackerItem[];
+} {
+  const [yPart, mPart] = yearMonth.split('-').map(Number);
+  const year = Number.isFinite(yPart) && yPart >= 2020 ? yPart : Number(todayStr.slice(0, 4)) || 2026;
+  const month = Number.isFinite(mPart) && mPart >= 1 && mPart <= 12 ? mPart : Number(todayStr.slice(5, 7)) || 12;
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const overrideMap = new Map<string, WorkCalendarDay>();
+  calendarDays.forEach((d) => {
+    if (d && d.date) overrideMap.set(d.date, d);
+  });
+
+  const workdays: AttendanceDayMeta[] = [];
+  const monthHolidays: MonthHolidayTag[] = [];
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dateStr = `${year}-${pad2(month)}-${pad2(day)}`;
+    const dow = new Date(year, month - 1, day).getDay();
+    const override = overrideMap.get(dateStr);
+
+    if (override?.dayType === 'HOLIDAY') {
+      monthHolidays.push({ date: dateStr, day, label: override.label || '法定节假日' });
+      continue;
+    }
+
+    const isWeekend = dow === 0 || dow === 6;
+    const isMakeupWorkday = override?.dayType === 'WORKDAY';
+    if (isWeekend && !isMakeupWorkday) {
+      continue;
+    }
+
+    workdays.push({
+      idx: workdays.length,
+      day,
+      month,
+      dateStr,
+      weekday: WEEKDAY_LABELS_CN[dow],
+      isToday: dateStr === todayStr,
+      isMakeupWorkday,
+      holidayLabel: isMakeupWorkday ? override?.label || '调休上班' : undefined,
+    });
+  }
+
+  // 按自然周将当月工作日分组，供手机端按周切换
+  const weeks: CalendarWeekBucket[] = [];
+  let currentIndices: number[] = [];
+  workdays.forEach((d, idx) => {
+    if (idx > 0 && d.weekday === '一' && currentIndices.length > 0) {
+      const first = workdays[currentIndices[0]];
+      const last = workdays[currentIndices[currentIndices.length - 1]];
+      weeks.push({
+        key: `w${weeks.length + 1}`,
+        label: `第${weeks.length + 1}周`,
+        range: `${month}/${first.day}-${last.day}`,
+        indices: currentIndices,
+      });
+      currentIndices = [idx];
+    } else {
+      currentIndices.push(idx);
+    }
+  });
+  if (currentIndices.length > 0) {
+    const first = workdays[currentIndices[0]];
+    const last = workdays[currentIndices[currentIndices.length - 1]];
+    weeks.push({
+      key: `w${weeks.length + 1}`,
+      label: `第${weeks.length + 1}周`,
+      range: `${month}/${first.day}-${last.day}`,
+      indices: currentIndices,
+    });
+  }
+
+  const teamMonthTracker: TrackerItem[] = workdays.map((d, i) => {
+    const dateLabel = `${month}月${d.day}日`;
+    if (d.isMakeupWorkday) {
+      return {
+        id: `d-${d.dateStr}`,
+        label: dateLabel,
+        status: 'amber',
+        detail: `${d.holidayLabel || '调休上班'} · 全员出勤`,
+      };
+    }
+    if ((i + 1) === 9 || (i + 1) === 16) {
+      return { id: `d-${d.dateStr}`, label: dateLabel, status: 'amber', detail: '含 1 人请休假备案' };
+    }
+    if ((i + 1) % 4 === 0 || (i + 1) === 18) {
+      return {
+        id: `d-${d.dateStr}`,
+        label: dateLabel,
+        status: 'brand',
+        detail: '大客户现场外勤 / 交付高峰',
+      };
+    }
+    return { id: `d-${d.dateStr}`, label: dateLabel, status: 'emerald', detail: '全员正常出勤' };
+  });
+
+  return { year, month, workdays, monthHolidays, weeks, teamMonthTracker };
+}
 
 const ATT_CELL_STYLE: Record<
   AttendanceCellKind,
@@ -2556,19 +2697,21 @@ const ATT_CELL_STYLE: Record<
   },
 };
 
-function buildEmployee23DayCells(
+function buildEmployeeWorkdayCells(
   row: HrAttendanceSummary & { onsiteDays: number },
-  requests: HrLeaveRequest[]
+  requests: HrLeaveRequest[],
+  workdays: AttendanceDayMeta[]
 ): AttendanceDayCell[] {
+  const total = Math.max(1, workdays.length);
   const seed = Number(row.empId.replace(/\D/g, '')) || 1;
-  const cells: AttendanceDayCell[] = DEC_2026_WORKDAYS.map(() => ({
+  const cells: AttendanceDayCell[] = workdays.map((d) => ({
     kind: 'normal',
-    detail: '9:00 正常打卡 · 满勤在岗',
+    detail: d.isMakeupWorkday ? `9:00 调休打卡 · ${d.holidayLabel || '周末调休上班'}` : '9:00 正常打卡 · 满勤在岗',
   }));
 
-  const onsiteTarget = Math.min(12, Math.max(0, Math.round(row.onsiteDays)));
+  const onsiteTarget = Math.min(Math.min(12, total), Math.max(0, Math.round(row.onsiteDays)));
   for (let k = 0; k < onsiteTarget; k++) {
-    const pos = (seed * 3 + k * 2) % 23;
+    const pos = (seed * 3 + k * 2) % total;
     cells[pos] = {
       kind: 'onsite',
       detail:
@@ -2582,7 +2725,7 @@ function buildEmployee23DayCells(
 
   const otDays = Math.min(5, Math.floor(row.overtimeHours / 6));
   for (let k = 0; k < otDays; k++) {
-    const pos = (seed * 5 + k * 4 + 3) % 23;
+    const pos = (seed * 5 + k * 4 + 3) % total;
     cells[pos] = {
       kind: 'overtime',
       detail: `重保值守与专项攻坚（本月累计 ${row.overtimeHours} 小时）`,
@@ -2591,7 +2734,7 @@ function buildEmployee23DayCells(
 
   const leaveCount = Math.min(3, Math.ceil(row.leaveDays) + row.lateCount);
   for (let k = 0; k < leaveCount; k++) {
-    const pos = (19 + seed + k * 2) % 23;
+    const pos = (19 + seed + k * 2) % total;
     cells[pos] = {
       kind: 'leave',
       detail: row.leaveDays > 0 ? '已审批年假 / 调休备案' : '外勤途中报备晚到',
@@ -2601,7 +2744,7 @@ function buildEmployee23DayCells(
   requests
     .filter((r) => r.empName === row.empName)
     .forEach((r) => {
-      const idx = DEC_2026_WORKDAYS.findIndex(
+      const idx = workdays.findIndex(
         (d) => d.dateStr >= r.startDate && d.dateStr <= r.endDate
       );
       if (idx >= 0) {
@@ -2618,9 +2761,13 @@ function buildEmployee23DayCells(
   return cells;
 }
 
-function buildEmpMiniStrip(empId: string, calendarCells: AttendanceDayCell[]): TrackerItem[] {
-  const recentDays = DEC_2026_WORKDAYS.slice(-10);
-  const offset = DEC_2026_WORKDAYS.length - recentDays.length;
+function buildEmpMiniStrip(
+  empId: string,
+  calendarCells: AttendanceDayCell[],
+  workdays: AttendanceDayMeta[]
+): TrackerItem[] {
+  const recentDays = workdays.slice(-10);
+  const offset = workdays.length - recentDays.length;
   return recentDays.map((day, idx) => {
     const cell = calendarCells[offset + idx] || { kind: 'normal' as const, detail: '正常在岗' };
     const status: TrackerItem['status'] =
@@ -2633,7 +2780,7 @@ function buildEmpMiniStrip(empId: string, calendarCells: AttendanceDayCell[]): T
         : 'emerald';
     return {
       id: `${empId}-${day.dateStr}`,
-      label: `12/${day.day}`,
+      label: `${day.month}/${day.day}`,
       status,
       detail: cell.detail,
     };
@@ -2668,7 +2815,7 @@ const AttendanceCellTooltip: React.FC<{ tip: AttendanceTipState }> = ({ tip }) =
         <div className="flex items-center gap-1.5 font-semibold text-slate-900">
           <span>{tip.empName}</span>
           <span className="font-mono text-[11px] font-normal text-slate-400">
-            12/{tip.day.day} 周{tip.day.weekday}
+            {tip.day.month}/{tip.day.day} 周{tip.day.weekday}
           </span>
         </div>
         <span
@@ -2687,26 +2834,41 @@ const AttendanceCellTooltip: React.FC<{ tip: AttendanceTipState }> = ({ tip }) =
   );
 };
 
-const LOCAL_ATT_WEEKS = [
-  { key: 'w1', label: '第1周', range: '12/1-4', indices: [0, 1, 2, 3] },
-  { key: 'w2', label: '第2周', range: '12/7-11', indices: [4, 5, 6, 7, 8] },
-  { key: 'w3', label: '第3周', range: '12/14-18', indices: [9, 10, 11, 12, 13] },
-  { key: 'w4', label: '第4周', range: '12/21-25', indices: [14, 15, 16, 17, 18] },
-  { key: 'w5', label: '第5周', range: '12/28-31', indices: [19, 20, 21, 22] },
-] as const;
-
 const MonthlyAttendanceCalendar: React.FC<{
+  year: number;
+  month: number;
+  workdays: AttendanceDayMeta[];
+  monthHolidays: MonthHolidayTag[];
+  weeks: CalendarWeekBucket[];
   rows: EnrichedAttendanceRow[];
   summaryCounts: AttendanceSummaryCounts;
   dailyActiveCounts: number[];
   onOpenEmployee: (empName: string) => void;
   onQuickRegister: (dateStr: string) => void;
-}> = ({ rows, summaryCounts, dailyActiveCounts, onOpenEmployee, onQuickRegister }) => {
+}> = ({
+  year,
+  month,
+  workdays,
+  monthHolidays,
+  weeks,
+  rows,
+  summaryCounts,
+  dailyActiveCounts,
+  onOpenEmployee,
+  onQuickRegister,
+}) => {
   const { isMobile } = useViewport();
   const [spotlight, setSpotlight] = useState<AttendanceSpotlight>('all');
-  const [mobileWeek, setMobileWeek] = useState<string>('w4');
+  const [mobileWeek, setMobileWeek] = useState<string>('w1');
   const [collapsedDepts, setCollapsedDepts] = useState<Record<string, boolean>>({});
   const [tip, setTip] = useState<AttendanceTipState | null>(null);
+
+  useEffect(() => {
+    const todayIdx = workdays.findIndex((d) => d.isToday);
+    const matchedWeek =
+      todayIdx >= 0 ? weeks.find((w) => w.indices.includes(todayIdx)) : weeks[0];
+    if (matchedWeek) setMobileWeek(matchedWeek.key);
+  }, [workdays, weeks]);
 
   const deptGroups = useMemo(() => {
     const gMap = new Map<string, EnrichedAttendanceRow[]>();
@@ -2719,23 +2881,44 @@ const MonthlyAttendanceCalendar: React.FC<{
   }, [rows]);
 
   const allCollapsed = deptGroups.length > 0 && deptGroups.every((g) => collapsedDepts[g.dept]);
-  const activeWeekMeta = LOCAL_ATT_WEEKS.find((w) => w.key === mobileWeek) || LOCAL_ATT_WEEKS[3];
-  const mobileWeekDays = activeWeekMeta.indices.map((i) => DEC_2026_WORKDAYS[i]);
+  const activeWeekMeta = weeks.find((w) => w.key === mobileWeek) || weeks[0] || {
+    key: 'w1',
+    label: '第1周',
+    range: '',
+    indices: [],
+  };
+  const mobileWeekDays = activeWeekMeta.indices
+    .map((i) => workdays[i])
+    .filter((d): d is AttendanceDayMeta => Boolean(d));
+  const desktopGridCols = `188px repeat(${Math.max(1, workdays.length)}, minmax(0, 1fr)) 78px`;
 
   return (
     <div className="mx-3 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:mx-4 lg:mx-6">
       <div className="flex flex-col gap-2 border-b border-[#EDF2F7] bg-[#F8FAFC]/85 px-3.5 py-3 sm:px-5 xl:flex-row xl:items-center xl:justify-between">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/75">
               <CalendarDays className="h-3.5 w-3.5" />
             </span>
             <span className="truncate text-[13px] font-semibold text-slate-900 sm:text-[13.5px]">
-              2026 年 12 月全员出勤与外勤日历
+              {year} 年 {month} 月全员出勤与外勤日历
             </span>
             <span className="shrink-0 rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] tabular-nums">
-              {rows.length}人 × 23日
+              {rows.length}人 × {workdays.length}日
             </span>
+            {monthHolidays.slice(0, 3).map((h) => (
+              <span
+                key={h.date}
+                className="hidden shrink-0 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200/80 sm:inline-flex"
+              >
+                休 {month}/{h.day} {h.label}
+              </span>
+            ))}
+            {monthHolidays.length > 3 && (
+              <span className="hidden shrink-0 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-[#DC2626] sm:inline-flex">
+                共 {monthHolidays.length} 天法定假日
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -2758,7 +2941,7 @@ const MonthlyAttendanceCalendar: React.FC<{
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden xl:flex-wrap xl:overflow-visible xl:pb-0">
           {(
             [
-              { key: 'all', label: '全部', count: rows.length * 23, dot: 'bg-slate-400' },
+              { key: 'all', label: '全部', count: rows.length * workdays.length, dot: 'bg-slate-400' },
               { key: 'normal', label: '正常', count: summaryCounts.normal, dot: 'bg-[#0F8A5F]' },
               { key: 'onsite', label: '外勤', count: summaryCounts.onsite, dot: 'bg-[#2356D8]' },
               { key: 'overtime', label: '重保', count: summaryCounts.overtime, dot: 'bg-[#4338CA]' },
@@ -2808,24 +2991,26 @@ const MonthlyAttendanceCalendar: React.FC<{
         </div>
       </div>
 
-      {/* 手机端 (<768px)：按周切换 5 日大触控格子矩阵，零横向溢出 */}
+      {/* 手机端 (<768px)：按周切换大触控格子矩阵 */}
       {isMobile ? (
         <div className="p-3">
-          <SegmentedTabs
-            layoutId="hr-att-local-week-tabs"
-            value={mobileWeek}
-            onChange={setMobileWeek}
-            className="mb-3 grid w-full grid-cols-5"
-            options={LOCAL_ATT_WEEKS.map((w) => ({
-              value: w.key,
-              label: w.label,
-            }))}
-          />
+          {weeks.length > 0 && (
+            <SegmentedTabs
+              layoutId="hr-att-local-week-tabs"
+              value={mobileWeek}
+              onChange={setMobileWeek}
+              className="mb-3 w-full"
+              options={weeks.map((w) => ({
+                value: w.key,
+                label: w.label,
+              }))}
+            />
+          )}
           <div className="overflow-hidden rounded-lg border border-[#E2E8F0]">
             <div
               className="grid items-center border-b border-[#DCE3EE] bg-[#FAFBFD] px-2.5 py-2 text-[10.5px] font-semibold text-slate-400"
               style={{
-                gridTemplateColumns: `112px repeat(${mobileWeekDays.length}, minmax(0, 1fr))`,
+                gridTemplateColumns: `112px repeat(${Math.max(1, mobileWeekDays.length)}, minmax(0, 1fr))`,
               }}
             >
               <div className="flex items-center gap-1 text-slate-500">
@@ -2843,12 +3028,18 @@ const MonthlyAttendanceCalendar: React.FC<{
                 >
                   <span
                     className={`flex h-5 w-5 items-center justify-center rounded-full font-mono text-[10.5px] ${
-                      d.isToday ? 'bg-[#2356D8] font-bold text-white' : 'text-slate-700'
+                      d.isToday
+                        ? 'bg-[#2356D8] font-bold text-white'
+                        : d.isMakeupWorkday
+                        ? 'bg-amber-50 font-bold text-[#B45309]'
+                        : 'text-slate-700'
                     }`}
                   >
                     {d.day}
                   </span>
-                  <span className="mt-0.5 text-[9.5px] font-normal">周{d.weekday}</span>
+                  <span className="mt-0.5 text-[9.5px] font-normal">
+                    {d.isMakeupWorkday ? '班' : `周${d.weekday}`}
+                  </span>
                 </div>
               ))}
             </div>
@@ -2886,7 +3077,7 @@ const MonthlyAttendanceCalendar: React.FC<{
                             key={row.empId}
                             className="grid items-center border-t border-[#F1F5F9] px-2.5 py-2"
                             style={{
-                              gridTemplateColumns: `112px repeat(${mobileWeekDays.length}, minmax(0, 1fr))`,
+                              gridTemplateColumns: `112px repeat(${Math.max(1, mobileWeekDays.length)}, minmax(0, 1fr))`,
                             }}
                           >
                             <button
@@ -2914,7 +3105,7 @@ const MonthlyAttendanceCalendar: React.FC<{
                                   <button
                                     type="button"
                                     onClick={() => onQuickRegister(d.dateStr)}
-                                    aria-label={`${row.empName} 12/${d.day} ${style.label}`}
+                                    aria-label={`${row.empName} ${d.month}/${d.day} ${style.label}`}
                                     className={`flex h-8 w-8 items-center justify-center rounded-md text-[11px] font-bold transition active:scale-95 ${
                                       style.tile
                                     } ${dimmed ? 'opacity-15' : 'opacity-100'} ${
@@ -2940,31 +3131,41 @@ const MonthlyAttendanceCalendar: React.FC<{
           </div>
         </div>
       ) : (
-      /* 平板与桌面 (>=768px)：冻结左侧成员列 + 23 日完整矩阵 */
+      /* 平板与桌面 (>=768px)：冻结左侧成员列 + 动态工作日完整矩阵 */
       <div className="relative">
       <div className="overflow-x-auto">
         <div className="min-w-[960px] text-xs">
-          <div className="grid grid-cols-[176px_repeat(23,minmax(0,1fr))_78px] items-center border-b border-[#DCE3EE] bg-[#FAFBFD] pr-3 text-[10.5px] font-semibold text-slate-400 lg:grid-cols-[196px_repeat(23,minmax(0,1fr))_78px]">
+          <div
+            style={{ gridTemplateColumns: desktopGridCols }}
+            className="grid items-center border-b border-[#DCE3EE] bg-[#FAFBFD] pr-3 text-[10.5px] font-semibold text-slate-400"
+          >
             <div className="sticky left-0 z-10 bg-[#FAFBFD] py-2 pl-5 pr-2 text-slate-500 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.08)] lg:shadow-none">
               部门 / 成员
             </div>
-            {DEC_2026_WORKDAYS.map((d) => {
+            {workdays.map((d) => {
               const isWeekStart = d.weekday === '一' && d.idx > 0;
               return (
                 <div
                   key={d.dateStr}
+                  title={d.holidayLabel || undefined}
                   className={`flex flex-col items-center py-2 leading-tight tabular-nums ${
                     isWeekStart ? 'border-l border-[#E2E8F0]' : ''
-                  } ${d.isToday ? 'text-[#2356D8]' : ''}`}
+                  } ${d.isToday ? 'text-[#2356D8]' : d.isMakeupWorkday ? 'text-[#B45309]' : ''}`}
                 >
                   <span
                     className={`flex h-5 w-5 items-center justify-center rounded-full font-mono text-[10.5px] ${
-                      d.isToday ? 'bg-[#2356D8] font-bold text-white shadow-sm' : 'text-slate-700'
+                      d.isToday
+                        ? 'bg-[#2356D8] font-bold text-white shadow-sm'
+                        : d.isMakeupWorkday
+                        ? 'bg-amber-50 font-bold text-[#B45309] ring-1 ring-amber-200'
+                        : 'text-slate-700'
                     }`}
                   >
                     {d.day}
                   </span>
-                  <span className="mt-0.5 text-[9.5px] font-normal">{d.weekday}</span>
+                  <span className="mt-0.5 text-[9.5px] font-normal">
+                    {d.isMakeupWorkday ? '班' : d.weekday}
+                  </span>
                 </div>
               );
             })}
@@ -3006,7 +3207,8 @@ const MonthlyAttendanceCalendar: React.FC<{
                       return (
                         <div
                           key={row.empId}
-                          className="grid grid-cols-[176px_repeat(23,minmax(0,1fr))_78px] items-center border-t border-[#F1F5F9] pr-3 transition-colors hover:bg-[#F5F8FF]/65 lg:grid-cols-[196px_repeat(23,minmax(0,1fr))_78px]"
+                          style={{ gridTemplateColumns: desktopGridCols }}
+                          className="grid items-center border-t border-[#F1F5F9] pr-3 transition-colors hover:bg-[#F5F8FF]/65"
                         >
                           <button
                             type="button"
@@ -3022,7 +3224,7 @@ const MonthlyAttendanceCalendar: React.FC<{
                             </div>
                           </button>
 
-                          {DEC_2026_WORKDAYS.map((d, di) => {
+                          {workdays.map((d, di) => {
                             const cell = days[di] || { kind: 'normal' as const, detail: '正常在岗' };
                             const style = ATT_CELL_STYLE[cell.kind];
                             const dimmed = spotlight !== 'all' && spotlight !== cell.kind;
@@ -3086,12 +3288,15 @@ const MonthlyAttendanceCalendar: React.FC<{
             })}
           </div>
 
-          <div className="grid grid-cols-[176px_repeat(23,minmax(0,1fr))_78px] items-center border-t border-[#DCE3EE] bg-[#F8FAFC] pr-3 text-[10px] font-mono tabular-nums lg:grid-cols-[196px_repeat(23,minmax(0,1fr))_78px]">
+          <div
+            style={{ gridTemplateColumns: desktopGridCols }}
+            className="grid items-center border-t border-[#DCE3EE] bg-[#F8FAFC] pr-3 text-[10px] font-mono tabular-nums"
+          >
             <div className="sticky left-0 z-10 bg-[#F8FAFC] py-2 pl-5 pr-2 font-sans text-[11px] font-semibold text-slate-500 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.08)] lg:shadow-none">
               日外勤 / 重保人数
             </div>
-            {DEC_2026_WORKDAYS.map((d, di) => {
-              const cnt = dailyActiveCounts[di];
+            {workdays.map((d, di) => {
+              const cnt = dailyActiveCounts[di] || 0;
               const isWeekStart = d.weekday === '一' && d.idx > 0;
               return (
                 <div
@@ -3164,6 +3369,50 @@ export const AttendancePage: React.FC = () => {
     refreshHrView('attendance');
   }, [refreshHrView]);
 
+  const todayStr = getTodayStr();
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => todayStr.slice(0, 7));
+  const selectedYear = Number(selectedMonth.slice(0, 4)) || new Date().getFullYear();
+  const [calendarDays, setCalendarDays] = useState<WorkCalendarDay[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const loadCalendar = async () => {
+      if (!remote) {
+        try {
+          const raw = localStorage.getItem(`zhonganoa_work_calendar_v1_${selectedYear}`);
+          if (raw) {
+            const parsed = JSON.parse(raw) as Partial<WorkCalendarPayload>;
+            if (active && Array.isArray(parsed.days)) {
+              setCalendarDays(parsed.days);
+              return;
+            }
+          }
+        } catch {
+          // 忽略本地异常
+        }
+        if (active) setCalendarDays([]);
+        return;
+      }
+      try {
+        const res = await request<WorkCalendarPayload>(`/rules/public/calendar?year=${selectedYear}`);
+        if (active && Array.isArray(res.data?.days)) {
+          setCalendarDays(res.data.days);
+        }
+      } catch {
+        if (active) setCalendarDays([]);
+      }
+    };
+    void loadCalendar();
+    return () => {
+      active = false;
+    };
+  }, [remote, selectedYear]);
+
+  const monthCal = useMemo(
+    () => buildMonthCalendarData(selectedMonth, calendarDays, todayStr),
+    [selectedMonth, calendarDays, todayStr]
+  );
+
   const [tab, setTab] = useState<'calendar' | 'monthly' | 'requests'>(remote ? 'monthly' : 'calendar');
   const [keyword, setKeyword] = useState('');
   const [mobileHealthOpen, setMobileHealthOpen] = useState(false);
@@ -3171,8 +3420,8 @@ export const AttendancePage: React.FC = () => {
   const [density, setDensity] = useState<TableDensity>('comfortable');
   const [reqOpen, setReqOpen] = useState(false);
   const [rType, setRType] = useState<'年假' | '事假' | '调休' | '客户现场驻场' | '周末重保加班'>('客户现场驻场');
-  const [rStart, setRStart] = useState('2026-12-28');
-  const [rEnd, setREnd] = useState('2026-12-28');
+  const [rStart, setRStart] = useState(() => todayStr);
+  const [rEnd, setREnd] = useState(() => todayStr);
   const [rDays, setRDays] = useState(1);
   const [rReason, setRReason] = useState('');
 
@@ -3183,20 +3432,31 @@ export const AttendancePage: React.FC = () => {
   const fullAttPct = Math.round((fullAttCount / Math.max(1, attendanceList.length)) * 100);
 
   const baseAttendanceRows = useMemo<EnrichedAttendanceRow[]>(() => {
+    const shouldWorkdays = Math.max(1, monthCal.workdays.length);
     return attendanceList.map((a) => {
       // 远程考勤按员工与月份汇总，没有逐日打卡明细。
-      if (remote) return { ...a, onsiteDays: a.onsiteDays ?? 0, rate: 0, calendarCells: [] };
+      if (remote) {
+        return {
+          ...a,
+          shouldDays: shouldWorkdays,
+          onsiteDays: a.onsiteDays ?? 0,
+          rate: Math.round((a.actualDays / shouldWorkdays) * 100),
+          calendarCells: [],
+        };
+      }
       const emp = employees.find((e) => e.id === a.empId || e.name === a.empName);
       const seedOnsiteDays = emp ? getLiveOaMetrics(emp).onsiteDays : 4;
-      const rate = Math.round((a.actualDays / Math.max(1, a.shouldDays)) * 100);
-      const calendarCells = buildEmployee23DayCells(
-        { ...a, onsiteDays: seedOnsiteDays },
-        leaveRequests
+      const actualDays = Math.min(shouldWorkdays, a.actualDays);
+      const rate = Math.round((actualDays / shouldWorkdays) * 100);
+      const calendarCells = buildEmployeeWorkdayCells(
+        { ...a, shouldDays: shouldWorkdays, actualDays, onsiteDays: seedOnsiteDays },
+        leaveRequests,
+        monthCal.workdays
       );
       const onsiteDays = calendarCells.filter((c) => c.kind === 'onsite').length;
-      return { ...a, onsiteDays, rate, calendarCells };
+      return { ...a, shouldDays: shouldWorkdays, actualDays, onsiteDays, rate, calendarCells };
     });
-  }, [attendanceList, employees, getLiveOaMetrics, leaveRequests]);
+  }, [attendanceList, employees, getLiveOaMetrics, leaveRequests, monthCal.workdays, remote]);
 
   const enrichedAttendance = useMemo(() => {
     const list = baseAttendanceRows.filter((a) => {
@@ -3216,7 +3476,7 @@ export const AttendancePage: React.FC = () => {
 
   const { calendarSummaryCounts, dailyActiveCounts } = useMemo(() => {
     const counts: AttendanceSummaryCounts = { normal: 0, onsite: 0, overtime: 0, leave: 0 };
-    const daily = Array(DEC_2026_WORKDAYS.length).fill(0);
+    const daily = Array(monthCal.workdays.length).fill(0);
     enrichedAttendance.forEach((row) => {
       row.calendarCells.forEach((cell, idx) => {
         counts[cell.kind] += 1;
@@ -3226,7 +3486,7 @@ export const AttendancePage: React.FC = () => {
       });
     });
     return { calendarSummaryCounts: counts, dailyActiveCounts: daily };
-  }, [enrichedAttendance]);
+  }, [enrichedAttendance, monthCal.workdays.length]);
 
   const filteredLeaveRequests = useMemo(() => {
     if (!keyword.trim()) return leaveRequests;
@@ -3339,6 +3599,13 @@ export const AttendancePage: React.FC = () => {
             placeholder="搜索姓名或部门..."
             widthClass="w-36 xl:w-48"
           />
+          <input
+            type="month"
+            aria-label="统计月份"
+            value={selectedMonth}
+            onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
+            className="oa-input h-8 w-auto py-1 text-xs tabular-nums"
+          />
         </div>
         <div className="flex items-center gap-2">
           <div className="hidden xl:block">
@@ -3359,6 +3626,11 @@ export const AttendancePage: React.FC = () => {
             label="累计出勤"
             value={enrichedAttendance.reduce((sum, a) => sum + a.actualDays, 0)}
             unit="人天"
+            subLabel={
+              monthCal.monthHolidays.length > 0
+                ? `${monthCal.month}月应出勤 ${monthCal.workdays.length} 天 · 含 ${monthCal.monthHolidays.length} 天节假日`
+                : `${monthCal.month}月应出勤 ${monthCal.workdays.length} 天`
+            }
             icon={<CalendarCheck2 className="h-3.5 w-3.5" />}
             tone="emerald"
           />
@@ -3390,7 +3662,7 @@ export const AttendancePage: React.FC = () => {
           label="本月全勤达标率"
           value={`${fullAttPct}%`}
           progress={fullAttPct}
-          subLabel={`${fullAttCount} / ${attendanceList.length} 人 · 应出勤 23 天`}
+          subLabel={`${fullAttCount} / ${attendanceList.length} 人 · 应出勤 ${monthCal.workdays.length} 天`}
           icon={<CalendarCheck2 className="h-3.5 w-3.5" />}
           tone="emerald"
         />
@@ -3430,7 +3702,7 @@ export const AttendancePage: React.FC = () => {
       {tab === 'calendar' && (
         <div className="px-3 md:hidden">
           <HrMobileAnalyticsToggle
-            title="23 日出勤健康与加班负荷榜"
+            title={`${monthCal.workdays.length} 日出勤健康与加班负荷榜`}
             summary={`全勤 ${fullAttPct}% · 外勤 ${totalOnsiteDays} 人天 · 加班 ${totalOvertimeHours} h`}
             icon={<CalendarCheck2 className="h-3.5 w-3.5" />}
             open={mobileHealthOpen}
@@ -3439,14 +3711,14 @@ export const AttendancePage: React.FC = () => {
         </div>
       )}
 
-      {/* 上半区双栏：左 23 工作日健康条与序列外勤分布 + 右重保/加班高负荷榜 */}
+      {/* 上半区双栏：左动态工作日健康条与序列外勤分布 + 右重保/加班高负荷榜 */}
       <div
         className={`grid-cols-1 gap-3.5 px-3 sm:gap-4 sm:px-4 lg:grid-cols-12 lg:px-6 ${
           tab === 'calendar' && mobileHealthOpen ? 'grid' : 'hidden md:grid'
         }`}
       >
         <SurfaceCard
-          title="2026-12 全员 23 个工作日出勤健康条"
+          title={`${selectedMonth} 全员 ${monthCal.workdays.length} 个工作日出勤健康条`}
           icon={<CalendarCheck2 className="h-3.5 w-3.5" />}
           tone="emerald"
           extra={
@@ -3468,7 +3740,7 @@ export const AttendancePage: React.FC = () => {
           className="lg:col-span-7"
         >
           <div className="space-y-4">
-            <TrackerStrip items={TEAM_MONTH_TRACKER} height={26} />
+            <TrackerStrip items={monthCal.teamMonthTracker} height={26} />
             <div className="border-t border-[#EDF2F7] pt-3">
               <div className="mb-2 flex items-center justify-between text-[11.5px]">
                 <span className="font-semibold text-slate-700">各岗位序列客户现场外勤投入分布</span>
@@ -3547,6 +3819,11 @@ export const AttendancePage: React.FC = () => {
       </>}
       {tab === 'calendar' ? (
         <MonthlyAttendanceCalendar
+          year={monthCal.year}
+          month={monthCal.month}
+          workdays={monthCal.workdays}
+          monthHolidays={monthCal.monthHolidays}
+          weeks={monthCal.weeks}
           rows={enrichedAttendance}
           summaryCounts={calendarSummaryCounts}
           dailyActiveCounts={dailyActiveCounts}
@@ -3624,7 +3901,7 @@ export const AttendancePage: React.FC = () => {
                       )}
                     </div>
                     <TrackerStrip
-                      items={buildEmpMiniStrip(row.empId, row.calendarCells)}
+                      items={buildEmpMiniStrip(row.empId, row.calendarCells, monthCal.workdays)}
                       height={14}
                     />
                   </div>
@@ -3728,7 +4005,7 @@ export const AttendancePage: React.FC = () => {
                     </td>
                     <td className={`hidden w-44 px-2 xl:table-cell ${cellPy}`} onClick={(e) => e.stopPropagation()}>
                       <TrackerStrip
-                        items={buildEmpMiniStrip(row.empId, row.calendarCells)}
+                        items={buildEmpMiniStrip(row.empId, row.calendarCells, monthCal.workdays)}
                         height={14}
                       />
                     </td>

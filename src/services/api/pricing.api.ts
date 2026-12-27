@@ -6,6 +6,14 @@
  * 3. 同时输出含税与不含税双口径结果，以及战略产品占比、毛利红线差值与销采折扣剪刀差。
  */
 import { INITIAL_HUB_DATA } from '@/mock/hubSeedData';
+import {
+  DEFAULT_MARGIN_REDLINES,
+  DEFAULT_PRICING_RULE_SET,
+  getPublicRuleSet,
+  listPublicMarginRedlines,
+  type MarginRedlineItem,
+  type PricingRuleSet,
+} from '@/services/api/businessRules.api';
 import { API_BASE_URL, API_MODE, getAuthToken, request, setAuthToken } from '@/services/http';
 import type { ApiCallResult } from '@/services/api/synergy.api';
 import type {
@@ -18,11 +26,15 @@ import type {
 import { getTodayStr } from '@/utils/date';
 
 export const DEFAULT_MARGIN_REDLINE = 18;
+export const DEFAULT_SPECIAL_DISCOUNT_THRESHOLD = 80;
+export const DEFAULT_TAX_RATE = 13;
 
 export const PRICING_API_ENDPOINTS = {
   list: '/sales/price-approvals',
   create: '/sales/price-approvals',
   calculate: '/sales/price-approvals/calculate',
+  marginRedlines: '/sales/margin-redlines',
+  publicPricingRules: '/rules/public/pricing',
   detail: (id: string) => `/sales/price-approvals/${encodeURIComponent(id)}`,
   action: (id: string) => `/sales/price-approvals/${encodeURIComponent(id)}/action`,
   workflowTaskAction: (taskId: string) =>
@@ -30,6 +42,220 @@ export const PRICING_API_ENDPOINTS = {
   latestByProject: (projectId: string) =>
     `/sales/price-approvals/project/${encodeURIComponent(projectId)}/latest`,
 } as const;
+
+const PRICING_RULES_CACHE_TTL_MS = 60_000;
+
+interface PricingRulesCacheState {
+  pricing: PricingRuleSet;
+  redlines: MarginRedlineItem[];
+  loadedAt: number;
+  inflight: Promise<{ pricing: PricingRuleSet; redlines: MarginRedlineItem[] }> | null;
+}
+
+const pricingRulesCache: PricingRulesCacheState = {
+  pricing: { ...DEFAULT_PRICING_RULE_SET },
+  redlines: API_MODE === 'mock' ? [...DEFAULT_MARGIN_REDLINES] : [],
+  loadedAt: 0,
+  inflight: null,
+};
+
+function readMockPricingSnapshot(): {
+  pricing: PricingRuleSet;
+  redlines: MarginRedlineItem[];
+} {
+  let pricing = { ...DEFAULT_PRICING_RULE_SET };
+  let redlines = [...DEFAULT_MARGIN_REDLINES];
+  try {
+    const rawSet = localStorage.getItem('zhonganoa_business_rules_v1_set_pricing');
+    if (rawSet) {
+      const parsed = JSON.parse(rawSet) as Partial<PricingRuleSet>;
+      pricing = { ...DEFAULT_PRICING_RULE_SET, ...parsed };
+    }
+    const rawRedlines = localStorage.getItem('zhonganoa_business_rules_v1_margin_redlines');
+    if (rawRedlines) {
+      const parsed = JSON.parse(rawRedlines) as MarginRedlineItem[];
+      if (Array.isArray(parsed)) {
+        redlines = parsed.filter((r) => r.enabled !== false);
+      }
+    }
+  } catch {
+    // ignore storage read errors
+  }
+  return { pricing, redlines };
+}
+
+export function clearPricingRulesCache() {
+  pricingRulesCache.loadedAt = 0;
+  pricingRulesCache.inflight = null;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('zhonganoa:rules-updated', (ev) => {
+    const key = (ev as CustomEvent<{ key?: string }>).detail?.key;
+    if (!key || key === 'pricing' || key === 'margin-redlines') {
+      clearPricingRulesCache();
+      if (API_MODE !== 'remote') {
+        const snap = readMockPricingSnapshot();
+        pricingRulesCache.pricing = snap.pricing;
+        pricingRulesCache.redlines = snap.redlines;
+      } else {
+        void loadPricingRulesConfig(true);
+      }
+    }
+  });
+}
+
+export function getCachedPricingRuleSet(): PricingRuleSet {
+  if (API_MODE !== 'remote') {
+    const snap = readMockPricingSnapshot();
+    pricingRulesCache.pricing = snap.pricing;
+    pricingRulesCache.redlines = snap.redlines;
+  }
+  return pricingRulesCache.pricing;
+}
+
+export function getCachedMarginRedlines(): MarginRedlineItem[] {
+  if (API_MODE !== 'remote') {
+    const snap = readMockPricingSnapshot();
+    pricingRulesCache.pricing = snap.pricing;
+    pricingRulesCache.redlines = snap.redlines;
+  }
+  return pricingRulesCache.redlines;
+}
+
+/**
+ * 加载报价规则与毛利红线矩阵（带 60s 缓存与安全默认值 18 / 80 / 13）
+ * - GET /api/v1/rules/public/pricing
+ * - GET /api/v1/sales/margin-redlines
+ */
+export async function loadPricingRulesConfig(
+  forceRefresh = false,
+  signal?: AbortSignal
+): Promise<{ pricing: PricingRuleSet; redlines: MarginRedlineItem[] }> {
+  if (API_MODE !== 'remote') {
+    const snap = readMockPricingSnapshot();
+    pricingRulesCache.pricing = snap.pricing;
+    pricingRulesCache.redlines = snap.redlines;
+    pricingRulesCache.loadedAt = Date.now();
+    return snap;
+  }
+
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    pricingRulesCache.loadedAt > 0 &&
+    now - pricingRulesCache.loadedAt < PRICING_RULES_CACHE_TTL_MS
+  ) {
+    return {
+      pricing: pricingRulesCache.pricing,
+      redlines: pricingRulesCache.redlines,
+    };
+  }
+
+  if (!forceRefresh && pricingRulesCache.inflight) {
+    return pricingRulesCache.inflight;
+  }
+
+  const task = (async () => {
+    try {
+      const [pricing, redlines] = await Promise.all([
+        getPublicRuleSet<PricingRuleSet>('pricing', {
+          fallback: DEFAULT_PRICING_RULE_SET,
+          forceRefresh,
+          signal,
+        }),
+        listPublicMarginRedlines({ forceRefresh, signal }),
+      ]);
+      const safePricing: PricingRuleSet = {
+        ...DEFAULT_PRICING_RULE_SET,
+        ...pricing,
+        defaultMarginRedlinePct: safeNum(
+          pricing?.defaultMarginRedlinePct,
+          DEFAULT_MARGIN_REDLINE
+        ),
+        specialDiscountThresholdPct: safeNum(
+          pricing?.specialDiscountThresholdPct,
+          DEFAULT_SPECIAL_DISCOUNT_THRESHOLD
+        ),
+        defaultTaxRate: safeNum(pricing?.defaultTaxRate, DEFAULT_TAX_RATE),
+      };
+      const safeRedlines = Array.isArray(redlines)
+        ? redlines.filter((r) => r.enabled !== false)
+        : [];
+      pricingRulesCache.pricing = safePricing;
+      pricingRulesCache.redlines = safeRedlines;
+      pricingRulesCache.loadedAt = Date.now();
+      return { pricing: safePricing, redlines: safeRedlines };
+    } catch {
+      return {
+        pricing: pricingRulesCache.pricing,
+        redlines: pricingRulesCache.redlines,
+      };
+    } finally {
+      pricingRulesCache.inflight = null;
+    }
+  })();
+
+  pricingRulesCache.inflight = task;
+  return task;
+}
+
+/**
+ * 动态解析适用毛利红线（%）：
+ * - 与后端 redlineFor 算法保持完全一致：逐行按「产品线 × 品牌」精确度优先匹配，同级或混合报价取较高红线
+ * - 无细分规则匹配时回退至全局报价规则 defaultMarginRedlinePct（安全默认 18%）
+ */
+export function resolveMarginRedlinePct(options?: {
+  productLine?: string;
+  vendorBrand?: string;
+  items?: EquipmentLineItem[];
+}): number {
+  const pricing = getCachedPricingRuleSet();
+  const fallbackDefault = safeNum(pricing.defaultMarginRedlinePct, DEFAULT_MARGIN_REDLINE);
+  const rules = getCachedMarginRedlines().filter((r) => r.enabled !== false);
+  if (rules.length === 0) return fallbackDefault;
+
+  const matchSingle = (productLine: string, vendorBrand: string): number | null => {
+    let bestLevel = -1;
+    let bestPct: number | null = null;
+    const pl = productLine.trim();
+    const vb = vendorBrand.trim();
+    for (const r of rules) {
+      const rpl = r.productLine.trim();
+      const rvb = r.vendorBrand.trim();
+      if ((rpl && rpl !== pl) || (rvb && rvb !== vb)) continue;
+      const level = (rpl ? 1 : 0) + (rvb ? 1 : 0);
+      const pct = safeNum(r.minMarginPct, fallbackDefault);
+      if (level > bestLevel || (level === bestLevel && (bestPct === null || pct > bestPct))) {
+        bestLevel = level;
+        bestPct = pct;
+      }
+    }
+    return bestPct;
+  };
+
+  if (options?.items && options.items.length > 0) {
+    let highest: number | null = null;
+    for (const item of options.items) {
+      const matched = matchSingle(
+        item.productName || item.invoiceName || '',
+        item.brand || ''
+      );
+      if (matched !== null && (highest === null || matched > highest)) {
+        highest = matched;
+      }
+    }
+    return highest !== null ? highest : fallbackDefault;
+  }
+
+  if (options?.productLine || options?.vendorBrand) {
+    const matched = matchSingle(options.productLine || '', options.vendorBrand || '');
+    return matched !== null ? matched : fallbackDefault;
+  }
+
+  const globalMatch = matchSingle('', '');
+  return globalMatch !== null ? globalMatch : fallbackDefault;
+}
 
 export type PriceTaxMode = 'incl' | 'excl';
 
@@ -93,8 +319,10 @@ export interface CalculatePriceOptions {
   defaultCostRatio?: number;
   /** 当单品未传 listPrice 时的目录价推算系数（默认 0.78） */
   defaultListDiscount?: number;
-  /** 可选覆盖特价判定阈值（默认销售折扣 < 80% 判定为特价单） */
+  /** 可选覆盖特价判定阈值（默认取报价规则 specialDiscountThresholdPct，安全兜底 80%） */
   specialDiscountThreshold?: number;
+  /** 可选覆盖默认增值税率（默认取报价规则 defaultTaxRate，安全兜底 13%） */
+  defaultTaxRate?: number;
 }
 
 export interface PriceApprovalListParams {
@@ -379,7 +607,7 @@ function computeTaxBasis(
 
   const lines: CalculatedLineFinancial[] = items.map((item) => {
     const qty = Math.max(0, safeNum(item.qty, 0));
-    const taxRate = Math.max(0, safeNum(item.taxRate, 13));
+    const taxRate = Math.max(0, safeNum(item.taxRate, opts.defaultTaxRate));
     const isGift = Boolean(item.isGift);
     const isStrategic = Boolean(item.isStrategic);
 
@@ -449,7 +677,9 @@ function computeTaxBasis(
     0
   );
   const paymentsAdjustedTotal =
-    mode === 'excl' ? round2(paymentsRawTotal / 1.13) : round2(paymentsRawTotal);
+    mode === 'excl'
+      ? round2(paymentsRawTotal / (1 + Math.max(0, opts.defaultTaxRate) / 100))
+      : round2(paymentsRawTotal);
 
   const salesStandardPriceTotal = round2(paidListTotal);
   const salesAmount = round2(salesTotal);
@@ -554,12 +784,17 @@ export function calculatePriceFinancials(
   items: EquipmentLineItem[] = [],
   payments: PurchasePaymentLine[] = [],
   expenseEstimate = 0,
-  redlineRate = DEFAULT_MARGIN_REDLINE,
+  redlineRate?: number,
   options: CalculatePriceOptions = {}
 ): CalculatedPriceFinancials {
   const safeItems = Array.isArray(items) ? items : [];
   const safePayments = Array.isArray(payments) ? payments : [];
-  const safeRedline = Math.max(0, safeNum(redlineRate, DEFAULT_MARGIN_REDLINE));
+  const cachedPricing = getCachedPricingRuleSet();
+  const dynamicRedline = resolveMarginRedlinePct({ items: safeItems });
+  const safeRedline =
+    redlineRate === undefined || redlineRate === DEFAULT_MARGIN_REDLINE
+      ? Math.max(0, safeNum(dynamicRedline, DEFAULT_MARGIN_REDLINE))
+      : Math.max(0, safeNum(redlineRate, dynamicRedline));
   const safeExpense = Math.max(0, safeNum(expenseEstimate, 0));
   const taxMode: PriceTaxMode = options.taxMode || 'incl';
 
@@ -572,8 +807,12 @@ export function calculatePriceFinancials(
         : 0.78,
     specialDiscountThreshold:
       options.specialDiscountThreshold !== undefined
-        ? safeNum(options.specialDiscountThreshold, 80)
-        : 80,
+        ? safeNum(options.specialDiscountThreshold, DEFAULT_SPECIAL_DISCOUNT_THRESHOLD)
+        : safeNum(cachedPricing.specialDiscountThresholdPct, DEFAULT_SPECIAL_DISCOUNT_THRESHOLD),
+    defaultTaxRate:
+      options.defaultTaxRate !== undefined
+        ? safeNum(options.defaultTaxRate, DEFAULT_TAX_RATE)
+        : safeNum(cachedPricing.defaultTaxRate, DEFAULT_TAX_RATE),
   };
 
   const inclCalc = computeTaxBasis(
@@ -623,13 +862,22 @@ export function calculatePriceFinancials(
  */
 export function summarizePriceApprovals(
   rows: HubRow[],
-  redlineRate = DEFAULT_MARGIN_REDLINE,
+  redlineRate?: number,
   details?: Record<string, PriceApprovalRecordMeta>
 ): PriceApprovalSummaryStats {
+  const cachedPricing = getCachedPricingRuleSet();
+  const effectiveRedline =
+    redlineRate === undefined || redlineRate === DEFAULT_MARGIN_REDLINE
+      ? resolveMarginRedlinePct()
+      : safeNum(redlineRate, resolveMarginRedlinePct());
+  const specialThreshold = safeNum(
+    cachedPricing.specialDiscountThresholdPct,
+    DEFAULT_SPECIAL_DISCOUNT_THRESHOLD
+  );
   const totalCount = rows.length;
   const denom = Math.max(1, totalCount);
   const specialCount = rows.filter(
-    (r) => r.isSpecialPrice ?? (r.salesDiscountRate != null && r.salesDiscountRate < 80)
+    (r) => r.isSpecialPrice ?? (r.salesDiscountRate != null && r.salesDiscountRate < specialThreshold)
   ).length;
   const normalCount = totalCount - specialCount;
   const selfCount = rows.filter((r) => r.businessType !== '过单').length;
@@ -637,7 +885,13 @@ export function summarizePriceApprovals(
   const ourSvcCount = rows.filter((r) => (r.serviceType || '我司服务') === '我司服务').length;
   const vendorSvcCount = rows.filter((r) => r.serviceType === '原厂服务').length;
   const belowRedlineCount = rows.filter(
-    (r) => details?.[r.id]?.belowRedline ?? (r.marginRate != null && r.marginRate < redlineRate)
+    (r) =>
+      details?.[r.id]?.belowRedline ??
+      (r.marginRate != null &&
+        r.marginRate <
+          (details?.[r.id]?.redlineRate ??
+            resolveMarginRedlinePct({ vendorBrand: r.brand }) ??
+            effectiveRedline))
   ).length;
 
   const totalSalesAmount = round2(rows.reduce((s, r) => s + Math.max(0, safeNum(r.amount, 0)), 0));
@@ -693,8 +947,16 @@ export function resolvePriceRowMetrics(
   row: HubRow,
   meta?: PriceApprovalRecordMeta
 ): ResolvedPriceRowMetrics {
+  const cachedPricing = getCachedPricingRuleSet();
+  const fallbackRedline = resolveMarginRedlinePct({
+    vendorBrand: row.brand,
+    items: meta?.items,
+  });
   const salesAmount = Math.max(0, round2(safeNum(meta?.backendIncl?.salesAmount ?? row.amount, 0)));
-  const redlineRate = safeNum(meta?.redlineRate ?? meta?.backendIncl?.companyMarginRedline, DEFAULT_MARGIN_REDLINE);
+  const redlineRate = safeNum(
+    meta?.redlineRate ?? meta?.backendIncl?.companyMarginRedline,
+    fallbackRedline
+  );
   const masked = Boolean(meta?.masked || (API_MODE === 'remote' && !meta?.backendIncl));
 
   let purchaseAmount = 0;
@@ -744,7 +1006,11 @@ export function resolvePriceRowMetrics(
   );
   const purchaseDiscountRate = round1(safeNum(row.purchaseDiscountRate, API_MODE === 'remote' ? 0 : 56.8));
   const isBelowRedline = meta?.belowRedline ?? (!masked && marginRate < redlineRate);
-  const isSpecialPrice = Boolean(row.isSpecialPrice ?? salesDiscountRate < 80);
+  const specialThreshold = safeNum(
+    cachedPricing.specialDiscountThresholdPct,
+    DEFAULT_SPECIAL_DISCOUNT_THRESHOLD
+  );
+  const isSpecialPrice = Boolean(row.isSpecialPrice ?? salesDiscountRate < specialThreshold);
 
   return {
     salesAmount,
@@ -833,9 +1099,13 @@ export function buildDefaultPriceDecisionBundle(params: {
   >;
 } {
   const f = params.financials;
+  const dynamicRedline = resolveMarginRedlinePct({
+    vendorBrand: params.brand,
+    items: params.items,
+  });
   const redlineRate = safeNum(
     params.redlineRate ?? f?.companyMarginRedline,
-    DEFAULT_MARGIN_REDLINE
+    dynamicRedline
   );
   const salesAmt = Math.max(0, safeNum(f?.salesAmount ?? params.salesAmount, 0));
   const targetMargin = safeNum(f?.grossMarginRate ?? params.marginRate, 24.5);
@@ -966,7 +1236,10 @@ function filterLocalApprovals(rows: HubRow[], params: PriceApprovalListParams): 
       const st = row.serviceType || '我司服务';
       if (st !== params.serviceType) return false;
     }
-    if (params.belowRedlineOnly && safeNum(row.marginRate, 24) >= DEFAULT_MARGIN_REDLINE) {
+    if (
+      params.belowRedlineOnly &&
+      safeNum(row.marginRate, 24) >= resolveMarginRedlinePct({ vendorBrand: row.brand })
+    ) {
       return false;
     }
     if (params.keyword?.trim()) {
@@ -1030,7 +1303,10 @@ function adaptBackendFinancialBasis(
   const estimatedExpenseAmount = round2(Number(dto.expenseEstimate));
   const grossProfitAmount = round2(Number(dto.netMargin));
   const grossMarginRate = backendRateToPercent(dto.marginRate);
-  const companyMarginRedline = backendRateToPercent(dto.redlineRate, DEFAULT_MARGIN_REDLINE);
+  const companyMarginRedline = backendRateToPercent(
+    dto.redlineRate,
+    resolveMarginRedlinePct()
+  );
   const strategicSalesAmount = round2(safeNum(dto.strategicAmount, 0));
   const strategicProductRatio =
     salesAmount > 0 ? round1((strategicSalesAmount / salesAmount) * 100) : 0;
@@ -1113,7 +1389,10 @@ export function adaptBackendPriceApproval(dto: BackendPriceApprovalDTO): {
   const expenseEstimate = round2(safeNum(dto.expenseEstimate, 0));
   const netMargin = masked ? undefined : round2(safeNum(dto.netMargin, 0));
   const marginRate = masked ? undefined : backendRateToPercent(dto.marginRate, 0);
-  const redlineRate = backendRateToPercent(dto.redlineRate, DEFAULT_MARGIN_REDLINE);
+  const redlineRate = backendRateToPercent(
+    dto.redlineRate,
+    resolveMarginRedlinePct({ vendorBrand: dto.brand, items })
+  );
   const salesDiscountRate = hasNumber(dto.salesDiscountRate)
     ? backendRateToPercent(dto.salesDiscountRate) : undefined;
   const purchaseDiscountRate = !masked && hasNumber(dto.purchaseDiscountRate)
@@ -1223,6 +1502,8 @@ export async function listPriceApprovals(
     return { data: localPayload, source: 'mock' };
   }
 
+  void loadPricingRulesConfig(false, signal);
+
   try {
     const qs = buildQueryString({
       keyword: params.keyword,
@@ -1266,7 +1547,7 @@ export async function listPriceApprovals(
     return {
       data: {
         items: adaptedItems,
-        summary: summarizePriceApprovals(adaptedItems, DEFAULT_MARGIN_REDLINE, detailsById),
+        summary: summarizePriceApprovals(adaptedItems, resolveMarginRedlinePct(), detailsById),
         detailsById,
         remoteHasRows: true,
       },
@@ -1330,7 +1611,15 @@ export async function previewPriceCalculation(
   },
   signal?: AbortSignal
 ): Promise<ApiCallResult<PriceApprovalPreviewResult>> {
-  const redline = safeNum(payload.redlineRate, DEFAULT_MARGIN_REDLINE);
+  if (API_MODE === 'remote' && pricingRulesCache.loadedAt === 0) {
+    await loadPricingRulesConfig(false, signal);
+  }
+  const dynamicRedline = resolveMarginRedlinePct({ items: payload.items });
+  const redline =
+    payload.redlineRate === undefined || payload.redlineRate === DEFAULT_MARGIN_REDLINE
+      ? dynamicRedline
+      : safeNum(payload.redlineRate, dynamicRedline);
+  const cachedTaxRate = safeNum(getCachedPricingRuleSet().defaultTaxRate, DEFAULT_TAX_RATE);
   const localCalc = calculatePriceFinancials(
     payload.items,
     payload.purchaseLines || [],
@@ -1387,7 +1676,7 @@ export async function previewPriceCalculation(
           listPrice: round2(Math.max(0, safeNum(it.listPrice, it.unitPrice))),
           unitPrice: round2(Math.max(0, safeNum(it.unitPrice, 0))),
           costPrice: round2(Math.max(0, safeNum(it.costPrice, 0))),
-          taxRate: safeNum(it.taxRate, 13),
+          taxRate: safeNum(it.taxRate, cachedTaxRate),
           isStrategic: Boolean(it.isStrategic),
           isGift: Boolean(it.isGift),
           serviceYears: Math.max(0, Math.round(safeNum(it.serviceYears, 0))),
@@ -1607,7 +1896,17 @@ export async function createPriceApproval(
 ): Promise<ApiCallResult<CreatedPriceApprovalRecord>> {
   const purchaseLines = payload.purchaseLines || [];
   const expense = Math.max(0, safeNum(payload.estimatedExpenseAmount, 0));
-  const redline = safeNum(payload.companyMarginRedline, DEFAULT_MARGIN_REDLINE);
+  if (API_MODE === 'remote' && pricingRulesCache.loadedAt === 0) {
+    await loadPricingRulesConfig();
+  }
+  const dynamicRedline = resolveMarginRedlinePct({ items: payload.items });
+  const redline =
+    payload.companyMarginRedline === undefined ||
+    payload.companyMarginRedline === DEFAULT_MARGIN_REDLINE
+      ? dynamicRedline
+      : safeNum(payload.companyMarginRedline, dynamicRedline);
+  const defaultTaxRatio =
+    safeNum(getCachedPricingRuleSet().defaultTaxRate, DEFAULT_TAX_RATE) / 100;
 
   const calculated = calculatePriceFinancials(
     payload.items,
@@ -1706,7 +2005,7 @@ export async function createPriceApproval(
       listPrice: round2(listUnit).toFixed(2),
       salesUnitPrice: round2(salesUnit).toFixed(2),
       purchaseUnitPrice: round2(purchaseUnit).toFixed(2),
-      taxRate: formatBackendRate(item.taxRate, 0.13),
+      taxRate: formatBackendRate(item.taxRate, defaultTaxRatio),
       isStrategic: Boolean(item.isStrategic),
       isGift: Boolean(item.isGift),
       serviceYears: Math.max(0, Math.round(safeNum(item.serviceYears, 0))),

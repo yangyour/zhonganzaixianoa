@@ -7,7 +7,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Clock,
   Compass,
   KeyRound,
   LayoutGrid,
@@ -33,14 +32,19 @@ import {
 } from '@/config/navigation';
 import { getModuleAccent, getNavIcon } from '@/config/navIcons';
 import { useViewport } from '@/hooks/useViewport';
-import { filterMyPendingTodos } from '@/services/api/aiAssistant.api';
 import { authApi } from '@/services/api/auth.api';
 import { editionApi } from '@/services/api/edition.api';
+import {
+  applyRuntimeMenusToModules,
+  listNotifications,
+} from '@/services/api/runtimeConfig.api';
+import { WORKFLOW_MUTATED_EVENT } from '@/services/api/workflow.api';
 import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 import { WorkspaceSidebar } from '@/components/layout/WorkspaceSidebar';
 import { CommandPalette } from '@/components/common/CommandPalette';
 import { ErrorBoundary, RouteFallback } from '@/components/common/ErrorBoundary';
+import { NotificationInboxDrawer } from '@/components/common/NotificationInboxDrawer';
 import { OnboardingModal } from '@/components/common/OnboardingModal';
 import { Modal } from '@/components/common/Modal';
 import { ToastViewport } from '@/components/common/ToastViewport';
@@ -53,7 +57,6 @@ import {
   DuoCockpitIcon,
   DuoPlusStarIcon,
 } from '@/components/common/ArtisanIcons';
-import { SlaBadge } from '@/components/common/VisualBadges';
 
 export const AppShell: React.FC = () => {
   const location = useLocation();
@@ -65,6 +68,9 @@ export const AppShell: React.FC = () => {
     switchPersona,
     editionConfig,
     switchEdition,
+    runtimeSettings,
+    runtimeMenus,
+    refreshRuntimeConfig,
     refreshEditionConfig,
     syncEditionConfig,
     isFeatureEnabled,
@@ -80,10 +86,7 @@ export const AppShell: React.FC = () => {
     setOnboardingOpen,
     todoCount,
     unreadCount,
-    remotePendingTodos,
     refreshWorkflowBadges,
-    tasks,
-    openTaskDetail,
     pushToast,
   } = useOAStore();
 
@@ -91,6 +94,7 @@ export const AppShell: React.FC = () => {
   const [appMenuLeft, setAppMenuLeft] = useState<number>(240);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
+  const [notificationUnreadCount, setNotificationUnreadCount] = useState<number>(0);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [allModulesOpen, setAllModulesOpen] = useState(false);
   const [tabletSidebarOverlay, setTabletSidebarOverlay] = useState(false);
@@ -104,10 +108,10 @@ export const AppShell: React.FC = () => {
   const [navSlotWidth, setNavSlotWidth] = useState<number>(820);
 
   const disabledMenus = useMemo(() => getCurrentDisabledMenus(), [getCurrentDisabledMenus]);
-  const enabledModules = useMemo(
-    () => filterModulesByFeatures(editionConfig.features, disabledMenus),
-    [editionConfig.features, disabledMenus]
-  );
+  const enabledModules = useMemo(() => {
+    const featureFiltered = filterModulesByFeatures(editionConfig.features, disabledMenus);
+    return applyRuntimeMenusToModules(featureFiltered, runtimeMenus);
+  }, [editionConfig.features, disabledMenus, runtimeMenus]);
   const activeModule = useMemo(
     () => resolveActiveModule(location.pathname, enabledModules),
     [location.pathname, enabledModules]
@@ -115,7 +119,7 @@ export const AppShell: React.FC = () => {
   const primaryModules = useMemo(() => enabledModules.filter((m) => m.inPrimaryNav), [enabledModules]);
   const ActiveModuleIcon = getNavIcon(activeModule.icon);
   const activeModuleAccent = getModuleAccent(activeModule.id);
-  const totalNoticeCount = todoCount + unreadCount;
+  const displayBrandName = runtimeSettings.companyName?.trim() || BRAND_CONFIG.shortName;
   const activeEditionMeta = EDITION_PACKAGES[editionConfig.editionId];
 
   // 手机端上下文顶栏显示当前页名微标
@@ -219,9 +223,9 @@ export const AppShell: React.FC = () => {
     const flat = getAllFlatRoutes(editionConfig.features, Boolean(user?.isAdmin), disabledMenus);
     const matched = flat.find((r) => r.path === location.pathname);
     document.title = matched
-      ? `${matched.label} · ${BRAND_CONFIG.shortName}`
-      : `${activeModule.name} · ${BRAND_CONFIG.shortName}`;
-  }, [location.pathname, activeModule.name, editionConfig.features, user?.isAdmin, disabledMenus]);
+      ? `${matched.label} · ${displayBrandName}`
+      : `${activeModule.name} · ${displayBrandName}`;
+  }, [location.pathname, activeModule.name, displayBrandName, editionConfig.features, user?.isAdmin, disabledMenus]);
 
   // 快捷键 Ctrl/Cmd + B 收起/展开侧边栏
   useEffect(() => {
@@ -242,25 +246,43 @@ export const AppShell: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [sidebarCollapsed, setSidebarCollapsed]);
 
-  // AppShell 挂载在登录后的路由内，登录跳转或切换账号后立即同步最新流程待办/待阅角标与商业套餐配置
+  // AppShell 挂载在登录后的路由内，登录跳转或切换账号后立即同步最新流程待办/待阅角标、商业套餐与运行时配置
   useEffect(() => {
     refreshWorkflowBadges();
     void refreshEditionConfig();
+    void refreshRuntimeConfig();
   }, [
     user?.id,
     user?.username,
     user?.personaId,
     refreshWorkflowBadges,
     refreshEditionConfig,
+    refreshRuntimeConfig,
   ]);
 
-  const pendingTodos = useMemo(() => {
-    const raw =
-      API_MODE === 'remote'
-        ? remotePendingTodos.slice(0, 6)
-        : filterMyPendingTodos(tasks, user).slice(0, 6);
-    return raw.map((t) => ({ ...t, title: t.title.replace(/POC(?:\s+POC)+/gi, 'POC') }));
-  }, [remotePendingTodos, tasks, user]);
+  // 同步站内通知收件箱未读计数
+  useEffect(() => {
+    let alive = true;
+    const syncUnread = () => {
+      if (!user?.id) {
+        setNotificationUnreadCount(0);
+        return;
+      }
+      void listNotifications({ unreadOnly: true, limit: 1 })
+        .then((res) => {
+          if (alive) setNotificationUnreadCount(res.unreadCount);
+        })
+        .catch(() => {
+          // 静默忽略网络抖动，避免干扰主界面
+        });
+    };
+    syncUnread();
+    window.addEventListener(WORKFLOW_MUTATED_EVENT, syncUnread);
+    return () => {
+      alive = false;
+      window.removeEventListener(WORKFLOW_MUTATED_EVENT, syncUnread);
+    };
+  }, [user?.id, user?.username, user?.personaId]);
 
   const closePwdModal = () => {
     if (pwdSaving) return;
@@ -426,8 +448,8 @@ export const AppShell: React.FC = () => {
                 />
               </svg>
             </div>
-            <span className="text-[14px] font-bold tracking-tight text-slate-900">
-              {BRAND_CONFIG.shortName}
+            <span className="max-w-[140px] truncate text-[14px] font-bold tracking-tight text-slate-900">
+              {displayBrandName}
             </span>
           </Link>
 
@@ -763,7 +785,7 @@ export const AppShell: React.FC = () => {
             <span className="oa-live-beacon hidden md:inline-flex" />
           </button>
 
-          {/* 通知提醒 */}
+          {/* 站内通知中心 */}
           <div className="relative md:ml-0.5">
             <button
               type="button"
@@ -778,95 +800,16 @@ export const AppShell: React.FC = () => {
                   ? 'border-[#93B4FD] bg-white text-[#1D4ED8] shadow-[0_2px_6px_-2px_rgba(37,99,235,0.22),inset_0_1px_0_#FFFFFF]'
                   : 'border-[#D8E1EE] bg-white/90 text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-[#C5D2E4] hover:bg-white hover:text-slate-900 md:border-[#DCE3EE]/90 md:bg-white/75 md:text-slate-600 md:hover:border-[#C5D2E4] md:hover:bg-white md:hover:text-[#1D4ED8]'
               }`}
-              title="待办与提醒"
-              aria-label="待办与提醒"
+              title="通知中心"
+              aria-label="通知中心"
             >
               <Bell className="h-[17px] w-[17px] md:h-[15px] md:w-[15px]" strokeWidth={1.9} />
-              {totalNoticeCount > 0 && (
+              {notificationUnreadCount > 0 && (
                 <span className="absolute -right-0.5 -top-0.5 flex h-[15px] min-w-[15px] items-center justify-center rounded-[5px] bg-gradient-to-br from-[#F43F5E] to-[#BE123C] px-1 text-[9px] font-bold leading-none text-white ring-2 ring-[#F3F6FA] tabular-nums shadow-[0_1.5px_4px_rgba(190,18,60,0.38)]">
-                  {totalNoticeCount > 99 ? '99+' : totalNoticeCount}
+                  {notificationUnreadCount > 99 ? '99+' : notificationUnreadCount}
                 </span>
               )}
             </button>
-
-            <AnimatePresence>
-              {bellOpen && (
-                <>
-                  <div className="fixed inset-0 z-40" onClick={() => setBellOpen(false)} />
-                  <motion.div
-                    initial={{ opacity: 0, y: 6, scale: 0.98 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 4, scale: 0.98 }}
-                    transition={{ duration: 0.14 }}
-                    className="fixed left-3 right-3 top-[54px] z-50 max-h-[calc(100dvh-132px)] overflow-hidden rounded-[12px] border border-[#D8E2EF] bg-white shadow-ax-high sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-none sm:w-[348px]"
-                  >
-                    <div className="flex items-center justify-between border-b border-[#E8EDF5] bg-gradient-to-b from-[#FAFBFD] to-[#F4F7FB] px-4 py-2.5">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-semibold text-slate-900">待办提醒</span>
-                        <span className="oa-gb oa-gb-rose !h-[20px] !px-2 !text-[10.5px] tabular-nums">
-                          待办 {todoCount}
-                        </span>
-                        <span className="oa-gb oa-gb-sky !h-[20px] !px-2 !text-[10.5px] tabular-nums">
-                          待阅 {unreadCount}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBellOpen(false);
-                          navigate('/workflow-center/my-unfinished-workitem');
-                        }}
-                        className="inline-flex min-h-[36px] min-w-[44px] items-center justify-center rounded-lg px-2 text-xs font-medium text-[#2356D8] transition hover:bg-[#EEF3FF] hover:underline sm:min-h-0 sm:min-w-0 sm:px-1"
-                      >
-                        全部
-                      </button>
-                    </div>
-                    <div className="relative">
-                      <div className="max-h-72 divide-y divide-[#EEF2F7] overflow-y-auto pb-2">
-                        {pendingTodos.length === 0 ? (
-                          <div className="px-4 py-10 text-center text-xs text-slate-400">
-                            当前暂无待处理审批事项
-                          </div>
-                        ) : (
-                          pendingTodos.map((t) => (
-                            <button
-                              key={t.id}
-                              type="button"
-                              onClick={() => {
-                                setBellOpen(false);
-                                openTaskDetail(t);
-                              }}
-                              className="group block w-full px-4 py-2.5 text-left transition hover:bg-[#F5F8FF]"
-                            >
-                              <div className="flex items-center justify-between gap-2 text-[11px]">
-                                <span className="font-medium text-slate-400">{t.templateName}</span>
-                                {t.isOverdue ? (
-                                  <SlaBadge tone="overdue" label="已超时" value={t.stayDuration} compact />
-                                ) : (
-                                  <span className="text-[10.5px] text-slate-400">{t.stayDuration}</span>
-                                )}
-                              </div>
-                              <div className="mt-0.5 line-clamp-1 text-xs font-semibold text-slate-800 group-hover:text-[#2356D8]">
-                                {t.title}
-                              </div>
-                              <div className="mt-0.5 text-[11px] text-slate-400">
-                                {t.initiator} · {t.currentNode}
-                              </div>
-                            </button>
-                          ))
-                        )}
-                      </div>
-                      {pendingTodos.length > 3 && (
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-white via-white/75 to-transparent"
-                        />
-                      )}
-                    </div>
-                  </motion.div>
-                </>
-              )}
-            </AnimatePresence>
           </div>
 
           {/* 用户账号 */}
@@ -1458,6 +1401,11 @@ export const AppShell: React.FC = () => {
 
       {/* 全局覆盖层 */}
       <CommandPalette />
+      <NotificationInboxDrawer
+        open={bellOpen}
+        onClose={() => setBellOpen(false)}
+        onUnreadCountChange={setNotificationUnreadCount}
+      />
       <OnboardingModal open={onboardingOpen} onClose={() => setOnboardingOpen(false)} />
       <WorkflowDetailDrawer />
       <StartWorkflowDrawer />

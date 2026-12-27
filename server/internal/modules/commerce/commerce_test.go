@@ -387,7 +387,14 @@ func TestCommercePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sealed := want(sales+"/sc10-2/seal", `{"templateType":"service","includePerforationSeal":false}`, 200)
+	exec(`INSERT INTO sys_contract_templates(id,code,name,template_type,company_name,seal_code)
+ VALUES('other-service','service_plus','PLUS','service','服务主体','4403052026008913')`)
+	want(sales+"/sc10-2/seal", `{"templateId":"other-service","templateCode":"service"}`, 400)
+	want(sales+"/sc10-2/seal", `{"templateId":"other-service","templateUpdatedAt":"2000-01-01T00:00:00Z"}`, 400)
+	sealed := want(sales+"/sc10-2/seal", `{"templateType":"service","templateId":"other-service","templateCode":"service_plus","includePerforationSeal":false}`, 200)
+	if !strings.Contains(sealed, `"code":"service_plus"`) {
+		t.Fatal("未选用指定模板")
+	}
 	if !strings.Contains(sealed, `"sealNo":"4403052026008913"`) || !strings.Contains(sealed, `"templateType":"service"`) || !strings.Contains(sealed, `"includePerforationSeal":false`) {
 		t.Fatal(sealed)
 	}
@@ -412,12 +419,15 @@ func TestCommercePostgres(t *testing.T) {
 		}
 		raw, e := io.ReadAll(file)
 		file.Close()
-		if e != nil || !bytes.HasPrefix(raw, []byte("%PDF-")) || !bytes.Contains(raw, []byte("738B6D776D0B")) {
+		if e != nil || !bytes.HasPrefix(raw, []byte("%PDF-")) || !bytes.Contains(raw, []byte("738B6D776D0B")) || !bytes.Contains(raw, []byte("0050004C00550053")) {
 			t.Fatal("签章内容不符", e)
 		}
 		t.Logf("MinIO 签章快照 %d 字节", obj.Size)
 	}
-	exec("UPDATE sys_contract_templates SET seal_code='changed' WHERE code='service'")
+	exec("UPDATE sys_contract_templates SET name='changed',seal_code='changed' WHERE code='service_plus'")
+	if !strings.Contains(want(sales+"/sc10-2/fulfillment", "", 200), `"name":"PLUS"`) {
+		t.Fatal("签章模板快照发生变化")
+	}
 	if !strings.Contains(want(sales+"/sc10-2/seal", "{}", 200), "4403052026008913") {
 		t.Fatal("历史签章随模板变化")
 	}

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { getTodayStr } from '@/utils/date';
-import { DatePicker, Select } from 'antd';
+import { Select } from 'antd';
 import {
   AlertTriangle,
   BellRing,
@@ -13,6 +13,7 @@ import {
   FileCheck2,
   GitPullRequestArrow,
   Loader2,
+  Pencil,
   RotateCcw,
   ShieldAlert,
   Trash2,
@@ -22,7 +23,7 @@ import {
 import { useViewport } from '@/hooks/useViewport';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
 import { BRAND_CONFIG } from '@/config/brand';
-import { ORG_EMPLOYEES } from '@/mock/businessData';
+import { useStaffDirectory } from '@/services/api/staffDirectory.api';
 import { API_MODE } from '@/services/http';
 import {
   WORKFLOW_MUTATED_EVENT,
@@ -80,8 +81,6 @@ interface WorkflowCenterPageProps {
   mode: WorkflowViewMode;
 }
 
-type RangePickerValue = React.ComponentProps<typeof DatePicker.RangePicker>['value'];
-
 const VIEW_TITLE: Record<WorkflowViewMode, string> = {
   todo: '我的待办',
   unread: '我的待阅',
@@ -115,10 +114,8 @@ const EMPTY_LIST_TITLE: Record<WorkflowViewMode, string> = {
   'query-task': '暂无任务记录',
 };
 
-const ACTIVE_EMPLOYEES = ORG_EMPLOYEES.filter((emp) => emp.status === '在职');
-
 function shortDept(dept: string): string {
-  return dept.split('（')[0].split('/')[0].trim();
+  return (dept || '').split('（')[0].split('/')[0].trim();
 }
 
 function formatWorkflowAmountMetric(amount: number): { value: string; unit: string } {
@@ -141,6 +138,7 @@ function formatWorkflowAmountMetric(amount: number): { value: string; unit: stri
 export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) => {
   const navigate = useNavigate();
   const { isMobile } = useViewport();
+  const { staff: activeStaff } = useStaffDirectory(true);
   const {
     tasks,
     delegations,
@@ -189,13 +187,14 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
   const [batchTransferTo, setBatchTransferTo] = useState<string>(API_MODE === 'remote' ? '' : '周明辉');
   const [rowBusyId, setRowBusyId] = useState<string | null>(null);
 
-  // 流程委托筛选与新建弹窗状态
+  // 流程委托筛选与新建/编辑弹窗状态
   const [delStatusFilter, setDelStatusFilter] = useState('全部');
   const [delKeyword, setDelKeyword] = useState('');
   const [delModalOpen, setDelModalOpen] = useState(false);
+  const [editingDelegationId, setEditingDelegationId] = useState<string | null>(null);
+  const [mockDelegationEdits, setMockDelegationEdits] = useState<Record<string, WorkflowDelegation>>({});
   const [delDelegatee, setDelDelegatee] = useState<string | undefined>(undefined);
   const [delType, setDelType] = useState<WorkflowDelegation['type']>('指定模板委托');
-  const [delDateRange, setDelDateRange] = useState<RangePickerValue>(null);
   const [delStart, setDelStart] = useState('');
   const [delEnd, setDelEnd] = useState('');
   const [delScopeCodes, setDelScopeCodes] = useState<string[]>([]);
@@ -305,7 +304,9 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
         : []
       : tasks;
   const effectiveDelegations =
-    API_MODE === 'remote' ? remoteDelegations || [] : delegations;
+    API_MODE === 'remote'
+      ? remoteDelegations || []
+      : delegations.map((d) => mockDelegationEdits[d.id] || d);
 
   const officialTemplates = useMemo(
     () => sanitizeOfficialTemplates(WORKFLOW_TEMPLATES, isFeatureEnabled),
@@ -314,17 +315,17 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
   const employeeOptions = useMemo(
     () =>
-      ACTIVE_EMPLOYEES.map((emp) => ({
+      activeStaff.map((emp) => ({
         value: emp.name,
         label: emp.name,
-        userId: resolveCanonicalUserId(emp.username, emp.id),
-        dept: shortDept(emp.dept),
+        userId: emp.id || resolveCanonicalUserId(emp.username, emp.id),
+        dept: shortDept(emp.deptName),
         title: emp.title,
-        role: emp.role,
+        role: emp.roleName,
         disabled: emp.name === currentUserName,
-        searchText: `${emp.name} ${emp.username} ${emp.dept} ${emp.title} ${emp.role}`,
+        searchText: `${emp.name} ${emp.username} ${emp.deptName} ${emp.title} ${emp.roleName}`,
       })),
-    [currentUserName]
+    [activeStaff, currentUserName]
   );
 
   const groupedTemplateOptions = useMemo(() => {
@@ -489,11 +490,17 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
   // 实时循环委托校验
   const cycleCheck = useMemo(() => {
     if (!delDelegatee) return { hasCycle: false };
-    return detectDelegationCycle(currentUserName, delDelegatee, effectiveDelegations, {
-      startDate: delStart || undefined,
-      endDate: delEnd || undefined,
-    });
-  }, [currentUserName, delDelegatee, effectiveDelegations, delStart, delEnd]);
+    return detectDelegationCycle(
+      currentUserName,
+      delDelegatee,
+      effectiveDelegations,
+      {
+        startDate: delStart || undefined,
+        endDate: delEnd || undefined,
+      },
+      editingDelegationId || undefined
+    );
+  }, [currentUserName, delDelegatee, effectiveDelegations, delStart, delEnd, editingDelegationId]);
 
   const delegationStatus = (rule: WorkflowDelegation) =>
     rule.status === '生效中' && rule.startDate > getTodayStr() ? '未生效' : rule.status;
@@ -516,19 +523,40 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
   const openNewDelegationModal = () => {
     const fallbackDelegatee =
-      ACTIVE_EMPLOYEES.find((e) => e.name !== currentUserName && e.name === '周明辉')?.name ||
-      ACTIVE_EMPLOYEES.find((e) => e.name !== currentUserName)?.name;
+      activeStaff.find((e) => e.name !== currentUserName && e.name === '周明辉')?.name ||
+      activeStaff.find((e) => e.name !== currentUserName)?.name;
     delegationRequest.current = null;
+    setEditingDelegationId(null);
     setDelDelegatee(API_MODE === 'remote' ? undefined : fallbackDelegatee);
     setDelType('指定模板委托');
-    setDelDateRange(null);
     setDelStart('');
     setDelEnd('');
     setDelScopeCodes(['wf_expense', 'wf_sales_contract', 'wf_purchase_contract']);
     setDelModalOpen(true);
   };
 
-  const handleCreateDelegation = async () => {
+  const openEditDelegationModal = (rule: WorkflowDelegation) => {
+    delegationRequest.current = null;
+    setEditingDelegationId(rule.id);
+    setDelDelegatee(rule.delegatee);
+    setDelType(rule.type);
+    setDelStart(rule.startDate || '');
+    setDelEnd(rule.endDate || '');
+    const tokens = (rule.scope || '')
+      .split(/[、,，]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const matchedCodes =
+      rule.type === '全权代理委托' || rule.scope === '全部业务流程'
+        ? []
+        : tokens
+            .map((tok) => officialTemplates.find((t) => t.name === tok || t.code === tok)?.code)
+            .filter((code): code is string => Boolean(code));
+    setDelScopeCodes(matchedCodes);
+    setDelModalOpen(true);
+  };
+
+  const handleSaveDelegation = async () => {
     if (delSaving) return;
     if (!delDelegatee) {
       pushToast('请选择受托人', 'warning');
@@ -546,7 +574,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
       pushToast(cycleCheck.reason || '检测到循环委托，无法保存', 'warning');
       return;
     }
-    const targetEmp = ACTIVE_EMPLOYEES.find((e) => e.name === delDelegatee);
+    const targetEmp = activeStaff.find((e) => e.name === delDelegatee);
     const scopeNames = delScopeCodes.map(
       (code) => officialTemplates.find((t) => t.code === code)?.name || code
     );
@@ -561,13 +589,33 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
         delegator: currentUserName,
         delegatorId: user?.id,
         delegatee: delDelegatee,
-        delegateeId: resolveCanonicalUserId(targetEmp?.username, targetEmp?.id),
+        delegateeId: targetEmp?.id || resolveCanonicalUserId(targetEmp?.username, targetEmp?.id),
         type: delType,
         startDate: delStart,
         endDate: delEnd,
         scope: scopeText,
         templateCodes: delType === '全权代理委托' ? [] : delScopeCodes,
       };
+      if (editingDelegationId) {
+        const res = await workflowApi.updateWorkflowDelegation(
+          editingDelegationId,
+          payload,
+          effectiveDelegations
+        );
+        if (API_MODE === 'remote') {
+          setRemoteDelegations((prev) =>
+            (prev || []).map((d) => (d.id === editingDelegationId ? res.delegation : d))
+          );
+          emitWorkflowMutated(true);
+        } else {
+          setMockDelegationEdits((prev) => ({ ...prev, [editingDelegationId]: res.delegation }));
+        }
+        pushToast('已更新流程委托规则', 'success');
+        setDelModalOpen(false);
+        setEditingDelegationId(null);
+        return;
+      }
+
       const serialized = JSON.stringify(payload);
       if (delegationRequest.current?.payload !== serialized) {
         delegationRequest.current = { payload: serialized, key: generateIdempotencyKey('del') };
@@ -653,12 +701,12 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
       pushToast('每次最多处理 100 条，请分批选择', 'warning');
       return;
     }
-    const emp = ACTIVE_EMPLOYEES.find((e) => e.name === batchTransferTo);
+    const emp = activeStaff.find((e) => e.name === batchTransferTo);
     setBatchBusy('transfer');
     try {
       await workflowApi.batchApprove(selectedIds, `批量转办给 ${batchTransferTo}`, {
         action: 'transfer',
-        targetUserId: resolveCanonicalUserId(emp?.username, emp?.id),
+        targetUserId: emp?.id || resolveCanonicalUserId(emp?.username, emp?.id),
         targetUserName: batchTransferTo,
         idempotencyKey: generateIdempotencyKey('batch-tr'),
       });
@@ -986,7 +1034,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             </div>
           ) : (
             filteredDelegations.map((d) => {
-              const emp = ACTIVE_EMPLOYEES.find((e) => e.name === d.delegatee);
+              const emp = activeStaff.find((e) => e.name === d.delegatee);
               const scopeTokens = (d.scope || '全部业务流程')
                 .split(/[、,，]/)
                 .map((s) => s.trim())
@@ -1007,7 +1055,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                         <div className="truncate text-xs font-bold text-[#1D46B8]">{d.delegatee}</div>
                         {emp && (
                           <div className="truncate text-[10.5px] text-slate-400">
-                            {shortDept(emp.dept)} · {emp.title}
+                            {shortDept(emp.deptName)} · {emp.title}
                           </div>
                         )}
                       </div>
@@ -1049,19 +1097,30 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                       <span className="text-[11px] tabular-nums text-slate-400">
                         {d.type === '全权代理委托' ? '覆盖全部业务流程' : `适用 ${scopeTokens.length} 项流程`}
                       </span>
-                      <button
-                        type="button"
-                        disabled={!!rowBusyId}
-                        onClick={() => void handleDeleteDelegation(d.id)}
-                        className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50/75 px-3 text-xs font-semibold text-[#BE123C] transition hover:border-rose-300 hover:bg-rose-100/80 disabled:opacity-50"
-                      >
-                        {rowBusyId === d.id ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                        <span>删除规则</span>
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={!!rowBusyId}
+                          onClick={() => openEditDelegationModal(d)}
+                          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-3 text-xs font-semibold text-[#1D46B8] transition hover:bg-[#E0EAFF] disabled:opacity-50"
+                        >
+                          <Pencil className="h-3.5 w-3.5 shrink-0" />
+                          <span>编辑</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!!rowBusyId}
+                          onClick={() => void handleDeleteDelegation(d.id)}
+                          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50/75 px-3 text-xs font-semibold text-[#BE123C] transition hover:border-rose-300 hover:bg-rose-100/80 disabled:opacity-50"
+                        >
+                          {rowBusyId === d.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          <span>删除</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1090,7 +1149,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                   <th className="whitespace-nowrap px-2.5 py-2.5 xl:px-4">委托有效期</th>
                   <th className="whitespace-nowrap px-2.5 py-2.5 xl:px-4">适用流程范围</th>
                   <th className="whitespace-nowrap px-2.5 py-2.5 xl:px-4">状态</th>
-                  <th className="w-[88px] whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right xl:pr-5">操作</th>
+                  <th className="w-[152px] whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right xl:pr-5">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -1109,7 +1168,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                   />
                 ) : (
                   filteredDelegations.map((d) => {
-                    const emp = ACTIVE_EMPLOYEES.find((e) => e.name === d.delegatee);
+                    const emp = activeStaff.find((e) => e.name === d.delegatee);
                     const scopeTokens = (d.scope || '全部业务流程')
                       .split(/[、,，]/)
                       .map((s) => s.trim())
@@ -1128,7 +1187,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                               </div>
                               {emp && (
                                 <div className="max-w-[150px] truncate text-[11px] text-slate-400">
-                                  {shortDept(emp.dept)} · {emp.title}
+                                  {shortDept(emp.deptName)} · {emp.title}
                                 </div>
                               )}
                               <div className="whitespace-nowrap text-[10.5px] text-slate-400 xl:hidden">
@@ -1172,21 +1231,32 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                         <td className="whitespace-nowrap px-2.5 py-3 xl:px-4">
                           <StatusBadge value={delegationStatus(d)} />
                         </td>
-                        <td className="w-[88px] whitespace-nowrap py-3 pl-2.5 pr-4 text-right xl:pr-5">
+                        <td className="w-[152px] whitespace-nowrap py-3 pl-2.5 pr-4 text-right xl:pr-5">
                           {(user?.isAdmin || d.delegator === currentUserName) && (
-                            <button
-                              type="button"
-                              disabled={!!rowBusyId}
-                              onClick={() => void handleDeleteDelegation(d.id)}
-                              className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50/75 px-2.5 text-xs font-semibold text-[#BE123C] transition hover:border-rose-300 hover:bg-rose-100/80 disabled:opacity-50"
-                            >
-                              {rowBusyId === d.id ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Trash2 className="h-3 w-3 shrink-0" />
-                              )}
-                              <span>删除</span>
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={!!rowBusyId}
+                                onClick={() => openEditDelegationModal(d)}
+                                className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-xs font-semibold text-[#1D46B8] transition hover:bg-[#E1EBFF] disabled:opacity-50"
+                              >
+                                <Pencil className="h-3 w-3 shrink-0" />
+                                <span>编辑</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!!rowBusyId}
+                                onClick={() => void handleDeleteDelegation(d.id)}
+                                className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50/75 px-2.5 text-xs font-semibold text-[#BE123C] transition hover:border-rose-300 hover:bg-rose-100/80 disabled:opacity-50"
+                              >
+                                {rowBusyId === d.id ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="h-3 w-3 shrink-0" />
+                                )}
+                                <span>删除</span>
+                              </button>
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -1211,8 +1281,12 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
         <Modal
           open={delModalOpen}
-          onClose={() => !delSaving && setDelModalOpen(false)}
-          title="新增流程委托"
+          onClose={() => {
+            if (delSaving) return;
+            setDelModalOpen(false);
+            setEditingDelegationId(null);
+          }}
+          title={editingDelegationId ? '编辑流程委托' : '新增流程委托'}
           icon={<GitPullRequestArrow className="h-4 w-4" />}
           maxWidthClass="max-w-xl"
           footer={
@@ -1220,7 +1294,10 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
               <button
                 type="button"
                 disabled={delSaving}
-                onClick={() => setDelModalOpen(false)}
+                onClick={() => {
+                  setDelModalOpen(false);
+                  setEditingDelegationId(null);
+                }}
                 className="oa-btn-ghost h-9 text-xs sm:h-8"
               >
                 取消
@@ -1229,11 +1306,11 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                 type="button"
                 disabled={delSaving || cycleCheck.hasCycle || !delDelegatee || !delStart || !delEnd ||
                   (delType === '指定模板委托' && !delScopeCodes.length)}
-                onClick={() => void handleCreateDelegation()}
+                onClick={() => void handleSaveDelegation()}
                 className="oa-btn-primary h-9 text-xs sm:h-8"
               >
                 {delSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                保存委托
+                {editingDelegationId ? '保存修改' : '保存委托'}
               </button>
             </>
           }
@@ -1290,41 +1367,27 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
             <div>
               <label className="mb-1.5 block font-medium text-slate-700">委托有效期 *</label>
-              {isMobile ? (
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <span className="mb-1 block text-[10.5px] text-slate-400">开始日期</span>
-                    <input
-                      type="date"
-                      value={delStart}
-                      onChange={(e) => setDelStart(e.target.value)}
-                      className="oa-input h-9 text-xs tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <span className="mb-1 block text-[10.5px] text-slate-400">结束日期</span>
-                    <input
-                      type="date"
-                      min={delStart || undefined}
-                      value={delEnd}
-                      onChange={(e) => setDelEnd(e.target.value)}
-                      className="oa-input h-9 text-xs tabular-nums"
-                    />
-                  </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <span className="mb-1 block text-[10.5px] text-slate-400">开始日期</span>
+                  <input
+                    type="date"
+                    value={delStart}
+                    onChange={(e) => setDelStart(e.target.value)}
+                    className="oa-input h-9 text-xs tabular-nums"
+                  />
                 </div>
-              ) : (
-                <DatePicker.RangePicker
-                  className="w-full"
-                  format="YYYY-MM-DD"
-                  placeholder={['开始日期', '结束日期']}
-                  value={delDateRange}
-                  onChange={(dates, dateStrings) => {
-                    setDelDateRange(dates);
-                    setDelStart(dateStrings[0] || '');
-                    setDelEnd(dateStrings[1] || '');
-                  }}
-                />
-              )}
+                <div>
+                  <span className="mb-1 block text-[10.5px] text-slate-400">结束日期</span>
+                  <input
+                    type="date"
+                    min={delStart || undefined}
+                    value={delEnd}
+                    onChange={(e) => setDelEnd(e.target.value)}
+                    className="oa-input h-9 text-xs tabular-nums"
+                  />
+                </div>
+              </div>
             </div>
 
             <div>

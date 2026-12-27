@@ -103,6 +103,9 @@ import { AdminMenuManagePage } from '@/pages/admin/AdminMenuManagePage';
 import { AdminConfigManagePage } from '@/pages/admin/AdminConfigManagePage';
 import { MethodologyConfigPanel } from '@/components/crm/MethodologyConfigPanel';
 import { AiAgentConfigPanel } from '@/components/ai/AiAgentConfigPanel';
+import { WorkflowConfigStudioPage } from '@/pages/admin/WorkflowConfigStudioPage';
+import { BusinessRulesCenterPage } from '@/pages/admin/BusinessRulesCenterPage';
+import { IntegrationMonitorPage } from '@/pages/admin/IntegrationMonitorPage';
 
 type RangePickerValue = React.ComponentProps<typeof DatePicker.RangePicker>['value'];
 
@@ -110,11 +113,13 @@ const CONNECT_SIDEBAR = [
   { id: 'integration-setting', label: '通知与存储', icon: 'Cable' },
   { id: 'integration-setting-external', label: '外部服务', icon: 'Plug' },
   { id: 'apiConfiguration', label: '开放接口', icon: 'KeyRound' },
+  { id: 'erp-monitor', label: '队列监控', icon: 'Activity' },
 ];
 
 const SYSTEM_SIDEBAR = [
   { id: 'common-setting', label: '常规设置', icon: 'Settings' },
   { id: 'param-config', label: '参数配置', icon: 'SlidersHorizontal' },
+  { id: 'business-rules', label: '业务规则', icon: 'ShieldCheck' },
   { id: 'manager-setting', label: '管理员设置', icon: 'UserCog' },
   { id: 'log', label: '审计日志', icon: 'ScrollText' },
   { id: 'license', label: '运行信息', icon: 'Info' },
@@ -123,7 +128,9 @@ const SYSTEM_SIDEBAR = [
 const SYSTEM_PAGE_TITLES: Record<string, string> = {
   'common-setting': '常规设置',
   'param-config': '参数配置',
+  'business-rules': '业务规则',
   'menu-manage': '菜单管理',
+  'workflow-studio': '流程配置',
   'manager-setting': '管理员设置',
   log: '审计日志',
   license: '系统运行状态',
@@ -131,6 +138,7 @@ const SYSTEM_PAGE_TITLES: Record<string, string> = {
   'integration-setting': '通知与存储',
   'integration-setting-external': '外部服务',
   apiConfiguration: '开放接口',
+  'erp-monitor': '队列监控',
   'portal-auth': '权限与套餐',
   'sales-methodology': '销售方法论',
   'ai-agents': 'AI 智能体',
@@ -1710,11 +1718,16 @@ export const AdminSystemPage: React.FC = () => {
   );
 
   const isMenuDomain = sub === 'menu-manage';
+  const isWorkflowStudioDomain = sub === 'workflow-studio';
   const isDictDomain = sub === 'dataDictionary';
   const isAuthDomain = sub === 'portal-auth';
   const isMethodologyDomain = sub === 'sales-methodology';
   const isAiAgentsDomain = sub === 'ai-agents';
-  const isConnectDomain = sub === 'integration-setting' || sub === 'integration-setting-external' || sub === 'apiConfiguration';
+  const isConnectDomain =
+    sub === 'integration-setting' ||
+    sub === 'integration-setting-external' ||
+    sub === 'apiConfiguration' ||
+    sub === 'erp-monitor';
 
   const auditDiffRows = useMemo(
     () => (auditDetail ? buildJsonDiffRows(auditDetail.beforeData, auditDetail.afterData) : []),
@@ -1770,7 +1783,12 @@ export const AdminSystemPage: React.FC = () => {
     (logTab === 'audit' ? (auditModuleFilter ? 1 : 0) : loginSourceFilter ? 1 : 0);
 
   const showSystemSidebar =
-    !isMenuDomain && !isDictDomain && !isAuthDomain && !isMethodologyDomain && !isAiAgentsDomain;
+    !isMenuDomain &&
+    !isWorkflowStudioDomain &&
+    !isDictDomain &&
+    !isAuthDomain &&
+    !isMethodologyDomain &&
+    !isAiAgentsDomain;
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-[#F7F9FC]">
@@ -1788,7 +1806,7 @@ export const AdminSystemPage: React.FC = () => {
 
       <div
         className={`min-h-0 min-w-0 flex-1 bg-[#F7F9FC] ${
-          sub === 'menu-manage'
+          sub === 'menu-manage' || sub === 'workflow-studio'
             ? 'flex flex-col overflow-hidden'
             : 'overflow-y-auto overflow-x-hidden'
         }`}
@@ -1796,8 +1814,17 @@ export const AdminSystemPage: React.FC = () => {
         {/* 0. 菜单管理（M1 实时导航画布 + M2 空间拓扑蓝图） */}
         {sub === 'menu-manage' && <AdminMenuManagePage />}
 
+        {/* 0.05 流程配置中心 */}
+        {sub === 'workflow-studio' && <WorkflowConfigStudioPage />}
+
         {/* 0.1 参数配置（系统配置工作台） */}
         {sub === 'param-config' && <AdminConfigManagePage />}
+
+        {/* 0.15 业务规则中心 */}
+        {sub === 'business-rules' && <BusinessRulesCenterPage />}
+
+        {/* 0.18 队列与集成监控 */}
+        {sub === 'erp-monitor' && <IntegrationMonitorPage />}
 
         {/* 0.2 统一门户鉴权与角色脱敏中心 */}
         {sub === 'portal-auth' && <UnifiedAuthCenterPage />}

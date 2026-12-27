@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   BookOpen,
@@ -8,10 +8,12 @@ import {
   ChevronDown,
   Compass,
   Cpu,
+  Database,
   KeyRound,
   Lock,
   PackageCheck,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Search,
@@ -27,7 +29,6 @@ import {
   INITIAL_AI_PLATFORM_CONFIG,
   cloneAiPlatformConfig,
   type AiAgentProfile,
-  type AiKnowledgeEntry,
   type AiPlatformConfig,
 } from '@/config/aiAgents';
 import {
@@ -35,9 +36,15 @@ import {
   MASKED_API_KEY,
   aiAssistantApi,
   sanitizePlatformConfig,
+  type AiAgentProfileWithDept,
+  type AiKnowledgeEntryWithScope,
+  type AiKnowledgeVisibility,
+  type AiLlmConfigWithNetwork,
+  type AiPlatformConfigExt,
   type RagSearchHit,
 } from '@/services/api/aiAssistant.api';
 import { isRemoteApiMode } from '@/services/api/auth.api';
+import { useStaffDirectory } from '@/services/api/staffDirectory.api';
 import { useOAStore } from '@/store/OAStoreContext';
 import { getTodayStr } from '@/utils/date';
 
@@ -72,13 +79,22 @@ function normalizeLlmModelName(modelName?: string): string {
   return trimmed;
 }
 
-function sanitizeDraftConfig(cfg: AiPlatformConfig): AiPlatformConfig {
+const VISIBILITY_META: Record<AiKnowledgeVisibility, { label: string; cls: string }> = {
+  public: { label: '全司公开', cls: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80' },
+  department: { label: '部门可见', cls: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]' },
+  private: { label: '仅本人', cls: 'bg-slate-100 text-slate-600 ring-slate-200' },
+};
+
+function sanitizeDraftConfig(cfg: AiPlatformConfig): AiPlatformConfigExt {
   const sanitized = sanitizePlatformConfig(cfg);
+  const rawLlm = cfg.llm as AiLlmConfigWithNetwork;
   return {
     ...sanitized,
+    agents: sanitized.agents as AiAgentProfileWithDept[],
     llm: {
       ...sanitized.llm,
       modelName: normalizeLlmModelName(sanitized.llm.modelName),
+      allowPrivateNetwork: Boolean(rawLlm?.allowPrivateNetwork),
     },
   };
 }
@@ -97,10 +113,20 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   const { articles, aiPlatformConfig, updateAiPlatformConfig, resetAiPlatformConfig, pushToast } =
     useOAStore();
 
-  const [draft, setDraft] = useState<AiPlatformConfig>(() =>
+  const { staff } = useStaffDirectory(true);
+  const deptOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of staff) {
+      if (s.deptId && s.deptName) map.set(s.deptId, s.deptName);
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [staff]);
+
+  const [draft, setDraft] = useState<AiPlatformConfigExt>(() =>
     sanitizeDraftConfig(cloneAiPlatformConfig(aiPlatformConfig))
   );
-  const [saved, setSaved] = useState(draft);
+  const [saved, setSaved] = useState<AiPlatformConfigExt>(draft);
+  const [reindexing, setReindexing] = useState(false);
   const [loadStatus, setLoadStatus] = useState(isRemoteApiMode() ? 'loading' : 'ready');
   const [reload, setReload] = useState(0);
   const [selectedAgentId, setSelectedAgentId] = useState<string>(
@@ -168,7 +194,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
     : !draft.llm.endpointUrl.trim() || !(hasSavedApiKey || hasNewKey) ? '请填写接口地址和密钥'
     : !draft.llm.modelName.trim() ? '请填写模型名称' : '';
 
-  const updateAgent = (agentId: string, patch: Partial<AiAgentProfile>) => {
+  const updateAgent = (agentId: string, patch: Partial<AiAgentProfileWithDept>) => {
     setDraft((prev) => ({
       ...prev,
       agents: prev.agents.map((a) => (a.id === agentId ? { ...a, ...patch } : a)),
@@ -177,10 +203,11 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
 
   const addDepartmentAgent = () => {
     const id = `agent-custom-${Date.now()}`;
-    const newAgent: AiAgentProfile = {
+    const newAgent: AiAgentProfileWithDept = {
       id,
       kind: 'department',
       name: `自定义部门助理 ${draft.agents.length}`,
+      deptId: '',
       department: '自定义部门',
       tagline: '解答本部门制度规范与日常业务流程',
       icon: 'Bot',
@@ -197,6 +224,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
           title: '部门核心协作与审批指引',
           keywords: ['流程', '规范', '审批', '部门'],
           answer: '请在此维护本部门的具体制度、标准话术或操作指引，保存后即刻生效。',
+          visibility: 'public',
           updatedAt: getTodayStr(),
         },
       ],
@@ -229,12 +257,13 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
 
   const addKnowledgeEntry = () => {
     if (!activeAgent) return;
-    const entry: AiKnowledgeEntry = {
+    const entry: AiKnowledgeEntryWithScope = {
       id: `kb-${Date.now()}`,
       category: '制度问答',
       title: '新增自定义制度问答',
       keywords: ['制度', '规定'],
       answer: '请输入详细解答内容，支持分点换行展示...',
+      visibility: 'public',
       updatedAt: getTodayStr(),
     };
     updateAgent(activeAgent.id, {
@@ -243,13 +272,35 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
     setEditingEntryId(entry.id);
   };
 
-  const updateKnowledgeEntry = (entryId: string, patch: Partial<AiKnowledgeEntry>) => {
+  const updateKnowledgeEntry = (entryId: string, patch: Partial<AiKnowledgeEntryWithScope>) => {
     if (!activeAgent) return;
     updateAgent(activeAgent.id, {
       knowledgeItems: activeKnowledgeItems.map((k) =>
         k.id === entryId ? { ...k, ...patch, updatedAt: getTodayStr() } : k
       ),
     });
+  };
+
+  const handleReindexKnowledge = async () => {
+    if (reindexing) return;
+    setReindexing(true);
+    try {
+      const totalCount = draft.agents.reduce(
+        (s, a) => s + (Array.isArray(a.knowledgeItems) ? a.knowledgeItems.length : 0),
+        0
+      );
+      const res = await aiAssistantApi.reindexAiKnowledge(totalCount);
+      if (res.source === 'fallback') {
+        pushToast(res.fallbackReason || '重建向量索引失败，请重试', 'error');
+        return;
+      }
+      const { processed, failed, remaining } = res.data;
+      const suffix =
+        failed > 0 || remaining > 0 ? `（失败 ${failed} 条，剩余 ${remaining} 条）` : '';
+      pushToast(`向量索引重建完成，已处理 ${processed} 条${suffix}`, failed > 0 ? 'warning' : 'success');
+    } finally {
+      setReindexing(false);
+    }
   };
 
   const deleteKnowledgeEntry = async (entryId: string) => {
@@ -328,9 +379,9 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
         setNewApiKeyInput('');
         setClearApiKeyFlag(false);
       }
-      const agents: AiAgentProfile[] = [];
+      const agents: AiAgentProfileWithDept[] = [];
       for (const agent of draft.agents) {
-        let previous = baseline.agents.find((a) => a.id === agent.id);
+        let previous = baseline.agents.find((a) => a.id === agent.id) as AiAgentProfileWithDept | undefined;
         const { knowledgeItems, ...profile } = agent;
         const previousProfile = previous && { ...previous, knowledgeItems: undefined };
         if (!previous || changed(profile, previousProfile)) {
@@ -343,7 +394,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             Object.assign(previous, profile);
           }
         }
-        const items: AiKnowledgeEntry[] = [];
+        const items: AiKnowledgeEntryWithScope[] = [];
         for (const entry of knowledgeItems) {
           const old = previous.knowledgeItems.find((k) => k.id === entry.id);
           if (!changed(entry, old)) {
@@ -358,7 +409,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
         }
         agents.push({ ...previous, knowledgeItems: items });
       }
-      const finalConfig = { ...draft, agents, llm: baseline.llm, updatedAt: getTodayStr() };
+      const finalConfig: AiPlatformConfigExt = { ...draft, agents, llm: baseline.llm, updatedAt: getTodayStr() };
       setSaved(finalConfig);
       setDraft(finalConfig);
       if (isRemoteApiMode()) window.dispatchEvent(new Event(AI_AGENTS_CHANGED));
@@ -368,7 +419,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
       pushToast('配置已保存', 'success');
       onSaved?.();
     } catch {
-      setSaved(baseline);
+      setSaved(baseline as AiPlatformConfigExt);
       pushToast('部分配置未保存，请重试', 'error');
     } finally {
       setSaving(false);
@@ -420,10 +471,10 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             type="button"
             onClick={() => {
               aiAssistantApi.clearSessionCustomApiKey();
-              if (isRemoteApiMode()) setDraft(cloneAiPlatformConfig(saved));
+              if (isRemoteApiMode()) setDraft(sanitizeDraftConfig(cloneAiPlatformConfig(saved)));
               else {
                 resetAiPlatformConfig();
-                setDraft(sanitizePlatformConfig(cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG)));
+                setDraft(sanitizeDraftConfig(cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG)));
               }
               setNewApiKeyInput('');
               setClearApiKeyFlag(false);
@@ -538,14 +589,29 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
           badge={`${activeKnowledgeItems.length} 条`}
           noPadding
           extra={
-            <button
-              type="button"
-              onClick={addKnowledgeEntry}
-              className="oa-btn-brand h-7 px-2.5 text-[11px]"
-            >
-              <Plus className="h-3 w-3" />
-              新增知识问答
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={reindexing}
+                onClick={() => void handleReindexKnowledge()}
+                className="oa-btn-ghost h-7 px-2.5 text-[11px] disabled:opacity-60"
+              >
+                {reindexing ? (
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Database className="h-3 w-3 text-[#2356D8]" />
+                )}
+                {reindexing ? '重建中...' : '重建向量索引'}
+              </button>
+              <button
+                type="button"
+                onClick={addKnowledgeEntry}
+                className="oa-btn-brand h-7 px-2.5 text-[11px]"
+              >
+                <Plus className="h-3 w-3" />
+                新增知识问答
+              </button>
+            </div>
           }
         >
           {activeKnowledgeItems.length === 0 ? (
@@ -586,6 +652,17 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                       </button>
 
                       <div className="flex items-center gap-2">
+                        {(() => {
+                          const vis: AiKnowledgeVisibility = entry.visibility || 'public';
+                          const meta = VISIBILITY_META[vis];
+                          return (
+                            <span
+                              className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${meta.cls}`}
+                            >
+                              {meta.label}
+                            </span>
+                          );
+                        })()}
                         <span className="hidden shrink-0 items-center rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-slate-500 ring-1 ring-inset ring-slate-200/80 sm:inline-flex">
                           {entryKeywords.length} 个关键词
                         </span>
@@ -639,7 +716,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                           className="overflow-hidden"
                         >
-                          <div className="grid grid-cols-1 gap-3 border-t border-[#EDF2F7] bg-white px-3.5 py-4 sm:grid-cols-3 sm:px-5">
+                          <div className="grid grid-cols-1 gap-3 border-t border-[#EDF2F7] bg-white px-3.5 py-4 sm:grid-cols-4 sm:px-5">
                             <div>
                               <label className="mb-1 block text-[11px] font-medium text-slate-500">
                                 知识标题
@@ -666,6 +743,24 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                             </div>
                             <div>
                               <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                                可见范围
+                              </label>
+                              <select
+                                value={entry.visibility || 'public'}
+                                onChange={(e) =>
+                                  updateKnowledgeEntry(entry.id, {
+                                    visibility: e.target.value as AiKnowledgeVisibility,
+                                  })
+                                }
+                                className="oa-input h-8 py-1"
+                              >
+                                <option value="public">全司公开</option>
+                                <option value="department">部门可见</option>
+                                <option value="private">仅本人可见</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-medium text-slate-500">
                                 触发关键词（逗号分隔）
                               </label>
                               <input
@@ -681,7 +776,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                                 className="oa-input h-8 py-1"
                               />
                             </div>
-                            <div className="sm:col-span-3">
+                            <div className="sm:col-span-4">
                               <label className="mb-1 block text-[11px] font-medium text-slate-500">
                                 标准答复内容
                               </label>
@@ -897,7 +992,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             </div>
           }
         >
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
             <div>
               <label className="mb-1 block font-medium text-slate-600">数字助理名称</label>
               <input
@@ -907,14 +1002,42 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
               />
             </div>
             <div>
-              <label className="mb-1 block font-medium text-slate-600">归属部门</label>
+              <label className="mb-1 block font-medium text-slate-600">归属部门（权限范围）</label>
+              <select
+                value={activeAgent.deptId || ''}
+                onChange={(e) => {
+                  const nextDeptId = e.target.value;
+                  const matched = deptOptions.find((d) => d.id === nextDeptId);
+                  updateAgent(activeAgent.id, {
+                    deptId: nextDeptId,
+                    ...(matched && (!activeAgent.department || activeAgent.department === '自定义部门')
+                      ? { department: matched.name }
+                      : {}),
+                  });
+                }}
+                className="oa-input"
+              >
+                <option value="">全司通用（不限部门）</option>
+                {activeAgent.deptId &&
+                  !deptOptions.some((d) => d.id === activeAgent.deptId) && (
+                    <option value={activeAgent.deptId}>{activeAgent.deptId}</option>
+                  )}
+                {deptOptions.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-slate-600">部门展示标签</label>
               <input
                 value={activeAgent.department}
                 onChange={(e) => updateAgent(activeAgent.id, { department: e.target.value })}
                 className="oa-input"
               />
             </div>
-            <div className="sm:col-span-2">
+            <div className="sm:col-span-3">
               <label className="mb-1 block font-medium text-slate-600">职责一句话简介</label>
               <input
                 value={activeAgent.tagline}
@@ -922,7 +1045,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 className="oa-input"
               />
             </div>
-            <div className="sm:col-span-2">
+            <div className="sm:col-span-3">
               <label className="mb-1 block font-medium text-slate-600">欢迎开场白</label>
               <textarea
                 rows={2}
@@ -931,18 +1054,22 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 className="oa-input"
               />
             </div>
-            <div className="sm:col-span-2">
-              <label className="mb-1 block font-medium text-slate-600">
-                角色人设提示词
-              </label>
+            <div className="sm:col-span-3">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="font-medium text-slate-600">角色人设提示词</label>
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                  <Check className="h-2.5 w-2.5" />
+                  已实时注入对话链路
+                </span>
+              </div>
               <textarea
-                rows={2}
+                rows={3}
                 value={activeAgent.systemPrompt}
                 onChange={(e) => updateAgent(activeAgent.id, { systemPrompt: e.target.value })}
                 className="oa-input"
               />
             </div>
-            <div className="sm:col-span-2">
+            <div className="sm:col-span-3">
               <label className="mb-1 block font-medium text-slate-600">
                 快捷推荐提问（每行一条）
               </label>
@@ -1089,6 +1216,35 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                       </div>
                     </div>
                   </div>
+
+                  <div className="mt-3 flex items-center justify-between gap-3 border-t border-[#EDF2F7] pt-3">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-900">允许内网私有化地址</div>
+                      <div className="text-[11px] text-slate-400">
+                        开启后允许连接局域网或本机部署的模型服务（如 10.x / 192.168.x / 127.0.0.1）
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(draft.llm.allowPrivateNetwork)}
+                      onClick={() =>
+                        setDraft((p) => ({
+                          ...p,
+                          llm: { ...p.llm, allowPrivateNetwork: !p.llm.allowPrivateNetwork },
+                        }))
+                      }
+                      className={`relative flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                        draft.llm.allowPrivateNetwork ? 'justify-end bg-[#2356D8]' : 'justify-start bg-slate-300'
+                      }`}
+                    >
+                      <motion.span
+                        layout
+                        transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                        className="h-4 w-4 rounded-full bg-white shadow-sm"
+                      />
+                    </button>
+                  </div>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -1155,10 +1311,10 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
           type="button"
           onClick={() => {
             aiAssistantApi.clearSessionCustomApiKey();
-            if (isRemoteApiMode()) setDraft(cloneAiPlatformConfig(saved));
+            if (isRemoteApiMode()) setDraft(sanitizeDraftConfig(cloneAiPlatformConfig(saved)));
             else {
               resetAiPlatformConfig();
-              setDraft(sanitizePlatformConfig(cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG)));
+              setDraft(sanitizeDraftConfig(cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG)));
             }
             setNewApiKeyInput('');
             setClearApiKeyFlag(false);

@@ -17,6 +17,11 @@ import { Modal } from '@/components/common/Modal';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { useViewport } from '@/hooks/useViewport';
 import {
+  DEFAULT_CONTRACT_TEMPLATES,
+  listPublicContractTemplates,
+  type ContractTemplateItem,
+} from '@/services/api/businessRules.api';
+import {
   clearPersistedSealSnapshot,
   downloadStandardContractPdf,
   formatContractDate,
@@ -80,13 +85,50 @@ function toChineseRmb(amount: number): string {
   return `${result || '零'}元${fraction || '整'}`;
 }
 
+function toChineseClauseNumber(n: number): string {
+  const nums = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+  if (n <= 0) return '一';
+  if (n < 10) return nums[n];
+  if (n === 10) return '十';
+  if (n < 20) return `十${nums[n % 10]}`;
+  const tens = Math.floor(n / 10);
+  const ones = n % 10;
+  return `${nums[tens]}十${ones ? nums[ones] : ''}`;
+}
+
+function resolveSealPurposeText(companyName: string, sealText: string): string {
+  const raw = (sealText || '').trim();
+  if (!raw) return '合同专用章';
+  if (companyName && raw.startsWith(companyName)) {
+    const stripped = raw.slice(companyName.length).trim();
+    return stripped || '合同专用章';
+  }
+  return raw;
+}
+
+function getShortCompanyLabel(companyName: string): string {
+  const cleaned = (companyName || '')
+    .replace(/^(深圳市|广东省|北京市|上海市|广州市|杭州市|成都市)/, '')
+    .replace(/(信息技术|网络科技|科技|有限|股份|责任|公司)+$/g, '')
+    .trim();
+  return (cleaned || companyName || '众安信息').slice(0, 5);
+}
+
 /**
  * 正式矢量电子合同专用章（SVG 弧形排版 + 矢量五角星，零 Unicode 符号）
  */
-const ElectronicContractSealSvg: React.FC<{ sealNo: string }> = ({ sealNo }) => {
+const ElectronicContractSealSvg: React.FC<{
+  companyName: string;
+  sealText: string;
+  sealNo: string;
+}> = ({ companyName, sealText, sealNo }) => {
   const uid = useId().replace(/:/g, '');
   const topArcId = `seal-top-arc-${uid}`;
   const bottomArcId = `seal-bottom-arc-${uid}`;
+  const safeCompany = (companyName || '深圳市众安信息技术有限公司').trim();
+  const purposeLabel = resolveSealPurposeText(safeCompany, sealText);
+  const companyFontSize = safeCompany.length > 16 ? 12 : safeCompany.length > 13 ? 13.2 : 14.5;
+  const companyLetterSpacing = safeCompany.length > 16 ? 1.4 : safeCompany.length > 13 ? 2 : 2.8;
 
   return (
     <svg
@@ -102,9 +144,14 @@ const ElectronicContractSealSvg: React.FC<{ sealNo: string }> = ({ sealNo }) => 
       <circle cx="90" cy="90" r="83" fill="rgba(220,38,38,0.03)" stroke="#C81E1E" strokeWidth="4.2" />
       <circle cx="90" cy="90" r="76" fill="none" stroke="#C81E1E" strokeWidth="1.2" strokeOpacity="0.72" />
       {/* 上弧公司全称 */}
-      <text fill="#C81E1E" fontSize="14.5" fontWeight="700" letterSpacing="2.8">
+      <text
+        fill="#C81E1E"
+        fontSize={companyFontSize}
+        fontWeight="700"
+        letterSpacing={companyLetterSpacing}
+      >
         <textPath href={`#${topArcId}`} startOffset="50%" textAnchor="middle">
-          深圳市众安信息技术有限公司
+          {safeCompany}
         </textPath>
       </text>
       {/* 中心标准矢量五角星 */}
@@ -118,11 +165,11 @@ const ElectronicContractSealSvg: React.FC<{ sealNo: string }> = ({ sealNo }) => 
         y="129"
         textAnchor="middle"
         fill="#C81E1E"
-        fontSize="14.5"
+        fontSize={purposeLabel.length > 6 ? '11.5' : '14.5'}
         fontWeight="800"
-        letterSpacing="2"
+        letterSpacing={purposeLabel.length > 6 ? '1' : '2'}
       >
-        合同专用章
+        {purposeLabel}
       </text>
       {/* 防伪编码 */}
       <text fill="#C81E1E" fontSize="8.8" fontWeight="600" letterSpacing="1.2" opacity="0.88">
@@ -137,7 +184,7 @@ const ElectronicContractSealSvg: React.FC<{ sealNo: string }> = ({ sealNo }) => 
 /**
  * 右侧页边电子骑缝章（半圆切边 SVG）
  */
-const PerforationSealSvg: React.FC = () => (
+const PerforationSealSvg: React.FC<{ companyName: string }> = ({ companyName }) => (
   <svg
     viewBox="0 0 52 120"
     className="h-28 w-12 select-none"
@@ -157,7 +204,7 @@ const PerforationSealSvg: React.FC = () => (
         transform="rotate(-90 -15 0)"
         letterSpacing="0.5"
       >
-        骑缝章·众安信息
+        骑缝章·{getShortCompanyLabel(companyName)}
       </text>
     </g>
   </svg>
@@ -176,6 +223,11 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
   const currentDetail = initialContract && detail?.contract?.id === initialContract.id ? detail : null;
   const contract = currentDetail?.contract ?? initialContract;
   const { user, projects, customers, hasPermission, pushToast } = useOAStore();
+  const [templateState, setTemplateState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [templates, setTemplates] = useState<ContractTemplateItem[]>(DEFAULT_CONTRACT_TEMPLATES);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
+    DEFAULT_CONTRACT_TEMPLATES[0].id
+  );
   const [templateType, setTemplateType] = useState<'sales' | 'service'>('sales');
   const [includePerforation, setIncludePerforation] = useState(true);
   const [sealSnapshot, setSealSnapshot] = useState<ContractSealSnapshot | null>(null);
@@ -191,22 +243,57 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const paperRef = useRef<HTMLDivElement | null>(null);
 
+  // 加载后台配置的制式合同模板（remote 走 /api/v1/commerce/contract-templates，mock 读取本地最新配置）
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    setTemplateState('loading');
+    void listPublicContractTemplates({ forceRefresh: true, signal: controller.signal })
+      .then((list) => {
+        if (controller.signal.aborted) return;
+        const activeList = list.filter((t) => t.enabled !== false);
+        setTemplates(activeList);
+        setTemplateState('ready');
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setTemplateState('error');
+      });
+    return () => controller.abort();
+  }, [open]);
+
+  const pickPreferredTemplate = (
+    list: ContractTemplateItem[],
+    preferredType: 'sales' | 'service'
+  ): ContractTemplateItem => {
+    return (
+      list.find((t) => t.templateType === preferredType && t.isDefault) ||
+      list.find((t) => t.templateType === preferredType) ||
+      list.find((t) => t.isDefault) ||
+      list[0] ||
+      DEFAULT_CONTRACT_TEMPLATES[0]
+    );
+  };
+
   useEffect(() => {
     if (!open || !contract) return;
     setZoomMode('fit');
     const saved = remote ? currentDetail?.sealedSnapshot : getPersistedSealSnapshot(contract.id);
+    const preferredType: 'sales' | 'service' = saved
+      ? saved.templateType || 'sales'
+      : contract.title.includes('续保') || contract.title.includes('维保')
+      ? 'service'
+      : 'sales';
     if (saved) {
       setSealSnapshot(saved);
-      setTemplateType(saved.templateType || 'sales');
       setIncludePerforation(saved.includePerforationSeal !== false);
     } else {
       setSealSnapshot(null);
-      setTemplateType(
-        contract.title.includes('续保') || contract.title.includes('维保') ? 'service' : 'sales'
-      );
       setIncludePerforation(true);
     }
-  }, [open, contract, currentDetail, remote]);
+    setTemplateType(preferredType);
+    const matched = pickPreferredTemplate(templates, preferredType);
+    setSelectedTemplateId(matched.id);
+  }, [open, contract, currentDetail, remote, templates]);
 
   useEffect(() => {
     setDetail(null);
@@ -256,10 +343,10 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
       window.clearTimeout(timerId);
       ro.disconnect();
     };
-  }, [open, contract?.id, templateType, includePerforation, sealSnapshot, zoomMode, containerWidth, currentDetail]);
+  }, [open, contract?.id, selectedTemplateId, templateType, includePerforation, sealSnapshot, zoomMode, containerWidth, currentDetail]);
 
   if (!contract) return null;
-  if (remote && !currentDetail) {
+  if (remote && !currentDetail?.sealedSnapshot && (!currentDetail || templateState !== 'ready' || !templates.length)) {
     return (
       <Modal
         open={open}
@@ -268,23 +355,39 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
         maxWidthClass="max-w-4xl"
       >
         <div role="status" className="py-12 text-center text-sm text-slate-500">
-          {loadFailed ? '未能读取合同明细，请重新打开' : '正在读取合同明细…'}
+          {loadFailed || templateState === 'error' ? '读取失败，请重新打开合同'
+            : templateState === 'ready' && !templates.length ? '暂无可用合同模板' : '正在读取合同…'}
         </div>
       </Modal>
     );
   }
 
+  const activeTemplate =
+    (sealSnapshot?.contractId === contract.id && sealSnapshot.templateSnapshot) || currentDetail?.sealedSnapshot?.templateSnapshot ||
+    templates.find((t) => t.id === selectedTemplateId) ||
+    pickPreferredTemplate(templates, templateType);
   const canDownload = hasPermission('data:download');
   const linkedProject = remote
     ? undefined
     : projects.find((p) => p.id === contract.linkedProjectId || p.customerName === contract.customer);
-  const matchedCustomer = remote ? undefined : customers.find((c) => c.name === contract.customer);
+  const matchedCustomer = customers.find((c) => c.name === contract.customer);
   const amount = contract.amount || 0;
-  const downPay = Math.round(amount * 0.3);
-  const arrivePay = Math.round(amount * 0.6);
-  const finalPay = Math.max(0, amount - downPay - arrivePay);
+  const paymentTermDays = (contract as NormalizedSalesContractRow).paymentTermDays || 0;
+  const effectiveMilestones = activeTemplate.paymentMilestones;
+  const milestoneRatioTotal = effectiveMilestones.reduce((s, m) => s + (Number(m.ratio) || 0), 0);
+  let allocatedMilestoneAmount = 0;
+  const computedMilestones = effectiveMilestones.map((m, idx) => {
+    const isLast = idx === effectiveMilestones.length - 1;
+    const itemAmount =
+      isLast && Math.round(milestoneRatioTotal) === 100
+        ? Math.max(0, amount - allocatedMilestoneAmount)
+        : Math.round((amount * (Number(m.ratio) || 0)) / 100);
+    allocatedMilestoneAmount += itemAmount;
+    return { ...m, amount: itemAmount };
+  });
+  const effectiveClauses = activeTemplate.clauses;
   const deliveryAddr =
-    contract.deliveryAddress || matchedCustomer?.address || '深圳市南山区高新科技园核心数据中心机房';
+    contract.deliveryAddress || matchedCustomer?.address || '按甲方指定收货地址交付';
 
   const lineItems = remote
     ? (currentDetail?.items || []).map((line, index) => ({
@@ -376,7 +479,10 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
     try {
       const res = await signStandardContract(contract.id, {
         contractCode: contract.code,
-        templateType,
+        templateType: activeTemplate.templateType === 'service' ? 'service' : 'sales',
+        templateId: activeTemplate.id,
+        templateCode: activeTemplate.code,
+        templateUpdatedAt: activeTemplate.updatedAt,
         includePerforationSeal: includePerforation,
         signerName: user?.name || contract.owner,
         deliveryAddress: remote ? undefined : deliveryAddr,
@@ -457,7 +563,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
       {/* 页眉编号栏 */}
       <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-2.5 text-[10.5px] text-slate-400 tabular-nums">
         <span className="font-mono">NO. {contract.code}</span>
-        <span>深圳市众安信息技术有限公司 · 标准制式文本</span>
+        <span>{activeTemplate.companyName} · 标准制式文本</span>
         <span>第 1 页 / 共 1 页</span>
       </div>
 
@@ -471,7 +577,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
             transition={{ type: 'spring', stiffness: 420, damping: 28 }}
             className="pointer-events-none absolute right-0 top-1/2 z-10 -translate-y-1/2 mix-blend-multiply"
           >
-            <PerforationSealSvg />
+            <PerforationSealSvg companyName={activeTemplate.companyName} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -479,59 +585,54 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
       {/* 正式合同居中标题 */}
       <div className="border-b-2 border-slate-900 py-5 text-center">
         <div className="text-[10px] font-semibold tracking-[0.3em] text-slate-400">
-          {templateType === 'sales'
-            ? 'STANDARD COMMERCIAL SALES AGREEMENT'
-            : 'STANDARD MAINTENANCE & TECHNICAL SERVICE AGREEMENT'}
+          {activeTemplate.templateType === 'service'
+            ? 'STANDARD MAINTENANCE & TECHNICAL SERVICE AGREEMENT'
+            : 'STANDARD COMMERCIAL SALES AGREEMENT'}
         </div>
         <h2 className="mt-1.5 font-serif text-[20px] font-bold tracking-[0.14em] text-slate-900">
-          {templateType === 'sales'
-            ? '网络安全产品购销及技术服务合同'
-            : '年度安全运维与技术维保服务合同'}
+          {activeTemplate.name}
         </h2>
         <div className="mt-2.5 flex flex-wrap items-center justify-center gap-5 text-[11px] text-slate-500 tabular-nums">
           <span>合同编号：{contract.code}</span>
           <span>
             {remote ? '创建日期' : '签订日期'}：{formattedDateZh}
           </span>
-          {!remote && <span>签订地点：广东省深圳市</span>}
+          {paymentTermDays > 0 && <span>约定账期：{paymentTermDays} 天</span>}
         </div>
       </div>
 
-      {remote ? (
-        <div className="mt-5 space-y-1">
-          <div className="font-semibold">{contract.title}</div>
-          <div>{contract.customer}</div>
-          <div>账期 {(contract as NormalizedSalesContractRow).paymentTermDays || 0} 天</div>
-        </div>
-      ) : (
-        <>
-          {/* 甲乙双方签约主体信息（固定纸面双栏排版） */}
-          <div className="mt-5 grid grid-cols-2 gap-4 border-b border-[#E2E8F0] pb-5">
-            <div className="space-y-1">
-              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
-                甲方（采购方 / 需方）
-              </div>
-              <div className="text-[13.5px] font-bold text-slate-900">{contract.customer}</div>
-              <div className="text-[11px] text-slate-600">收货地址：{deliveryAddr}</div>
-              <div className="text-[11px] text-slate-500">
-                业务对接：{matchedCustomer?.contacts?.[0]?.name || '信息中心负责人'}
-              </div>
-            </div>
-            <div className="space-y-1 border-l border-[#EDF2F7] pl-4">
-              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
-                乙方（供应方 / 供方）
-              </div>
-              <div className="text-[13.5px] font-bold text-slate-900">
-                深圳市众安信息技术有限公司
-              </div>
-              <div className="text-[11px] text-slate-600">开户银行：招商银行深圳高新园支行</div>
-              <div className="text-[11px] text-slate-500 tabular-nums">
-                客户经理：{contract.owner} · 信用代码 91440300MA5D88291X
-              </div>
-            </div>
+      {/* 甲乙双方签约主体信息（remote 与 mock 双模一致展示配置好的签约主体与金融账户信息） */}
+      <div className="mt-5 grid grid-cols-2 gap-4 border-b border-[#E2E8F0] pb-5">
+        <div className="space-y-1">
+          <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+            甲方（采购方 / 需方）
           </div>
-        </>
-      )}
+          <div className="text-[13.5px] font-bold text-slate-900">{contract.customer}</div>
+          <div className="text-[11px] text-slate-600">合同标的：{contract.title}</div>
+          <div className="text-[11px] text-slate-600">收货地址：{deliveryAddr}</div>
+          <div className="text-[11px] text-slate-500">
+            业务对接：{matchedCustomer?.contacts?.[0]?.name || '甲方授权联系人'}
+          </div>
+        </div>
+        <div className="space-y-1 border-l border-[#EDF2F7] pl-4">
+          <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+            乙方（供应方 / 供方）
+          </div>
+          <div className="text-[13.5px] font-bold text-slate-900">
+            {activeTemplate.companyName}
+          </div>
+          {activeTemplate.bankName && (
+            <div className="text-[11px] text-slate-600">
+              开户银行：{activeTemplate.bankName}
+              {activeTemplate.bankAccount ? ` · ${activeTemplate.bankAccount}` : ''}
+            </div>
+          )}
+          <div className="text-[11px] text-slate-500 tabular-nums">
+            客户经理：{contract.owner}
+            {activeTemplate.taxNo ? ` · 信用代码 ${activeTemplate.taxNo}` : ''}
+          </div>
+        </div>
+      </div>
 
       {/* 第一条 产品配置及价款明细 */}
       <div className="mt-5">
@@ -612,37 +713,32 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
         </table>
       </div>
 
-      {!remote && (
-        <>
-          {/* 核心法务条款 */}
-          <div className="mt-5 space-y-2.5 text-[11.5px] leading-[1.75] text-slate-700">
-            <div>
-              <strong className="text-slate-900">第二条 付款节点与结算方式：</strong>
-              双方采用对公银行转账结算：（1）本合同生效后 5 个工作日内，甲方支付合同总额 30% 首付款，即人民币 ¥
+      {/* 核心法务条款（消费合同模板中的付款节点比例与法务条款） */}
+      <div className="mt-5 space-y-2.5 text-[11.5px] leading-[1.75] text-slate-700">
+        {computedMilestones.length > 0 && <div>
+          <strong className="text-slate-900">第二条 付款节点与结算方式：</strong>
+          双方采用对公银行转账结算：
+          {computedMilestones.map((m, idx) => (
+            <React.Fragment key={`${m.name}-${idx}`}>
+              （{idx + 1}）{m.trigger ? `${m.trigger}，` : ''}甲方支付合同总额{' '}
+              <span className="font-semibold tabular-nums text-slate-900">{m.ratio}%</span>{' '}
+              {m.name}，即人民币 ¥
               <span className="font-semibold tabular-nums text-slate-900">
-                {downPay.toLocaleString('zh-CN')}
+                {m.amount.toLocaleString('zh-CN')}
               </span>
-              ；（2）设备运抵指定机房并签收后 10 个工作日内，支付 60% 到货款，即人民币 ¥
-              <span className="font-semibold tabular-nums text-slate-900">
-                {arrivePay.toLocaleString('zh-CN')}
-              </span>
-              ；（3）终验合格且乙方开具全额增值税专用发票后，支付 10% 尾款，即人民币 ¥
-              <span className="font-semibold tabular-nums text-slate-900">
-                {finalPay.toLocaleString('zh-CN')}
-              </span>
-              。
-            </div>
-            <div>
-              <strong className="text-slate-900">第三条 交付验收与质保服务：</strong>
-              乙方按约定工期完成设备供货、上架调试及验收文档移交；质保期内提供 7×24 小时 400 热线响应、故障备件先行置换及定期安全巡检服务。
-            </div>
-            <div>
-              <strong className="text-slate-900">第四条 保密义务与生效条款：</strong>
-              双方对本合同所涉价格、网络拓扑及业务信息承担保密义务。本合同自双方盖章或电子用印之日起生效，电子签章文本与纸质原件具有同等法律效力。
-            </div>
+              {idx === computedMilestones.length - 1 ? '。' : '；'}
+            </React.Fragment>
+          ))}
+        </div>}
+        {effectiveClauses.map((clause, idx) => (
+          <div key={`${clause.title}-${idx}`}>
+            <strong className="text-slate-900">
+              第{toChineseClauseNumber(idx + (computedMilestones.length ? 3 : 2))}条 {clause.title}：
+            </strong>
+            {clause.content}
           </div>
-        </>
-      )}
+        ))}
+      </div>
 
       {/* 落款与电子签章区 */}
       <div
@@ -659,7 +755,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
 
         <div className="relative space-y-2.5">
           <div className="text-[12.5px] font-bold text-slate-900">
-            乙方（盖章）：深圳市众安信息技术有限公司
+            乙方（盖章）：{activeTemplate.companyName}
           </div>
           <div className="text-slate-600">
             授权代表签字：
@@ -678,7 +774,11 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
                 transition={{ type: 'spring', stiffness: 460, damping: 26 }}
                 className="pointer-events-none absolute -top-2 right-2 mix-blend-multiply"
               >
-                <ElectronicContractSealSvg sealNo={sealSnapshot.sealNo} />
+                <ElectronicContractSealSvg
+                  companyName={activeTemplate.companyName}
+                  sealText={activeTemplate.sealText}
+                  sealNo={sealSnapshot.sealNo || activeTemplate.sealCode}
+                />
               </motion.div>
             )}
           </AnimatePresence>
@@ -799,27 +899,25 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
     >
       {/* 顶部控制条（支持窄屏等比适应屏宽 / 原比例一键切换，打印时隐藏） */}
       <div className="no-print mb-2.5 flex flex-col gap-2 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs sm:mb-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5 sm:px-4 sm:py-2.5">
-        <div className="flex items-center gap-2">
-          <span className="hidden font-medium text-slate-500 sm:inline">制式模板</span>
-          <div className="ax-segmented flex w-full flex-nowrap sm:w-auto">
-            {(
-              [
-                { value: 'sales', label: '产品购销合同' },
-                { value: 'service', label: '维保服务合同' },
-              ] as const
-            ).map((opt) => (
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="hidden shrink-0 font-medium text-slate-500 sm:inline">制式模板</span>
+          <div className="ax-segmented no-scrollbar flex w-full flex-nowrap overflow-x-auto sm:w-auto">
+            {(isRemotelyArchived ? [activeTemplate] : templates).map((tpl) => (
               <button
-                key={opt.value}
+                key={tpl.id}
                 type="button"
                 disabled={signing || isRemotelyArchived}
-                onClick={() => setTemplateType(opt.value)}
+                onClick={() => {
+                  setSelectedTemplateId(tpl.id);
+                  setTemplateType(tpl.templateType === 'service' ? 'service' : 'sales');
+                }}
                 className={`min-h-[30px] flex-1 whitespace-nowrap rounded-[6px] px-2.5 py-1 text-xs transition sm:min-h-0 sm:flex-none ${
-                  templateType === opt.value
+                  activeTemplate.id === tpl.id
                     ? 'bg-white font-semibold text-[#1D46B8] shadow-sm ring-1 ring-[#C7D8FE]'
                     : 'font-medium text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {opt.label}
+                {tpl.name}
               </button>
             ))}
           </div>

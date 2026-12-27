@@ -11,6 +11,7 @@ import {
 import {
   Braces,
   CheckCircle2,
+  Link2,
   Lock,
   Plus,
   RefreshCw,
@@ -26,6 +27,11 @@ import {
   type SysConfigValueType,
   type UpsertSysConfigPayload,
 } from '@/services/api/adminFoundation.api';
+import {
+  getConfigBindingStatus,
+  patchMockRuntimeSettings,
+  type ConfigBindingStatusItem,
+} from '@/services/api/runtimeConfig.api';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { DuoOrbitRefreshIcon, DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
 import { MobilePaginationBar } from '@/components/admin/AdminMobilePrimitives';
@@ -120,7 +126,7 @@ const MOCK_INITIAL_CONFIGS: SysConfigItem[] = [
   },
   {
     id: 'cfg-7',
-    configKey: 'workflow.approval.sla_hours',
+    configKey: 'workflow.default_sla_hours',
     configName: '审批节点超时提醒阈值（小时）',
     configGroup: '合同与流程',
     configValue: '24',
@@ -188,13 +194,14 @@ function tryFormatJson(raw: string): { valid: boolean; pretty: string } {
 }
 
 export const AdminConfigManagePage: React.FC = () => {
-  const { pushToast, setWatermarkEnabled } = useOAStore();
+  const { pushToast, setWatermarkEnabled, refreshRuntimeConfig } = useOAStore();
   const { width: viewportWidth } = useViewport();
   const isWideDesktop = viewportWidth >= 1280;
 
   const [configs, setConfigs] = useState<SysConfigItem[]>(() =>
     API_MODE === 'mock' ? MOCK_INITIAL_CONFIGS : []
   );
+  const [bindingMap, setBindingMap] = useState<Record<string, ConfigBindingStatusItem>>({});
   const [loading, setLoading] = useState(false);
   const [groupFilter, setGroupFilter] = useState<string>('ALL');
   const [keyword, setKeyword] = useState('');
@@ -215,15 +222,32 @@ export const AdminConfigManagePage: React.FC = () => {
   const loadConfigs = useCallback(async () => {
     if (API_MODE === 'mock') {
       setConfigs((prev) => (prev.length > 0 ? prev : MOCK_INITIAL_CONFIGS));
+      try {
+        const bindings = await getConfigBindingStatus();
+        setBindingMap(bindings);
+      } catch {
+        // ignore mock binding fallback
+      }
       return;
     }
     setLoading(true);
     try {
-      const items = await listAdminConfigs();
-      setConfigs(items);
-      const watermarkConfig = items.find((item) => item.configKey === 'security.watermark.enabled');
-      if (watermarkConfig) {
-        setWatermarkEnabled(watermarkConfig.configValue.trim().toLowerCase() === 'true');
+      const [itemsRes, bindingRes] = await Promise.allSettled([
+        listAdminConfigs(),
+        getConfigBindingStatus(),
+      ]);
+      if (itemsRes.status === 'fulfilled') {
+        const items = itemsRes.value;
+        setConfigs(items);
+        const watermarkConfig = items.find((item) => item.configKey === 'security.watermark.enabled');
+        if (watermarkConfig) {
+          setWatermarkEnabled(watermarkConfig.configValue.trim().toLowerCase() === 'true');
+        }
+      } else {
+        throw itemsRes.reason;
+      }
+      if (bindingRes.status === 'fulfilled') {
+        setBindingMap(bindingRes.value);
       }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '加载参数配置失败', 'error');
@@ -314,17 +338,19 @@ export const AdminConfigManagePage: React.FC = () => {
       if (API_MODE === 'mock') {
         setConfigs((prev) => prev.filter((c) => c.id !== item.id));
         pushToast(`已删除参数「${item.configName}」`, 'success');
+        void refreshRuntimeConfig();
         return;
       }
       try {
         await deleteAdminConfig(item.id);
         pushToast(`已删除参数「${item.configName}」`, 'success');
         await loadConfigs();
+        void refreshRuntimeConfig();
       } catch (err) {
         pushToast(err instanceof Error ? err.message : '删除参数失败', 'error');
       }
     },
-    [loadConfigs, pushToast]
+    [loadConfigs, pushToast, refreshRuntimeConfig]
   );
 
   const handleSaveConfig = async () => {
@@ -406,8 +432,21 @@ export const AdminConfigManagePage: React.FC = () => {
           pushToast(`已创建参数「${payload.configName}」`, 'success');
         }
         if (payload.configKey === 'security.watermark.enabled') {
-          setWatermarkEnabled(payload.configValue.trim().toLowerCase() === 'true');
+          const enabled = payload.configValue.trim().toLowerCase() === 'true';
+          setWatermarkEnabled(enabled);
+          patchMockRuntimeSettings({ watermarkEnabled: enabled });
+        } else if (payload.configKey === 'sales.margin.redline_pct') {
+          patchMockRuntimeSettings({ defaultMarginRedlinePct: Number(payload.configValue) || 18 });
+        } else if (payload.configKey === 'workflow.default_sla_hours') {
+          patchMockRuntimeSettings({ defaultWorkflowSlaHours: Number(payload.configValue) || 24 });
+        } else if (payload.configKey === 'sales.pool.recycle_days') {
+          patchMockRuntimeSettings({ poolRecycleDays: Number(payload.configValue) || 30 });
+        } else if (payload.configKey === 'operation.renewal.notice_days') {
+          patchMockRuntimeSettings({ renewalNoticeDays: Number(payload.configValue) || 90 });
+        } else if (payload.configKey === 'contract.prefix') {
+          patchMockRuntimeSettings({ contractPrefix: payload.configValue });
         }
+        void refreshRuntimeConfig();
         setDrawerOpen(false);
         return;
       }
@@ -423,6 +462,7 @@ export const AdminConfigManagePage: React.FC = () => {
       }
       setDrawerOpen(false);
       await loadConfigs();
+      void refreshRuntimeConfig();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '保存参数失败', 'error');
     } finally {
@@ -554,6 +594,30 @@ export const AdminConfigManagePage: React.FC = () => {
         },
       },
       {
+        title: '生效模块',
+        key: 'bindingStatus',
+        width: 196,
+        render: (_, record) => {
+          const binding = bindingMap[record.configKey];
+          if (binding?.bound && binding.consumers.length > 0) {
+            const summary = binding.consumers.join(' / ');
+            return (
+              <Tooltip title={`已接入：${summary}`}>
+                <span className="inline-flex max-w-full items-center gap-1 rounded-md bg-emerald-50/80 px-2 py-0.5 text-[11px] font-medium text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                  <Link2 className="h-3 w-3 shrink-0" />
+                  <span className="min-w-0 truncate">已接入：{summary}</span>
+                </span>
+              </Tooltip>
+            );
+          }
+          return (
+            <span className="inline-flex items-center rounded-md bg-[#F1F5F9] px-2 py-0.5 text-[11px] font-medium text-slate-400 ring-1 ring-inset ring-slate-200/70">
+              {binding ? '未绑定模块' : '自定义扩展'}
+            </span>
+          );
+        },
+      },
+      {
         title: '类型',
         dataIndex: 'valueType',
         key: 'valueType',
@@ -641,7 +705,7 @@ export const AdminConfigManagePage: React.FC = () => {
         ),
       },
     ],
-    [handleDeleteConfig, isWideDesktop, openDrawer, pushToast]
+    [bindingMap, handleDeleteConfig, isWideDesktop, openDrawer, pushToast]
   );
 
   const hasFilter = groupFilter !== 'ALL' || keyword.trim().length > 0;
@@ -842,6 +906,21 @@ export const AdminConfigManagePage: React.FC = () => {
                       {typeMeta.label}
                     </span>
                   </div>
+
+                  {(() => {
+                    const binding = bindingMap[record.configKey];
+                    if (binding?.bound && binding.consumers.length > 0) {
+                      return (
+                        <div className="mt-2">
+                          <span className="inline-flex max-w-full items-center gap-1 rounded-md bg-emerald-50/80 px-2 py-0.5 text-[11px] font-medium text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                            <Link2 className="h-3 w-3 shrink-0" />
+                            <span className="truncate">已接入：{binding.consumers.join(' / ')}</span>
+                          </span>
+                        </div>
+                      );
+                    }
+                    return null;
+                  })()}
 
                   {record.remark && (
                     <p className="mt-2 line-clamp-2 text-[11.5px] text-slate-500">

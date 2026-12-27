@@ -1,6 +1,13 @@
 import type { FeatureKey } from '@/config/editions';
 import { INITIAL_DELEGATIONS, INITIAL_WORKFLOW_TASKS, WORKFLOW_TEMPLATES } from '@/mock/workflows';
 import { API_MODE, GO_API_ENDPOINTS, request } from '@/services/http';
+import {
+  getMockWorkflowTemplateByCode,
+  listMockWorkflowTemplatesSync,
+  type WorkflowFormFieldConfig,
+  type WorkflowNodeConfig,
+  type WorkflowTimeoutAction,
+} from '@/services/api/workflowConfig.api';
 import type {
   ApiMeta,
   ApprovalLogEntry,
@@ -14,6 +21,16 @@ import type {
   WorkItemResult,
 } from '@/types/oa';
 import { getNowMinuteStr, getTodayStr } from '@/utils/date';
+
+export type WorkflowTemplateWithConfig = WorkflowTemplate & {
+  enabled?: boolean;
+  slaHours?: number;
+  version?: number;
+  allowSelfSelectCc?: boolean;
+  timeoutAction?: WorkflowTimeoutAction;
+  nodes?: WorkflowNodeConfig[];
+  formSchema?: WorkflowFormFieldConfig[];
+};
 
 export type WorkflowViewMode =
   | 'todo'
@@ -104,6 +121,8 @@ export interface StartInstancePayload {
   items?: EquipmentLineItem[];
   urgency?: string;
   remark?: string;
+  formData?: Record<string, unknown>;
+  ccUserIds?: string[];
   idempotencyKey?: string;
 }
 
@@ -135,6 +154,23 @@ export interface CreateDelegationResult {
   idempotencyKey: string;
 }
 
+export interface UpdateDelegationPayload {
+  delegator?: string;
+  delegatorId?: string;
+  delegatee: string;
+  delegateeId?: string;
+  type: WorkflowDelegation['type'];
+  startDate: string;
+  endDate: string;
+  scope: string;
+  templateCodes?: string[];
+  status?: WorkflowDelegation['status'];
+}
+
+export interface UpdateDelegationResult {
+  delegation: WorkflowDelegation;
+}
+
 export interface DelegationCycleCheckResult {
   hasCycle: boolean;
   reason?: string;
@@ -155,7 +191,39 @@ const TEST_GARBAGE_PATTERN = /^(test_|测试应用|测试-|111$|ceshi)/i;
 
 export const WORKFLOW_MUTATED_EVENT = 'oa:workflow-mutated';
 
+let remoteTemplatesCache: Map<string, WorkflowTemplateWithConfig> = new Map();
+
+export function getCachedTemplateConfig(code: string): WorkflowTemplateWithConfig | undefined {
+  if (API_MODE !== 'remote') {
+    const mockTpl = getMockWorkflowTemplateByCode(code);
+    if (!mockTpl) return undefined;
+    const base = TEMPLATE_BY_CODE.get(code);
+    return {
+      id: base?.id || mockTpl.code,
+      code: mockTpl.code,
+      name: mockTpl.name,
+      category: mockTpl.category,
+      subCategory: base?.subCategory,
+      description: mockTpl.description,
+      iconColor: base?.iconColor || 'bg-blue-600',
+      avgDays: formatSlaHoursToAvgDays(mockTpl.slaHours),
+      frequent: mockTpl.isHot,
+      featureKey: (mockTpl.featureKey || base?.featureKey) as FeatureKey | undefined,
+      hidden: mockTpl.hidden,
+      enabled: mockTpl.enabled,
+      slaHours: mockTpl.slaHours,
+      version: mockTpl.version,
+      allowSelfSelectCc: mockTpl.allowSelfSelectCc,
+      timeoutAction: mockTpl.timeoutAction,
+      nodes: mockTpl.nodes,
+      formSchema: mockTpl.formSchema,
+    };
+  }
+  return remoteTemplatesCache.get(code);
+}
+
 export function notifyWorkflowMutated(): void {
+  remoteTemplatesCache = new Map();
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(WORKFLOW_MUTATED_EVENT));
   }
@@ -174,6 +242,7 @@ export function resolveCanonicalUserId(username?: string, fallbackId?: string): 
 }
 
 export function formatSlaHoursToAvgDays(slaHours?: number | null): string {
+  if (typeof slaHours === 'number' && slaHours <= 0) return '系统默认';
   if (typeof slaHours !== 'number' || !Number.isFinite(slaHours) || slaHours <= 0) {
     return '1.0天';
   }
@@ -414,7 +483,13 @@ interface BackendTemplateRecord {
   isHot?: boolean;
   frequent?: boolean;
   featureKey?: string;
+  enabled?: boolean;
   hidden?: boolean;
+  version?: number;
+  allowSelfSelectCc?: boolean;
+  timeoutAction?: WorkflowTimeoutAction;
+  nodes?: WorkflowNodeConfig[];
+  formSchema?: WorkflowFormFieldConfig[];
 }
 
 interface BackendDelegationRecord {
@@ -645,7 +720,27 @@ export type WorkflowDetail = WorkflowTaskItem & {
   applicationFields?: { label: string; value: string }[];
 };
 
-function applicationFields(form: Record<string, unknown>) {
+const KNOWN_SYSTEM_FORM_KEYS = new Set([
+  'date',
+  'supplierName',
+  'linkedContractCode',
+  'customerName',
+  'customerId',
+  'brand',
+  'businessType',
+  'paymentTermDays',
+  'expiryDate',
+  'items',
+  'urgency',
+  'remark',
+  'linkedProjectId',
+  'projectId',
+  'marginRate',
+  'ccUserIds',
+  'selectedApprovers',
+]);
+
+function applicationFields(form: Record<string, unknown>, templateCode?: string) {
   const fields: { label: string; value: string }[] = [];
   const add = (label: string, value: unknown) => {
     if (typeof value === 'string' && value.trim()) fields.push({ label, value });
@@ -672,6 +767,23 @@ function applicationFields(form: Record<string, unknown>) {
         add(row.productName, `${quantity}${amount}`);
       }
     }
+  }
+  const schema = templateCode ? getCachedTemplateConfig(templateCode)?.formSchema || [] : [];
+  const labelByKey = new Map(schema.map((f) => [f.key, f]));
+  for (const [k, rawVal] of Object.entries(form)) {
+    if (KNOWN_SYSTEM_FORM_KEYS.has(k) || rawVal === undefined || rawVal === null || rawVal === '') continue;
+    if (typeof rawVal === 'object') continue;
+    const def = labelByKey.get(k);
+    const label = def?.label || k;
+    const formatted =
+      typeof rawVal === 'boolean'
+        ? rawVal
+          ? '是'
+          : '否'
+        : def?.unit
+        ? `${String(rawVal)} ${def.unit}`
+        : String(rawVal);
+    if (formatted.trim()) fields.push({ label, value: formatted });
   }
   return fields;
 }
@@ -746,7 +858,7 @@ function mapBackendInstanceDetail(payload: BackendInstanceDetail | BackendTaskRe
       customerName,
       marginRate,
       linkedProjectId,
-      applicationFields: applicationFields(formObj),
+      applicationFields: applicationFields(formObj, inst.templateCode),
       returnNodes: rawNodes.flatMap((node, index) =>
         index < activeIdx && node.label && (node.type === 'SUBMIT' || (node.type === 'APPROVE' &&
           rawNodes.filter((n) => n.label === node.label).length === 1 &&
@@ -760,7 +872,7 @@ function mapBackendInstanceDetail(payload: BackendInstanceDetail | BackendTaskRe
   return mapBackendTaskItem(payload as BackendTaskRecord);
 }
 
-export function mapBackendTemplate(raw: BackendTemplateRecord): WorkflowTemplate {
+export function mapBackendTemplate(raw: BackendTemplateRecord): WorkflowTemplateWithConfig {
   const fallback = TEMPLATE_BY_CODE.get(raw.code);
   return {
     id: raw.id || raw.code,
@@ -773,7 +885,14 @@ export function mapBackendTemplate(raw: BackendTemplateRecord): WorkflowTemplate
     avgDays: raw.avgDays || formatSlaHoursToAvgDays(raw.slaHours),
     frequent: Boolean(raw.frequent ?? raw.isHot),
     featureKey: (raw.featureKey || fallback?.featureKey) as FeatureKey | undefined,
-    hidden: raw.hidden,
+    enabled: raw.enabled !== false,
+    hidden: Boolean(raw.hidden),
+    slaHours: raw.slaHours,
+    version: raw.version,
+    allowSelfSelectCc: raw.allowSelfSelectCc !== false,
+    timeoutAction: raw.timeoutAction,
+    nodes: Array.isArray(raw.nodes) ? raw.nodes : undefined,
+    formSchema: Array.isArray(raw.formSchema) ? raw.formSchema : [],
   };
 }
 
@@ -861,12 +980,12 @@ export function isTestGarbageTemplate(tpl: Pick<WorkflowTemplate, 'code' | 'name
   );
 }
 
-export function sanitizeOfficialTemplates(
-  templates: WorkflowTemplate[],
+export function sanitizeOfficialTemplates<T extends WorkflowTemplateWithConfig>(
+  templates: T[],
   isFeatureEnabled?: (key: FeatureKey) => boolean
-): WorkflowTemplate[] {
+): T[] {
   return templates.filter((tpl) => {
-    if (tpl.hidden || isTestGarbageTemplate(tpl)) return false;
+    if (tpl.enabled === false || tpl.hidden || isTestGarbageTemplate(tpl)) return false;
     if (isFeatureEnabled && tpl.featureKey && !isFeatureEnabled(tpl.featureKey)) {
       return false;
     }
@@ -886,7 +1005,8 @@ export function detectDelegationCycle(
   delegator: string,
   delegatee: string,
   existingDelegations: WorkflowDelegation[],
-  dateRange?: { startDate?: string; endDate?: string }
+  dateRange?: { startDate?: string; endDate?: string },
+  excludeId?: string
 ): DelegationCycleCheckResult {
   const from = delegator.trim();
   const to = delegatee.trim();
@@ -913,6 +1033,7 @@ export function detectDelegationCycle(
   // 构建生效中且时间段重叠的有向图
   const graph = new Map<string, string[]>();
   for (const rule of existingDelegations) {
+    if (excludeId && rule.id === excludeId) continue;
     if (rule.status === '已停用' || rule.status === '已到期') continue;
     if (!datesOverlap(dateRange?.startDate, dateRange?.endDate, rule.startDate, rule.endDate)) {
       continue;
@@ -1217,14 +1338,38 @@ export async function batchApprove(
 /**
  * 6. 获取 33 条正式业务流程模板目录（自动清洗测试垃圾模板并遵守 FeatureGate）
  */
-export async function listTemplates(options: ListTemplatesOptions = {}): Promise<WorkflowTemplate[]> {
+export async function listTemplates(options: ListTemplatesOptions = {}): Promise<WorkflowTemplateWithConfig[]> {
   const checker = options.includeDisabled ? undefined : options.isFeatureEnabled;
   if (API_MODE === 'remote') {
     const res = await request<BackendTemplateRecord[]>(GO_API_ENDPOINTS.workflows.templates);
     const mapped = (Array.isArray(res.data) ? res.data : []).map(mapBackendTemplate);
+    remoteTemplatesCache = new Map(mapped.map((tpl) => [tpl.code, tpl]));
     return sanitizeOfficialTemplates(mapped, checker);
   }
-  return sanitizeOfficialTemplates(WORKFLOW_TEMPLATES, checker);
+  const mockTemplates: WorkflowTemplateWithConfig[] = listMockWorkflowTemplatesSync().map((item) => {
+    const base = TEMPLATE_BY_CODE.get(item.code);
+    return {
+      id: base?.id || item.code,
+      code: item.code,
+      name: item.name,
+      category: item.category,
+      subCategory: base?.subCategory,
+      description: item.description,
+      iconColor: base?.iconColor || 'bg-blue-600',
+      avgDays: formatSlaHoursToAvgDays(item.slaHours),
+      frequent: item.isHot,
+      featureKey: (item.featureKey || base?.featureKey) as FeatureKey | undefined,
+      enabled: item.enabled,
+      hidden: item.hidden,
+      slaHours: item.slaHours,
+      version: item.version,
+      allowSelfSelectCc: item.allowSelfSelectCc,
+      timeoutAction: item.timeoutAction,
+      nodes: item.nodes,
+      formSchema: item.formSchema,
+    };
+  });
+  return sanitizeOfficialTemplates(mockTemplates, checker);
 }
 
 /**
@@ -1235,6 +1380,7 @@ export async function startInstance(payload: StartInstancePayload): Promise<Star
   return runIdempotent(`start:${key}`, async () => {
     if (API_MODE === 'remote') {
       const formData: Record<string, unknown> = {
+        ...(payload.formData || {}),
         urgency: payload.urgency || '常规',
         ...(payload.customerName ? { customerName: payload.customerName } : {}),
         ...(payload.linkedProjectId ? { linkedProjectId: payload.linkedProjectId } : {}),
@@ -1261,6 +1407,9 @@ export async function startInstance(payload: StartInstancePayload): Promise<Star
           relatedBizType: payload.linkedProjectId ? 'project' : '',
           relatedBizId: payload.linkedProjectId || '',
           formData,
+          ...(Array.isArray(payload.ccUserIds) && payload.ccUserIds.length > 0
+            ? { ccUserIds: payload.ccUserIds }
+            : {}),
           idempotencyKey: key,
         }),
       });
@@ -1354,7 +1503,69 @@ export async function createDelegation(
 }
 
 /**
- * 10. 删除流程委托规则
+ * 10. 编辑更新流程委托规则（对接 PUT /workflows/delegations/:id）
+ */
+export async function updateWorkflowDelegation(
+  id: string,
+  payload: UpdateDelegationPayload,
+  existingDelegations: WorkflowDelegation[] = INITIAL_DELEGATIONS
+): Promise<UpdateDelegationResult> {
+  const delegatorName = payload.delegator || existingDelegations.find((d) => d.id === id)?.delegator || '';
+  if (delegatorName) {
+    const cycleCheck = detectDelegationCycle(
+      delegatorName,
+      payload.delegatee,
+      existingDelegations,
+      { startDate: payload.startDate, endDate: payload.endDate },
+      id
+    );
+    if (cycleCheck.hasCycle) {
+      throw new Error(cycleCheck.reason || '检测到循环委托规则，无法保存');
+    }
+  }
+
+  if (API_MODE === 'remote') {
+    const res = await request<BackendDelegationRecord>(
+      `${GO_API_ENDPOINTS.workflows.delegations}/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          delegator: payload.delegator,
+          delegatorId: payload.delegatorId,
+          delegatee: payload.delegatee,
+          delegateeId: payload.delegateeId,
+          type: payload.type,
+          startDate: payload.startDate,
+          endDate: payload.endDate,
+          scope: payload.scope,
+          templateCodes: payload.templateCodes,
+          status: payload.status,
+        }),
+      }
+    );
+    if (!res.data?.id) throw new Error('未收到更新结果，请刷新后确认');
+    return { delegation: mapBackendDelegation(res.data) };
+  }
+
+  const today = getTodayStr();
+  const status: WorkflowDelegation['status'] =
+    payload.status || (payload.endDate && payload.endDate < today ? '已到期' : '生效中');
+  return {
+    delegation: {
+      id,
+      delegator: delegatorName || '-',
+      delegatee: payload.delegatee,
+      type: payload.type,
+      startDate: payload.startDate,
+      endDate: payload.endDate,
+      status,
+      scope: payload.scope,
+    },
+  };
+}
+
+/**
+ * 11. 删除流程委托规则
  */
 export async function deleteDelegation(id: string): Promise<{ deleted: boolean; id: string }> {
   if (API_MODE === 'remote') {
@@ -1376,6 +1587,7 @@ export const workflowApi = {
   startInstance,
   listDelegations,
   createDelegation,
+  updateWorkflowDelegation,
   deleteDelegation,
   detectDelegationCycle,
   sanitizeOfficialTemplates,

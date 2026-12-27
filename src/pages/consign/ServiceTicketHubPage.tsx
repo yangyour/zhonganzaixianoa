@@ -53,6 +53,7 @@ import {
   type SortState,
 } from '@/components/ui/TableKit';
 import {
+  DEFAULT_SERVICE_TICKET_RULE_SET,
   INSPECTION_STAGES,
   TICKET_400_STAGES,
   WECOM_SCREENSHOT_SAMPLES,
@@ -61,6 +62,7 @@ import {
   createInspection as apiCreateInspection,
   dispatchMspTicket as apiDispatchMspTicket,
   evaluateAssetWarranty,
+  getPublicServiceTicketRules,
   getPushedRenewalSnSet,
   inferVendorBrandFromText,
   list400Tickets,
@@ -79,21 +81,19 @@ import {
   upsertWecomBinding as apiUpsertWecomBinding,
   makeIdempotencyKey,
   type MspSyncedTicket,
+  type ServiceTicketRuleSet,
   type SnWarrantyLookupResult,
+  type Ticket400Row,
+  type WecomBindingItem,
   type WecomScreenshotSample,
 } from '@/services/api/serviceTicket.api';
+import { useStaffDirectory } from '@/services/api/staffDirectory.api';
 import { API_MODE } from '@/services/http';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
-import type { CustomerAssetItem, HubRow, WecomGroupBinding } from '@/types/oa';
+import type { CustomerAssetItem, HubRow } from '@/types/oa';
 import { getTodayStr } from '@/utils/date';
 
 const BRAND_OPTIONS = ['深信服', '华为', '长亭', 'IP-guard', '天融信', '安恒', '华三', '腾讯云', '阿里云'] as const;
-
-const WECOM_QUICK_REPLIES = [
-  '已收到，正在远程接入排查日志，请稍候。',
-  '策略规则已调整放行，请业务侧复测确认。',
-  '请补充提供设备当前告警截图与发生时间点。',
-] as const;
 
 type ViewTab = '400' | 'msp' | 'inspection';
 
@@ -108,25 +108,101 @@ function extractHealthScore(row: HubRow): number | null {
   return null;
 }
 
-function resolveTicketSlaBadge(row: HubRow): {
+function formatSlaDuration(totalMinutes: number): string {
+  const mins = Math.max(0, Math.round(totalMinutes));
+  if (mins < 60) return `${mins}m`;
+  const hours = mins / 60;
+  if (hours < 24) return `${hours >= 10 ? Math.round(hours) : hours.toFixed(1)}h`;
+  const days = Math.floor(hours / 24);
+  const remH = Math.round(hours % 24);
+  return remH > 0 ? `${days}天${remH}h` : `${days}天`;
+}
+
+function formatDeadlineTime(iso?: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 16).replace('T', ' ');
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const h = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${m}-${day} ${h}:${min}`;
+}
+
+function resolveRealTicketSlaBadge(
+  row: Ticket400Row,
+  nowMs: number,
+  ruleSet: ServiceTicketRuleSet
+): {
   tone: 'overdue' | 'soon' | 'normal' | 'done';
   label: string;
   value: string;
 } {
-  if (row.status === '完成') {
-    return { tone: 'done', label: 'SLA', value: '已闭环' };
+  if (row.status === '完成' || row.slaStatus === 'MET') {
+    return { tone: 'done', label: 'SLA', value: '已达标' };
   }
-  const combined = `${row.title} ${row.extra || ''}`;
-  if (/紧急|中断|宕机|断网/.test(combined)) {
-    return { tone: 'overdue', label: 'SLA', value: '剩 1.5h' };
+
+  let remainMins: number | null =
+    typeof row.slaRemainingMinutes === 'number' && Number.isFinite(row.slaRemainingMinutes)
+      ? row.slaRemainingMinutes
+      : null;
+
+  const targetIso =
+    !row.firstRespondedAt && row.responseDeadlineAt && row.status === '启动'
+      ? row.responseDeadlineAt
+      : row.resolveDeadlineAt || row.responseDeadlineAt;
+
+  if (targetIso) {
+    const deadlineMs = Date.parse(targetIso);
+    if (Number.isFinite(deadlineMs)) {
+      remainMins = Math.round((deadlineMs - nowMs) / 60_000);
+    }
+  } else if (API_MODE !== 'remote' && row.date) {
+    // Mock 模式下依据配置化的 SLA 时限和建单日期计算真实剩余分钟数
+    const priority: '紧急' | '高优' | '常规' =
+      row.severity === '紧急' || (row.extra || '').includes('[紧急]')
+        ? '紧急'
+        : row.severity === '高优' || (row.extra || '').includes('[高优]')
+        ? '高优'
+        : '常规';
+    const matchedRule =
+      ruleSet.slaByPriority.find((s) => s.priority === priority) || ruleSet.slaByPriority[2];
+    const startMs = Date.parse(`${row.date}T09:00:00`);
+    if (Number.isFinite(startMs) && matchedRule) {
+      const deadlineMs = startMs + matchedRule.resolveHours * 3_600_000;
+      remainMins = Math.round((deadlineMs - nowMs) / 60_000);
+    }
   }
-  if (/高优|高危|告警|丢包/.test(combined) || row.status === '启动') {
-    return { tone: 'soon', label: 'SLA', value: '剩 3.5h' };
+
+  if (row.slaStatus === 'OVERDUE' || (remainMins !== null && remainMins < 0)) {
+    const overdueMins = remainMins !== null ? Math.abs(remainMins) : 0;
+    return {
+      tone: 'overdue',
+      label: 'SLA',
+      value: overdueMins > 0 ? `已超期 ${formatSlaDuration(overdueMins)}` : '已超期',
+    };
   }
+
+  if (row.slaStatus === 'WARNING' || (remainMins !== null && remainMins <= 120)) {
+    return {
+      tone: 'soon',
+      label: 'SLA',
+      value: remainMins !== null ? `临期 剩 ${formatSlaDuration(remainMins)}` : '临期预警',
+    };
+  }
+
+  if (remainMins !== null) {
+    return {
+      tone: 'normal',
+      label: 'SLA',
+      value: `剩 ${formatSlaDuration(remainMins)}`,
+    };
+  }
+
   return {
     tone: 'normal',
     label: 'SLA',
-    value: (row.progress || 0) >= 75 ? '剩 12h' : '剩 8.0h',
+    value: '正常计时',
   };
 }
 
@@ -153,6 +229,40 @@ export const ServiceTicketHubPage: React.FC = () => {
 
   const wecomEnabled = isFeatureEnabled('integration.wecomTicket');
   const mspEnabled = isFeatureEnabled('integration.msp');
+
+  const { staff: staffDirectory } = useStaffDirectory(true);
+  const [serviceRules, setServiceRules] = useState<ServiceTicketRuleSet>(
+    DEFAULT_SERVICE_TICKET_RULE_SET
+  );
+  const [slaNowMs, setSlaNowMs] = useState<number>(() => Date.now());
+  const [mockBindingAssignees, setMockBindingAssignees] = useState<
+    Record<string, { id: string; name: string }>
+  >({});
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void getPublicServiceTicketRules(controller.signal)
+      .then((rules) => {
+        if (!controller.signal.aborted) {
+          setServiceRules(rules);
+          if (rules.defaultAssigneeName) {
+            setNew400Owner((prev) => prev || rules.defaultAssigneeName);
+          }
+          if (rules.categories[0]) {
+            setNew400Category((prev) => prev || rules.categories[0]);
+          }
+        }
+      })
+      .catch(() => {
+        // fallback to defaults
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setSlaNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const storeServiceRows = getVisibleHubRows('serviceManage');
   const remote = API_MODE === 'remote';
@@ -194,10 +304,10 @@ export const ServiceTicketHubPage: React.FC = () => {
   visibleMspTicketsRef.current = visibleMspTickets;
 
   // Remote 模式下的服务端数据覆盖层（Mock 模式下为 null，直接使用本地聚合数据）
-  const [remote400Rows, setRemote400Rows] = useState<HubRow[] | null>(null);
+  const [remote400Rows, setRemote400Rows] = useState<Ticket400Row[] | null>(null);
   const [remoteInspectionRows, setRemoteInspectionRows] = useState<HubRow[] | null>(null);
   const [remoteMspRows, setRemoteMspRows] = useState<MspSyncedTicket[] | null>(null);
-  const [remoteBindings, setRemoteBindings] = useState<WecomGroupBinding[] | null>(null);
+  const [remoteBindings, setRemoteBindings] = useState<WecomBindingItem[] | null>(null);
   const [remoteCoreLoading, setRemoteCoreLoading] = useState(API_MODE === 'remote');
 
   // 本地新建巡检同步触发器与品牌/SN 补充映射（确保新工单同样渲染 VendorLogo 与 SN）
@@ -238,6 +348,7 @@ export const ServiceTicketHubPage: React.FC = () => {
   );
   const [bindProduct, setBindProduct] = useState('深信服 AF/EDR');
   const [bindChannel, setBindChannel] = useState('企微群-VIP服务通道');
+  const [bindDefaultAssigneeId, setBindDefaultAssigneeId] = useState('');
   const [bindAutoCreate, setBindAutoCreate] = useState(true);
   const [savingBinding, setSavingBinding] = useState(false);
 
@@ -277,6 +388,7 @@ export const ServiceTicketHubPage: React.FC = () => {
   const [new400Brand, setNew400Brand] = useState<string>('深信服');
   const [new400Sn, setNew400Sn] = useState('');
   const [new400Title, setNew400Title] = useState('');
+  const [new400Category, setNew400Category] = useState(DEFAULT_SERVICE_TICKET_RULE_SET.categories[0]);
   const [new400Priority, setNew400Priority] = useState<'常规' | '高优' | '紧急'>('常规');
   const [new400Owner, setNew400Owner] = useState('何志伟');
   const [new400Desc, setNew400Desc] = useState('');
@@ -381,8 +493,32 @@ export const ServiceTicketHubPage: React.FC = () => {
     return () => controller.abort();
   }, [mspEnabled]);
 
+  const staffNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of staffDirectory) {
+      map.set(s.id, s.name);
+      if (s.username) map.set(`user:${s.username}`, s.name);
+    }
+    return map;
+  }, [staffDirectory]);
+
   // 聚合与补充数据（统一合并 remote / store / local persisted）
-  const wecomBindings = remote ? remoteBindings ?? [] : storeWecomBindings;
+  const wecomBindings: WecomBindingItem[] = useMemo(() => {
+    const base: WecomBindingItem[] = remote ? remoteBindings ?? [] : storeWecomBindings;
+    return base.map((b) => {
+      const localOverride = !remote ? mockBindingAssignees[b.groupName] || mockBindingAssignees[b.id] : undefined;
+      const assigneeId = b.defaultAssigneeId || localOverride?.id || '';
+      const assigneeName =
+        b.defaultAssigneeName ||
+        localOverride?.name ||
+        (assigneeId ? staffNameById.get(assigneeId) || '' : '');
+      return {
+        ...b,
+        defaultAssigneeId: assigneeId,
+        defaultAssigneeName: assigneeName,
+      };
+    });
+  }, [remote, remoteBindings, storeWecomBindings, mockBindingAssignees, staffNameById]);
   const mspTickets = remote ? remoteMspRows ?? [] : visibleMspTickets;
 
   const enrichRow = useCallback(
@@ -942,6 +1078,7 @@ export const ServiceTicketHubPage: React.FC = () => {
     try {
       const extra = [
         `[${new400Priority}]`,
+        new400Category ? `[${new400Category}]` : '',
         manual400SnLookup?.warranty?.isExpired
           ? `设备维保已到期（${manual400SnLookup.asset?.serviceEnd}）· 紧急受理`
           : '',
@@ -954,9 +1091,10 @@ export const ServiceTicketHubPage: React.FC = () => {
         customerId: customers.find(c => c.name === new400Customer)?.id,
         customer: new400Customer,
         title: new400Title.trim(),
+        category: new400Category,
         brand: new400Brand,
         snCode: new400Sn.trim() || undefined,
-        owner: new400Owner,
+        owner: new400Owner || serviceRules.defaultAssigneeName,
         ticketSource: '400热线',
         priority: new400Priority,
         extra,
@@ -1187,6 +1325,7 @@ export const ServiceTicketHubPage: React.FC = () => {
     setBindCustomer(customers[0]?.name || '');
     setBindProduct('深信服 AF/EDR');
     setBindChannel(remote ? '' : '企微群-VIP服务通道');
+    setBindDefaultAssigneeId(serviceRules.defaultAssigneeId || '');
     setBindAutoCreate(true);
   };
 
@@ -1197,6 +1336,7 @@ export const ServiceTicketHubPage: React.FC = () => {
     }
     setSavingBinding(true);
     try {
+      const selectedStaff = staffDirectory.find((s) => s.id === bindDefaultAssigneeId);
       const payload = {
         id: editingBindingId || undefined,
         chatId: bindChatId.trim(),
@@ -1205,6 +1345,8 @@ export const ServiceTicketHubPage: React.FC = () => {
         channelName: bindChannel.trim(),
         customerName: bindCustomer,
         productLine: bindProduct.trim() || '深信服安全托管',
+        defaultAssigneeId: bindDefaultAssigneeId.trim(),
+        defaultAssigneeName: selectedStaff?.name || '',
         autoCreate: bindAutoCreate,
       };
       const res = await apiUpsertWecomBinding(payload);
@@ -1218,6 +1360,18 @@ export const ServiceTicketHubPage: React.FC = () => {
         });
         pushToast('企微群绑定已保存', 'success');
       } else {
+        if (payload.defaultAssigneeId) {
+          setMockBindingAssignees((prev) => ({
+            ...prev,
+            [payload.groupName]: {
+              id: payload.defaultAssigneeId,
+              name: payload.defaultAssigneeName,
+            },
+            ...(payload.id
+              ? { [payload.id]: { id: payload.defaultAssigneeId, name: payload.defaultAssigneeName } }
+              : {}),
+          }));
+        }
         syncWecomBindingToStore(payload);
       }
       resetBindingForm();
@@ -1228,11 +1382,13 @@ export const ServiceTicketHubPage: React.FC = () => {
     }
   };
 
-  const handleToggleBindingAuto = async (binding: WecomGroupBinding) => {
+  const handleToggleBindingAuto = async (binding: WecomBindingItem) => {
     const updated = {
       ...binding,
       autoCreate: !binding.autoCreate,
-      chatId: resolveStoredWecomChatId(binding.groupName, binding.id),
+      chatId: binding.chatId || resolveStoredWecomChatId(binding.groupName, binding.id),
+      defaultAssigneeId: binding.defaultAssigneeId || '',
+      defaultAssigneeName: binding.defaultAssigneeName || '',
     };
     try {
       const res = await apiUpsertWecomBinding(updated);
@@ -1725,9 +1881,11 @@ export const ServiceTicketHubPage: React.FC = () => {
                     const linkedAsset = row.snCode
                       ? assetBySnMap.get(row.snCode.toLowerCase())
                       : undefined;
-                    const warranty = linkedAsset ? evaluateAssetWarranty(linkedAsset) : null;
+                    const warranty = linkedAsset
+                      ? evaluateAssetWarranty(linkedAsset, undefined, serviceRules.warrantyNoticeDays)
+                      : null;
                     const replyCount = row.wecomReplies?.length || 0;
-                    const sla = resolveTicketSlaBadge(row);
+                    const sla = resolveRealTicketSlaBadge(row as Ticket400Row, slaNowMs, serviceRules);
                     const curIdx = TICKET_400_STAGES.indexOf(
                       row.status as (typeof TICKET_400_STAGES)[number]
                     );
@@ -1955,8 +2113,23 @@ export const ServiceTicketHubPage: React.FC = () => {
                               <AvatarChip name={row.owner} showName size="sm" />
                             </td>
                             <td className="whitespace-nowrap px-2 py-2.5">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <StatusBadge value={row.status} />
+                                {(() => {
+                                  const rowSla = resolveRealTicketSlaBadge(
+                                    row as Ticket400Row,
+                                    slaNowMs,
+                                    serviceRules
+                                  );
+                                  return (
+                                    <SlaBadge
+                                      tone={rowSla.tone}
+                                      label={rowSla.label}
+                                      value={rowSla.value}
+                                      compact
+                                    />
+                                  );
+                                })()}
                                 <span className="hidden xl:inline-flex">
                                   <ProgressBar value={row.progress || 25} widthClass="w-10" />
                                 </span>
@@ -2642,14 +2815,26 @@ export const ServiceTicketHubPage: React.FC = () => {
                             </span>
                           ) : (
                             (() => {
-                              const sla = resolveTicketSlaBadge(activeRow);
+                              const ticketRow = activeRow as Ticket400Row;
+                              const sla = resolveRealTicketSlaBadge(ticketRow, slaNowMs, serviceRules);
                               return (
-                                <SlaBadge
-                                  tone={sla.tone}
-                                  label={sla.label}
-                                  value={sla.value}
-                                  compact
-                                />
+                                <div className="space-y-1">
+                                  <SlaBadge
+                                    tone={sla.tone}
+                                    label={sla.label}
+                                    value={sla.value}
+                                    compact
+                                  />
+                                  {(ticketRow.responseDeadlineAt || ticketRow.resolveDeadlineAt) && (
+                                    <div className="text-[10.5px] tabular-nums text-slate-400">
+                                      {ticketRow.firstRespondedAt
+                                        ? `已响应 · 解决截止 ${formatDeadlineTime(ticketRow.resolveDeadlineAt)}`
+                                        : ticketRow.responseDeadlineAt
+                                        ? `响应截止 ${formatDeadlineTime(ticketRow.responseDeadlineAt)}`
+                                        : `解决截止 ${formatDeadlineTime(ticketRow.resolveDeadlineAt)}`}
+                                    </div>
+                                  )}
+                                </div>
                               );
                             })()
                           )}
@@ -2872,9 +3057,9 @@ export const ServiceTicketHubPage: React.FC = () => {
                         ))}
                       </div>
 
-                      {/* 快捷常用答复（手机单行横滑不换行堆砌） */}
+                      {/* 快捷常用答复（消费 /rules/public/serviceticket 配置） */}
                       <div className="-mx-0.5 mt-2.5 flex flex-nowrap gap-1.5 overflow-x-auto px-0.5 pb-0.5 no-scrollbar sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
-                        {WECOM_QUICK_REPLIES.map((preset) => (
+                        {serviceRules.quickReplies.map((preset) => (
                           <button
                             key={preset}
                             type="button"
@@ -3572,23 +3757,29 @@ export const ServiceTicketHubPage: React.FC = () => {
                         </button>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        {!remote ? (
-                          <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
-                            <VendorLogo brand={inferred} size="xs" />
-                            <span>{b.productLine}</span>
-                          </span>
-                        ) : (
-                          <span />
-                        )}
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+                          {!remote && (
+                            <span className="inline-flex items-center gap-1.5">
+                              <VendorLogo brand={inferred} size="xs" />
+                              <span>{b.productLine}</span>
+                            </span>
+                          )}
+                          {b.defaultAssigneeName && (
+                            <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
+                              指派：{b.defaultAssigneeName}
+                            </span>
+                          )}
+                        </div>
                         <button
                           type="button"
                           onClick={() => {
                             setEditingBindingId(b.id);
                             setBindGroupName(b.groupName);
-                            setBindChatId(resolveStoredWecomChatId(b.groupName, b.id) || '');
+                            setBindChatId(b.chatId || resolveStoredWecomChatId(b.groupName, b.id) || '');
                             setBindCustomer(b.customerName);
                             setBindProduct(b.productLine);
                             setBindChannel(b.channelName);
+                            setBindDefaultAssigneeId(b.defaultAssigneeId || '');
                             setBindAutoCreate(b.autoCreate);
                           }}
                           className="font-semibold text-[#2356D8]"
@@ -3608,6 +3799,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                     <th className="pl-3.5 pr-2 py-2">企微客户群</th>
                     <th className="px-2 py-2">归属客户</th>
                     {!remote && <th className="px-2 py-2">产品线</th>}
+                    <th className="px-2 py-2">默认处理人</th>
                     <th className="px-2 py-2 text-center">截图建单</th>
                     <th className="pl-2 pr-3.5 py-2 text-right">操作</th>
                   </tr>
@@ -3628,6 +3820,13 @@ export const ServiceTicketHubPage: React.FC = () => {
                             <span className="text-slate-600">{b.productLine}</span>
                           </div>
                         </td>}
+                        <td className="px-2 py-2 text-slate-600">
+                          {b.defaultAssigneeName ? (
+                            <AvatarChip name={b.defaultAssigneeName} showName size="sm" />
+                          ) : (
+                            <span className="text-slate-400">按默认规则</span>
+                          )}
+                        </td>
                         <td className="px-2 py-2 text-center">
                           <button
                             type="button"
@@ -3647,10 +3846,11 @@ export const ServiceTicketHubPage: React.FC = () => {
                             onClick={() => {
                               setEditingBindingId(b.id);
                               setBindGroupName(b.groupName);
-                              setBindChatId(resolveStoredWecomChatId(b.groupName, b.id) || '');
+                              setBindChatId(b.chatId || resolveStoredWecomChatId(b.groupName, b.id) || '');
                               setBindCustomer(b.customerName);
                               setBindProduct(b.productLine);
                               setBindChannel(b.channelName);
+                              setBindDefaultAssigneeId(b.defaultAssigneeId || '');
                               setBindAutoCreate(b.autoCreate);
                             }}
                             className="font-medium text-[#2356D8] hover:underline"
@@ -3730,6 +3930,21 @@ export const ServiceTicketHubPage: React.FC = () => {
                     className="oa-input"
                   />
                 </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block font-medium text-slate-600">默认处理人</label>
+                  <select
+                    value={bindDefaultAssigneeId}
+                    onChange={(e) => setBindDefaultAssigneeId(e.target.value)}
+                    className="oa-input"
+                  >
+                    <option value="">不指定（沿用全局默认兜底处理人）</option>
+                    {staffDirectory.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.name} · {emp.deptName}（{emp.title}）
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <label className="inline-flex cursor-pointer items-center gap-2 text-slate-700">
                 <input
@@ -3795,7 +4010,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             </select>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 flex items-center justify-between font-medium text-slate-700">
                 <span>原厂品牌</span>
@@ -3809,6 +4024,20 @@ export const ServiceTicketHubPage: React.FC = () => {
                 {BRAND_OPTIONS.map((b) => (
                   <option key={b} value={b}>
                     {b}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-slate-700">故障分类</label>
+              <select
+                value={new400Category}
+                onChange={(e) => setNew400Category(e.target.value)}
+                className="oa-input"
+              >
+                {serviceRules.categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
                   </option>
                 ))}
               </select>
@@ -4114,9 +4343,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                     onChange={(e) => setMspCategory(e.target.value as MspSyncedTicket['category'])}
                     className="oa-input"
                   >
-                    {(
-                      ['威胁处置', '漏洞修复', '驻场/远程巡检', '安全策略变更', '重保值守'] as const
-                    ).map((cat) => (
+                    {serviceRules.mspCategories.map((cat) => (
                       <option key={cat} value={cat}>
                         {cat}
                       </option>

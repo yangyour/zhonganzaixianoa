@@ -9,6 +9,7 @@ import {
   Plus,
   ShieldCheck,
   Target,
+  Trash2,
   TrendingUp,
 } from 'lucide-react';
 import {
@@ -37,8 +38,11 @@ import { useViewport } from '@/hooks/useViewport';
 import {
   COVERAGE_ALERT_THRESHOLD,
   computeSalesTargetSandbox,
+  deleteSalesTarget as deleteSalesTargetApi,
+  getPublicKpiRules,
   getQuarterRatios,
   getSalesTargetSandbox,
+  listPublicVendorNames,
   upsertSalesTarget as upsertSalesTargetApi,
   type QuarterRatioConfig,
   type SalesTargetPeriod,
@@ -101,7 +105,12 @@ export const SalesTargetBoardPage: React.FC = () => {
   const [keyword, setKeyword] = useState('');
   const [editing, setEditing] = useState<SalesTargetRecord | null>(null);
   const [saving, setSaving] = useState(false);
+  const [brandChoices, setBrandChoices] = useState<string[]>(BRAND_CHOICES);
   const [newBrandName, setNewBrandName] = useState('安恒');
+  const [coverageThreshold, setCoverageThreshold] = useState<number>(COVERAGE_ALERT_THRESHOLD);
+  const [deletingTarget, setDeletingTarget] = useState<SalesTargetRecord | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+  const [localDeletedIds, setLocalDeletedIds] = useState<string[]>([]);
   const [revision,reload] = useState(0);
   const [fetchFailed,setFetchFailed] = useState(false);
   const [remoteSandbox, setRemoteSandbox] = useState<SalesTargetSandboxData | null>(null);
@@ -135,16 +144,40 @@ export const SalesTargetBoardPage: React.FC = () => {
     setKeyword('');
   }, [year, user?.id]);
 
+  useEffect(() => {
+    const ac = new AbortController();
+    listPublicVendorNames(BRAND_CHOICES, ac.signal).then((brands) => {
+      if (!ac.signal.aborted && brands.length > 0) {
+        setBrandChoices(brands);
+        setNewBrandName((prev) => (brands.includes(prev) ? prev : brands[0]));
+      }
+    });
+    getPublicKpiRules(ac.signal)
+      .then((res) => {
+        if (!ac.signal.aborted && res.data.coverageAlertMultiplier > 0) {
+          setCoverageThreshold(res.data.coverageAlertMultiplier);
+        }
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [user?.id]);
+
+  const effectiveLocalTargets = useMemo(
+    () => visibleSalesTargets.filter((t) => !localDeletedIds.includes(t.id)),
+    [visibleSalesTargets, localDeletedIds]
+  );
+
   const localSandbox = useMemo(
     () =>
       computeSalesTargetSandbox(
         { year, period, month, dept: deptFilter, keyword },
         {
-          salesTargets: visibleSalesTargets,
+          salesTargets: effectiveLocalTargets,
           salesContracts,
           projects: visibleProjects,
           quarterRatios: activeRatios,
           contractModuleEnabled: contractEnabled,
+          coverageThreshold,
         }
       ),
     [
@@ -153,11 +186,12 @@ export const SalesTargetBoardPage: React.FC = () => {
       month,
       deptFilter,
       keyword,
-      visibleSalesTargets,
+      effectiveLocalTargets,
       salesContracts,
       visibleProjects,
       activeRatios,
       contractEnabled,
+      coverageThreshold,
     ]
   );
 
@@ -171,11 +205,12 @@ export const SalesTargetBoardPage: React.FC = () => {
     getSalesTargetSandbox(
       { year, period, month, dept: deptFilter, keyword },
       {
-        salesTargets: visibleSalesTargets,
+        salesTargets: effectiveLocalTargets,
         salesContracts,
         projects: visibleProjects,
         quarterRatios: activeRatios,
         contractModuleEnabled: contractEnabled,
+        coverageThreshold,
       },
       ac.signal
     )
@@ -306,7 +341,7 @@ export const SalesTargetBoardPage: React.FC = () => {
             label: {
               position: 'insideStartTop',
               distance: [8, 4],
-              formatter: `${COVERAGE_ALERT_THRESHOLD}x 预警线`,
+              formatter: `${coverageThreshold}x 预警线`,
               fontSize: 10.5,
               fontWeight: 600,
               color: '#DC2626',
@@ -316,12 +351,12 @@ export const SalesTargetBoardPage: React.FC = () => {
               borderRadius: 99,
               padding: [2, 7],
             },
-            data: [{ yAxis: COVERAGE_ALERT_THRESHOLD }],
+            data: [{ yAxis: coverageThreshold }],
           },
         },
       ],
     };
-  }, [enrichedRows, isMobile]);
+  }, [enrichedRows, isMobile, coverageThreshold]);
 
   if (API_MODE === 'remote' && (fetchFailed || !remoteSandbox)) {
     return <PageShell>
@@ -352,6 +387,27 @@ export const SalesTargetBoardPage: React.FC = () => {
       setEditing(null);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteTarget = async () => {
+    if (!deletingTarget || deletingBusy) return;
+    setDeletingBusy(true);
+    try {
+      const res = await deleteSalesTargetApi(deletingTarget.id);
+      if (API_MODE === 'remote') {
+        if (res.source !== 'remote') {
+          pushToast(res.fallbackReason?.includes('403') ? '无权删除该目标' : '删除失败，请重试', 'error');
+          return;
+        }
+        reload((n) => n + 1);
+      } else {
+        setLocalDeletedIds((prev) => [...prev, deletingTarget.id]);
+      }
+      pushToast(`已删除 ${deletingTarget.owner} 的 ${deletingTarget.year} 年度目标`, 'success');
+      setDeletingTarget(null);
+    } finally {
+      setDeletingBusy(false);
     }
   };
 
@@ -414,7 +470,7 @@ export const SalesTargetBoardPage: React.FC = () => {
           }
           badge={
             summary.mustWinCoverage !== null && summary.isCoverageAlert
-              ? `低于 ${COVERAGE_ALERT_THRESHOLD}x`
+              ? `低于 ${coverageThreshold}x`
               : undefined
           }
           badgeTone="rose"
@@ -515,7 +571,7 @@ export const SalesTargetBoardPage: React.FC = () => {
       {enrichedRows.length > 0 && (
         <div className="px-3 pt-3 sm:px-4 lg:px-6">
           <SurfaceCard
-            title="个人目标 · 已签约 · 必签商机与 1.5x 覆盖线"
+            title={`个人目标 · 已签约 · 必签商机与 ${coverageThreshold}x 覆盖线`}
             icon={<BarChart3 className="h-3.5 w-3.5" />}
             tone="brand"
           >
@@ -563,20 +619,30 @@ export const SalesTargetBoardPage: React.FC = () => {
                     </div>
                   </div>
                   {canManage && (
-                    <ActionPill
-                      className="min-h-[34px] shrink-0 whitespace-nowrap"
-                      onClick={() =>
-                        setEditing({
-                          ...row.record,
-                          brandTargets: row.record.brandTargets.map((b) => ({ ...b })),
-                        })
-                      }
-                    >
-                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                        <Edit3 className="h-3 w-3 shrink-0" />
-                        <span>拆解</span>
-                      </span>
-                    </ActionPill>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <ActionPill
+                        className="min-h-[34px] shrink-0 whitespace-nowrap"
+                        onClick={() =>
+                          setEditing({
+                            ...row.record,
+                            brandTargets: row.record.brandTargets.map((b) => ({ ...b })),
+                          })
+                        }
+                      >
+                        <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                          <Edit3 className="h-3 w-3 shrink-0" />
+                          <span>拆解</span>
+                        </span>
+                      </ActionPill>
+                      <button
+                        type="button"
+                        aria-label={`删除 ${row.record.owner} 的目标`}
+                        onClick={() => setDeletingTarget(row.record)}
+                        className="flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-rose-200 bg-rose-50/70 text-[#DC2626] transition hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -762,20 +828,32 @@ export const SalesTargetBoardPage: React.FC = () => {
                       </div>
                     </td>
                     <td className="whitespace-nowrap pl-1.5 pr-3 py-3 text-right lg:pl-2 lg:pr-4">
-                      {canManage && <ActionPill
-                        className="whitespace-nowrap"
-                        onClick={() =>
-                          setEditing({
-                            ...row.record,
-                            brandTargets: row.record.brandTargets.map((b) => ({ ...b })),
-                          })
-                        }
-                      >
-                        <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                          <Edit3 className="h-3 w-3 shrink-0" />
-                          <span>拆解</span>
-                        </span>
-                      </ActionPill>}
+                      {canManage && (
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <ActionPill
+                            className="whitespace-nowrap"
+                            onClick={() =>
+                              setEditing({
+                                ...row.record,
+                                brandTargets: row.record.brandTargets.map((b) => ({ ...b })),
+                              })
+                            }
+                          >
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                              <Edit3 className="h-3 w-3 shrink-0" />
+                              <span>拆解</span>
+                            </span>
+                          </ActionPill>
+                          <button
+                            type="button"
+                            title="删除目标"
+                            onClick={() => setDeletingTarget(row.record)}
+                            className="rounded-md p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -996,7 +1074,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                   onChange={(e) => setNewBrandName(e.target.value)}
                   className="oa-input h-9 flex-1 py-0 text-xs sm:h-7"
                 >
-                  {BRAND_CHOICES.map((b) => (
+                  {brandChoices.map((b) => (
                     <option key={b} value={b}>
                       {b}
                     </option>
@@ -1025,6 +1103,40 @@ export const SalesTargetBoardPage: React.FC = () => {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* 删除销售目标确认弹窗 */}
+      <Modal
+        open={Boolean(deletingTarget)}
+        onClose={() => !deletingBusy && setDeletingTarget(null)}
+        title="确认删除销售目标"
+        icon={<Trash2 className="h-4 w-4" />}
+        maxWidthClass="max-w-sm"
+        footer={
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={deletingBusy}
+              onClick={() => setDeletingTarget(null)}
+              className="oa-btn-ghost text-xs"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={deletingBusy}
+              onClick={() => void handleDeleteTarget()}
+              className="rounded-lg bg-[#DC2626] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-60"
+            >
+              {deletingBusy ? '删除中...' : '确认删除'}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-xs leading-relaxed text-slate-600">
+          确定删除 <strong className="text-slate-900">{deletingTarget?.owner}</strong> 的{' '}
+          <strong className="text-slate-900">{deletingTarget?.year} 年</strong>业绩目标及品牌拆解记录？
+        </p>
       </Modal>
     </PageShell>
   );

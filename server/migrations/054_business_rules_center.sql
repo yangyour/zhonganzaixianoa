@@ -92,6 +92,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS sys_contract_templates_default ON sys_contract
 
 -- 签章后保留当时的印章编号，避免模板变更影响历史合同。
 ALTER TABLE IF EXISTS com_sales_contracts ADD COLUMN IF NOT EXISTS seal_code text NOT NULL DEFAULT '';
+ALTER TABLE IF EXISTS com_sales_contracts ADD COLUMN IF NOT EXISTS sealed_template_snapshot jsonb;
 
 -- 只在首次扩列时设置战略品牌，重跑不覆盖管理员的选择。
 DO $$

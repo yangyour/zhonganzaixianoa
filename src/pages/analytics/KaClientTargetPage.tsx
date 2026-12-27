@@ -7,9 +7,11 @@ import {
   Shield,
   ShieldCheck,
   Target,
+  Trash2,
   TrendingUp,
   X,
 } from 'lucide-react';
+import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { IronTriangleBadge } from '@/components/common/VisualBadges';
 import { Customer360Drawer } from '@/components/crm/Customer360Drawer';
@@ -29,6 +31,8 @@ import { TableEmptyState, TableFooter } from '@/components/ui/TableKit';
 import {
   COVERAGE_ALERT_THRESHOLD,
   computeKaClientTargets,
+  deleteKaClientTarget as deleteKaClientTargetApi,
+  getPublicKpiRules,
   listKaClientTargets,
   upsertKaClientTarget,
   type KaClientTargetsData,
@@ -65,6 +69,21 @@ export const KaClientTargetPage: React.FC = () => {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [activeCustomerId, setActiveCustomerId] = useState<string | null>(null);
   const [remoteData, setRemoteData] = useState<KaClientTargetsData | null>(null);
+  const [coverageThreshold, setCoverageThreshold] = useState<number>(COVERAGE_ALERT_THRESHOLD);
+  const [deletingTarget, setDeletingTarget] = useState<{ id: string; name: string } | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    getPublicKpiRules(ac.signal)
+      .then((res) => {
+        if (!ac.signal.aborted && res.data.coverageAlertMultiplier > 0) {
+          setCoverageThreshold(res.data.coverageAlertMultiplier);
+        }
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [user?.id]);
 
   useEffect(() => {
     setEditingId(null);
@@ -81,6 +100,7 @@ export const KaClientTargetPage: React.FC = () => {
           salesContracts: visibleSalesContracts,
           deliveries: visibleDeliveries,
           contractModuleEnabled: contractEnabled,
+          coverageThreshold,
         }
       ),
     [
@@ -93,6 +113,7 @@ export const KaClientTargetPage: React.FC = () => {
       visibleSalesContracts,
       visibleDeliveries,
       contractEnabled,
+      coverageThreshold,
     ]
   );
 
@@ -102,6 +123,7 @@ export const KaClientTargetPage: React.FC = () => {
     salesContracts: visibleSalesContracts,
     deliveries: visibleDeliveries,
     contractModuleEnabled: contractEnabled,
+    coverageThreshold,
   });
   kaCtxRef.current = {
     customers: visibleCustomers,
@@ -109,6 +131,7 @@ export const KaClientTargetPage: React.FC = () => {
     salesContracts: visibleSalesContracts,
     deliveries: visibleDeliveries,
     contractModuleEnabled: contractEnabled,
+    coverageThreshold,
   };
 
   useEffect(() => {
@@ -183,6 +206,27 @@ export const KaClientTargetPage: React.FC = () => {
     }
   };
 
+  const handleConfirmDeleteKaTarget = async () => {
+    if (!deletingTarget || deletingBusy) return;
+    setDeletingBusy(true);
+    try {
+      const res = await deleteKaClientTargetApi(deletingTarget.id, year);
+      if (API_MODE === 'remote') {
+        if (res.source !== 'remote') {
+          pushToast(res.fallbackReason?.includes('403') ? '无权删除客户目标' : '删除失败，请重试', 'error');
+          return;
+        }
+        reload((n) => n + 1);
+      } else {
+        updateKaClientTarget(deletingTarget.id, 0, 0);
+      }
+      pushToast(`已删除「${deletingTarget.name}」的 ${year} 年度目标`, 'success');
+      setDeletingTarget(null);
+    } finally {
+      setDeletingBusy(false);
+    }
+  };
+
   return (
     <PageShell>
       {/* 四联目标倒推沙盘：KA 总目标 / 已签约实绩 / 待冲刺缺口 / 必签缺口覆盖 */}
@@ -232,7 +276,7 @@ export const KaClientTargetPage: React.FC = () => {
           }
           badge={
             summary.mustWinCoverage !== null && summary.isCoverageAlert
-              ? `低于 ${COVERAGE_ALERT_THRESHOLD}x`
+              ? `低于 ${coverageThreshold}x`
               : undefined
           }
           badgeTone="rose"
@@ -492,19 +536,31 @@ export const KaClientTargetPage: React.FC = () => {
                       </span>
                     </div>
                     {canManage && !isEditing && (
-                      <ActionPill
-                        className="min-h-[34px] shrink-0 whitespace-nowrap"
-                        onClick={() => {
-                          setEditingId(c.id);
-                          setAnnualDraft(String(row.annualTargetWan));
-                          setQuarterDraft(String(row.quarterTargetWan));
-                        }}
-                      >
-                        <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                          <Edit3 className="h-3 w-3 shrink-0" />
-                          <span>调目标</span>
-                        </span>
-                      </ActionPill>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <ActionPill
+                          className="min-h-[34px] shrink-0 whitespace-nowrap"
+                          onClick={() => {
+                            setEditingId(c.id);
+                            setAnnualDraft(String(row.annualTargetWan));
+                            setQuarterDraft(String(row.quarterTargetWan));
+                          }}
+                        >
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                            <Edit3 className="h-3 w-3 shrink-0" />
+                            <span>调目标</span>
+                          </span>
+                        </ActionPill>
+                        {(row.annualTargetWan > 0 || row.quarterTargetWan > 0) && (
+                          <button
+                            type="button"
+                            aria-label={`删除 ${c.name} 目标`}
+                            onClick={() => setDeletingTarget({ id: c.id, name: c.name })}
+                            className="flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-rose-200 bg-rose-50/70 text-[#DC2626] transition hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -706,19 +762,31 @@ export const KaClientTargetPage: React.FC = () => {
                             </button>
                           </div>
                         ) : (
-                          <ActionPill
-                            className="whitespace-nowrap"
-                            onClick={() => {
-                              setEditingId(c.id);
-                              setAnnualDraft(String(row.annualTargetWan));
-                              setQuarterDraft(String(row.quarterTargetWan));
-                            }}
-                          >
-                            <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                              <Edit3 className="h-3 w-3 shrink-0" />
-                              <span>调目标</span>
-                            </span>
-                          </ActionPill>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <ActionPill
+                              className="whitespace-nowrap"
+                              onClick={() => {
+                                setEditingId(c.id);
+                                setAnnualDraft(String(row.annualTargetWan));
+                                setQuarterDraft(String(row.quarterTargetWan));
+                              }}
+                            >
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                <Edit3 className="h-3 w-3 shrink-0" />
+                                <span>调目标</span>
+                              </span>
+                            </ActionPill>
+                            {(row.annualTargetWan > 0 || row.quarterTargetWan > 0) && (
+                              <button
+                                type="button"
+                                title="删除目标"
+                                onClick={() => setDeletingTarget({ id: c.id, name: c.name })}
+                                className="rounded-md p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -760,6 +828,38 @@ export const KaClientTargetPage: React.FC = () => {
       </DataTableCard>
 
       <Customer360Drawer customerId={activeCustomerId} onClose={() => setActiveCustomerId(null)} />
+
+      <Modal
+        open={Boolean(deletingTarget)}
+        onClose={() => !deletingBusy && setDeletingTarget(null)}
+        title="确认删除客户目标"
+        icon={<Trash2 className="h-4 w-4" />}
+        maxWidthClass="max-w-sm"
+        footer={
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={deletingBusy}
+              onClick={() => setDeletingTarget(null)}
+              className="oa-btn-ghost text-xs"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={deletingBusy}
+              onClick={() => void handleConfirmDeleteKaTarget()}
+              className="rounded-lg bg-[#DC2626] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-60"
+            >
+              {deletingBusy ? '删除中...' : '确认删除'}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-xs leading-relaxed text-slate-600">
+          确定删除「<strong className="text-slate-900">{deletingTarget?.name}</strong>」的 {year} 年度产出目标？
+        </p>
+      </Modal>
     </PageShell>
   );
 };

@@ -104,7 +104,7 @@ function isSuperAdminRoleItem(role: OrgRoleItem | null | undefined): boolean {
 }
 
 export const AdminMenuManagePage: React.FC = () => {
-  const { pushToast } = useOAStore();
+  const { pushToast, refreshRuntimeConfig } = useOAStore();
 
   const [menuTree, setMenuTree] = useState<SysMenuNode[]>([]);
   const [roles, setRoles] = useState<OrgRoleItem[]>([]);
@@ -392,6 +392,7 @@ export const AdminMenuManagePage: React.FC = () => {
           reordered.map((item) => updateAdminMenu(item.id, { sortOrder: item.sortOrder }))
         );
         pushToast('顶栏目录顺序已保存', 'success');
+        void refreshRuntimeConfig();
       } catch (err) {
         pushToast(err instanceof Error ? err.message : '排序保存失败', 'error');
         await loadMenusAndRoles();
@@ -427,6 +428,7 @@ export const AdminMenuManagePage: React.FC = () => {
           reorderedPages.map((p) => updateAdminMenu(p.id, { sortOrder: p.sortOrder }))
         );
         pushToast('页面菜单顺序已保存', 'success');
+        void refreshRuntimeConfig();
       } catch (err) {
         pushToast(err instanceof Error ? err.message : '页面排序保存失败', 'error');
         await loadMenusAndRoles();
@@ -444,6 +446,7 @@ export const AdminMenuManagePage: React.FC = () => {
       await updateAdminMenu(nodeId, payload);
       pushToast(`已保存「${payload.title || '节点'}」`, 'success');
       await loadMenusAndRoles();
+      void refreshRuntimeConfig();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '保存失败', 'error');
     } finally {
@@ -458,6 +461,7 @@ export const AdminMenuManagePage: React.FC = () => {
       await updateAdminMenu(node.id, { visible: nextVis });
       pushToast(`「${node.title}」已${nextVis ? '设为显示' : '在导航隐藏'}`, 'success');
       await loadMenusAndRoles();
+      void refreshRuntimeConfig();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '显隐切换失败', 'error');
     } finally {
@@ -471,6 +475,7 @@ export const AdminMenuManagePage: React.FC = () => {
       await updateAdminMenu(btn.id, { status: nextStatus });
       pushToast(`权限「${btn.title}」已${nextStatus === 'active' ? '启用' : '停用'}`, 'success');
       await loadMenusAndRoles();
+      void refreshRuntimeConfig();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '更新状态失败', 'error');
     }
@@ -482,6 +487,7 @@ export const AdminMenuManagePage: React.FC = () => {
       pushToast(`已删除「${node.title}」`, 'success');
       if (selectedNodeId === node.id) setSelectedNodeId(null);
       await loadMenusAndRoles();
+      void refreshRuntimeConfig();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '删除失败', 'error');
     }
@@ -498,6 +504,7 @@ export const AdminMenuManagePage: React.FC = () => {
         pushToast(`已调整「${issue.node.title}」排序号消除冲突`, 'success');
       }
       await loadMenusAndRoles();
+      void refreshRuntimeConfig();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '自动修复失败', 'error');
     }
@@ -517,6 +524,7 @@ export const AdminMenuManagePage: React.FC = () => {
       }
       pushToast(`已一键修复 ${fixable.length} 项结构提示`, 'success');
       await loadMenusAndRoles();
+      void refreshRuntimeConfig();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '批量修复失败', 'error');
     } finally {
@@ -532,6 +540,7 @@ export const AdminMenuManagePage: React.FC = () => {
       await updateAdminMenu(btn.id, { title: next });
       pushToast(`已重命名为「${next}」`, 'success');
       await loadMenusAndRoles();
+      void refreshRuntimeConfig();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '重命名失败', 'error');
     }
@@ -577,6 +586,7 @@ export const AdminMenuManagePage: React.FC = () => {
       }
       pushToast(`已为「${page.title}」补全 ${missing.length} 项标准按钮权限`, 'success');
       await loadMenusAndRoles();
+      void refreshRuntimeConfig();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '补全权限失败', 'error');
     } finally {
@@ -643,6 +653,7 @@ export const AdminMenuManagePage: React.FC = () => {
       });
       setCreateDrawerOpen(false);
       await loadMenusAndRoles();
+      void refreshRuntimeConfig();
       setSelectedNodeId(created.id);
       if (created.menuType === 'M') setActiveDirId(created.id);
       if (created.menuType === 'C') setActivePageId(created.id);
@@ -814,6 +825,7 @@ export const AdminMenuManagePage: React.FC = () => {
       setInlineBtnPerms('');
       setInlineAddOpen(false);
       await loadMenusAndRoles();
+      void refreshRuntimeConfig();
       setSelectedNodeId(created.id);
       pushToast(`已新增操作「${created.title}」`, 'success');
     } catch (err) {

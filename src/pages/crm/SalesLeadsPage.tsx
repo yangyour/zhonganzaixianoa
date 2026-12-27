@@ -40,7 +40,7 @@ import {
   cycleSort,
   type SortState,
 } from '@/components/ui/TableKit';
-import { API_MODE } from '@/services/http';
+import { API_MODE, request } from '@/services/http';
 import {
   addLeadComment as addLeadCommentApi,
   calculateEquipmentTotal,
@@ -247,10 +247,15 @@ export const SalesLeadsPage: React.FC = () => {
 
   // Remote 模式拉取真实 DB 线索（mock 模式直接响应 OAStoreContext 实时状态）
   const [remoteLeads, setRemoteLeads] = useState<NormalizedLeadItem[] | null>(null);
-  const leads: NormalizedLeadItem[] = useMemo(
-    () => (API_MODE === 'remote' ? remoteLeads ?? [] : (visibleLeads as NormalizedLeadItem[])),
-    [remoteLeads, visibleLeads]
-  );
+  const [mockReturnedIds, setMockReturnedIds] = useState<Record<string, boolean>>({});
+  const leads: NormalizedLeadItem[] = useMemo(() => {
+    if (API_MODE === 'remote') return remoteLeads ?? [];
+    return (visibleLeads as NormalizedLeadItem[]).map((l) =>
+      mockReturnedIds[l.id]
+        ? { ...l, status: '待认领', owner: '-', salesOwner: '', isMine: false, claimedAt: '-' }
+        : l
+    );
+  }, [remoteLeads, visibleLeads, mockReturnedIds]);
 
   const [tab, setTab] = useState<'pool' | 'mine'>('pool');
   const [mineStatusFilter, setMineStatusFilter] = useState<'全部' | '跟进中' | '已转项目'>('全部');
@@ -262,6 +267,10 @@ export const SalesLeadsPage: React.FC = () => {
   // 防重入认领状态（同步 Ref + UI 禁用态双保险）
   const claimingRef = useRef<Set<string>>(new Set());
   const [claimingIds, setClaimingIds] = useState<Record<string, boolean>>({});
+
+  // 退回公海确认弹窗状态
+  const [returnTarget, setReturnTarget] = useState<NormalizedLeadItem | null>(null);
+  const [returningLead, setReturningLead] = useState(false);
 
   // 新增线索弹窗
   const [createOpen, setCreateOpen] = useState(false);
@@ -421,6 +430,12 @@ export const SalesLeadsPage: React.FC = () => {
         );
         pushToast(res.message, 'success');
       } else {
+        setMockReturnedIds((prev) => {
+          if (!prev[item.id]) return prev;
+          const next = { ...prev };
+          delete next[item.id];
+          return next;
+        });
         claimLeadInStore(item.id);
       }
     } finally {
@@ -430,6 +445,42 @@ export const SalesLeadsPage: React.FC = () => {
         delete next[item.id];
         return next;
       });
+    }
+  };
+
+  const handleConfirmReturnLead = async () => {
+    if (!returnTarget || returningLead) return;
+    setReturningLead(true);
+    try {
+      if (API_MODE === 'remote') {
+        await request(`/sales/leads/${encodeURIComponent(returnTarget.id)}/return`, {
+          method: 'POST',
+        });
+        setRemoteLeads((prev) =>
+          prev
+            ? prev.map((l) =>
+                l.id === returnTarget.id
+                  ? {
+                      ...l,
+                      status: '待认领',
+                      owner: '-',
+                      salesOwner: '',
+                      isMine: false,
+                      claimedAt: '-',
+                    }
+                  : l
+              )
+            : prev
+        );
+      } else {
+        setMockReturnedIds((prev) => ({ ...prev, [returnTarget.id]: true }));
+      }
+      pushToast(`已将「${returnTarget.customer}」退回公海池`, 'success');
+      setReturnTarget(null);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '退回公海失败', 'warning');
+    } finally {
+      setReturningLead(false);
     }
   };
 
@@ -968,12 +1019,24 @@ export const SalesLeadsPage: React.FC = () => {
                         <span>{isClaiming ? '认领中' : '立即认领'}</span>
                       </button>
                     ) : item.status === '跟进中' ? (
-                      <ActionPill
-                        onClick={() => openConvertModal(item)}
-                        className="!min-h-[36px] !px-3.5"
-                      >
-                        转立项
-                      </ActionPill>
+                      <>
+                        {isMyLead(item) && (
+                          <button
+                            type="button"
+                            onClick={() => setReturnTarget(item)}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-xs font-medium text-slate-600 transition active:bg-[#F1F5F9]"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span>退回公海</span>
+                          </button>
+                        )}
+                        <ActionPill
+                          onClick={() => openConvertModal(item)}
+                          className="!min-h-[36px] !px-3.5"
+                        >
+                          转立项
+                        </ActionPill>
+                      </>
                     ) : (
                       <button
                         type="button"
@@ -1157,7 +1220,19 @@ export const SalesLeadsPage: React.FC = () => {
                               <span>{isClaiming ? '认领中' : '认领'}</span>
                             </button>
                           ) : item.status === '跟进中' ? (
-                            <ActionPill onClick={() => openConvertModal(item)}>转立项</ActionPill>
+                            <>
+                              {isMyLead(item) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setReturnTarget(item)}
+                                  className="inline-flex items-center gap-1 rounded-full border border-[#DCE3EE] bg-white px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:border-amber-300 hover:bg-amber-50 hover:text-[#B45309]"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  <span>退回公海</span>
+                                </button>
+                              )}
+                              <ActionPill onClick={() => openConvertModal(item)}>转立项</ActionPill>
+                            </>
                           ) : (() => {
                             const rawCode = (item.linkedProjectCode || '').trim();
                             const displayCode =
@@ -1695,6 +1770,46 @@ export const SalesLeadsPage: React.FC = () => {
               </div>
             )}
           </div>
+        </div>
+      </Modal>
+
+      {/* 退回公海确认弹窗 */}
+      <Modal
+        open={Boolean(returnTarget)}
+        onClose={() => {
+          if (!returningLead) setReturnTarget(null);
+        }}
+        title="退回公海线索池"
+        subtitle={returnTarget ? `${returnTarget.code} · ${returnTarget.customer}` : ''}
+        maxWidthClass="max-w-sm"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={returningLead}
+              onClick={() => setReturnTarget(null)}
+              className="oa-btn-ghost text-xs"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={returningLead}
+              onClick={() => void handleConfirmReturnLead()}
+              className="oa-btn-brand bg-[#D97706] text-xs hover:bg-[#B45309] disabled:opacity-50"
+            >
+              {returningLead ? '处理中...' : '确认退回公海'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-2 text-xs text-slate-600">
+          <p>
+            确认将线索 <strong className="text-slate-900">{returnTarget?.customer}</strong> 释放回公海池？
+          </p>
+          <p className="text-[11.5px] text-slate-500">
+            退回后该线索将重新变为「待认领」，其他销售同事可认领跟进。
+          </p>
         </div>
       </Modal>
     </PageShell>

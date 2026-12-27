@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Tree, type TreeDataNode } from 'antd';
+import { Popconfirm, Tree, type TreeDataNode } from 'antd';
 import {
   ArrowLeft,
   ArrowRight,
@@ -9,16 +9,19 @@ import {
   Eye,
   FolderOpen,
   Megaphone,
+  Pencil,
   Pin,
   Plus,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { getLeafChipStyle, getNavIcon } from '@/config/navIcons';
-import { API_MODE } from '@/services/http';
+import { API_MODE, request } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
 import {
+  ActionPill,
   AvatarChip,
   DataTableCard,
   FilterToolbar,
@@ -34,7 +37,7 @@ import {
   cycleSort,
   type SortState,
 } from '@/components/ui/TableKit';
-import { ORG_EMPLOYEES } from '@/mock/businessData';
+import { useStaffDirectory, type StaffOptionItem } from '@/services/api/staffDirectory.api';
 import { formatSafePercent, safeRate, synergyApi } from '@/services/api/synergy.api';
 import { getTodayStr } from '@/utils/date';
 import type { InfoArticle } from '@/types/oa';
@@ -123,14 +126,13 @@ const QUICK_ANNOUNCEMENT_TEMPLATES: {
   },
 ];
 
-const ACTIVE_EMPLOYEES = ORG_EMPLOYEES.filter((emp) => emp.status === '在职');
-
-function getAudienceMembers(audience: string) {
+function getAudienceMembers(audience: string, staffList: StaffOptionItem[]): StaffOptionItem[] {
+  if (!staffList.length) return [];
   if (!audience || audience.includes('全员') || audience.includes('全体')) {
-    return ACTIVE_EMPLOYEES;
+    return staffList;
   }
-  const matched = ACTIVE_EMPLOYEES.filter((emp) => {
-    const text = `${emp.dept}${emp.role}${emp.title}`;
+  const matched = staffList.filter((emp) => {
+    const text = `${emp.deptName}${emp.roleName}${emp.title}`;
     return (
       (audience.includes('销售') && text.includes('销售')) ||
       (audience.includes('售前') && text.includes('售前')) ||
@@ -140,7 +142,7 @@ function getAudienceMembers(audience: string) {
       (audience.includes('管理') && (text.includes('总监') || text.includes('经理') || text.includes('管理')))
     );
   });
-  return matched.length > 0 ? matched : ACTIVE_EMPLOYEES;
+  return matched.length > 0 ? matched : staffList;
 }
 
 function hashSeed(str: string): number {
@@ -152,7 +154,9 @@ function hashSeed(str: string): number {
 }
 
 export const InfoReleasePage: React.FC = () => {
-  const { articles, addArticle, markArticleRead, user, pushToast } = useOAStore();
+  const { articles, addArticle, updateArticle, deleteArticle, markArticleRead, user, pushToast } =
+    useOAStore();
+  const { staff: activeStaff } = useStaffDirectory(true);
   const isRemote = API_MODE === 'remote';
   const [remoteArticles, setRemoteArticles] = useState<InfoArticle[]>([]);
   const [loadingRemote, setLoadingRemote] = useState<boolean>(isRemote);
@@ -165,7 +169,9 @@ export const InfoReleasePage: React.FC = () => {
   const [showReceiptDetail, setShowReceiptDetail] = useState(false);
   const [receiptTab, setReceiptTab] = useState<'read' | 'unread'>('read');
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingArticle, setEditingArticle] = useState<InfoArticle | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmingReceipt, setConfirmingReceipt] = useState(false);
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [localReadByMe, setLocalReadByMe] = useState<Record<string, boolean>>({});
@@ -173,9 +179,15 @@ export const InfoReleasePage: React.FC = () => {
   const [newTitle, setNewTitle] = useState('');
   const [newCat, setNewCat] = useState<InfoArticle['category']>('公司公告');
   const [newAudience, setNewAudience] = useState('全体员工');
+  const [newVersion, setNewVersion] = useState('V1.0');
   const [newPinned, setNewPinned] = useState(false);
   const [newSummary, setNewSummary] = useState('');
   const [newContent, setNewContent] = useState('');
+
+  const canManageArticle = useCallback(
+    (art: InfoArticle) => Boolean(user?.isAdmin || (user?.name && art.author === user.name)),
+    [user?.isAdmin, user?.name]
+  );
 
   const loadRemoteArticles = useCallback(
     async (signal?: AbortSignal, options?: { silent?: boolean }) => {
@@ -216,14 +228,14 @@ export const InfoReleasePage: React.FC = () => {
 
   const computeReceiptStats = useCallback(
     (art: InfoArticle) => {
-      const targetMembers = getAudienceMembers(art.targetAudience);
+      const targetMembers = getAudienceMembers(art.targetAudience, activeStaff);
       const total = targetMembers.length;
       const seed = hashSeed(art.id);
       const meName = user?.name || '';
       const selfHasRead = !art.unread || Boolean(localReadByMe[art.id]);
 
-      const readMembers: typeof targetMembers = [];
-      const unreadMembers: typeof targetMembers = [];
+      const readMembers: StaffOptionItem[] = [];
+      const unreadMembers: StaffOptionItem[] = [];
 
       targetMembers.forEach((emp, idx) => {
         if (emp.name === meName) {
@@ -254,7 +266,7 @@ export const InfoReleasePage: React.FC = () => {
         selfHasRead,
       };
     },
-    [localReadByMe, user?.name]
+    [activeStaff, localReadByMe, user?.name]
   );
 
   // 构建 antd Tree 二级分类目录树
@@ -407,10 +419,10 @@ export const InfoReleasePage: React.FC = () => {
   }, [displayArticles, selectedKey, readFilter, keyword, sortState]);
 
   const avgReadRate = useMemo(() => {
-    if (isRemote || filtered.length === 0) return 0;
+    if (activeStaff.length === 0 || filtered.length === 0) return 0;
     const sum = filtered.reduce((acc, art) => acc + computeReceiptStats(art).readRate, 0);
     return Number((sum / filtered.length).toFixed(1));
-  }, [filtered, computeReceiptStats]);
+  }, [activeStaff.length, filtered, computeReceiptStats]);
 
   const readingArticle = useMemo(
     () => displayArticles.find((a) => a.id === readingId) || null,
@@ -423,8 +435,8 @@ export const InfoReleasePage: React.FC = () => {
   const nextFilteredArt = displayArticles.find((a) => a.id === readingOrder[readingFilteredIdx + 1]);
 
   const readingReceipt = useMemo(
-    () => (!isRemote && readingArticle ? computeReceiptStats(readingArticle) : null),
-    [readingArticle, computeReceiptStats]
+    () => (activeStaff.length > 0 && readingArticle ? computeReceiptStats(readingArticle) : null),
+    [activeStaff.length, readingArticle, computeReceiptStats]
   );
 
   const openArticle = useCallback(
@@ -465,6 +477,56 @@ export const InfoReleasePage: React.FC = () => {
     [isRemote, markArticleRead, pushToast, filtered, readingId]
   );
 
+  const openCreateDrawer = useCallback(() => {
+    setEditingArticle(null);
+    setNewTitle('');
+    setNewCat('公司公告');
+    setNewAudience('全体员工');
+    setNewVersion('V1.0');
+    setNewPinned(false);
+    setNewSummary('');
+    setNewContent('');
+    setCreateOpen(true);
+  }, []);
+
+  const openEditDrawer = useCallback((art: InfoArticle) => {
+    setEditingArticle(art);
+    setNewTitle(art.title);
+    setNewCat(art.category);
+    setNewAudience(art.targetAudience || '全体员工');
+    setNewVersion(art.version || 'V1.0');
+    setNewPinned(Boolean(art.pinned));
+    setNewSummary(art.summary || '');
+    setNewContent(art.content || '');
+    setCreateOpen(true);
+  }, []);
+
+  const handleDeleteArticle = useCallback(
+    async (art: InfoArticle) => {
+      if (deletingId) return;
+      setDeletingId(art.id);
+      try {
+        if (isRemote) {
+          await request(`/synergy/articles/${encodeURIComponent(art.id)}`, {
+            method: 'DELETE',
+          });
+          setRemoteArticles((prev) => prev.filter((item) => item.id !== art.id));
+        } else {
+          deleteArticle(art.id);
+        }
+        if (readingId === art.id) {
+          setReadingId(null);
+        }
+        pushToast(`已删除资讯「${art.title}」`, 'success');
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '删除资讯失败', 'error');
+      } finally {
+        setDeletingId(null);
+      }
+    },
+    [deleteArticle, deletingId, isRemote, pushToast, readingId]
+  );
+
   const handlePublish = async () => {
     if (!newTitle.trim() || !newContent.trim()) {
       pushToast('请填写标题和正文', 'warning');
@@ -472,20 +534,63 @@ export const InfoReleasePage: React.FC = () => {
     }
     setPublishing(true);
     const today = getTodayStr();
-    const draftPayload = {
-      category: newCat,
-      title: newTitle.trim(),
-      author: user?.name || '向望俊',
-      targetAudience: newAudience.trim() || '全体员工',
-      version: 'V1.0',
-      date: today,
-      pinned: newPinned,
-      unread: true,
-      summary: newSummary.trim() || newContent.trim().slice(0, 60),
-      content: newContent.trim(),
-    };
+    const summaryText = newSummary.trim() || newContent.trim().slice(0, 60);
+    const versionText = newVersion.trim() || 'V1.0';
 
     try {
+      if (editingArticle) {
+        const updatePayload = {
+          category: newCat,
+          title: newTitle.trim(),
+          targetAudience: newAudience.trim() || '全体员工',
+          version: versionText,
+          pinned: newPinned,
+          summary: summaryText,
+          content: newContent.trim(),
+        };
+        if (isRemote) {
+          const res = await request<InfoArticle | InfoArticle[]>(
+            `/synergy/articles/${encodeURIComponent(editingArticle.id)}`,
+            {
+              method: 'PUT',
+              body: JSON.stringify(updatePayload),
+            }
+          );
+          const updatedItem = Array.isArray(res.data) ? res.data[0] : res.data;
+          setRemoteArticles((prev) =>
+            prev.map((item) =>
+              item.id === editingArticle.id
+                ? {
+                    ...item,
+                    ...updatePayload,
+                    ...(updatedItem && typeof updatedItem === 'object' ? updatedItem : {}),
+                  }
+                : item
+            )
+          );
+          void loadRemoteArticles(undefined, { silent: true });
+        } else {
+          updateArticle(editingArticle.id, updatePayload);
+        }
+        pushToast(`已保存修改「${updatePayload.title}」`, 'success');
+        setEditingArticle(null);
+        setCreateOpen(false);
+        return;
+      }
+
+      const draftPayload = {
+        category: newCat,
+        title: newTitle.trim(),
+        author: user?.name || '向望俊',
+        targetAudience: newAudience.trim() || '全体员工',
+        version: versionText,
+        date: today,
+        pinned: newPinned,
+        unread: true,
+        summary: summaryText,
+        content: newContent.trim(),
+      };
+
       const res = await synergyApi.createArticle(draftPayload);
       if (isRemote) {
         const saved = res.data;
@@ -517,7 +622,10 @@ export const InfoReleasePage: React.FC = () => {
         setCreateOpen(false);
       }
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '发布失败，请稍后重试', 'error');
+      pushToast(
+        err instanceof Error ? err.message : editingArticle ? '保存修改失败' : '发布失败，请稍后重试',
+        'error'
+      );
     } finally {
       setPublishing(false);
     }
@@ -613,7 +721,7 @@ export const InfoReleasePage: React.FC = () => {
               />
               <button
                 type="button"
-                onClick={() => setCreateOpen(true)}
+                onClick={openCreateDrawer}
                 className="oa-btn-create min-h-[36px] shrink-0 text-xs xl:h-8 xl:min-h-0"
               >
                 <span className="oa-btn-orb">
@@ -730,13 +838,13 @@ export const InfoReleasePage: React.FC = () => {
                 </div>
               ) : (
                 filtered.map((art) => {
-                  const receipt = isRemote ? null : computeReceiptStats(art);
+                  const receipt = activeStaff.length > 0 ? computeReceiptStats(art) : null;
+                  const editable = canManageArticle(art);
                   return (
-                    <button
+                    <div
                       key={art.id}
-                      type="button"
                       onClick={() => void openArticle(art)}
-                      className={`group block w-full px-3.5 py-3.5 text-left transition active:bg-[#F5F8FF] ${
+                      className={`group block w-full cursor-pointer px-3.5 py-3.5 text-left transition active:bg-[#F5F8FF] ${
                         art.unread
                           ? 'bg-[#F8FAFF]/70 shadow-[inset_3px_0_0_#2356D8]'
                           : 'bg-white hover:bg-[#FAFBFD]'
@@ -809,12 +917,42 @@ export const InfoReleasePage: React.FC = () => {
 
                       <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-slate-400">
                         <AvatarChip name={art.author} showName size="sm" />
-                        <div className="flex items-center gap-1.5 tabular-nums">
+                        <div className="flex items-center gap-2 tabular-nums">
+                          {editable && (
+                            <div
+                              className="flex items-center gap-1"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <ActionPill
+                                className="!px-2 !py-0.5 !text-[11px]"
+                                onClick={() => openEditDrawer(art)}
+                              >
+                                编辑
+                              </ActionPill>
+                              <Popconfirm
+                                title={`确认删除资讯「${art.title}」？`}
+                                okText="删除"
+                                cancelText="取消"
+                                okButtonProps={{ danger: true }}
+                                onConfirm={() => void handleDeleteArticle(art)}
+                              >
+                                <span className="inline-flex">
+                                  <ActionPill
+                                    variant="danger"
+                                    disabled={deletingId === art.id}
+                                    className="!px-2 !py-0.5 !text-[11px]"
+                                  >
+                                    删除
+                                  </ActionPill>
+                                </span>
+                              </Popconfirm>
+                            </div>
+                          )}
                           <span>{art.date}</span>
                           <ArrowRight className="h-3.5 w-3.5 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-[#2356D8]" />
                         </div>
                       </div>
-                    </button>
+                    </div>
                   );
                 })
               )}
@@ -848,22 +986,23 @@ export const InfoReleasePage: React.FC = () => {
                       sortState={sortState}
                       onSort={(k) => setSortState((p) => cycleSort(p, k))}
                       align="right"
-                      className="hidden w-[114px] pl-2 pr-4 lg:table-cell"
+                      className="hidden w-[114px] px-2 lg:table-cell"
                     />
+                    <th className="w-[104px] whitespace-nowrap pl-2 pr-4 py-2.5 text-right">操作</th>
                   </tr>
                 </thead>
                 <tbody>
                   {isRemote && loadingRemote && displayArticles.length === 0 ? (
-                    <TableSkeletonRows cols={6} rows={6} />
+                    <TableSkeletonRows cols={7} rows={6} />
                   ) : isRemote && remoteLoadError && displayArticles.length === 0 ? (
                     <TableEmptyState
-                      colSpan={6}
+                      colSpan={7}
                       title={`加载失败：${remoteLoadError}`}
                       onReset={() => void loadRemoteArticles()}
                     />
                   ) : filtered.length === 0 ? (
                     <TableEmptyState
-                      colSpan={6}
+                      colSpan={7}
                       title="暂无匹配资讯"
                       onReset={
                         keyword || selectedKey !== '全部' || readFilter !== 'all'
@@ -877,7 +1016,8 @@ export const InfoReleasePage: React.FC = () => {
                     />
                   ) : (
                     filtered.map((art) => {
-                      const receipt = isRemote ? null : computeReceiptStats(art);
+                      const receipt = activeStaff.length > 0 ? computeReceiptStats(art) : null;
+                      const editable = canManageArticle(art);
                       return (
                         <tr
                           key={art.id}
@@ -959,11 +1099,45 @@ export const InfoReleasePage: React.FC = () => {
                               '已读'
                             )}
                           </td>
-                          <td className="hidden whitespace-nowrap pl-2 pr-4 py-3 align-middle text-right text-xs tabular-nums lg:table-cell">
+                          <td className="hidden whitespace-nowrap px-2 py-3 align-middle text-right text-xs tabular-nums lg:table-cell">
                             <span className="font-medium text-slate-600">{art.views} 阅读</span>
                             <span className="ml-1.5 rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10.5px] text-slate-400">
                               {art.version}
                             </span>
+                          </td>
+                          <td
+                            className="whitespace-nowrap pl-2 pr-4 py-3 align-middle text-right"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {editable ? (
+                              <div className="inline-flex items-center justify-end gap-1">
+                                <ActionPill
+                                  className="!px-2 !py-0.5 !text-[11px]"
+                                  onClick={() => openEditDrawer(art)}
+                                >
+                                  编辑
+                                </ActionPill>
+                                <Popconfirm
+                                  title={`确认删除资讯「${art.title}」？`}
+                                  okText="删除"
+                                  cancelText="取消"
+                                  okButtonProps={{ danger: true }}
+                                  onConfirm={() => void handleDeleteArticle(art)}
+                                >
+                                  <span className="inline-flex">
+                                    <ActionPill
+                                      variant="danger"
+                                      disabled={deletingId === art.id}
+                                      className="!px-2 !py-0.5 !text-[11px]"
+                                    >
+                                      删除
+                                    </ActionPill>
+                                  </span>
+                                </Popconfirm>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-300">—</span>
+                            )}
                           </td>
                         </tr>
                       );
@@ -982,8 +1156,11 @@ export const InfoReleasePage: React.FC = () => {
                   tone: 'brand',
                 },
                 {
-                  label: isRemote ? '已读资讯' : '平均已读率',
-                  value: isRemote ? String(filtered.filter((a) => !a.unread).length) + ' 篇' : formatSafePercent(avgReadRate, 1),
+                  label: activeStaff.length > 0 ? '平均已读率' : '已读资讯',
+                  value:
+                    activeStaff.length > 0
+                      ? formatSafePercent(avgReadRate, 1)
+                      : `${filtered.filter((a) => !a.unread).length} 篇`,
                   tone: 'emerald',
                 },
               ]}
@@ -1019,6 +1196,36 @@ export const InfoReleasePage: React.FC = () => {
         }
         tone="brand"
         widthClass="max-w-2xl"
+        headerExtra={
+          readingArticle && canManageArticle(readingArticle) ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => openEditDrawer(readingArticle)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:border-[#BFD5FE] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                <span>编辑</span>
+              </button>
+              <Popconfirm
+                title={`确认删除资讯「${readingArticle.title}」？`}
+                okText="删除"
+                cancelText="取消"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => void handleDeleteArticle(readingArticle)}
+              >
+                <button
+                  type="button"
+                  disabled={deletingId === readingArticle.id}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 text-xs font-medium text-[#BE123C] transition hover:bg-rose-50 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>删除</span>
+                </button>
+              </Popconfirm>
+            </div>
+          ) : undefined
+        }
         footer={
           readingArticle ? (
             <div className="flex w-full items-center justify-between gap-2 pb-[env(safe-area-inset-bottom)] text-xs">
@@ -1212,11 +1419,15 @@ export const InfoReleasePage: React.FC = () => {
         </AnimatePresence>
       </Drawer>
 
-      {/* 一键发布公告抽屉 */}
+      {/* 一键发布 / 编辑公告抽屉 */}
       <Drawer
         open={createOpen}
-        onClose={() => !publishing && setCreateOpen(false)}
-        title="发布公告与资讯"
+        onClose={() => {
+          if (publishing) return;
+          setCreateOpen(false);
+          setEditingArticle(null);
+        }}
+        title={editingArticle ? '编辑公告与资讯' : '发布公告与资讯'}
         tone="brand"
         widthClass="max-w-lg"
         footer={
@@ -1224,7 +1435,10 @@ export const InfoReleasePage: React.FC = () => {
             <button
               type="button"
               disabled={publishing}
-              onClick={() => setCreateOpen(false)}
+              onClick={() => {
+                setCreateOpen(false);
+                setEditingArticle(null);
+              }}
               className="oa-btn-ghost text-xs"
             >
               取消
@@ -1235,29 +1449,37 @@ export const InfoReleasePage: React.FC = () => {
               onClick={() => void handlePublish()}
               className="oa-btn-brand text-xs disabled:opacity-60"
             >
-              {publishing ? '发布中...' : '立即发布'}
+              {publishing
+                ? editingArticle
+                  ? '保存中...'
+                  : '发布中...'
+                : editingArticle
+                  ? '保存修改'
+                  : '立即发布'}
             </button>
           </div>
         }
       >
         <div className="space-y-4">
-          {/* 常用公告一键套用 */}
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="inline-flex items-center gap-1 font-medium text-slate-500">
-              <Megaphone className="h-3.5 w-3.5 text-[#2356D8]" />
-              快速套用：
-            </span>
-            {QUICK_ANNOUNCEMENT_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl.label}
-                type="button"
-                onClick={() => applyTemplate(tpl)}
-                className="rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FF]"
-              >
-                {tpl.label}
-              </button>
-            ))}
-          </div>
+          {/* 常用公告一键套用（仅新建时展示） */}
+          {!editingArticle && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="inline-flex items-center gap-1 font-medium text-slate-500">
+                <Megaphone className="h-3.5 w-3.5 text-[#2356D8]" />
+                快速套用：
+              </span>
+              {QUICK_ANNOUNCEMENT_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.label}
+                  type="button"
+                  onClick={() => applyTemplate(tpl)}
+                  className="rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FF]"
+                >
+                  {tpl.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           <DrawerSection title="内容编辑" icon={<Plus className="h-3.5 w-3.5" />} tone="brand">
             <div className="space-y-4 text-xs">
@@ -1270,7 +1492,7 @@ export const InfoReleasePage: React.FC = () => {
                   className="oa-input"
                 />
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1.5 block font-medium text-slate-600">栏目</label>
                   <select
@@ -1297,6 +1519,15 @@ export const InfoReleasePage: React.FC = () => {
                     <option value="售前/交付/销售">售前/交付/销售</option>
                     <option value="管理层">管理层</option>
                   </select>
+                </div>
+                <div>
+                  <label className="mb-1.5 block font-medium text-slate-600">版本号</label>
+                  <input
+                    value={newVersion}
+                    onChange={(e) => setNewVersion(e.target.value)}
+                    placeholder="V1.0"
+                    className="oa-input font-mono"
+                  />
                 </div>
               </div>
               <div>

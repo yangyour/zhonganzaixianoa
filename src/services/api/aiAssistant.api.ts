@@ -26,9 +26,36 @@ export const AI_ASSISTANT_API_ENDPOINTS = {
   agentById: (id: string) => `/ai/agents/${encodeURIComponent(id)}`,
   knowledge: '/ai/knowledge',
   knowledgeById: (id: string) => `/ai/knowledge/${encodeURIComponent(id)}`,
+  knowledgeReindex: '/ai/knowledge/reindex',
   ragSearch: '/ai/rag-search',
   llmConfig: '/ai/llm-config',
 } as const;
+
+export type AiKnowledgeVisibility = 'public' | 'department' | 'private';
+
+export interface AiKnowledgeEntryWithScope extends AiKnowledgeEntry {
+  visibility?: AiKnowledgeVisibility;
+}
+
+export interface AiAgentProfileWithDept extends AiAgentProfile {
+  deptId?: string;
+  knowledgeItems: AiKnowledgeEntryWithScope[];
+}
+
+export interface AiLlmConfigWithNetwork extends AiLlmConfig {
+  allowPrivateNetwork?: boolean;
+}
+
+export interface AiPlatformConfigExt extends AiPlatformConfig {
+  agents: AiAgentProfileWithDept[];
+  llm: AiLlmConfigWithNetwork;
+}
+
+export interface AiKnowledgeReindexResult {
+  processed: number;
+  failed: number;
+  remaining: number;
+}
 
 export const AI_AGENTS_CHANGED = 'oa:ai-agents-changed';
 export const MASKED_API_KEY = 'sk-****';
@@ -94,11 +121,11 @@ export function clearSessionCustomApiKey(): void {
   sessionCustomApiKey = '';
 }
 
-export type RawAiKnowledgeEntry = Partial<AiKnowledgeEntry> & {
+export type RawAiKnowledgeEntry = Partial<AiKnowledgeEntryWithScope> & {
   content?: string;
 };
 
-export type RawAiAgentProfile = Partial<AiAgentProfile> & {
+export type RawAiAgentProfile = Partial<AiAgentProfileWithDept> & {
   prompt?: string;
   deptId?: string;
   apiKey?: string;
@@ -106,7 +133,12 @@ export type RawAiAgentProfile = Partial<AiAgentProfile> & {
   quickPrompts?: string[] | null;
 };
 
-function normalizeKnowledgeEntry(raw: RawAiKnowledgeEntry, idx: number): AiKnowledgeEntry {
+function normalizeVisibility(raw?: unknown): AiKnowledgeVisibility {
+  if (raw === 'department' || raw === 'private' || raw === 'public') return raw;
+  return 'public';
+}
+
+function normalizeKnowledgeEntry(raw: RawAiKnowledgeEntry, idx: number): AiKnowledgeEntryWithScope {
   const answer = (raw.answer ?? raw.content ?? '').trim();
   return {
     id: (raw.id || `kb-auto-${idx}`).trim(),
@@ -117,6 +149,7 @@ function normalizeKnowledgeEntry(raw: RawAiKnowledgeEntry, idx: number): AiKnowl
       : [],
     highlights: Array.isArray(raw.highlights) ? raw.highlights : undefined,
     answer,
+    visibility: normalizeVisibility(raw.visibility),
     actionLabel: raw.actionLabel,
     actionType: raw.actionType,
     actionTarget: raw.actionTarget,
@@ -131,7 +164,7 @@ function normalizeKnowledgeEntry(raw: RawAiKnowledgeEntry, idx: number): AiKnowl
 export function normalizeAiAgentProfile(
   raw: RawAiAgentProfile | null | undefined,
   fallbackAgents: AiAgentProfile[] = INITIAL_AI_PLATFORM_CONFIG.agents
-): AiAgentProfile {
+): AiAgentProfileWithDept {
   const id = (raw?.id || '').trim();
   const fallback =
     fallbackAgents.find((a) => a.id === id) ||
@@ -175,6 +208,7 @@ export function normalizeAiAgentProfile(
     id: id || fallback?.id || `agent-custom-${Date.now()}`,
     kind,
     name: (raw?.name || fallback?.name || '企业数字助理').trim(),
+    deptId: typeof raw?.deptId === 'string' ? raw.deptId.trim() : '',
     department: (
       raw?.department ||
       fallback?.department ||
@@ -203,7 +237,7 @@ export function normalizeAiAgentProfile(
 export function normalizeAiAgentsList(
   rawList: RawAiAgentProfile[] | null | undefined,
   fallbackAgents: AiAgentProfile[] = INITIAL_AI_PLATFORM_CONFIG.agents
-): AiAgentProfile[] {
+): AiAgentProfileWithDept[] {
   const safeFallback =
     Array.isArray(fallbackAgents) && fallbackAgents.length > 0
       ? fallbackAgents
@@ -590,6 +624,7 @@ async function postAiChatWithStatus(
       signal: controller.signal,
     });
 
+    if (getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
     if (response.status === 401) {
       setAuthToken(null);
       window.dispatchEvent(new CustomEvent('oa:auth-expired'));
@@ -739,7 +774,7 @@ export async function sendAiChat(
 export async function listAiAgents(
   fallbackAgents: AiAgentProfile[],
   signal?: AbortSignal
-): Promise<AiApiCallResult<AiAgentProfile[]>> {
+): Promise<AiApiCallResult<AiAgentProfileWithDept[]>> {
   const safeFallback = normalizeAiAgentsList(fallbackAgents, INITIAL_AI_PLATFORM_CONFIG.agents);
   if (!isRemoteApiMode()) {
     return { data: safeFallback, source: 'mock' };
@@ -766,9 +801,9 @@ export async function listAiAgents(
  * 3. 新增或更新智能体人设与配置：POST/PUT /api/v1/ai/agents
  */
 export async function saveAiAgent(
-  agent: AiAgentProfile,
+  agent: AiAgentProfileWithDept,
   isNew = false
-): Promise<AiApiCallResult<AiAgentProfile>> {
+): Promise<AiApiCallResult<AiAgentProfileWithDept>> {
   const safeAgent = normalizeAiAgentProfile(agent);
   if (!isRemoteApiMode()) {
     return { data: safeAgent, source: 'mock' };
@@ -780,6 +815,7 @@ export async function saveAiAgent(
         method: isNew ? 'POST' : 'PUT',
         body: JSON.stringify({
           ...safeAgent,
+          deptId: typeof safeAgent.deptId === 'string' ? safeAgent.deptId.trim() : '',
           prompt: safeAgent.systemPrompt,
         }),
       }
@@ -819,11 +855,12 @@ export async function deleteAiAgentApi(
  */
 export async function saveAiKnowledgeEntry(
   agentId: string,
-  entry: AiKnowledgeEntry,
+  entry: AiKnowledgeEntryWithScope,
   isNew = false
-): Promise<AiApiCallResult<AiKnowledgeEntry>> {
-  const normalized: AiKnowledgeEntry = {
+): Promise<AiApiCallResult<AiKnowledgeEntryWithScope>> {
+  const normalized: AiKnowledgeEntryWithScope = {
     ...entry,
+    visibility: normalizeVisibility(entry.visibility),
     keywords: Array.isArray(entry.keywords) ? entry.keywords : [],
     updatedAt: entry.updatedAt || getTodayStr(),
   };
@@ -841,8 +878,7 @@ export async function saveAiKnowledgeEntry(
           agentId,
           ...normalized,
           content: normalized.answer,
-          // 更新时由后端保留已有可见范围。
-          visibility: isNew ? 'public' : undefined,
+          visibility: normalized.visibility,
         }),
       }
     );
@@ -852,6 +888,42 @@ export async function saveAiKnowledgeEntry(
     };
   } catch (err) {
     return { data: normalized, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+/**
+ * 6.5. 管理员触发重建知识库向量索引：POST /api/v1/ai/knowledge/reindex
+ */
+export async function reindexAiKnowledge(
+  mockCount = 0
+): Promise<AiApiCallResult<AiKnowledgeReindexResult>> {
+  if (!isRemoteApiMode()) {
+    await new Promise((r) => window.setTimeout(r, 320));
+    return {
+      data: { processed: mockCount, failed: 0, remaining: 0 },
+      source: 'mock',
+    };
+  }
+  try {
+    const res = await request<Partial<AiKnowledgeReindexResult>>(
+      AI_ASSISTANT_API_ENDPOINTS.knowledgeReindex,
+      { method: 'POST', timeoutMs: 90000 }
+    );
+    const d = res.data || {};
+    return {
+      data: {
+        processed: Number(d.processed) || 0,
+        failed: Number(d.failed) || 0,
+        remaining: Number(d.remaining) || 0,
+      },
+      source: 'remote',
+    };
+  } catch (err) {
+    return {
+      data: { processed: 0, failed: 0, remaining: 0 },
+      source: 'fallback',
+      fallbackReason: getErrMessage(err),
+    };
   }
 }
 
@@ -881,18 +953,20 @@ export async function deleteAiKnowledgeEntry(
  * 7. 读取大模型与数据源配置：GET /api/v1/ai/llm-config（严格掩码，绝不回传明文 Key）
  */
 export async function getAiLlmConfig(
-  fallbackLlm: AiLlmConfig,
+  fallbackLlm: AiLlmConfigWithNetwork,
   signal?: AbortSignal
-): Promise<AiApiCallResult<AiLlmConfig>> {
-  const safeFallback = sanitizeLlmConfig(fallbackLlm);
+): Promise<AiApiCallResult<AiLlmConfigWithNetwork>> {
+  const safeFallback: AiLlmConfigWithNetwork = {
+    ...sanitizeLlmConfig(fallbackLlm),
+    allowPrivateNetwork: Boolean(fallbackLlm.allowPrivateNetwork),
+  };
   if (!isRemoteApiMode()) {
     return { data: safeFallback, source: 'mock' };
   }
   try {
-    const res = await request<Partial<AiLlmConfig> & { hasApiKey?: boolean; apiKeyMasked?: string }>(
-      AI_ASSISTANT_API_ENDPOINTS.llmConfig,
-      { method: 'GET', signal }
-    );
+    const res = await request<
+      Partial<AiLlmConfigWithNetwork> & { hasApiKey?: boolean; apiKeyMasked?: string }
+    >(AI_ASSISTANT_API_ENDPOINTS.llmConfig, { method: 'GET', signal });
     const d = res.data || {};
     const hasKey = Boolean(d.hasApiKey || d.apiKeyMasked || d.apiKey);
     return {
@@ -904,6 +978,7 @@ export async function getAiLlmConfig(
         apiKey: hasKey ? MASKED_API_KEY : '',
         includeCompanyArticles: d.includeCompanyArticles ?? safeFallback.includeCompanyArticles,
         includeLiveBusinessData: d.includeLiveBusinessData ?? safeFallback.includeLiveBusinessData,
+        allowPrivateNetwork: Boolean(d.allowPrivateNetwork ?? safeFallback.allowPrivateNetwork),
       },
       source: 'remote',
     };
@@ -917,10 +992,10 @@ export async function getAiLlmConfig(
  * 8. 保存模型与数据源配置（API Key 严格掩码返回 sk-****，绝不明文回显）
  */
 export async function saveAiLlmConfig(params: {
-  llm: AiLlmConfig;
+  llm: AiLlmConfigWithNetwork;
   newPlainApiKey?: string;
   clearApiKey?: boolean;
-}): Promise<AiApiCallResult<AiLlmConfig>> {
+}): Promise<AiApiCallResult<AiLlmConfigWithNetwork>> {
   const { llm, newPlainApiKey, clearApiKey = false } = params;
   const trimmedNewKey = (newPlainApiKey || '').trim();
   const hasNewPlain = Boolean(trimmedNewKey && !isMaskedApiKey(trimmedNewKey));
@@ -933,9 +1008,10 @@ export async function saveAiLlmConfig(params: {
   const hadExistingMasked = Boolean(llm.apiKey && isMaskedApiKey(llm.apiKey));
   const finalHasKey = !clearApiKey && (hasNewPlain || hadExistingMasked || Boolean(sessionCustomApiKey));
 
-  const maskedLlm: AiLlmConfig = {
+  const maskedLlm: AiLlmConfigWithNetwork = {
     ...llm,
     apiKey: finalHasKey ? MASKED_API_KEY : '',
+    allowPrivateNetwork: Boolean(llm.allowPrivateNetwork),
   };
 
   if (!isRemoteApiMode()) {
@@ -950,19 +1026,19 @@ export async function saveAiLlmConfig(params: {
       modelName: llm.modelName.trim(),
       includeCompanyArticles: llm.includeCompanyArticles,
       includeLiveBusinessData: llm.includeLiveBusinessData,
+      allowPrivateNetwork: Boolean(llm.allowPrivateNetwork),
       clearApiKey,
     };
     if (hasNewPlain) {
       bodyPayload.apiKey = trimmedNewKey;
     }
 
-    const res = await request<Partial<AiLlmConfig> & { hasApiKey?: boolean; apiKeyMasked?: string }>(
-      AI_ASSISTANT_API_ENDPOINTS.llmConfig,
-      {
-        method: 'PUT',
-        body: JSON.stringify(bodyPayload),
-      }
-    );
+    const res = await request<
+      Partial<AiLlmConfigWithNetwork> & { hasApiKey?: boolean; apiKeyMasked?: string }
+    >(AI_ASSISTANT_API_ENDPOINTS.llmConfig, {
+      method: 'PUT',
+      body: JSON.stringify(bodyPayload),
+    });
     if (!res.data || typeof res.data.hasApiKey !== 'boolean') throw new Error('未能核对模型配置');
     const remoteHasKey = res.data.hasApiKey;
 
@@ -976,6 +1052,9 @@ export async function saveAiLlmConfig(params: {
           res.data?.includeCompanyArticles ?? maskedLlm.includeCompanyArticles,
         includeLiveBusinessData:
           res.data?.includeLiveBusinessData ?? maskedLlm.includeLiveBusinessData,
+        allowPrivateNetwork: Boolean(
+          res.data?.allowPrivateNetwork ?? maskedLlm.allowPrivateNetwork
+        ),
         apiKey: remoteHasKey ? MASKED_API_KEY : '',
       },
       source: 'remote',
@@ -1179,6 +1258,7 @@ export const aiAssistantApi = {
   deleteAiAgentApi,
   saveAiKnowledgeEntry,
   deleteAiKnowledgeEntry,
+  reindexAiKnowledge,
   getAiLlmConfig,
   saveAiLlmConfig,
   searchAiRag,

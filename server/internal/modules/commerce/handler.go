@@ -396,10 +396,11 @@ func snapshot(s contract) gin.H {
 		signedDate = formatDateOnly(*s.SealedAt)
 	}
 	return gin.H{
-		"contractId":   s.ID,
-		"contractCode": s.ContractNo,
-		"sealNo":       sealNo,
-		"templateType": s.SealTemplate, "pdfDownloadPath": "/commerce/sales-contracts/" + s.ID + "/pdf",
+		"contractId":       s.ID,
+		"contractCode":     s.ContractNo,
+		"sealNo":           sealNo,
+		"templateSnapshot": s.SealedTemplateSnapshot,
+		"templateType":     s.SealTemplate, "pdfDownloadPath": "/commerce/sales-contracts/" + s.ID + "/pdf",
 		"includePerforationSeal": s.PerforationSeal,
 		"signedAt":               signedAt,
 		"signedDate":             signedDate,

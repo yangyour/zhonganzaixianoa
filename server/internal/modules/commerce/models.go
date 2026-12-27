@@ -70,47 +70,48 @@ func defaultPurchaseOwner(names ...string) string {
 }
 
 type contract struct {
-	WorkflowID         string          `json:"workflowId,omitempty" gorm:"->"`
-	ID                 string          `json:"id"`
-	ContractNo         string          `json:"code"`
-	Title              string          `json:"title"`
-	ProjectID          string          `json:"linkedProjectId"`
-	CustomerID         string          `json:"customerId"`
-	CustomerName       string          `json:"customer"`
-	OwnerID            string          `json:"ownerId"`
-	OwnerName          string          `json:"owner"`
-	DeptID             string          `json:"deptId"`
-	Brand              string          `json:"brand"`
-	ContractMode       string          `json:"businessType"`
-	TotalAmount        money           `json:"amount"`
-	ReceivedAmount     money           `json:"receivedAmount"`
-	InvoicedAmount     money           `json:"invoiceAmount"`
-	PaymentTermDays    int             `json:"paymentTermDays"`
-	DueDate            string          `json:"expiryDate"`
-	FulfillmentNode    string          `json:"contractStageNode"`
-	ProgressPct        int             `json:"progress"`
-	Sealed             bool            `json:"sealed"`
-	SealedAt           *time.Time      `json:"-"`
-	SealedBy           string          `json:"sealedBy"`
-	SignerName         string          `json:"signerName"`
-	SealCode           string          `json:"sealCode,omitempty"`
-	SealTemplate       string          `json:"templateType"`
-	PerforationSeal    bool            `json:"includePerforationSeal"`
-	SealedPDFKey       string          `json:"sealedPdfKey"`
-	DeliveredAt        *time.Time      `json:"-"`
-	ERPSynced          bool            `json:"erpSynced"`
-	FinanceSynced      bool            `json:"financeSynced"`
-	Status             string          `json:"status"`
-	CreatedAt          time.Time       `json:"-"`
-	LastReminder       json.RawMessage `json:"lastReminder,omitempty" gorm:"type:jsonb"`
-	Attachments        json.RawMessage `json:"attachments" gorm:"type:jsonb"`
-	AddressRecords     json.RawMessage `json:"addressRecords" gorm:"type:jsonb"`
-	Warning            string          `json:"warning" gorm:"-"`
-	DaysToExpiry       *int            `json:"daysToExpiry" gorm:"-"`
-	PurchaseAmount     *money          `json:"purchaseAmount,omitempty"`
-	LinkedPurchaseCode string          `json:"linkedPurchaseCode,omitempty"`
-	PendingInbound     int             `json:"-"`
-	PendingOutbound    int             `json:"-"`
+	WorkflowID             string          `json:"workflowId,omitempty" gorm:"->"`
+	ID                     string          `json:"id"`
+	ContractNo             string          `json:"code"`
+	Title                  string          `json:"title"`
+	ProjectID              string          `json:"linkedProjectId"`
+	CustomerID             string          `json:"customerId"`
+	CustomerName           string          `json:"customer"`
+	OwnerID                string          `json:"ownerId"`
+	OwnerName              string          `json:"owner"`
+	DeptID                 string          `json:"deptId"`
+	Brand                  string          `json:"brand"`
+	ContractMode           string          `json:"businessType"`
+	TotalAmount            money           `json:"amount"`
+	ReceivedAmount         money           `json:"receivedAmount"`
+	InvoicedAmount         money           `json:"invoiceAmount"`
+	PaymentTermDays        int             `json:"paymentTermDays"`
+	DueDate                string          `json:"expiryDate"`
+	FulfillmentNode        string          `json:"contractStageNode"`
+	ProgressPct            int             `json:"progress"`
+	Sealed                 bool            `json:"sealed"`
+	SealedAt               *time.Time      `json:"-"`
+	SealedBy               string          `json:"sealedBy"`
+	SignerName             string          `json:"signerName"`
+	SealCode               string          `json:"sealCode,omitempty"`
+	SealedTemplateSnapshot json.RawMessage `json:"-" gorm:"type:jsonb"`
+	SealTemplate           string          `json:"templateType"`
+	PerforationSeal        bool            `json:"includePerforationSeal"`
+	SealedPDFKey           string          `json:"sealedPdfKey"`
+	DeliveredAt            *time.Time      `json:"-"`
+	ERPSynced              bool            `json:"erpSynced"`
+	FinanceSynced          bool            `json:"financeSynced"`
+	Status                 string          `json:"status"`
+	CreatedAt              time.Time       `json:"-"`
+	LastReminder           json.RawMessage `json:"lastReminder,omitempty" gorm:"type:jsonb"`
+	Attachments            json.RawMessage `json:"attachments" gorm:"type:jsonb"`
+	AddressRecords         json.RawMessage `json:"addressRecords" gorm:"type:jsonb"`
+	Warning                string          `json:"warning" gorm:"-"`
+	DaysToExpiry           *int            `json:"daysToExpiry" gorm:"-"`
+	PurchaseAmount         *money          `json:"purchaseAmount,omitempty"`
+	LinkedPurchaseCode     string          `json:"linkedPurchaseCode,omitempty"`
+	PendingInbound         int             `json:"-"`
+	PendingOutbound        int             `json:"-"`
 }
 
 func (s contract) MarshalJSON() ([]byte, error) {

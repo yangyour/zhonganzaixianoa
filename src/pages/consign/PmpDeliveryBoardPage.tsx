@@ -57,10 +57,12 @@ import { DELIVERY_CHECK_LABELS } from '@/mock/hubSeedData';
 import {
   advancePmpStage,
   createPmpOrder,
-  savePmpSchedule,
-  assignTechLead,
+  DEFAULT_DELIVERY_RULE_SET,
   getChecklistItemsForHub,
+  getDeliveryReviewApproval,
+  getPublicDeliveryRules,
   getRequiredKcpForNextStage,
+  isKcpRequiredForOrder,
   listPmpOrders,
   notifyStakeholders,
   PMP_EXEC_SWITCHES,
@@ -69,12 +71,18 @@ import {
   reportPmpRisk,
   resolveDeliveryGrade,
   resolvePmpRisk,
+  savePmpSchedule,
+  startDeliveryReviewApproval,
   submitCustomerReview,
   summarizePmpChecklist,
   toggleChecklistItem,
   toggleKcpGate,
+  assignTechLead,
+  type DeliveryApprovalStatus,
+  type DeliveryRuleSet,
   type KcpGateCode,
   type PmpHubType,
+  type PmpRiskLevel,
   type PmpStepName,
 } from '@/services/api/delivery.api';
 import { API_MODE } from '@/services/http';
@@ -148,9 +156,25 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
   const storeRows = getVisibleHubRows(hub);
   const storeRowsRef = useRef(storeRows);
   storeRowsRef.current = storeRows;
-  const checklistItems = useMemo(() => getChecklistItemsForHub(hub), [hub]);
+  const [deliveryRules, setDeliveryRules] = useState<DeliveryRuleSet>(DEFAULT_DELIVERY_RULE_SET);
+  const checklistItems = useMemo(
+    () => getChecklistItemsForHub(hub, deliveryRules),
+    [hub, deliveryRules]
+  );
   const ironEnabled = isFeatureEnabled('sales.ironTriangle');
   const hrEnabled = isFeatureEnabled('hr.core');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void getPublicDeliveryRules(controller.signal)
+      .then((rules) => {
+        if (!controller.signal.aborted) setDeliveryRules(rules);
+      })
+      .catch(() => {
+        // fallback to default rules
+      });
+    return () => controller.abort();
+  }, []);
 
   // 筛选与工作台状态
   const [serviceMode, setServiceMode] = useState('全部');
@@ -188,10 +212,14 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
 
   // 风险上报弹窗
   const [riskModalOpen, setRiskModalOpen] = useState(false);
-  const [riskLevel, setRiskLevel] = useState<PmpRiskLog['level']>('高风险');
+  const [riskLevel, setRiskLevel] = useState<PmpRiskLevel>('高风险');
   const [riskTitle, setRiskTitle] = useState('');
   const [riskDays, setRiskDays] = useState(3);
   const [riskOwner, setRiskOwner] = useState('');
+
+  // 交付复核审批状态
+  const [reviewApproval, setReviewApproval] = useState<DeliveryApprovalStatus | null>(null);
+  const [approvalLoading, setApprovalLoading] = useState(false);
 
   // 五维满意度评价与扫码弹窗
   const [reviewDraftScores, setReviewDraftScores] = useState<Record<string, number>>({
@@ -329,9 +357,11 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
         ? []
         : storeRows;
     return raw.map((row) =>
-      isDelivery ? { ...row, deliveryGrade: resolveDeliveryGrade(row) } : row
+      isDelivery
+        ? { ...row, deliveryGrade: resolveDeliveryGrade(row, deliveryRules.gradeThresholdsWan) }
+        : row
     );
-  }, [remoteOrders, remoteLoading, storeRows, isDelivery]);
+  }, [remoteOrders, remoteLoading, storeRows, isDelivery, deliveryRules.gradeThresholdsWan]);
 
   const { filteredRows, stageCounts, metrics } = useMemo(() => {
     const counts: Record<string, number> = { 全部: sourceRows.length };
@@ -351,7 +381,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
       ) {
         return false;
       }
-      if (isDelivery && ironEnabled && onlyIronDelivery && !r.isIronTriangle && resolveDeliveryGrade(r) === '标准') {
+      if (isDelivery && ironEnabled && onlyIronDelivery && !isKcpRequiredForOrder(r, deliveryRules)) {
         return false;
       }
       if (onlyRisk) {
@@ -378,7 +408,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
       (sum, r) => sum + (r.pmpRisks || []).filter((rk) => rk.status === '跟进中').length,
       0
     );
-    const summaries = sourceRows.map((r) => summarizePmpChecklist(r, hub));
+    const summaries = sourceRows.map((r) => summarizePmpChecklist(r, hub, deliveryRules));
     const avgChecklistPct = sourceRows.length
       ? Math.round(summaries.reduce((sum, s) => sum + s.pct, 0) / sourceRows.length)
       : 0;
@@ -403,7 +433,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
         avgScore,
       },
     };
-  }, [sourceRows, hub, isDelivery, serviceMode, stageTab, onlyIronDelivery, ironEnabled, onlyRisk, keyword]);
+  }, [sourceRows, hub, isDelivery, serviceMode, stageTab, onlyIronDelivery, ironEnabled, onlyRisk, keyword, deliveryRules]);
 
   const activeRow = useMemo(
     () => sourceRows.find((r) => r.id === activeId) || null,
@@ -453,9 +483,62 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
     : 0;
 
   const nextGateInfo = useMemo(
-    () => (activeRow && isDelivery ? getRequiredKcpForNextStage(activeRow, ironEnabled) : null),
-    [activeRow, isDelivery, ironEnabled]
+    () =>
+      activeRow && isDelivery
+        ? getRequiredKcpForNextStage(activeRow, ironEnabled, deliveryRules)
+        : null,
+    [activeRow, isDelivery, ironEnabled, deliveryRules]
   );
+
+  useEffect(() => {
+    if (!isDelivery || !activeRow?.id) {
+      setReviewApproval(null);
+      return;
+    }
+    const controller = new AbortController();
+    setApprovalLoading(true);
+    void getDeliveryReviewApproval(activeRow.id, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setReviewApproval(res);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setReviewApproval({
+            orderId: activeRow.id,
+            orderNo: activeRow.code,
+            pmpStage: activeRow.status,
+            approvalStatus: '',
+          });
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setApprovalLoading(false);
+      });
+    return () => controller.abort();
+  }, [isDelivery, activeRow?.id, activeRow?.status]);
+
+  const handleStartDeliveryApproval = useCallback(async () => {
+    if (!activeRow || !isDelivery || submittingKey) return;
+    if (activeRow.status !== '复核') {
+      pushToast('项目进入「复核」阶段后方可发起交付复核审批', 'warning');
+      return;
+    }
+    const chkSummary = summarizePmpChecklist(activeRow, hub, deliveryRules);
+    if (chkSummary.pending > 0) {
+      pushToast(`还有 ${chkSummary.pending} 项核对清单未完成，补齐后可发起复核审批`, 'warning');
+      return;
+    }
+    setSubmittingKey('deliveryApproval');
+    try {
+      const res = await startDeliveryReviewApproval(activeRow);
+      setReviewApproval(res);
+      pushToast('已发起交付复核审批（wf_delivery）', 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '发起交付复核审批失败', 'warning');
+    } finally {
+      setSubmittingKey(null);
+    }
+  }, [activeRow, isDelivery, submittingKey, hub, deliveryRules, pushToast]);
 
   const dispatchRecs = useMemo(() => {
     if (!activeRow || !hrEnabled) return [];
@@ -550,6 +633,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
         hub,
         currentRow: activeRow,
         ironEnabled,
+        ruleSet: deliveryRules,
       });
       if (!res.ok) {
         pushToast(res.message, 'warning');
@@ -570,7 +654,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
     } finally {
       setSubmittingKey(null);
     }
-  }, [activeRow, submittingKey, hub, ironEnabled, remoteOrders, patchOrderRow, pushToast, advanceHubStage]);
+  }, [activeRow, submittingKey, hub, ironEnabled, remoteOrders, patchOrderRow, pushToast, advanceHubStage, deliveryRules]);
 
   const handleNotifyStakeholders = useCallback(async () => {
     if (!activeRow || submittingKey) return;
@@ -716,7 +800,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
         pushToast(`已上报风险「${res.risk.title}」`, 'warning');
       } else {
         addPmpRisk(hub, activeRow.id, {
-          level: riskLevel,
+          level: riskLevel as PmpRiskLog['level'],
           title: riskTitle.trim(),
           impactDays: days,
           owner: ownerName,
@@ -1129,13 +1213,13 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
             </div>
           ) : (
             filteredRows.map((row) => {
-              const chk = summarizePmpChecklist(row, hub);
+              const chk = summarizePmpChecklist(row, hub, deliveryRules);
               const openRisks = (row.pmpRisks || []).filter((rk) => rk.status === '跟进中');
-              const grade = isDelivery ? resolveDeliveryGrade(row) : null;
+              const grade = isDelivery ? resolveDeliveryGrade(row, deliveryRules.gradeThresholdsWan) : null;
               const stepIdx = Math.max(0, PMP_STEPS.indexOf(row.status as PmpStepName));
               const kcpDone = Object.values(row.kcpGates || {}).filter(Boolean).length;
               const showKcp =
-                isDelivery && ironEnabled && (row.isIronTriangle || grade !== '标准');
+                isDelivery && ironEnabled && isKcpRequiredForOrder(row, deliveryRules);
 
               return (
                 <div
@@ -1276,9 +1360,9 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                 />
               ) : (
                 filteredRows.map((row) => {
-                  const chk = summarizePmpChecklist(row, hub);
+                  const chk = summarizePmpChecklist(row, hub, deliveryRules);
                   const openRisks = (row.pmpRisks || []).filter((rk) => rk.status === '跟进中');
-                  const grade = isDelivery ? resolveDeliveryGrade(row) : null;
+                  const grade = isDelivery ? resolveDeliveryGrade(row, deliveryRules.gradeThresholdsWan) : null;
                   const stepIdx = Math.max(0, PMP_STEPS.indexOf(row.status as PmpStepName));
                   const kcpDone = Object.values(row.kcpGates || {}).filter(Boolean).length;
 
@@ -1300,7 +1384,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                           {row.brand && <VendorLogo brand={row.brand} size="xs" variant="pill" />}
                           {row.subGroup && <StatusBadge value={row.subGroup} />}
                           {grade && <DeliveryGradeBadge grade={grade} />}
-                          {isDelivery && ironEnabled && (row.isIronTriangle || grade !== '标准') && (
+                          {isDelivery && ironEnabled && isKcpRequiredForOrder(row, deliveryRules) && (
                             kcpDone <= 1 ? (
                               <span
                                 title={`交付关卡已完成 ${kcpDone}/4`}
@@ -1488,11 +1572,11 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                 <span>
                   已完成{' '}
                   <strong className="text-[#0F8A5F]">
-                    {summarizePmpChecklist(activeRow, hub).done}
+                    {summarizePmpChecklist(activeRow, hub, deliveryRules).done}
                   </strong>{' '}
                   · 未完成{' '}
                   <strong className="text-[#2356D8]">
-                    {summarizePmpChecklist(activeRow, hub).pending}
+                    {summarizePmpChecklist(activeRow, hub, deliveryRules).pending}
                   </strong>
                 </span>
                 {nextGateInfo && !nextGateInfo.passed && (
@@ -1538,12 +1622,36 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
       >
         {activeRow && (() => {
           const reviewLocked = remote && (activeStepIdx < 5 || !!activeRow.pmpReviewScore);
-          const chk = summarizePmpChecklist(activeRow, hub);
+          const chk = summarizePmpChecklist(activeRow, hub, deliveryRules);
           const openRisks = (activeRow.pmpRisks || []).filter((rk) => rk.status === '跟进中');
-          const grade = isDelivery ? resolveDeliveryGrade(activeRow) : null;
+          const grade = isDelivery ? resolveDeliveryGrade(activeRow, deliveryRules.gradeThresholdsWan) : null;
           const kcpDone = IRON_DELIVERY_KCP_LIST.filter((k) =>
             Boolean(activeRow.kcpGates?.[k.key])
           ).length;
+          const approvalState = (reviewApproval?.approvalStatus || '').toUpperCase();
+          const approvalLabel =
+            approvalState === 'APPROVED'
+              ? '已通过'
+              : approvalState === 'RUNNING'
+              ? '审批中'
+              : approvalState === 'REJECTED'
+              ? '已驳回'
+              : approvalState === 'CANCELLED'
+              ? '已撤回'
+              : '未发起';
+          const approvalBadgeClass =
+            approvalState === 'APPROVED'
+              ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
+              : approvalState === 'RUNNING'
+              ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
+              : approvalState === 'REJECTED'
+              ? 'bg-rose-50 text-[#DC2626] ring-rose-200'
+              : 'bg-slate-100 text-slate-600 ring-slate-200';
+          const canStartReviewApproval =
+            isDelivery &&
+            activeRow.status === '复核' &&
+            approvalState !== 'RUNNING' &&
+            approvalState !== 'APPROVED';
           const execSwitchDone = PMP_EXEC_SWITCHES.filter((sw) =>
             Boolean(activeRow.pmpExecSwitches?.[sw.key])
           ).length;
@@ -1774,8 +1882,52 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                 )}
               </AnimatePresence>
 
+              {/* 交付复核审批状态栏（对接 GET /workflows/delivery-orders/:id/approval 与 wf_delivery） */}
+              {isDelivery && (activeRow.status === '复核' || activeStepIdx >= 3 || Boolean(approvalState)) && (
+                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#DCE4F0] bg-[#FAFBFD] px-3.5 py-2.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-slate-800">交付复核审批</span>
+                    <span
+                      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${approvalBadgeClass}`}
+                    >
+                      {approvalLoading ? '读取中...' : approvalLabel}
+                    </span>
+                    {reviewApproval?.workflowId && (
+                      <CodeChip
+                        value={reviewApproval.workflowId}
+                        onCopied={(v) => pushToast(`已复制流程单号 ${v}`, 'info')}
+                      />
+                    )}
+                    {deliveryRules.requireReviewApprovalBeforePush &&
+                      activeRow.status === '复核' &&
+                      approvalState !== 'APPROVED' && (
+                        <span className="text-[11px] text-amber-700">
+                          审批通过后可推进至「推送」
+                        </span>
+                      )}
+                  </div>
+                  {canStartReviewApproval && (
+                    <button
+                      type="button"
+                      disabled={submittingKey === 'deliveryApproval'}
+                      onClick={() => void handleStartDeliveryApproval()}
+                      className="oa-btn-brand h-7 px-3 text-[11.5px] disabled:opacity-60"
+                    >
+                      <Send className="h-3 w-3" />
+                      <span>
+                        {submittingKey === 'deliveryApproval'
+                          ? '发起中...'
+                          : approvalState === 'REJECTED'
+                          ? '重新发起复核审批'
+                          : '发起交付复核审批'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* KCP1~KCP4 交付控制点（手机端单层无嵌套手风琴，平板/桌面 4 栏卡片） */}
-              {isDelivery && ironEnabled && (activeRow.isIronTriangle || grade !== '标准') && (
+              {isDelivery && ironEnabled && isKcpRequiredForOrder(activeRow, deliveryRules) && (
                 <DrawerSection
                   title="交付控制点（KCP1–KCP4）"
                   icon={<ShieldAlert className="h-3.5 w-3.5" />}
@@ -2031,7 +2183,14 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                               >
                                 <div className="min-w-0 flex-1">
                                   <div className="flex flex-wrap items-center gap-2">
-                                    <StatusBadge value={rk.level} />
+                                    {(rk.level as string) === '阻塞风险' ? (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-[#DC2626] px-2 py-0.5 text-[10.5px] font-semibold text-white">
+                                        <AlertTriangle className="h-3 w-3" />
+                                        <span>阻塞风险</span>
+                                      </span>
+                                    ) : (
+                                      <StatusBadge value={rk.level} />
+                                    )}
                                     <span
                                       className={`font-semibold ${
                                         rk.status === '跟进中'
@@ -3170,15 +3329,17 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
         <div className="space-y-3 text-xs">
           <div>
             <label className="mb-1 block font-medium text-slate-700">风险等级</label>
-            <div className="flex gap-2">
-              {(['高风险', '中风险', '一般关注'] as const).map((lv) => (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {(['阻塞风险', '高风险', '中风险', '一般关注'] as const).map((lv) => (
                 <button
                   key={lv}
                   type="button"
                   onClick={() => setRiskLevel(lv)}
-                  className={`flex-1 rounded-lg border py-1.5 font-semibold transition ${
+                  className={`rounded-lg border py-1.5 font-semibold transition ${
                     riskLevel === lv
-                      ? 'border-[#DC2626] bg-rose-50 text-[#DC2626]'
+                      ? lv === '阻塞风险'
+                        ? 'border-[#991B1B] bg-[#DC2626] text-white'
+                        : 'border-[#DC2626] bg-rose-50 text-[#DC2626]'
                       : 'border-[#E2E8F0] bg-white text-slate-600 hover:border-slate-300'
                   }`}
                 >

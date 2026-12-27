@@ -518,6 +518,12 @@ func (m module) seal(tx *gorm.DB, u *shared.AuthUser, s contract, f features, in
 		s.SealTemplate = tmpl.Code
 	}
 	s.SealCode = tmpl.SealCode
+	if tmpl.ID != "" {
+		s.SealedTemplateSnapshot, err = json.Marshal(tmpl)
+		if err != nil {
+			return s, err
+		}
+	}
 	s.PerforationSeal = in.IncludePerforationSeal == nil || *in.IncludePerforationSeal
 	s.SealedPDFKey = "commerce/seals/" + uuid.NewString() + ".pdf"
 	if m.deps.MinIO == nil {
@@ -539,6 +545,7 @@ func (m module) seal(tx *gorm.DB, u *shared.AuthUser, s contract, f features, in
 	patch := map[string]any{"sealed": true, "sealed_at": now, "sealed_by": u.ID, "signer_name": u.Name, "sealed_pdf_key": s.SealedPDFKey, "seal_template": s.SealTemplate, "perforation_seal": s.PerforationSeal}
 	if tmpl.ID != "" {
 		patch["seal_code"] = tmpl.SealCode
+		patch["sealed_template_snapshot"] = s.SealedTemplateSnapshot
 	}
 	if err := tx.Table("com_sales_contracts").Where("id=?", s.ID).Updates(patch).Error; err != nil {
 		return s, err

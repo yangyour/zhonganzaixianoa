@@ -11,6 +11,7 @@ import {
   ChevronDown,
   Compass,
   FolderTree,
+  GitBranch,
   KeyRound,
   LayoutGrid,
   LogOut,
@@ -36,6 +37,7 @@ const ADMIN_TOP_NAV = [
   { id: 'org', label: '组织岗位', match: '/admin/organization', path: '/admin/organization/orguser', icon: Users },
   { id: 'menu', label: '菜单管理', match: '/admin/system/menu-manage', path: '/admin/system/menu-manage', icon: FolderTree },
   { id: 'auth', label: '权限套餐', match: '/admin/system/portal-auth', path: '/admin/system/portal-auth', icon: KeyRound },
+  { id: 'workflow-studio', label: '流程配置', match: '/admin/system/workflow-studio', path: '/admin/system/workflow-studio', icon: GitBranch },
   { id: 'dict', label: '数据字典', match: '/admin/system/dataDictionary', path: '/admin/system/dataDictionary', icon: BookOpen },
   { id: 'methodology', label: '方法论', match: '/admin/system/sales-methodology', path: '/admin/system/sales-methodology', icon: Compass },
   { id: 'ai-agents', label: 'AI 智能体', match: '/admin/system/ai-agents', path: '/admin/system/ai-agents', icon: Bot },
@@ -47,7 +49,8 @@ function isAdminTopNavActive(item: (typeof ADMIN_TOP_NAV)[number], pathname: str
   if (item.id === 'connect') {
     return (
       pathname.startsWith('/admin/system/integration-setting') ||
-      pathname.startsWith('/admin/system/apiConfiguration')
+      pathname.startsWith('/admin/system/apiConfiguration') ||
+      pathname.startsWith('/admin/system/erp-monitor')
     );
   }
   if (item.id === 'system') {
@@ -55,11 +58,13 @@ function isAdminTopNavActive(item: (typeof ADMIN_TOP_NAV)[number], pathname: str
       pathname.startsWith('/admin/system') &&
       !pathname.startsWith('/admin/system/menu-manage') &&
       !pathname.startsWith('/admin/system/portal-auth') &&
+      !pathname.startsWith('/admin/system/workflow-studio') &&
       !pathname.startsWith('/admin/system/dataDictionary') &&
       !pathname.startsWith('/admin/system/sales-methodology') &&
       !pathname.startsWith('/admin/system/ai-agents') &&
       !pathname.startsWith('/admin/system/integration-setting') &&
-      !pathname.startsWith('/admin/system/apiConfiguration')
+      !pathname.startsWith('/admin/system/apiConfiguration') &&
+      !pathname.startsWith('/admin/system/erp-monitor')
     );
   }
   return pathname.startsWith(item.match);

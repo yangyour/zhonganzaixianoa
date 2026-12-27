@@ -79,6 +79,8 @@ import type {
 } from '@/types/hr';
 import { hrApi } from '@/services/api/hr.api';
 import { isRemoteApiMode } from '@/services/api/auth.api';
+import { request } from '@/services/http';
+import type { HrNineBoxCutoffs, HrRuleSet } from '@/components/admin/rules/WorkCalendarRulesTab';
 import type { SuccessProfileMiningResult } from '@/utils/hrAiEngine';
 
 type BoxLevel = 'low' | 'mid' | 'high';
@@ -187,15 +189,28 @@ const NINE_BOX_META: NineBoxCellMeta[] = [
   },
 ];
 
-function resolvePerfAxis(grade: HrPerformanceGrade): BoxLevel {
-  if (grade === 'S' || grade === 'A') return 'high';
-  if (grade === 'B+') return 'mid';
+const DEFAULT_NINE_BOX_CUTOFFS: HrNineBoxCutoffs = {
+  compHigh: 89,
+  compMid: 78,
+  perfHighGrades: ['S', 'A'],
+  perfMidGrades: ['B+'],
+};
+
+function resolvePerfAxis(
+  grade: HrPerformanceGrade,
+  cutoffs: HrNineBoxCutoffs = DEFAULT_NINE_BOX_CUTOFFS
+): BoxLevel {
+  if (cutoffs.perfHighGrades.includes(grade)) return 'high';
+  if (cutoffs.perfMidGrades.includes(grade)) return 'mid';
   return 'low';
 }
 
-function resolveCompAxis(compositeScore: number): BoxLevel {
-  if (compositeScore >= 89) return 'high';
-  if (compositeScore >= 78) return 'mid';
+function resolveCompAxis(
+  compositeScore: number,
+  cutoffs: HrNineBoxCutoffs = DEFAULT_NINE_BOX_CUTOFFS
+): BoxLevel {
+  if (compositeScore >= cutoffs.compHigh) return 'high';
+  if (compositeScore >= cutoffs.compMid) return 'mid';
   return 'low';
 }
 
@@ -242,6 +257,59 @@ export const TalentReviewPortraitPage: React.FC = () => {
     refreshHrView('talentReview');
   }, [refreshHrView]);
 
+  const [nineBoxCutoffs, setNineBoxCutoffs] = useState<HrNineBoxCutoffs>(DEFAULT_NINE_BOX_CUTOFFS);
+
+  useEffect(() => {
+    let active = true;
+    const loadNineBoxRules = async () => {
+      if (!isRemoteApiMode()) {
+        try {
+          const raw = localStorage.getItem('zhonganoa_hr_rules_v1');
+          if (raw) {
+            const parsed = JSON.parse(raw) as Partial<HrRuleSet>;
+            if (active && parsed.nineBoxCutoffs) {
+              setNineBoxCutoffs({
+                compHigh: Number(parsed.nineBoxCutoffs.compHigh) || DEFAULT_NINE_BOX_CUTOFFS.compHigh,
+                compMid: Number(parsed.nineBoxCutoffs.compMid) || DEFAULT_NINE_BOX_CUTOFFS.compMid,
+                perfHighGrades: Array.isArray(parsed.nineBoxCutoffs.perfHighGrades) && parsed.nineBoxCutoffs.perfHighGrades.length
+                  ? parsed.nineBoxCutoffs.perfHighGrades
+                  : DEFAULT_NINE_BOX_CUTOFFS.perfHighGrades,
+                perfMidGrades: Array.isArray(parsed.nineBoxCutoffs.perfMidGrades) && parsed.nineBoxCutoffs.perfMidGrades.length
+                  ? parsed.nineBoxCutoffs.perfMidGrades
+                  : DEFAULT_NINE_BOX_CUTOFFS.perfMidGrades,
+              });
+            }
+          }
+        } catch {
+          // 忽略本地读取异常
+        }
+        return;
+      }
+      try {
+        const res = await request<Partial<HrRuleSet>>('/rules/public/hr');
+        const c = res.data?.nineBoxCutoffs;
+        if (active && c) {
+          setNineBoxCutoffs({
+            compHigh: Number(c.compHigh) || DEFAULT_NINE_BOX_CUTOFFS.compHigh,
+            compMid: Number(c.compMid) || DEFAULT_NINE_BOX_CUTOFFS.compMid,
+            perfHighGrades: Array.isArray(c.perfHighGrades) && c.perfHighGrades.length
+              ? c.perfHighGrades
+              : DEFAULT_NINE_BOX_CUTOFFS.perfHighGrades,
+            perfMidGrades: Array.isArray(c.perfMidGrades) && c.perfMidGrades.length
+              ? c.perfMidGrades
+              : DEFAULT_NINE_BOX_CUTOFFS.perfMidGrades,
+          });
+        }
+      } catch {
+        // 保持默认分界线
+      }
+    };
+    void loadNineBoxRules();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const [trackFilter, setTrackFilter] = useState<'全部序列' | PortraitTrackKey>('全部序列');
   const [activePortraitTrack, setActivePortraitTrack] = useState<PortraitTrackKey>('售前方案');
   const [selectedCellId, setSelectedCellId] = useState<string | null>(null);
@@ -258,8 +326,13 @@ export const TalentReviewPortraitPage: React.FC = () => {
   const [mEdu, setMEdu] = useState(activeMold.educationReq);
   const [mExp, setMExp] = useState(activeMold.expReq);
   const [mVendors, setMVendors] = useState<string[]>(activeMold.coreVendors);
+  const [mRequiredCerts, setMRequiredCerts] = useState<string[]>(activeMold.requiredCerts || []);
+  const [newCertText, setNewCertText] = useState('');
   const [mTraits, setMTraits] = useState<string[]>(activeMold.hiringTraits);
   const [newTraitText, setNewTraitText] = useState('');
+  const [mDimLabels, setMDimLabels] = useState<[string, string, string, string, string]>(
+    [...activeMold.dimensionLabels] as [string, string, string, string, string]
+  );
   const [mScores, setMScores] = useState<CompetencyFiveScores>(activeMold.benchmarkScores);
 
   const activeIdpEmp = useMemo(
@@ -291,14 +364,22 @@ export const TalentReviewPortraitPage: React.FC = () => {
     setMEdu(activeMold.educationReq);
     setMExp(activeMold.expReq);
     setMVendors([...activeMold.coreVendors]);
+    setMRequiredCerts([...(activeMold.requiredCerts || [])]);
+    setNewCertText('');
     setMTraits([...activeMold.hiringTraits]);
     setNewTraitText('');
+    setMDimLabels([...activeMold.dimensionLabels] as [string, string, string, string, string]);
     setMScores({ ...activeMold.benchmarkScores });
     setEditMoldOpen(true);
   };
 
   const handleSaveMold = async () => {
+    const cleanedDimLabels = mDimLabels.map(
+      (label, idx) => label.trim() || activeMold.dimensionLabels[idx]
+    ) as [string, string, string, string, string];
     const ok = await updatePortraitMold(activePortraitTrack, {
+      dimensionLabels: cleanedDimLabels,
+      requiredCerts: mRequiredCerts,
       educationReq: mEdu.trim() || activeMold.educationReq,
       expReq: mExp.trim() || activeMold.expReq,
       coreVendors: mVendors.length ? mVendors : activeMold.coreVendors,
@@ -311,8 +392,8 @@ export const TalentReviewPortraitPage: React.FC = () => {
   const evaluatedEmployees = useMemo(() => {
     return employees.filter((e) => e.hasPerformance !== false && e.hasCompetency !== false).map((emp) => {
       const live = getLiveOaMetrics(emp);
-      const perfAxis = resolvePerfAxis(emp.currentPerfGrade);
-      const compAxis = resolveCompAxis(live.competencyComposite);
+      const perfAxis = resolvePerfAxis(emp.currentPerfGrade, nineBoxCutoffs);
+      const compAxis = resolveCompAxis(live.competencyComposite, nineBoxCutoffs);
       const cellId = `${perfAxis}-${compAxis}`;
       const cellMeta = NINE_BOX_META.find((c) => c.id === cellId) || NINE_BOX_META[4];
       const moldKey: PortraitTrackKey = emp.track === '商务职能' ? '销售序列' : emp.track;
@@ -322,7 +403,17 @@ export const TalentReviewPortraitPage: React.FC = () => {
       );
       return { emp, live, cellId, cellMeta, matchScore };
     });
-  }, [employees, getLiveOaMetrics, portraitMolds]);
+  }, [employees, getLiveOaMetrics, portraitMolds, nineBoxCutoffs]);
+
+  const perfAxisLabels = useMemo(() => {
+    const high = nineBoxCutoffs.perfHighGrades.join('/') || 'S/A';
+    const mid = nineBoxCutoffs.perfMidGrades.join('/') || 'B+';
+    const lowList = (['S', 'A', 'B+', 'B', 'C'] as const).filter(
+      (g) => !nineBoxCutoffs.perfHighGrades.includes(g) && !nineBoxCutoffs.perfMidGrades.includes(g)
+    );
+    const low = lowList.join('/') || 'B/C';
+    return { high, mid, low };
+  }, [nineBoxCutoffs]);
 
   const activeScopeList = useMemo(() => {
     return evaluatedEmployees.filter((item) => {
@@ -735,9 +826,9 @@ export const TalentReviewPortraitPage: React.FC = () => {
             </div>
 
             <div className="mt-2 grid grid-cols-3 text-center text-[10.5px] font-semibold tabular-nums">
-              <div className="text-slate-400">低绩效 B/C</div>
-              <div className="text-[#2356D8]">中绩效 B+</div>
-              <div className="text-[#0F8A5F]">高绩效 A/S</div>
+              <div className="text-slate-400">低绩效 {perfAxisLabels.low}</div>
+              <div className="text-[#2356D8]">中绩效 {perfAxisLabels.mid}</div>
+              <div className="text-[#0F8A5F]">高绩效 {perfAxisLabels.high}</div>
             </div>
           </div>
 
@@ -753,15 +844,21 @@ export const TalentReviewPortraitPage: React.FC = () => {
                 <div className="grid flex-1 grid-rows-3 text-center text-[11px] font-semibold tabular-nums">
                   <div className="flex flex-col items-center justify-center">
                     <span className="text-[#0F8A5F]">高潜</span>
-                    <span className="font-mono text-[10px] font-normal text-slate-400">≥89</span>
+                    <span className="font-mono text-[10px] font-normal text-slate-400">
+                      ≥{nineBoxCutoffs.compHigh}
+                    </span>
                   </div>
                   <div className="flex flex-col items-center justify-center">
                     <span className="text-slate-600">稳健</span>
-                    <span className="font-mono text-[10px] font-normal text-slate-400">78-88</span>
+                    <span className="font-mono text-[10px] font-normal text-slate-400">
+                      {nineBoxCutoffs.compMid}-{nineBoxCutoffs.compHigh - 1}
+                    </span>
                   </div>
                   <div className="flex flex-col items-center justify-center">
                     <span className="text-slate-400">待提升</span>
-                    <span className="font-mono text-[10px] font-normal text-slate-300">&lt;78</span>
+                    <span className="font-mono text-[10px] font-normal text-slate-300">
+                      &lt;{nineBoxCutoffs.compMid}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -881,12 +978,12 @@ export const TalentReviewPortraitPage: React.FC = () => {
 
                 {/* 精准对齐三列的横轴刻度 */}
                 <div className="mt-2 grid grid-cols-3 text-center text-[11px] font-semibold tabular-nums">
-                  <div className="text-slate-400">低绩效 · B / C</div>
+                  <div className="text-slate-400">低绩效 · {perfAxisLabels.low}</div>
                   <div className="inline-flex items-center justify-center gap-1 text-[#2356D8]">
-                    <span>中绩效 · B+</span>
+                    <span>中绩效 · {perfAxisLabels.mid}</span>
                     <ArrowRight className="h-3 w-3 opacity-70" />
                   </div>
-                  <div className="text-[#0F8A5F]">高绩效 · A / S</div>
+                  <div className="text-[#0F8A5F]">高绩效 · {perfAxisLabels.high}</div>
                 </div>
               </div>
             </div>
@@ -1318,14 +1415,14 @@ export const TalentReviewPortraitPage: React.FC = () => {
         }
       >
         <div className="space-y-4">
-          <DrawerSection title="五维能力标杆基准线" icon={<Sliders className="h-3.5 w-3.5" />}>
+          <DrawerSection title="五维能力名称与标杆基准线" icon={<Sliders className="h-3.5 w-3.5" />}>
             <div className="grid grid-cols-1 items-center gap-5 md:grid-cols-12">
               <div className="md:col-span-6">
                 <DualPortraitRadar
-                  axes={activeMold.dimensionLabels.map((rawLabel, idx) => {
+                  axes={mDimLabels.map((rawLabel, idx) => {
                     const k = `d${idx + 1}` as keyof CompetencyFiveScores;
                     return {
-                      label: formatDimLabel(rawLabel),
+                      label: formatDimLabel(rawLabel || activeMold.dimensionLabels[idx]),
                       primary: mScores[k],
                       secondary: portraitRadarAxes[idx]?.secondary ?? 80,
                     };
@@ -1336,21 +1433,27 @@ export const TalentReviewPortraitPage: React.FC = () => {
                 />
               </div>
               <div className="space-y-3 md:col-span-6">
-                {activeMold.dimensionLabels.map((rawLabel, idx) => {
-                  const label = formatDimLabel(rawLabel);
+                {mDimLabels.map((rawLabel, idx) => {
+                  const label = formatDimLabel(rawLabel || activeMold.dimensionLabels[idx]);
                   const key = `d${idx + 1}` as keyof CompetencyFiveScores;
                   const val = mScores[key];
                   const teamAvg = portraitRadarAxes[idx]?.secondary ?? 80;
+                  const updateDimName = (nextName: string) =>
+                    setMDimLabels((prev) => {
+                      const next = [...prev] as [string, string, string, string, string];
+                      next[idx] = nextName;
+                      return next;
+                    });
                   if (isMobile) {
                     return (
-                      <div key={label} className="space-y-1.5 border-b border-[#EDF2F7] pb-2.5 last:border-b-0 last:pb-0">
+                      <div key={idx} className="space-y-1.5 border-b border-[#EDF2F7] pb-2.5 last:border-b-0 last:pb-0">
                         <div className="flex items-center justify-between gap-2 text-xs">
-                          <div className="min-w-0">
-                            <span className="font-semibold text-slate-800">{label}</span>
-                            <span className="ml-1.5 font-mono text-[10.5px] text-slate-400 tabular-nums">
-                              均值 {teamAvg}
-                            </span>
-                          </div>
+                          <input
+                            value={rawLabel}
+                            onChange={(e) => updateDimName(e.target.value)}
+                            aria-label={`维度 ${idx + 1} 名称`}
+                            className="oa-input h-7 min-w-0 flex-1 py-0 text-xs font-semibold text-slate-800"
+                          />
                           <div className="flex shrink-0 items-center gap-1.5">
                             <button
                               type="button"
@@ -1389,30 +1492,99 @@ export const TalentReviewPortraitPage: React.FC = () => {
                     );
                   }
                   return (
-                    <MetricSliderRow
-                      key={label}
-                      label={label}
-                      value={val}
-                      min={65}
-                      max={98}
-                      benchmark={teamAvg}
-                      onChange={(next) =>
-                        setMScores((prev) => ({ ...prev, [key]: next }))
-                      }
-                    />
+                    <div key={idx} className="space-y-1">
+                      <input
+                        value={rawLabel}
+                        onChange={(e) => updateDimName(e.target.value)}
+                        aria-label={`维度 ${idx + 1} 名称`}
+                        className="oa-input h-7 w-full py-0 text-xs font-semibold text-slate-800"
+                        placeholder={`维度 ${idx + 1} 名称`}
+                      />
+                      <MetricSliderRow
+                        label={`目标线（均 ${teamAvg}）`}
+                        value={val}
+                        min={65}
+                        max={98}
+                        benchmark={teamAvg}
+                        onChange={(next) =>
+                          setMScores((prev) => ({ ...prev, [key]: next }))
+                        }
+                      />
+                    </div>
                   );
                 })}
               </div>
             </div>
           </DrawerSection>
 
-          <DrawerSection title="标杆原厂认证要求（多选）" icon={<ShieldCheck className="h-3.5 w-3.5" />} tone="emerald">
-            <VendorPickerGrid
-              vendors={['华为', '深信服', 'IP-guard', '腾讯云', '阿里云', '安恒', '天融信', '长亭', '华三']}
-              selected={mVendors}
-              onChange={setMVendors}
-              multiple
-            />
+          <DrawerSection title="标杆原厂认证与必备资质要求" icon={<ShieldCheck className="h-3.5 w-3.5" />} tone="emerald">
+            <div className="space-y-4">
+              <VendorPickerGrid
+                vendors={['华为', '深信服', 'IP-guard', '腾讯云', '阿里云', '安恒', '天融信', '长亭', '华三']}
+                selected={mVendors}
+                onChange={setMVendors}
+                multiple
+              />
+              <div className="border-t border-[#EDF2F7] pt-3.5">
+                <FormField label="必备认证与资质证书清单">
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {mRequiredCerts.length === 0 ? (
+                        <span className="text-[11px] text-slate-400">暂无限定证书，可在下方添加</span>
+                      ) : (
+                        mRequiredCerts.map((cert) => (
+                          <span
+                            key={cert}
+                            className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80"
+                          >
+                            <span>{cert}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setMRequiredCerts((prev) => prev.filter((x) => x !== cert))
+                              }
+                              className="ml-0.5 rounded-full p-0.5 text-[#0F8A5F]/75 hover:bg-white hover:text-[#DC2626]"
+                              aria-label={`移除 ${cert}`}
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </span>
+                        ))
+                      )}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        value={newCertText}
+                        onChange={(e) => setNewCertText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && newCertText.trim()) {
+                            e.preventDefault();
+                            const c = newCertText.trim();
+                            if (!mRequiredCerts.includes(c)) setMRequiredCerts((prev) => [...prev, c]);
+                            setNewCertText('');
+                          }
+                        }}
+                        placeholder="输入必备证书后回车添加，如：华为 HCIE-Security / CISP"
+                        className="oa-input flex-1"
+                      />
+                      <button
+                        type="button"
+                        disabled={!newCertText.trim()}
+                        onClick={() => {
+                          const c = newCertText.trim();
+                          if (c && !mRequiredCerts.includes(c)) setMRequiredCerts((prev) => [...prev, c]);
+                          setNewCertText('');
+                        }}
+                        className="oa-btn-subtle shrink-0 px-3 text-xs"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        添加
+                      </button>
+                    </div>
+                  </div>
+                </FormField>
+              </div>
+            </div>
           </DrawerSection>
 
           <DrawerSection title="学历与行业经验模具" icon={<GraduationCap className="h-3.5 w-3.5" />} tone="indigo">

@@ -3,13 +3,32 @@ import { useNavigate } from 'react-router-dom';
 import { ContractApprovalModal } from '@/components/commerce/ContractApprovalModal';
 import { createExpense } from '@/services/api/synergy.api';
 import { getTodayStr } from '@/utils/date';
-import { Select } from 'antd';
-import { AlertTriangle, Calculator, CheckCircle2, FileText, Loader2, Plus, Trash2 } from 'lucide-react';
+import { Select, Switch } from 'antd';
+import {
+  AlertTriangle,
+  Calculator,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+  Users,
+} from 'lucide-react';
 import { useViewport } from '@/hooks/useViewport';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
+import { AvatarChip } from '@/components/ui/StripeKit';
 import { STANDARD_PRODUCT_CATALOG } from '@/mock/hubSeedData';
 import { API_MODE } from '@/services/http';
-import { generateIdempotencyKey, notifyWorkflowMutated, workflowApi } from '@/services/api/workflow.api';
+import {
+  generateIdempotencyKey,
+  getCachedTemplateConfig,
+  notifyWorkflowMutated,
+  workflowApi,
+  type WorkflowTemplateWithConfig,
+} from '@/services/api/workflow.api';
+import { useStaffDirectory } from '@/services/api/staffDirectory.api';
+import { evaluateCondition, type WorkflowFormFieldConfig } from '@/services/api/workflowConfig.api';
 import { useOAStore } from '@/store/OAStoreContext';
 import type { EquipmentLineItem, WorkflowTemplate } from '@/types/oa';
 
@@ -132,6 +151,7 @@ export const StartWorkflowDrawer: React.FC = () => {
     startWorkflowPreset,
     openStartWorkflow,
     startNewWorkflow,
+    runtimeSettings,
     visibleCustomers: customers,
     visibleProjects: projects,
     pushToast,
@@ -139,6 +159,7 @@ export const StartWorkflowDrawer: React.FC = () => {
   } = useOAStore();
 
   const navigate = useNavigate();
+  const { staff: activeStaff } = useStaffDirectory(true);
   const expense = API_MODE === 'remote' && startTemplateModal?.code === 'wf_expense';
   const [expenseDate, setExpenseDate] = useState('');
   const [title, setTitle] = useState('');
@@ -148,14 +169,73 @@ export const StartWorkflowDrawer: React.FC = () => {
   const [urgency, setUrgency] = useState('常规');
   const [remark, setRemark] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([]);
+  const [dynamicValues, setDynamicValues] = useState<Record<string, unknown>>({});
+  const [selectedApprovers, setSelectedApprovers] = useState<Record<string, string[]>>({});
+  const [ccUserIds, setCcUserIds] = useState<string[]>([]);
+  const [hydratedConfig, setHydratedConfig] = useState<WorkflowTemplateWithConfig | null>(null);
   const submission = useRef<{ payload: string; key: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const resolvedTemplateConfig = useMemo<WorkflowTemplateWithConfig | null>(() => {
+    if (!startTemplateModal) return null;
+    const direct = startTemplateModal as WorkflowTemplateWithConfig;
+    const cached = getCachedTemplateConfig(startTemplateModal.code);
+    const hydrated = hydratedConfig?.code === startTemplateModal.code ? hydratedConfig : null;
+    return {
+      ...startTemplateModal,
+      nodes: direct.nodes ?? hydrated?.nodes ?? cached?.nodes,
+      formSchema: direct.formSchema ?? hydrated?.formSchema ?? cached?.formSchema ?? [],
+      allowSelfSelectCc:
+        direct.allowSelfSelectCc ?? hydrated?.allowSelfSelectCc ?? cached?.allowSelfSelectCc ?? true,
+    };
+  }, [startTemplateModal, hydratedConfig]);
+
+  const formSchema: WorkflowFormFieldConfig[] = resolvedTemplateConfig?.formSchema || [];
+  const allowSelfSelectCc = resolvedTemplateConfig?.allowSelfSelectCc !== false;
+
+  const ccStaffOptions = useMemo(
+    () =>
+      activeStaff.map((emp) => ({
+        value: emp.id,
+        label: emp.name,
+        dept: (emp.deptName || '').split('（')[0].split('/')[0].trim(),
+        title: emp.title,
+        searchText: `${emp.name} ${emp.username} ${emp.deptName} ${emp.title}`,
+      })),
+    [activeStaff]
+  );
+
+  useEffect(() => {
+    if (!startTemplateModal) {
+      setHydratedConfig(null);
+      return;
+    }
+    const direct = startTemplateModal as WorkflowTemplateWithConfig;
+    if (API_MODE !== 'remote' || direct.formSchema !== undefined || getCachedTemplateConfig(startTemplateModal.code)) {
+      return;
+    }
+    let alive = true;
+    workflowApi
+      .listTemplates()
+      .then((list) => {
+        if (!alive) return;
+        const found = list.find((t) => t.code === startTemplateModal.code) || null;
+        if (found) setHydratedConfig(found);
+      })
+      .catch(() => {
+        // ignore fallback hydration failure
+      });
+    return () => {
+      alive = false;
+    };
+  }, [startTemplateModal]);
 
   const needsPricing = Boolean(
     startTemplateModal && PRICING_TEMPLATE_CODES.has(startTemplateModal.code)
   );
   const showCustomerBiz = isCustomerBizTemplate(startTemplateModal);
-  const showAmountInput = needsAmountField(startTemplateModal);
+  const showAmountInput = needsAmountField(startTemplateModal) ||
+    (!needsPricing && resolvedTemplateConfig?.nodes?.some(n => n.condition?.field === 'amount'));
 
   // 报价和交付要从业务单据选择实际项目、产品和交付单。
   const businessPage = API_MODE === 'remote' && startTemplateModal
@@ -182,6 +262,17 @@ export const StartWorkflowDrawer: React.FC = () => {
     setAmount(startWorkflowPreset?.amount ? String(startWorkflowPreset.amount) : '');
     setUrgency('常规');
     setRemark(startWorkflowPreset?.remark || '');
+    setSelectedApprovers({});
+    setCcUserIds([]);
+    const cachedCfg =
+      (startTemplateModal as WorkflowTemplateWithConfig).formSchema ??
+      getCachedTemplateConfig(startTemplateModal.code)?.formSchema ??
+      [];
+    const initDynamic: Record<string, unknown> = {};
+    for (const f of cachedCfg) {
+      if (f.type === 'switch') initDynamic[f.key] = false;
+    }
+    setDynamicValues(initDynamic);
     setSubmitting(false);
     if (PRICING_TEMPLATE_CODES.has(startTemplateModal.code)) {
       setLines(API_MODE === 'remote' ? [] : [makeDraftLine(0), makeDraftLine(2)]);
@@ -236,6 +327,19 @@ export const StartWorkflowDrawer: React.FC = () => {
     const marginRate = salesTotal > 0 ? Number(((grossProfit / salesTotal) * 100).toFixed(1)) : 0;
     return { salesTotal, costTotal, grossProfit, marginRate };
   }, [lines]);
+
+  const isLowMargin = needsPricing && lines.length > 0 &&
+    pricingSummary.marginRate < runtimeSettings.defaultMarginRedlinePct;
+  const selectableNodes = (resolvedTemplateConfig?.nodes || []).flatMap((node, index) => {
+    if (node.assigneeType !== 'INITIATOR_SELECT' || expense) return [];
+    const { matched } = evaluateCondition(node.condition, {
+      initiatorId: user?.id || '',
+      amount: needsPricing ? pricingSummary.salesTotal : Number(amount || 0),
+      urgent: urgency !== '常规',
+      marginBelowRedline: needsPricing ? isLowMargin : Boolean(dynamicValues.marginBelowRedline),
+    });
+    return matched ? [{ key: node.id || String(index), label: node.label }] : [];
+  });
 
   const handleProjectChange = (pid: string | undefined) => {
     const nextPid = pid || '';
@@ -315,6 +419,41 @@ export const StartWorkflowDrawer: React.FC = () => {
     const effectiveProject = showCustomerBiz ? linkedProjectId || undefined : undefined;
     const fullRemark = urgency === '常规' ? remark : `[${urgency}] ${remark}`;
 
+    // 校验动态表单必填字段
+    for (const field of formSchema) {
+      if (!field.required) continue;
+      const val = dynamicValues[field.key];
+      const empty =
+        val === undefined ||
+        val === null ||
+        (typeof val === 'string' && !val.trim()) ||
+        (field.type === 'number' && !Number.isFinite(Number(val)));
+      if (empty) {
+        pushToast(`请填写「${field.label}」`, 'warning');
+        return;
+      }
+    }
+
+    const cleanedDynamicFormData: Record<string, unknown> = {};
+    for (const field of formSchema) {
+      const val = dynamicValues[field.key];
+      if (val !== undefined && val !== '') {
+        cleanedDynamicFormData[field.key] =
+          field.type === 'number' ? Number(val) : val;
+      }
+    }
+
+    if (needsPricing) cleanedDynamicFormData.marginBelowRedline = isLowMargin;
+    if (selectableNodes.length) {
+      const missing = selectableNodes.find(n => !selectedApprovers[n.key]?.length);
+      if (missing) {
+        pushToast(`请选择「${missing.label}」的处理人`, 'warning');
+        return;
+      }
+      cleanedDynamicFormData.selectedApprovers = Object.fromEntries(
+        selectableNodes.map(n => [n.key, selectedApprovers[n.key]])
+      );
+    }
     setSubmitting(true);
     try {
       const payload = {
@@ -329,6 +468,8 @@ export const StartWorkflowDrawer: React.FC = () => {
         items: equipmentItems,
         urgency,
         remark: fullRemark,
+        formData: Object.keys(cleanedDynamicFormData).length > 0 ? cleanedDynamicFormData : undefined,
+        ccUserIds: allowSelfSelectCc && ccUserIds.length > 0 ? ccUserIds : undefined,
       };
       // 响应丢失时原样重试复用同一请求号，修改申请或重新打开抽屉才换号。
       const serialized = JSON.stringify(expense ? { ...payload, expenseDate, customerName } : payload);
@@ -390,7 +531,7 @@ export const StartWorkflowDrawer: React.FC = () => {
     );
   }
 
-  const isLowMargin = needsPricing && lines.length > 0 && pricingSummary.marginRate < 18;
+
 
   return (
     <Drawer
@@ -809,6 +950,120 @@ export const StartWorkflowDrawer: React.FC = () => {
             </DrawerSection>
           )}
 
+          {/* 动态配置表单字段 */}
+          {formSchema.length > 0 && (
+            <DrawerSection
+              title="业务表单"
+              icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
+              tone="indigo"
+            >
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                {formSchema.map((field) => {
+                  const val = dynamicValues[field.key];
+                  const isWide = field.type === 'textarea';
+                  return (
+                    <div key={field.key} className={isWide ? 'sm:col-span-2' : ''}>
+                      <label className="mb-1.5 flex items-center justify-between font-medium text-slate-600">
+                        <span>
+                          {field.label}
+                          {field.required && <span className="ml-0.5 text-[#DC2626]">*</span>}
+                        </span>
+                        {field.unit && (
+                          <span className="text-[11px] font-normal text-slate-400">
+                            {field.unit}
+                          </span>
+                        )}
+                      </label>
+
+                      {field.type === 'text' && (
+                        <input
+                          value={typeof val === 'string' ? val : ''}
+                          onChange={(e) =>
+                            setDynamicValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                          }
+                          placeholder={field.placeholder || `请输入${field.label}`}
+                          className="oa-input"
+                        />
+                      )}
+
+                      {field.type === 'textarea' && (
+                        <textarea
+                          rows={3}
+                          value={typeof val === 'string' ? val : ''}
+                          onChange={(e) =>
+                            setDynamicValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                          }
+                          placeholder={field.placeholder || `请输入${field.label}`}
+                          className="oa-input"
+                        />
+                      )}
+
+                      {field.type === 'number' && (
+                        <div className="relative">
+                          <input
+                            type="number"
+                            value={val !== undefined && val !== null ? String(val) : ''}
+                            onChange={(e) =>
+                              setDynamicValues((prev) => ({
+                                ...prev,
+                                [field.key]: e.target.value === '' ? '' : Number(e.target.value),
+                              }))
+                            }
+                            placeholder={field.placeholder || '0'}
+                            className={`oa-input tabular-nums ${field.unit ? 'pr-12' : ''}`}
+                          />
+                          {field.unit && (
+                            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
+                              {field.unit}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {field.type === 'select' && (
+                        <Select
+                          allowClear
+                          className="w-full"
+                          placeholder={field.placeholder || `请选择${field.label}`}
+                          value={typeof val === 'string' && val ? val : undefined}
+                          onChange={(nextVal) =>
+                            setDynamicValues((prev) => ({ ...prev, [field.key]: nextVal ?? '' }))
+                          }
+                          options={(field.options || []).map((opt) => ({
+                            value: opt,
+                            label: opt,
+                          }))}
+                        />
+                      )}
+
+                      {field.type === 'date' && (
+                        <input
+                          type="date"
+                          value={typeof val === 'string' ? val : ''}
+                          onChange={(e) =>
+                            setDynamicValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                          }
+                          className="oa-input tabular-nums"
+                        />
+                      )}
+
+                      {field.type === 'switch' && (
+                        <div className="flex h-9 items-center">
+                          <Switch
+                            checked={Boolean(val)}
+                            onChange={(checked) =>
+                              setDynamicValues((prev) => ({ ...prev, [field.key]: checked }))
+                            }
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </DrawerSection>
+          )}
+
           <DrawerSection title="优先级与补充说明" icon={<CheckCircle2 className="h-3.5 w-3.5" />} tone="amber">
             <div className="space-y-3.5">
               <div>
@@ -830,6 +1085,56 @@ export const StartWorkflowDrawer: React.FC = () => {
                   ))}
                 </div>
               </div>
+
+              {selectableNodes.map(({ key, label }) => (
+                <div key={key}>
+                  <label className="mb-1.5 block font-medium text-slate-600">{label}</label>
+                  <Select
+                    mode="multiple"
+                    showSearch
+                    allowClear
+                    className="w-full"
+                    placeholder="选择处理人"
+                    optionFilterProp="searchText"
+                    value={selectedApprovers[key] || []}
+                    onChange={(ids: string[]) => setSelectedApprovers(prev => ({ ...prev, [key]: ids }))}
+                    options={ccStaffOptions}
+                  />
+                </div>
+              ))}
+              {allowSelfSelectCc && (
+                <div>
+                  <label className="mb-1.5 flex items-center gap-1.5 font-medium text-slate-600">
+                    <Users className="h-3.5 w-3.5 text-slate-400" />
+                    <span>抄送人（选填）</span>
+                  </label>
+                  <Select
+                    mode="multiple"
+                    showSearch
+                    allowClear
+                    className="w-full"
+                    placeholder="搜索并选择需要抄送的同事"
+                    optionFilterProp="searchText"
+                    value={ccUserIds}
+                    onChange={(vals: string[]) => setCcUserIds(vals)}
+                    options={ccStaffOptions}
+                    optionRender={(ori) => {
+                      const data = ori.data as (typeof ccStaffOptions)[number];
+                      return (
+                        <div className="flex items-center justify-between gap-2 py-0.5">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <AvatarChip name={data.label} size="sm" />
+                            <span className="truncate font-medium text-slate-900">{data.label}</span>
+                          </div>
+                          <span className="shrink-0 text-[10.5px] text-slate-400">
+                            {data.dept} · {data.title}
+                          </span>
+                        </div>
+                      );
+                    }}
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="mb-1.5 block font-medium text-slate-600">申请说明</label>

@@ -42,13 +42,13 @@ import {
 import { CodeChip, TableEmptyState, TableFooter } from '@/components/ui/TableKit';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useViewport } from '@/hooks/useViewport';
-import { ORG_EMPLOYEES } from '@/mock/businessData';
 import {
   assetChannelApi,
   canonicalBrandName,
   getChannelCreditProfile,
 } from '@/services/api/assetChannel.api';
-import { API_MODE } from '@/services/http';
+import { useStaffDirectory } from '@/services/api/staffDirectory.api';
+import { API_MODE, request } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 import type { ChannelPartnerRecord } from '@/types/oa';
 import { getTodayStr } from '@/utils/date';
@@ -73,21 +73,76 @@ const OWNER_ID_NAME_MAP: Record<string, string> = {
   'user:lijh': '李嘉豪',
   'user:wusq': '吴思琪',
   'user:sunxm': '孙晓梅',
-  ...Object.fromEntries(ORG_EMPLOYEES.map((e) => [e.id, e.name])),
-  ...Object.fromEntries(ORG_EMPLOYEES.map((e) => [`user:${e.username}`, e.name])),
 };
 
-const TIER_DEFAULT_TARGET: Record<ChannelPartnerRecord['tier'], number> = {
-  金牌总代: 1200,
-  核心银牌: 600,
-  认证伙伴: 100,
+interface ChannelTierPolicy {
+  rebatePct: number;
+  defaultTargetWan: number;
+  creditDays: number;
+}
+
+interface ChannelCrmPolicy {
+  channelInactiveWarnDays: number;
+  byTier: Record<ChannelPartnerRecord['tier'], ChannelTierPolicy>;
+}
+
+const CRM_RULE_STORAGE_KEY = 'zhonganoa_rule_set_crm_v1';
+
+const DEFAULT_CHANNEL_CRM_POLICY: ChannelCrmPolicy = {
+  channelInactiveWarnDays: 14,
+  byTier: {
+    金牌总代: { rebatePct: 6, defaultTargetWan: 1200, creditDays: 90 },
+    核心银牌: { rebatePct: 5, defaultTargetWan: 600, creditDays: 60 },
+    认证伙伴: { rebatePct: 4, defaultTargetWan: 100, creditDays: 30 },
+  },
 };
 
-const TIER_DEFAULT_REBATE: Record<ChannelPartnerRecord['tier'], string> = {
-  金牌总代: '6.0%',
-  核心银牌: '5.0%',
-  认证伙伴: '4.0%',
-};
+function parseChannelCrmPolicy(raw: unknown): ChannelCrmPolicy {
+  const source =
+    raw &&
+    typeof raw === 'object' &&
+    'payload' in raw &&
+    (raw as { payload?: unknown }).payload &&
+    typeof (raw as { payload?: unknown }).payload === 'object'
+      ? ((raw as { payload: Record<string, unknown> }).payload)
+      : raw && typeof raw === 'object'
+      ? (raw as Record<string, unknown>)
+      : {};
+
+  const warnDays = Number(source.channelInactiveWarnDays);
+  const byTier: Record<ChannelPartnerRecord['tier'], ChannelTierPolicy> = {
+    金牌总代: { ...DEFAULT_CHANNEL_CRM_POLICY.byTier.金牌总代 },
+    核心银牌: { ...DEFAULT_CHANNEL_CRM_POLICY.byTier.核心银牌 },
+    认证伙伴: { ...DEFAULT_CHANNEL_CRM_POLICY.byTier.认证伙伴 },
+  };
+  if (Array.isArray(source.channelRebateRates)) {
+    for (const item of source.channelRebateRates) {
+      if (!item || typeof item !== 'object') continue;
+      const r = item as Record<string, unknown>;
+      const tier = normalizeChannelTier(r.level);
+      const pct = Number(r.rebatePct);
+      const target = Number(r.defaultTargetWan);
+      const days = Number(r.creditDays);
+      byTier[tier] = {
+        rebatePct: Number.isFinite(pct) && pct >= 0 ? pct : byTier[tier].rebatePct,
+        defaultTargetWan:
+          Number.isFinite(target) && target > 0 ? Math.round(target) : byTier[tier].defaultTargetWan,
+        creditDays: Number.isFinite(days) && days >= 0 ? Math.round(days) : byTier[tier].creditDays,
+      };
+    }
+  }
+  return {
+    channelInactiveWarnDays:
+      Number.isFinite(warnDays) && warnDays > 0
+        ? Math.round(warnDays)
+        : DEFAULT_CHANNEL_CRM_POLICY.channelInactiveWarnDays,
+    byTier,
+  };
+}
+
+function formatRebatePct(pct: number): string {
+  return `${Number(pct).toFixed(1)}%`;
+}
 
 function toFiniteNumber(value: unknown): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
@@ -199,11 +254,16 @@ function normalizeChannelRegion(raw: unknown): ChannelPartnerRecord['region'] {
   return '华南大区';
 }
 
-function normalizeChannelRecord(raw: unknown): NormalizedChannelRecord {
+function normalizeChannelRecord(
+  raw: unknown,
+  policy: ChannelCrmPolicy = DEFAULT_CHANNEL_CRM_POLICY,
+  ownerNameLookup: Record<string, string> = OWNER_ID_NAME_MAP
+): NormalizedChannelRecord {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const tier = normalizeChannelTier(r.tier ?? r.level);
   const region = normalizeChannelRegion(r.region);
   const status = normalizeChannelStatus(r.status);
+  const tierPolicy = policy.byTier[tier];
 
   const explicitActual = toFiniteNumber(r.actualAmount);
   const outputWan = toWanFromYuan(r.annualOutput);
@@ -215,8 +275,8 @@ function normalizeChannelRecord(raw: unknown): NormalizedChannelRecord {
 
   const explicitTarget = toFiniteNumber(r.annualTarget);
   const derivedTarget = Math.max(
-    TIER_DEFAULT_TARGET[tier],
-    actualAmount > 0 ? Math.round((actualAmount * 1.12) / 10) * 10 : TIER_DEFAULT_TARGET[tier]
+    tierPolicy.defaultTargetWan,
+    actualAmount > 0 ? Math.round((actualAmount * 1.12) / 10) * 10 : tierPolicy.defaultTargetWan
   );
   const annualTarget =
     explicitTarget !== null && explicitTarget > 0 ? explicitTarget : derivedTarget;
@@ -243,7 +303,7 @@ function normalizeChannelRecord(raw: unknown): NormalizedChannelRecord {
       ? r.owner.trim()
       : typeof r.ownerName === 'string' && r.ownerName.trim()
       ? r.ownerName.trim()
-      : OWNER_ID_NAME_MAP[ownerIdRaw] ||
+      : ownerNameLookup[ownerIdRaw] ||
         (ownerIdRaw && !ownerIdRaw.startsWith('user:') ? ownerIdRaw : '') ||
         '渠道运营';
 
@@ -267,7 +327,7 @@ function normalizeChannelRecord(raw: unknown): NormalizedChannelRecord {
           id: String(l.id ?? `fl-${idx}`),
           date: toDateOnly(l.date ?? l.createdAt) || getTodayStr(),
           operator: String(
-            l.operator ?? OWNER_ID_NAME_MAP[String(l.operatorId ?? '')] ?? '渠道运营'
+            l.operator ?? ownerNameLookup[String(l.operatorId ?? '')] ?? '渠道运营'
           ),
           content: String(l.content ?? ''),
         }))
@@ -276,7 +336,7 @@ function normalizeChannelRecord(raw: unknown): NormalizedChannelRecord {
   const rebateRate =
     typeof r.rebateRate === 'string' && r.rebateRate.trim()
       ? r.rebateRate.trim()
-      : TIER_DEFAULT_REBATE[tier];
+      : formatRebatePct(tierPolicy.rebatePct);
 
   return {
     id: String(r.id ?? r.code ?? `ch-${Math.random().toString(36).slice(2, 8)}`),
@@ -478,14 +538,46 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
     setSelectedIds([]);
   }, [mode]);
 
-  const activeEmployees = useMemo(
-    () => ORG_EMPLOYEES.filter((e) => e.status !== '已离职'),
-    []
-  );
+  const { staff: activeEmployees } = useStaffDirectory(true);
+  const [crmPolicy, setCrmPolicy] = useState<ChannelCrmPolicy>(() => {
+    if (API_MODE !== 'remote') {
+      try {
+        const saved = localStorage.getItem(CRM_RULE_STORAGE_KEY);
+        if (saved) return parseChannelCrmPolicy(JSON.parse(saved));
+      } catch {
+        // ignore storage parse error
+      }
+    }
+    return DEFAULT_CHANNEL_CRM_POLICY;
+  });
+
+  useEffect(() => {
+    if (API_MODE !== 'remote') return;
+    const ctrl = new AbortController();
+    void request<unknown>('/rules/public/crm', { method: 'GET', signal: ctrl.signal })
+      .then((res) => {
+        if (!ctrl.signal.aborted) setCrmPolicy(parseChannelCrmPolicy(res.data));
+      })
+      .catch(() => {
+        // fallback to defaults cleanly
+      });
+    return () => ctrl.abort();
+  }, []);
+
+  const ownerNameLookup = useMemo(() => {
+    const map: Record<string, string> = { ...OWNER_ID_NAME_MAP };
+    for (const emp of activeEmployees) {
+      map[emp.id] = emp.name;
+      if (emp.username) map[`user:${emp.username}`] = emp.name;
+    }
+    return map;
+  }, [activeEmployees]);
+
+  const inactiveWarnDays = crmPolicy.channelInactiveWarnDays;
 
   const normalizedStoreChannels = useMemo(
-    () => channels.map((c) => normalizeChannelRecord(c)),
-    [channels]
+    () => channels.map((c) => normalizeChannelRecord(c, crmPolicy, ownerNameLookup)),
+    [channels, crmPolicy, ownerNameLookup]
   );
   const channelsRef = useRef(channels);
   channelsRef.current = channels;
@@ -523,7 +615,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
         if (controller.signal.aborted) return;
         if (res.source === 'remote') {
           const normalized = (Array.isArray(res.items) ? res.items : []).map((item) =>
-            normalizeChannelRecord(item)
+            normalizeChannelRecord(item, crmPolicy, ownerNameLookup)
           );
           setRemoteChannels(normalized);
           if (isUnfiltered) {
@@ -540,7 +632,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
         setAllRemoteChannels(null);
       });
     return () => controller.abort();
-  }, [currentUserId, activeMode, tierTab, regionFilter, onlyOverdue, debouncedKw, reloadSeq]);
+  }, [currentUserId, activeMode, tierTab, regionFilter, onlyOverdue, debouncedKw, reloadSeq, crmPolicy, ownerNameLookup]);
 
   const activeChannel = useMemo(
     () =>
@@ -561,7 +653,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
       if (activeMode === 'operation' && c.status === '已冻结') return false;
       if (tierTab !== '全部' && c.tier !== tierTab) return false;
       if (regionFilter !== '全部大区' && c.region !== regionFilter) return false;
-      if (onlyOverdue && c.overdueFollowDays <= 14) return false;
+      if (onlyOverdue && c.overdueFollowDays <= inactiveWarnDays) return false;
       if (kw) {
         const hay = [
           c.name,
@@ -591,7 +683,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
     const totalTarget = sourceChannels.reduce((s, c) => s + (c.annualTarget || 0), 0);
     const totalActual = sourceChannels.reduce((s, c) => s + (c.actualAmount || 0), 0);
     const rate = totalTarget > 0 ? ((totalActual / totalTarget) * 100).toFixed(1) : '0.0';
-    const overdueCount = sourceChannels.filter((c) => (c.overdueFollowDays || 0) > 14).length;
+    const overdueCount = sourceChannels.filter((c) => (c.overdueFollowDays || 0) > inactiveWarnDays).length;
     const totalCreditLimit = sourceChannels.reduce(
       (s, c) => s + resolveChannelCredit(c).creditLimitWan,
       0
@@ -721,16 +813,16 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
       pushToast('请填写渠道企业名称', 'warning');
       return;
     }
-    const rebateRate =
-      draftTier === '金牌总代' ? '6.0%' : draftTier === '核心银牌' ? '5.0%' : '4.0%';
+    const tierPolicy = crmPolicy.byTier[draftTier];
+    const rebateRate = formatRebatePct(tierPolicy.rebatePct);
     const brandsToUse = draftBrands.length ? draftBrands : ['华为', '深信服'];
     const payload = {
       name: draftName.trim(),
       tier: draftTier,
       region: draftRegion,
       status: '准入审核' as const,
-      owner: draftOwner || '陈志远',
-      annualTarget: Math.max(100, Number(draftTarget) || 600),
+      owner: draftOwner || activeEmployees[0]?.name || '陈志远',
+      annualTarget: Math.max(100, Number(draftTarget) || tierPolicy.defaultTargetWan),
       actualAmount: 0,
       rebateRate,
       activeCustomers: 0,
@@ -860,7 +952,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                     }`}
                   >
                     <AlertTriangle className="h-3.5 w-3.5" />
-                    <span>超14天未访</span>
+                    <span>超{inactiveWarnDays}天未访</span>
                   </button>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -1017,10 +1109,10 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             onClick={() => setTierTab((prev) => (prev === '金牌总代' ? '全部' : '金牌总代'))}
           />
           <MetricTile
-            label="超14天未访预警"
+            label={`超${inactiveWarnDays}天未访预警`}
             value={metrics.overdueCount}
             unit="家"
-            subLabel={onlyOverdue ? '已筛超期项' : metrics.overdueCount > 0 ? '超14天未跟进' : '跟进正常'}
+            subLabel={onlyOverdue ? '已筛超期项' : metrics.overdueCount > 0 ? `超${inactiveWarnDays}天未跟进` : '跟进正常'}
             tone="rose"
             highlight={metrics.overdueCount > 0}
             active={onlyOverdue}
@@ -1058,10 +1150,10 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             icon={<CreditCard className="h-3.5 w-3.5" />}
           />
           <MetricTile
-            label="超14天未访预警"
+            label={`超${inactiveWarnDays}天未访预警`}
             value={metrics.overdueCount}
             unit="家"
-            subLabel={onlyOverdue ? '已筛超期项' : metrics.overdueCount > 0 ? '超14天未跟进' : '跟进正常'}
+            subLabel={onlyOverdue ? '已筛超期项' : metrics.overdueCount > 0 ? `超${inactiveWarnDays}天未跟进` : '跟进正常'}
             tone="rose"
             highlight={metrics.overdueCount > 0}
             active={onlyOverdue}
@@ -1133,7 +1225,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                   const pct = Math.min(100, rawPct);
                   const credit = resolveChannelCredit(ch);
                   const overdueHigh = (ch.overdueFollowDays || 0) >= 30;
-                  const overdueMed = (ch.overdueFollowDays || 0) > 14 && !overdueHigh;
+                  const overdueMed = (ch.overdueFollowDays || 0) > inactiveWarnDays && !overdueHigh;
                   const estRebate = (
                     (ch.actualAmount || 0) *
                     ((parseFloat(ch.rebateRate) || 0) / 100)
@@ -1411,7 +1503,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                       const pct = Math.min(100, rawPct);
                       const credit = resolveChannelCredit(ch);
                       const overdueHigh = (ch.overdueFollowDays || 0) >= 30;
-                      const overdueMed = (ch.overdueFollowDays || 0) > 14 && !overdueHigh;
+                      const overdueMed = (ch.overdueFollowDays || 0) > inactiveWarnDays && !overdueHigh;
                       const estRebate = (
                         (ch.actualAmount || 0) *
                         ((parseFloat(ch.rebateRate) || 0) / 100)
@@ -1676,7 +1768,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             </div>
           ) : undefined
         }
-        tone={activeChannel && activeChannel.overdueFollowDays > 14 ? 'rose' : 'brand'}
+        tone={activeChannel && activeChannel.overdueFollowDays > inactiveWarnDays ? 'rose' : 'brand'}
         widthClass="max-w-3xl"
         bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
       >
@@ -1730,7 +1822,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                         <div className="text-[11px] text-slate-400">未访天数</div>
                         <div
                           className={`mt-1 truncate text-sm font-bold tabular-nums ${
-                            activeChannel.overdueFollowDays > 14
+                            activeChannel.overdueFollowDays > inactiveWarnDays
                               ? 'text-[#DC2626]'
                               : 'text-slate-900'
                           }`}
@@ -2231,7 +2323,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
               optionFilterProp="label"
               options={activeEmployees.map((emp) => ({
                 value: emp.name,
-                label: `${emp.name} · ${emp.dept}（${emp.title}）`,
+                label: `${emp.name} · ${emp.deptName}（${emp.title}）`,
               }))}
             />
           </div>
@@ -2292,13 +2384,18 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
               <label className="mb-1 block font-medium text-slate-600">分层等级</label>
               <Select
                 value={draftTier}
-                onChange={(v) => setDraftTier(v as ChannelPartnerRecord['tier'])}
+                onChange={(v) => {
+                  const nextTier = v as ChannelPartnerRecord['tier'];
+                  setDraftTier(nextTier);
+                  setDraftTarget(String(crmPolicy.byTier[nextTier].defaultTargetWan));
+                }}
                 className="w-full"
-                options={[
-                  { value: '金牌总代', label: '金牌总代' },
-                  { value: '核心银牌', label: '核心银牌' },
-                  { value: '认证伙伴', label: '认证伙伴' },
-                ]}
+                options={(
+                  ['金牌总代', '核心银牌', '认证伙伴'] as const
+                ).map((t) => ({
+                  value: t,
+                  label: `${t}（返点 ${formatRebatePct(crmPolicy.byTier[t].rebatePct)}）`,
+                }))}
               />
             </div>
             <div>
@@ -2327,7 +2424,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                 optionFilterProp="label"
                 options={activeEmployees.map((emp) => ({
                   value: emp.name,
-                  label: `${emp.name}（${emp.dept}）`,
+                  label: `${emp.name}（${emp.deptName}）`,
                 }))}
               />
             </div>
@@ -2338,9 +2435,9 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                 onChange={(v) => setDraftCreditLevel(v as ChannelPartnerRecord['creditLevel'])}
                 className="w-full"
                 options={[
-                  { value: 'AAA', label: 'AAA（90天账期）' },
-                  { value: 'AA', label: 'AA（60天账期）' },
-                  { value: 'A', label: 'A（30天账期）' },
+                  { value: 'AAA', label: `AAA（${crmPolicy.byTier.金牌总代.creditDays}天账期）` },
+                  { value: 'AA', label: `AA（${crmPolicy.byTier.核心银牌.creditDays}天账期）` },
+                  { value: 'A', label: `A（${crmPolicy.byTier.认证伙伴.creditDays}天账期）` },
                 ]}
               />
             </div>

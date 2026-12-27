@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Database,
+  Edit3,
   Eye,
   History,
   Lock,
@@ -16,6 +17,7 @@ import {
   Sliders,
   Sparkles,
   Target,
+  Trash2,
   TrendingUp,
   Zap,
 } from 'lucide-react';
@@ -43,11 +45,16 @@ import {
   type KpiMetricDefinition,
 } from '@/config/kpiLibrary';
 import {
+  DEFAULT_KPI_RULE_SET,
   calibrateKpiScore,
   computeKpiEvidence,
   createKpiMetric,
+  deleteKpiMetric,
+  deleteKpiTemplate,
   dispatchKpiTemplate,
   getKpiEvidenceRecords,
+  getPublicKpiRules,
+  isBuiltinKpiMetric,
   isSameKpiMetricCode,
   listKpiEvaluations,
   listKpiMetrics,
@@ -58,12 +65,15 @@ import {
   resolveKpiBackendUserId,
   resolveKpiMetricDefinition,
   resolveKpiPeriodRange,
+  resolveKpiScoreGrade,
   saveKpiTemplate as saveKpiTemplateApi,
+  updateKpiMetric,
   validateKpiTemplateWeights,
   type KpiCalibrationAuditLog,
   type KpiEvalMetricRow,
   type KpiEvidenceContext,
   type KpiEvidenceRecord,
+  type KpiRuleSet,
 } from '@/services/api/analyticsKpi.api';
 import { getTodayStr } from '@/utils/date';
 import { API_MODE, GO_API_ENDPOINTS, request } from '@/services/http';
@@ -140,6 +150,25 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
   const [remoteEmployees, setRemoteEmployees] = useState<EvalEmployeeOption[]>([]);
   const [evalRefreshNonce, setEvalRefreshNonce] = useState(0);
   const [dispatching, setDispatching] = useState(false);
+  const [kpiRules, setKpiRules] = useState<KpiRuleSet>(DEFAULT_KPI_RULE_SET);
+  const [localMetricEdits, setLocalMetricEdits] = useState<Record<string, KpiMetricDefinition>>({});
+  const [localDeletedMetrics, setLocalDeletedMetrics] = useState<string[]>([]);
+  const [localDeletedTemplates, setLocalDeletedTemplates] = useState<string[]>([]);
+  const [editingMetricCode, setEditingMetricCode] = useState<string | null>(null);
+  const [confirmDeleteMetric, setConfirmDeleteMetric] = useState<KpiMetricDefinition | null>(null);
+  const [deletingMetric, setDeletingMetric] = useState(false);
+  const [confirmDeleteTpl, setConfirmDeleteTpl] = useState<KpiTemplateConfig | null>(null);
+  const [deletingTpl, setDeletingTpl] = useState(false);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    getPublicKpiRules(ac.signal)
+      .then((res) => {
+        if (!ac.signal.aborted) setKpiRules(res.data);
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [user?.id, catalogRetry]);
 
   useEffect(() => {
     if (!remote || !user) return;
@@ -188,15 +217,18 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     return () => ac.abort();
   }, [user?.id, user?.username, catalogRetry, remote]);
 
-  const allMetricLibrary = useMemo(
-    () => remote ? remoteMetrics ?? [] : [...KPI_METRIC_LIBRARY, ...customKpiMetrics],
-    [remote, remoteMetrics, customKpiMetrics]
-  );
+  const allMetricLibrary = useMemo(() => {
+    const base = remote ? remoteMetrics ?? [] : [...KPI_METRIC_LIBRARY, ...customKpiMetrics];
+    if (remote) return base;
+    return base
+      .filter((m) => !localDeletedMetrics.includes(m.code))
+      .map((m) => localMetricEdits[m.code] || m);
+  }, [remote, remoteMetrics, customKpiMetrics, localDeletedMetrics, localMetricEdits]);
 
-  const effectiveTemplates = useMemo(
-    () => remote ? remoteTemplates ?? [] : kpiTemplates,
-    [remote, remoteTemplates, kpiTemplates]
-  );
+  const effectiveTemplates = useMemo(() => {
+    const base = remote ? remoteTemplates ?? [] : kpiTemplates;
+    return remote ? base : base.filter((t) => !localDeletedTemplates.includes(t.id));
+  }, [remote, remoteTemplates, kpiTemplates, localDeletedTemplates]);
 
   const visibleEvalEmployees = useMemo<EvalEmployeeOption[]>(() => {
     if (remote) return remoteEmployees;
@@ -333,16 +365,27 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         const def = resolveKpiMetricDefinition(item.metricCode, allMetricLibrary);
         if (!def) return null;
         const { actual, evidences } = computeKpiEvidence(effectiveSelectedEmp, def, evidenceCtx);
-        const { rawRate, effectiveRate, score } = computeKpiItemScore({
+        const rawCalc = computeKpiItemScore({
           actual,
           target: item.target,
           weight: item.weight,
           capped: item.capped,
+          maxUncappedRate: kpiRules.maxUncappedRatePct,
         });
-        return { item, def, actual, evidences, rawRate, effectiveRate, score };
+        const belowBaseline =
+          kpiRules.enforceBaselineFloor && item.baseline > 0 && actual < item.baseline;
+        return {
+          item,
+          def,
+          actual,
+          evidences,
+          rawRate: rawCalc.rawRate,
+          effectiveRate: belowBaseline ? 0 : rawCalc.effectiveRate,
+          score: belowBaseline ? 0 : rawCalc.score,
+        };
       })
       .filter((x): x is KpiEvalMetricRow => Boolean(x));
-  }, [activeEvalTemplate, allMetricLibrary, effectiveSelectedEmp, evidenceCtx]);
+  }, [activeEvalTemplate, allMetricLibrary, effectiveSelectedEmp, evidenceCtx, kpiRules, remote]);
 
   const assessmentKey = [viewer?.id, effectiveSelectedEmpId, activeEvalTemplate?.id,
     activeEvalTemplate?.updatedAt, activeEvalPeriod.periodStart, evalRefreshNonce].join('|');
@@ -398,6 +441,10 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
   );
   const finalScore =
     latestAuditLog?.calibratedScore ?? currentEmpDispatch?.calibratedScore ?? autoScore;
+  const finalGradeBand = useMemo(
+    () => resolveKpiScoreGrade(finalScore, kpiRules.gradeBands),
+    [finalScore, kpiRules.gradeBands]
+  );
   const isCalibrated =
     latestAuditLog !== null || currentEmpDispatch?.calibratedScore !== undefined;
   const avgRate = useMemo(() => {
@@ -683,7 +730,31 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     }
   };
 
-  const handleCreateCustomMetric = async () => {
+  const openCreateMetricModal = () => {
+    setEditingMetricCode(null);
+    setNewMetricName('');
+    setNewMetricCat('过程行为类');
+    setMetricSource(customMetricSources[0]);
+    setNewMetricUnit('次');
+    setNewMetricTarget(10);
+    setNewMetricDesc('');
+    setAddMetricOpen(true);
+  };
+
+  const openEditMetricModal = (m: KpiMetricDefinition) => {
+    setEditingMetricCode(m.code);
+    setNewMetricName(m.name);
+    setNewMetricCat(m.category);
+    const matchedSrc =
+      customMetricSources.find((s) => s.table === m.behaviorSourceTable) || customMetricSources[0];
+    setMetricSource(matchedSrc);
+    setNewMetricUnit(m.unit);
+    setNewMetricTarget(m.defaultTarget);
+    setNewMetricDesc(m.desc);
+    setAddMetricOpen(true);
+  };
+
+  const handleSaveCustomMetric = async () => {
     if (!canManage || creatingMetric) return;
     if (!newMetricName.trim()) {
       pushToast('请填写指标名称', 'warning');
@@ -691,7 +762,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     }
     setCreatingMetric(true);
     try {
-      const res = await createKpiMetric({
+      const payload = {
         name: newMetricName,
         category: newMetricCat,
         unit: remote ? metricSource.unit : newMetricUnit,
@@ -699,24 +770,97 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         behaviorSourceTable: remote ? metricSource.table : undefined,
         defaultTarget: newMetricTarget,
         desc: newMetricDesc,
-      });
-      if (API_MODE === 'remote' && res.source !== 'remote') {
-        pushToast(res.fallbackReason?.includes('403') ? '无权新增指标' : '新增指标失败，请重试', 'error');
-        return;
+      };
+      if (editingMetricCode) {
+        const res = await updateKpiMetric(editingMetricCode, payload);
+        if (API_MODE === 'remote' && res.source !== 'remote') {
+          pushToast(res.fallbackReason?.includes('403') ? '无权编辑指标' : '指标保存失败，请重试', 'error');
+          return;
+        }
+        if (remote) {
+          setRemoteMetrics((prev) =>
+            (prev ?? []).map((item) => (item.code === editingMetricCode ? res.data : item))
+          );
+        } else {
+          setLocalMetricEdits((prev) => ({ ...prev, [editingMetricCode]: res.data }));
+        }
+        pushToast('指标已更新', 'success');
+      } else {
+        const res = await createKpiMetric(payload);
+        if (API_MODE === 'remote' && res.source !== 'remote') {
+          pushToast(res.fallbackReason?.includes('403') ? '无权新增指标' : '新增指标失败，请重试', 'error');
+          return;
+        }
+        if (!remote) addCustomKpiMetric(res.data);
+        if (API_MODE === 'remote') {
+          setRemoteMetrics((prev) => [...(prev ?? []), res.data]);
+          pushToast('指标已新增', 'success');
+        }
       }
-      if (!remote) addCustomKpiMetric(res.data);
-      if (API_MODE === 'remote') {
-        setRemoteMetrics((prev) => [...(prev ?? []), res.data]);
-        pushToast('指标已新增', 'success');
-      }
+      setEditingMetricCode(null);
       setMetricSource(customMetricSources[0]);
       setNewMetricName('');
       setNewMetricDesc('');
       setAddMetricOpen(false);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '新增指标失败', 'error');
+      pushToast(err instanceof Error ? err.message : '保存指标失败', 'error');
     } finally {
       setCreatingMetric(false);
+    }
+  };
+
+  const handleConfirmDeleteMetric = async () => {
+    if (!confirmDeleteMetric || deletingMetric) return;
+    setDeletingMetric(true);
+    try {
+      const code = confirmDeleteMetric.code;
+      const res = await deleteKpiMetric(code);
+      if (API_MODE === 'remote' && res.source !== 'remote') {
+        pushToast(res.fallbackReason?.includes('403') ? '无权删除指标' : '删除指标失败，请重试', 'error');
+        return;
+      }
+      if (remote) {
+        setRemoteMetrics((prev) => (prev ?? []).filter((m) => m.code !== code));
+      } else {
+        setLocalDeletedMetrics((prev) => [...prev, code]);
+      }
+      setTplDraft((prev) => ({
+        ...prev,
+        items: prev.items.filter((it) => !isSameKpiMetricCode(it.metricCode, code)),
+      }));
+      pushToast(`已删除自定义指标「${confirmDeleteMetric.name}」`, 'success');
+      setConfirmDeleteMetric(null);
+    } finally {
+      setDeletingMetric(false);
+    }
+  };
+
+  const handleConfirmDeleteTemplate = async () => {
+    if (!confirmDeleteTpl || deletingTpl) return;
+    setDeletingTpl(true);
+    try {
+      const targetId = confirmDeleteTpl.id;
+      const res = await deleteKpiTemplate(targetId);
+      if (API_MODE === 'remote' && res.source !== 'remote') {
+        pushToast(res.fallbackReason?.includes('403') ? '无权删除模板' : '删除模板失败，请重试', 'error');
+        return;
+      }
+      const remaining = effectiveTemplates.filter((t) => t.id !== targetId);
+      if (remote) {
+        setRemoteTemplates(remaining);
+      } else {
+        setLocalDeletedTemplates((prev) => [...prev, targetId]);
+      }
+      const nextTpl = remaining[0];
+      if (nextTpl) {
+        setEditingTplId(nextTpl.id);
+        setTplDraft(nextTpl);
+        if (evalTemplateId === targetId) setEvalTemplateId(nextTpl.id);
+      }
+      pushToast(`已删除模板「${confirmDeleteTpl.name}」`, 'success');
+      setConfirmDeleteTpl(null);
+    } finally {
+      setDeletingTpl(false);
     }
   };
 
@@ -870,6 +1014,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
           label={`${effectiveSelectedEmp} 终评得分`}
           value={hasResults ? finalScore.toFixed(1) : '—'}
           unit={hasResults ? '分' : undefined}
+          badge={hasResults ? `${finalGradeBand.grade} 级` : undefined}
           subLabel={
             !hasResults
               ? '暂无考核结果'
@@ -1010,6 +1155,15 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               </button>
               <button
                 type="button"
+                disabled={!canManage || !activeTemplate || effectiveTemplates.length <= 1 || savingTpl || dispatching}
+                onClick={() => activeTemplate && setConfirmDeleteTpl(activeTemplate)}
+                className="oa-btn-ghost h-9 shrink-0 text-xs text-[#DC2626] hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40 sm:h-8"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                删除模板
+              </button>
+              <button
+                type="button"
                 disabled={!canSave || savingTpl || dispatching}
                 onClick={handleSaveBuilder}
                 className="oa-btn-brand ml-auto h-9 shrink-0 whitespace-nowrap px-3.5 text-xs disabled:cursor-not-allowed disabled:opacity-45 sm:ml-0 sm:h-8"
@@ -1024,7 +1178,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             <button
               type="button"
               disabled={!canManage}
-              onClick={() => setAddMetricOpen(true)}
+              onClick={openCreateMetricModal}
               className="oa-btn-brand h-9 shrink-0 text-xs sm:h-8"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -1059,7 +1213,19 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                   label={finalScore.toFixed(0)}
                 />
                 <div className="text-xs">
-                  <div className="font-bold text-slate-900">{effectiveSelectedEmp}</div>
+                  <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                    <span>{effectiveSelectedEmp}</span>
+                    <span
+                      style={{
+                        color: finalGradeBand.color,
+                        backgroundColor: `${finalGradeBand.color}18`,
+                        borderColor: `${finalGradeBand.color}45`,
+                      }}
+                      className="inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-bold leading-none"
+                    >
+                      {finalGradeBand.grade} 级
+                    </span>
+                  </div>
                   <div className="tabular-nums text-[10.5px] text-slate-500">
                     原始 {autoScore.toFixed(1)} 分
                     {isCalibrated ? ` · 校准 ${finalScore.toFixed(1)} 分` : ''}
@@ -1175,7 +1341,19 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             ))}
             <div className="flex items-center justify-between gap-2 bg-[#F6F8FB] px-3.5 py-3 text-xs font-bold tabular-nums text-slate-900">
               <span>考核汇总 · {evalRows.length} 项（权重 {totalWeight}%）</span>
-              <span className="text-sm text-[#2356D8]">{finalScore.toFixed(1)} 分</span>
+              <span className="inline-flex items-center gap-1.5 text-sm text-[#2356D8]">
+                <span>{finalScore.toFixed(1)} 分</span>
+                <span
+                  style={{
+                    color: finalGradeBand.color,
+                    backgroundColor: `${finalGradeBand.color}18`,
+                    borderColor: `${finalGradeBand.color}45`,
+                  }}
+                  className="rounded-full border px-2 py-0.5 text-[10.5px] font-bold"
+                >
+                  {finalGradeBand.grade}
+                </span>
+              </span>
             </div>
           </div>
 
@@ -1278,7 +1456,19 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                       : '点击实绩数字查看原始明细'}
                   </td>
                   <td className="whitespace-nowrap pl-2 pr-4 py-3 text-right text-sm font-bold tabular-nums text-[#2356D8]">
-                    {finalScore.toFixed(1)} 分
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>{finalScore.toFixed(1)} 分</span>
+                      <span
+                        style={{
+                          color: finalGradeBand.color,
+                          backgroundColor: `${finalGradeBand.color}18`,
+                          borderColor: `${finalGradeBand.color}45`,
+                        }}
+                        className="rounded-full border px-2 py-0.5 text-[10.5px] font-bold leading-none"
+                      >
+                        {finalGradeBand.grade}
+                      </span>
+                    </span>
                   </td>
                 </tr>
               </tfoot>
@@ -1816,16 +2006,47 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {allMetricLibrary
               .filter((m) => libraryCat === '全部' || m.category === libraryCat)
-              .map((m) => (
+              .map((m) => {
+                const customMetric = !isBuiltinKpiMetric(m);
+                return (
                 <div
                   key={m.code}
                   className="rounded-xl border border-[#E2E8F0] bg-white p-4 text-xs shadow-[0_1px_3px_rgba(15,23,42,0.04)]"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
-                      {m.category}
-                    </span>
-                    <span className="font-mono text-[10.5px] text-slate-400">{m.code}</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
+                        {m.category}
+                      </span>
+                      {customMetric && (
+                        <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F8A5F]">
+                          自定义
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <span className="font-mono text-[10.5px] text-slate-400">{m.code}</span>
+                      {canManage && customMetric && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openEditMetricModal(m)}
+                            title="编辑指标"
+                            className="rounded-md p-1 text-slate-400 transition hover:bg-[#EEF3FF] hover:text-[#2356D8]"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteMetric(m)}
+                            title="删除指标"
+                            className="rounded-md p-1 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                   <div className="mt-2 text-sm font-bold text-slate-900">{m.name}</div>
                   <p className="mt-1 leading-relaxed text-slate-500">{m.desc}</p>
@@ -1842,7 +2063,8 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                     </span>
                   </div>
                 </div>
-              ))}
+                );
+              })}
           </div>
         </div>
       )}
@@ -2017,21 +2239,21 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         <div className="space-y-4 text-xs">{renderCalibrationBox()}</div>
       </Drawer>
 
-      {/* 新增自定义 KPI 指标弹窗 */}
+      {/* 新增 / 编辑自定义 KPI 指标弹窗 */}
       <Modal
         open={addMetricOpen}
         onClose={() => !creatingMetric && setAddMetricOpen(false)}
-        title="新增自定义 KPI 指标"
+        title={editingMetricCode ? '编辑自定义 KPI 指标' : '新增自定义 KPI 指标'}
         icon={<Database className="h-4 w-4" />}
         maxWidthClass="max-w-md"
         footer={
           <button
             type="button"
             disabled={creatingMetric}
-            onClick={handleCreateCustomMetric}
+            onClick={handleSaveCustomMetric}
             className="oa-btn-brand text-xs disabled:opacity-60"
           >
-            {creatingMetric ? '保存中...' : '加入指标库'}
+            {creatingMetric ? '保存中...' : editingMetricCode ? '保存修改' : '加入指标库'}
           </button>
         }
       >
@@ -2100,6 +2322,72 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             />
           </div>
         </div>
+      </Modal>
+
+      {/* 删除自定义指标确认弹窗 */}
+      <Modal
+        open={Boolean(confirmDeleteMetric)}
+        onClose={() => !deletingMetric && setConfirmDeleteMetric(null)}
+        title="确认删除自定义指标"
+        icon={<Trash2 className="h-4 w-4" />}
+        maxWidthClass="max-w-sm"
+        footer={
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={deletingMetric}
+              onClick={() => setConfirmDeleteMetric(null)}
+              className="oa-btn-ghost text-xs"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={deletingMetric}
+              onClick={() => void handleConfirmDeleteMetric()}
+              className="rounded-lg bg-[#DC2626] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-60"
+            >
+              {deletingMetric ? '删除中...' : '确认删除'}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-xs leading-relaxed text-slate-600">
+          确定删除自定义指标「<strong className="text-slate-900">{confirmDeleteMetric?.name}</strong>」？删除后将从指标库移除。
+        </p>
+      </Modal>
+
+      {/* 删除考核模板确认弹窗 */}
+      <Modal
+        open={Boolean(confirmDeleteTpl)}
+        onClose={() => !deletingTpl && setConfirmDeleteTpl(null)}
+        title="确认删除考核模板"
+        icon={<Trash2 className="h-4 w-4" />}
+        maxWidthClass="max-w-sm"
+        footer={
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={deletingTpl}
+              onClick={() => setConfirmDeleteTpl(null)}
+              className="oa-btn-ghost text-xs"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={deletingTpl}
+              onClick={() => void handleConfirmDeleteTemplate()}
+              className="rounded-lg bg-[#DC2626] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-60"
+            >
+              {deletingTpl ? '删除中...' : '确认删除'}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-xs leading-relaxed text-slate-600">
+          确定删除考核模板「<strong className="text-slate-900">{confirmDeleteTpl?.name}</strong>」？此操作不可撤销。
+        </p>
       </Modal>
     </PageShell>
   );

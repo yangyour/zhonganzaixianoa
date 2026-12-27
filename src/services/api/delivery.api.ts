@@ -88,8 +88,246 @@ export const DELIVERY_API_ENDPOINTS = {
   risks: (id: string) => `/delivery/orders/${encodeURIComponent(id)}/risks`,
   techLead: (id: string) => `/delivery/orders/${encodeURIComponent(id)}/tech-lead`,
   review: (id: string) => `/delivery/orders/${encodeURIComponent(id)}/review`,
+  reviewApproval: (id: string) =>
+    `/workflows/delivery-orders/${encodeURIComponent(id)}/approval`,
+  workflowInstances: '/workflows/instances',
+  publicRules: '/rules/public/delivery',
   analytics: '/delivery/analytics',
 } as const;
+
+export type PmpRiskLevel = PmpRiskLog['level'] | '阻塞风险';
+
+export interface DeliveryChecklistRuleItem {
+  key: string;
+  stage: '启动' | '执行' | '收尾';
+  label: string;
+  required: boolean;
+}
+
+export interface DeliveryRuleSet {
+  kcpRequiredGrades: string[];
+  gradeThresholdsWan: { ss: number; s: number; a: number };
+  requireReviewApprovalBeforePush: boolean;
+  riskNoticeTitles: string[];
+  deliveryChecklist: DeliveryChecklistRuleItem[];
+  testChecklist: DeliveryChecklistRuleItem[];
+}
+
+export interface DeliveryApprovalStatus {
+  orderId: string;
+  orderNo: string;
+  pmpStage: string;
+  workflowId?: string;
+  approvalStatus: '' | 'RUNNING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | string;
+  approvalUpdatedAt?: string;
+}
+
+export const DELIVERY_RULE_STORAGE_KEY = 'zhonganoa_rule_set_delivery_v1';
+const MOCK_DELIVERY_APPROVAL_STORAGE_KEY = 'zhonganoa_mock_delivery_approvals_v1';
+
+function phaseToRuleStage(phase: PmpChecklistItemDef['phase']): DeliveryChecklistRuleItem['stage'] {
+  if (phase === '1.启动') return '启动';
+  if (phase === '2.执行') return '执行';
+  return '收尾';
+}
+
+function ruleStageToPhase(stage: DeliveryChecklistRuleItem['stage']): PmpChecklistItemDef['phase'] {
+  if (stage === '启动') return '1.启动';
+  if (stage === '执行') return '2.执行';
+  return '3.收尾';
+}
+
+export const DEFAULT_DELIVERY_RULE_SET: DeliveryRuleSet = {
+  kcpRequiredGrades: ['SS', 'S', 'A'],
+  gradeThresholdsWan: { ss: 200, s: 100, a: 50 },
+  requireReviewApprovalBeforePush: true,
+  riskNoticeTitles: ['交付经理', '技术总监', '销售经理'],
+  deliveryChecklist: PMP_DELIVERY_CHECK_ITEMS.map((item) => ({
+    key: item.key,
+    stage: phaseToRuleStage(item.phase),
+    label: item.label,
+    required: true,
+  })),
+  testChecklist: PMP_TEST_CHECK_ITEMS.map((item) => ({
+    key: item.key,
+    stage: phaseToRuleStage(item.phase),
+    label: item.label,
+    required: true,
+  })),
+};
+
+export function normalizeDeliveryRuleSet(raw: unknown): DeliveryRuleSet {
+  const source =
+    raw && typeof raw === 'object' && 'payload' in raw && (raw as { payload?: unknown }).payload && typeof (raw as { payload?: unknown }).payload === 'object'
+      ? ((raw as { payload: Record<string, unknown> }).payload)
+      : (raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {});
+
+  const kcpRequiredGrades = Array.isArray(source.kcpRequiredGrades)
+    ? source.kcpRequiredGrades.map(String).filter((g) => ['SS', 'S', 'A', '标准'].includes(g))
+    : DEFAULT_DELIVERY_RULE_SET.kcpRequiredGrades;
+
+  const rawThresholds =
+    source.gradeThresholdsWan && typeof source.gradeThresholdsWan === 'object'
+      ? (source.gradeThresholdsWan as Record<string, unknown>)
+      : {};
+  const ss = Number(rawThresholds.ss);
+  const s = Number(rawThresholds.s);
+  const a = Number(rawThresholds.a);
+
+  const parseChecklist = (
+    val: unknown,
+    fallback: DeliveryChecklistRuleItem[]
+  ): DeliveryChecklistRuleItem[] => {
+    if (!Array.isArray(val) || val.length === 0) return fallback;
+    const mapped = val
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item, idx) => {
+        const fb = fallback[idx];
+        const stageRaw = String(item.stage || fb?.stage || '执行');
+        const stage: DeliveryChecklistRuleItem['stage'] =
+          stageRaw === '启动' || stageRaw === '执行' || stageRaw === '收尾' ? stageRaw : '执行';
+        return {
+          key: String(item.key || fb?.key || `item_${idx + 1}`),
+          stage,
+          label: String(item.label || fb?.label || '').trim() || fb?.label || `检查项 ${idx + 1}`,
+          required: typeof item.required === 'boolean' ? item.required : true,
+        };
+      });
+    return mapped.length > 0 ? mapped : fallback;
+  };
+
+  return {
+    kcpRequiredGrades: kcpRequiredGrades.length > 0 ? kcpRequiredGrades : DEFAULT_DELIVERY_RULE_SET.kcpRequiredGrades,
+    gradeThresholdsWan: {
+      ss: Number.isFinite(ss) && ss > 0 ? ss : DEFAULT_DELIVERY_RULE_SET.gradeThresholdsWan.ss,
+      s: Number.isFinite(s) && s > 0 ? s : DEFAULT_DELIVERY_RULE_SET.gradeThresholdsWan.s,
+      a: Number.isFinite(a) && a > 0 ? a : DEFAULT_DELIVERY_RULE_SET.gradeThresholdsWan.a,
+    },
+    requireReviewApprovalBeforePush:
+      typeof source.requireReviewApprovalBeforePush === 'boolean'
+        ? source.requireReviewApprovalBeforePush
+        : DEFAULT_DELIVERY_RULE_SET.requireReviewApprovalBeforePush,
+    riskNoticeTitles: Array.isArray(source.riskNoticeTitles)
+      ? source.riskNoticeTitles.map((v) => String(v).trim()).filter(Boolean)
+      : DEFAULT_DELIVERY_RULE_SET.riskNoticeTitles,
+    deliveryChecklist: parseChecklist(source.deliveryChecklist, DEFAULT_DELIVERY_RULE_SET.deliveryChecklist),
+    testChecklist: parseChecklist(source.testChecklist, DEFAULT_DELIVERY_RULE_SET.testChecklist),
+  };
+}
+
+export async function getPublicDeliveryRules(signal?: AbortSignal): Promise<DeliveryRuleSet> {
+  if (API_MODE !== 'remote') {
+    try {
+      const saved = localStorage.getItem(DELIVERY_RULE_STORAGE_KEY);
+      if (saved) return normalizeDeliveryRuleSet(JSON.parse(saved));
+    } catch {
+      // ignore localStorage parse error
+    }
+    return DEFAULT_DELIVERY_RULE_SET;
+  }
+  try {
+    const res = await request<unknown>(DELIVERY_API_ENDPOINTS.publicRules, {
+      method: 'GET',
+      signal,
+    });
+    return normalizeDeliveryRuleSet(res.data);
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return DEFAULT_DELIVERY_RULE_SET;
+  }
+}
+
+function readMockDeliveryApprovals(): Record<string, DeliveryApprovalStatus> {
+  try {
+    const raw = localStorage.getItem(MOCK_DELIVERY_APPROVAL_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, DeliveryApprovalStatus>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeMockDeliveryApprovals(map: Record<string, DeliveryApprovalStatus>): void {
+  try {
+    localStorage.setItem(MOCK_DELIVERY_APPROVAL_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export async function getDeliveryReviewApproval(
+  orderId: string,
+  signal?: AbortSignal
+): Promise<DeliveryApprovalStatus> {
+  if (API_MODE !== 'remote') {
+    const map = readMockDeliveryApprovals();
+    return (
+      map[orderId] || {
+        orderId,
+        orderNo: orderId,
+        pmpStage: '复核',
+        approvalStatus: '',
+      }
+    );
+  }
+  const res = await request<DeliveryApprovalStatus>(
+    DELIVERY_API_ENDPOINTS.reviewApproval(orderId),
+    { method: 'GET', signal }
+  );
+  return {
+    orderId: res.data?.orderId || orderId,
+    orderNo: res.data?.orderNo || '',
+    pmpStage: res.data?.pmpStage || '',
+    workflowId: res.data?.workflowId || '',
+    approvalStatus: res.data?.approvalStatus || '',
+    approvalUpdatedAt: res.data?.approvalUpdatedAt,
+  };
+}
+
+export async function startDeliveryReviewApproval(
+  order: Pick<HubRow, 'id' | 'code' | 'title' | 'customer'>
+): Promise<DeliveryApprovalStatus> {
+  if (API_MODE !== 'remote') {
+    const next: DeliveryApprovalStatus = {
+      orderId: order.id,
+      orderNo: order.code,
+      pmpStage: '复核',
+      workflowId: `WF-DEL-${Date.now().toString(36).toUpperCase().slice(-6)}`,
+      approvalStatus: 'RUNNING',
+      approvalUpdatedAt: new Date().toISOString(),
+    };
+    const map = readMockDeliveryApprovals();
+    map[order.id] = next;
+    writeMockDeliveryApprovals(map);
+    return next;
+  }
+
+  const res = await request<{ id?: string; status?: string }>(
+    DELIVERY_API_ENDPOINTS.workflowInstances,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        templateCode: 'wf_delivery',
+        title: `${order.title || order.code} 交付复核审批`,
+        relatedBizType: 'delivery',
+        relatedBizId: order.id,
+        formData: {
+          orderCode: order.code,
+          customerName: order.customer,
+        },
+      }),
+    }
+  );
+  return {
+    orderId: order.id,
+    orderNo: order.code,
+    pmpStage: '复核',
+    workflowId: res.data?.id || '',
+    approvalStatus: res.data?.status || 'RUNNING',
+    approvalUpdatedAt: new Date().toISOString(),
+  };
+}
 
 /* ============================================================================
  * 类型定义
@@ -193,7 +431,7 @@ export interface NotifyStakeholdersResult {
 
 export interface ReportPmpRiskPayload {
   hub?: PmpHubType;
-  level: PmpRiskLog['level'];
+  level: PmpRiskLevel;
   title: string;
   impactDays: number;
   owner: string;
@@ -413,15 +651,21 @@ function inferBrandFromOrder(dto: BackendDeliveryOrderDto): string | undefined {
 }
 
 function mapBackendRiskToLog(r: BackendDeliveryRiskDto, fallbackOwner: string): PmpRiskLog {
-  const level: PmpRiskLog['level'] =
-    r.riskLevel === '中风险' ? '中风险' : r.riskLevel === '一般关注' ? '一般关注' : '高风险';
+  const level: PmpRiskLevel =
+    r.riskLevel === '阻塞风险'
+      ? '阻塞风险'
+      : r.riskLevel === '中风险'
+      ? '中风险'
+      : r.riskLevel === '一般关注'
+      ? '一般关注'
+      : '高风险';
   const desc = (r.description || '').trim();
   const plan = (r.mitigationPlan || '').trim();
   const reporter =
     r.reportedBy && !r.reportedBy.startsWith('user:') ? r.reportedBy : fallbackOwner;
   return {
     id: r.id,
-    level,
+    level: level as PmpRiskLog['level'],
     title: plan ? `${desc}（应对：${plan}）` : desc || '待核查交付风险',
     impactDays: 2,
     owner: reporter || '交付经理',
@@ -630,17 +874,56 @@ function getErrReason(err: unknown): string {
   return err instanceof Error ? err.message : '远程接口暂不可用，已切换本地数据';
 }
 
-export function getChecklistItemsForHub(hub: PmpHubType): readonly PmpChecklistItemDef[] {
-  return hub === 'projectDelivery' ? PMP_DELIVERY_CHECK_ITEMS : PMP_TEST_CHECK_ITEMS;
+export function getChecklistItemsForHub(
+  hub: PmpHubType,
+  ruleSet?: DeliveryRuleSet | null
+): readonly PmpChecklistItemDef[] {
+  const base = hub === 'projectDelivery' ? PMP_DELIVERY_CHECK_ITEMS : PMP_TEST_CHECK_ITEMS;
+  if (!ruleSet) return base;
+  const configured =
+    hub === 'projectDelivery' ? ruleSet.deliveryChecklist : ruleSet.testChecklist;
+  if (!Array.isArray(configured) || configured.length === 0) return base;
+  const kcpByKey = new Map(base.map((item) => [item.key, item.kcpCode]));
+  return configured
+    .filter((item) => item.required !== false)
+    .map((item) => ({
+      key: item.key,
+      phase: ruleStageToPhase(item.stage),
+      label: item.label,
+      kcpCode: kcpByKey.get(item.key),
+    }));
 }
 
-export function resolveDeliveryGrade(row: Pick<HubRow, 'deliveryGrade' | 'amount' | 'isIronTriangle'>): DeliveryGradeLevel {
+export function resolveDeliveryGrade(
+  row: Pick<HubRow, 'deliveryGrade' | 'amount' | 'isIronTriangle'>,
+  thresholdsWan?: { ss: number; s: number; a: number }
+): DeliveryGradeLevel {
+  if (thresholdsWan && typeof row.amount === 'number' && row.amount > 0) {
+    const wan = row.amount / 10000;
+    if (wan >= thresholdsWan.ss) return 'SS';
+    if (wan >= thresholdsWan.s) return 'S';
+    if (wan >= thresholdsWan.a) return 'A';
+    return row.isIronTriangle ? 'A' : '标准';
+  }
   if (row.deliveryGrade) return row.deliveryGrade;
   return computeDeliveryGrade(row.amount || 0, Boolean(row.isIronTriangle));
 }
 
-export function summarizePmpChecklist(row: Pick<HubRow, 'pmpChecks'>, hub: PmpHubType): PmpChecklistSummary {
-  const items = getChecklistItemsForHub(hub);
+export function isKcpRequiredForOrder(
+  row: Pick<HubRow, 'deliveryGrade' | 'amount' | 'isIronTriangle'>,
+  ruleSet?: DeliveryRuleSet | null
+): boolean {
+  const grade = resolveDeliveryGrade(row, ruleSet?.gradeThresholdsWan);
+  const grades = ruleSet?.kcpRequiredGrades ?? DEFAULT_DELIVERY_RULE_SET.kcpRequiredGrades;
+  return Boolean(row.isIronTriangle) || grades.includes(grade);
+}
+
+export function summarizePmpChecklist(
+  row: Pick<HubRow, 'pmpChecks'>,
+  hub: PmpHubType,
+  ruleSet?: DeliveryRuleSet | null
+): PmpChecklistSummary {
+  const items = getChecklistItemsForHub(hub, ruleSet);
   const checks = row.pmpChecks || {};
   let done = 0;
   let nextPending: PmpChecklistItemDef | null = null;
@@ -659,9 +942,10 @@ export function summarizePmpChecklist(row: Pick<HubRow, 'pmpChecks'>, hub: PmpHu
 
 export function getRequiredKcpForNextStage(
   row: Pick<HubRow, 'status' | 'isIronTriangle' | 'kcpGates' | 'amount' | 'deliveryGrade'>,
-  ironEnabled: boolean
+  ironEnabled: boolean,
+  ruleSet?: DeliveryRuleSet | null
 ) {
-  if (!ironEnabled || (!row.isIronTriangle && resolveDeliveryGrade(row) === '标准')) return null;
+  if (!ironEnabled || !isKcpRequiredForOrder(row, ruleSet)) return null;
   const idx = PMP_STEPS.indexOf(row.status as PmpStepName);
   if (idx < 0 || idx >= PMP_STEPS.length - 1) return null;
   const nextStatus = PMP_STEPS[idx + 1];
@@ -987,11 +1271,12 @@ export async function toggleKcpGate(
 
 export async function advancePmpStage(
   id: string,
-  options?: { hub?: PmpHubType; currentRow?: HubRow; ironEnabled?: boolean }
+  options?: { hub?: PmpHubType; currentRow?: HubRow; ironEnabled?: boolean; ruleSet?: DeliveryRuleSet | null }
 ): Promise<AdvancePmpStageResult> {
   const hub: PmpHubType = options?.hub ?? 'projectDelivery';
   const row = options?.currentRow;
   const ironEnabled = options?.ironEnabled ?? true;
+  const ruleSet = options?.ruleSet;
 
   const evaluateLocal = (): Omit<AdvancePmpStageResult, 'source' | 'fallbackReason'> => {
     const currentStage = row?.status || '启动';
@@ -1022,8 +1307,7 @@ export async function advancePmpStage(
       }
     }
 
-    const grade = row ? resolveDeliveryGrade(row) : '标准';
-    const isPriority = Boolean(row?.isIronTriangle) || grade === 'SS' || grade === 'S' || grade === 'A';
+    const isPriority = row ? isKcpRequiredForOrder(row, ruleSet) : false;
     if (hub === 'projectDelivery' && ironEnabled && isPriority) {
       const requiredKcp = IRON_DELIVERY_KCP_LIST.find((k) => k.pmpGateBeforeStage === nextStage);
       if (requiredKcp && !row?.kcpGates?.[requiredKcp.key]) {
@@ -1187,7 +1471,7 @@ export async function reportPmpRisk(
 ): Promise<ReportPmpRiskResult> {
   const localRisk: PmpRiskLog = {
     id: `risk-${Date.now()}`,
-    level: payload.level,
+    level: payload.level as PmpRiskLog['level'],
     title: payload.title.trim(),
     impactDays: Math.max(1, Math.round(Number(payload.impactDays) || 1)),
     owner: payload.owner.trim() || '交付经理',
@@ -1199,7 +1483,12 @@ export async function reportPmpRisk(
     return { id, risk: localRisk, source: 'mock' };
   }
 
-  const backendLevel = payload.level === '高风险' ? '高风险' : '中风险';
+  const backendLevel =
+    payload.level === '阻塞风险'
+      ? '阻塞风险'
+      : payload.level === '高风险'
+      ? '高风险'
+      : '中风险';
   const res = await request<BackendDeliveryRiskDto & { risk?: PmpRiskLog }>(
     DELIVERY_API_ENDPOINTS.risks(id),
     {

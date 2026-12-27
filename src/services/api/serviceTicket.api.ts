@@ -40,7 +40,133 @@ export const SERVICE_TICKET_ENDPOINTS = {
   mspDispatch: '/service-tickets/msp/dispatch',
   snLookup: '/assets/sn-lookup',
   renewalLeads: '/sales/leads',
+  publicRules: '/rules/public/serviceticket',
 } as const;
+
+export type TicketSlaStatus = 'NORMAL' | 'WARNING' | 'OVERDUE' | 'MET';
+
+export type Ticket400Row = HubRow & {
+  severity?: string;
+  responseDeadlineAt?: string;
+  resolveDeadlineAt?: string;
+  firstRespondedAt?: string;
+  slaStatus?: TicketSlaStatus;
+  slaRemainingMinutes?: number | null;
+};
+
+export type WecomBindingItem = WecomGroupBinding & {
+  chatId?: string;
+  defaultAssigneeId?: string;
+  defaultAssigneeName?: string;
+};
+
+export interface ServiceTicketSlaRule {
+  priority: '紧急' | '高优' | '常规';
+  responseMinutes: number;
+  resolveHours: number;
+}
+
+export interface ServiceTicketRuleSet {
+  slaByPriority: ServiceTicketSlaRule[];
+  categories: string[];
+  mspCategories: string[];
+  quickReplies: string[];
+  defaultAssigneeId: string;
+  defaultAssigneeName: string;
+  warrantyNoticeDays: number;
+}
+
+export const SERVICE_TICKET_RULE_STORAGE_KEY = 'zhonganoa_rule_set_serviceticket_v1';
+
+export const DEFAULT_SERVICE_TICKET_RULE_SET: ServiceTicketRuleSet = {
+  slaByPriority: [
+    { priority: '紧急', responseMinutes: 15, resolveHours: 4 },
+    { priority: '高优', responseMinutes: 30, resolveHours: 8 },
+    { priority: '常规', responseMinutes: 120, resolveHours: 24 },
+  ],
+  categories: ['网络与策略故障', '安全设备告警', '硬件与链路异常', '账号权限与VPN', '版本升级与配置'],
+  mspCategories: ['威胁处置', '漏洞修复', '驻场/远程巡检', '安全策略变更', '重保值守'],
+  quickReplies: [
+    '已收到，正在远程接入排查日志，请稍候。',
+    '策略规则已调整放行，请业务侧复测确认。',
+    '请补充提供设备当前告警截图与发生时间点。',
+  ],
+  defaultAssigneeId: '',
+  defaultAssigneeName: '何志伟',
+  warrantyNoticeDays: 90,
+};
+
+export function normalizeServiceTicketRuleSet(raw: unknown): ServiceTicketRuleSet {
+  const source =
+    raw && typeof raw === 'object' && 'payload' in raw && (raw as { payload?: unknown }).payload && typeof (raw as { payload?: unknown }).payload === 'object'
+      ? ((raw as { payload: Record<string, unknown> }).payload)
+      : (raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {});
+
+  const rawSla = Array.isArray(source.slaByPriority) ? source.slaByPriority : [];
+  const slaByPriority: ServiceTicketSlaRule[] = (['紧急', '高优', '常规'] as const).map((priority) => {
+    const fb = DEFAULT_SERVICE_TICKET_RULE_SET.slaByPriority.find((s) => s.priority === priority)!;
+    const matched = rawSla.find(
+      (item): item is Record<string, unknown> =>
+        Boolean(item && typeof item === 'object' && (item as Record<string, unknown>).priority === priority)
+    );
+    const resp = Number(matched?.responseMinutes);
+    const resv = Number(matched?.resolveHours);
+    return {
+      priority,
+      responseMinutes: Number.isFinite(resp) && resp > 0 ? Math.round(resp) : fb.responseMinutes,
+      resolveHours: Number.isFinite(resv) && resv > 0 ? Number(resv) : fb.resolveHours,
+    };
+  });
+
+  const parseStringList = (val: unknown, fallback: string[]) => {
+    if (!Array.isArray(val)) return fallback;
+    const cleaned = val.map((v) => String(v).trim()).filter(Boolean);
+    return cleaned.length > 0 ? cleaned : fallback;
+  };
+
+  const noticeDays = Number(source.warrantyNoticeDays);
+
+  return {
+    slaByPriority,
+    categories: parseStringList(source.categories, DEFAULT_SERVICE_TICKET_RULE_SET.categories),
+    mspCategories: parseStringList(source.mspCategories, DEFAULT_SERVICE_TICKET_RULE_SET.mspCategories),
+    quickReplies: parseStringList(source.quickReplies, DEFAULT_SERVICE_TICKET_RULE_SET.quickReplies),
+    defaultAssigneeId:
+      typeof source.defaultAssigneeId === 'string' ? source.defaultAssigneeId.trim() : '',
+    defaultAssigneeName:
+      typeof source.defaultAssigneeName === 'string' && source.defaultAssigneeName.trim()
+        ? source.defaultAssigneeName.trim()
+        : DEFAULT_SERVICE_TICKET_RULE_SET.defaultAssigneeName,
+    warrantyNoticeDays:
+      Number.isFinite(noticeDays) && noticeDays > 0
+        ? Math.round(noticeDays)
+        : DEFAULT_SERVICE_TICKET_RULE_SET.warrantyNoticeDays,
+  };
+}
+
+export async function getPublicServiceTicketRules(
+  signal?: AbortSignal
+): Promise<ServiceTicketRuleSet> {
+  if (API_MODE !== 'remote') {
+    try {
+      const saved = localStorage.getItem(SERVICE_TICKET_RULE_STORAGE_KEY);
+      if (saved) return normalizeServiceTicketRuleSet(JSON.parse(saved));
+    } catch {
+      // ignore parse errors
+    }
+    return DEFAULT_SERVICE_TICKET_RULE_SET;
+  }
+  try {
+    const res = await request<unknown>(SERVICE_TICKET_ENDPOINTS.publicRules, {
+      method: 'GET',
+      signal,
+    });
+    return normalizeServiceTicketRuleSet(res.data);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    return DEFAULT_SERVICE_TICKET_RULE_SET;
+  }
+}
 
 export const TICKET_400_STAGES = ['启动', '执行', '复核', '完成'] as const;
 export const INSPECTION_STAGES = ['启动', '执行', '完成'] as const;
@@ -174,6 +300,11 @@ interface BackendTicketDto {
   date?: string;
   extra?: string;
   wecomReplies?: BackendReplyDto[];
+  responseDeadlineAt?: string;
+  resolveDeadlineAt?: string;
+  firstRespondedAt?: string;
+  slaStatus?: TicketSlaStatus;
+  slaRemainingMinutes?: number | null;
 }
 
 interface BackendBindingDto {
@@ -183,6 +314,8 @@ interface BackendBindingDto {
   customerName: string;
   channelName?: string;
   productLine?: string;
+  defaultAssigneeId?: string;
+  defaultAssigneeName?: string;
   active?: boolean;
   autoCreate?: boolean;
 }
@@ -266,6 +399,7 @@ export interface Create400TicketPayload {
   customer: string;
   customerId?: string;
   title: string;
+  category?: string;
   brand?: string;
   snCode?: string;
   owner?: string;
@@ -345,6 +479,8 @@ export interface UpsertWecomBindingPayload {
   productLine: string;
   autoCreate: boolean;
   chatId?: string;
+  defaultAssigneeId?: string;
+  defaultAssigneeName?: string;
 }
 
 export interface ListInspectionsParams {
@@ -606,7 +742,7 @@ function mapTicketSourceFromBackend(raw?: string): HubRow['ticketSource'] {
   return '400热线';
 }
 
-function mapBackendTicketToHubRow(dto: BackendTicketDto): HubRow {
+function mapBackendTicketToHubRow(dto: BackendTicketDto): Ticket400Row {
   const mapped = mapTicketStatusFromBackend(dto.status);
   const ocr = dto.ocrExtractedJson;
   const noteParts = [ocr?.model, ocr?.errorCode, ocr?.snCode ? `SN ${ocr.snCode}` : ''].filter(
@@ -635,18 +771,28 @@ function mapBackendTicketToHubRow(dto: BackendTicketDto): HubRow {
       ? dto.wecomReplies.map((rep) => mapBackendReply(rep, rep.sender || '工程师', rep.text || ''))
       : undefined,
     extra: dto.extra || dto.description || undefined,
+    severity: dto.severity || undefined,
+    responseDeadlineAt: dto.responseDeadlineAt || undefined,
+    resolveDeadlineAt: dto.resolveDeadlineAt || undefined,
+    firstRespondedAt: dto.firstRespondedAt || undefined,
+    slaStatus: dto.slaStatus || undefined,
+    slaRemainingMinutes:
+      typeof dto.slaRemainingMinutes === 'number' ? dto.slaRemainingMinutes : undefined,
   };
 }
 
-function mapBackendBinding(dto: BackendBindingDto): WecomGroupBinding {
+function mapBackendBinding(dto: BackendBindingDto): WecomBindingItem {
   rememberBindingChatId(dto.id, dto.groupName, dto.chatId);
   return {
     id: dto.id,
+    chatId: dto.chatId,
     groupName: dto.groupName,
     channelName: dto.channelName || '',
     customerName: dto.customerName,
     productLine: dto.productLine || '',
     autoCreate: dto.autoCreate ?? dto.active ?? true,
+    defaultAssigneeId: dto.defaultAssigneeId || '',
+    defaultAssigneeName: dto.defaultAssigneeName || '',
   };
 }
 
@@ -831,7 +977,8 @@ export function inferVendorBrandFromText(text: string): string {
  */
 export function evaluateAssetWarranty(
   asset: CustomerAssetItem,
-  todayStr: string = getTodayStr()
+  todayStr: string = getTodayStr(),
+  expiringSoonDays: number = WARRANTY_EXPIRING_SOON_DAYS
 ): AssetWarrantyEvaluation {
   const todayMs = parseDateMs(todayStr) ?? Date.now();
   const endMs = parseDateMs(asset.serviceEnd);
@@ -876,7 +1023,7 @@ export function evaluateAssetWarranty(
     };
   }
 
-  if (remainDays <= WARRANTY_EXPIRING_SOON_DAYS) {
+  if (remainDays <= expiringSoonDays) {
     return {
       status: '即将过保',
       isExpired: false,
@@ -1066,7 +1213,7 @@ export async function create400Ticket(
       ? normalizeVendorName(payload.brand) || payload.brand.trim()
       : undefined;
 
-    const localRow: HubRow = {
+    const localRow: Ticket400Row = {
       id: `srv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       code,
       title,
@@ -1079,12 +1226,28 @@ export async function create400Ticket(
       date: today,
       snCode: payload.snCode?.trim() || undefined,
       ticketSource: payload.ticketSource || '400热线',
+      severity: payload.priority || '常规',
       extra:
         payload.extra?.trim() ||
-        `${payload.priority ? `[${payload.priority}] ` : ''}已受理建单，待工程师排查响应`,
+        `${payload.priority ? `[${payload.priority}] ` : ''}${payload.category ? `${payload.category} · ` : ''}已受理建单，待工程师排查响应`,
     };
 
     if (API_MODE !== 'remote') {
+      let ruleSet = DEFAULT_SERVICE_TICKET_RULE_SET;
+      try {
+        const saved = localStorage.getItem(SERVICE_TICKET_RULE_STORAGE_KEY);
+        if (saved) ruleSet = normalizeServiceTicketRuleSet(JSON.parse(saved));
+      } catch {
+        // ignore
+      }
+      const slaRule =
+        ruleSet.slaByPriority.find((r) => r.priority === (payload.priority || '常规')) ||
+        ruleSet.slaByPriority[2];
+      const nowMs = Date.now();
+      localRow.responseDeadlineAt = new Date(nowMs + slaRule.responseMinutes * 60_000).toISOString();
+      localRow.resolveDeadlineAt = new Date(nowMs + slaRule.resolveHours * 3_600_000).toISOString();
+      localRow.slaStatus = 'NORMAL';
+      localRow.slaRemainingMinutes = Math.round(slaRule.resolveHours * 60);
       return { data: localRow, source: 'mock' };
     }
 
@@ -1103,6 +1266,7 @@ export async function create400Ticket(
         vendorBrand: normalizedBrand,
         snCode: payload.snCode?.trim() || '',
         source: backendSource,
+        category: payload.category || '',
         mspTicketId: payload.mspTicketId,
         severity: payload.priority || '常规',
         title,
@@ -1371,10 +1535,10 @@ export async function replyTicketToWecom(
 
 export async function listWecomBindings(
   params: ListWecomBindingsParams = {},
-  fallbackBindings: WecomGroupBinding[] = DEFAULT_WECOM_BINDINGS,
+  fallbackBindings: WecomBindingItem[] = DEFAULT_WECOM_BINDINGS,
   signal?: AbortSignal
-): Promise<ApiCallResult<WecomGroupBinding[]>> {
-  const filterItems = (items: WecomGroupBinding[]): WecomGroupBinding[] => {
+): Promise<ApiCallResult<WecomBindingItem[]>> {
+  const filterItems = (items: WecomBindingItem[]): WecomBindingItem[] => {
     const kw = (params.keyword || '').trim().toLowerCase();
     return items.filter((b) => {
       if (params.customerName && b.customerName !== params.customerName) return false;
@@ -1408,20 +1572,23 @@ export async function listWecomBindings(
 
 export async function upsertWecomBinding(
   payload: UpsertWecomBindingPayload
-): Promise<ApiCallResult<WecomGroupBinding>> {
+): Promise<ApiCallResult<WecomBindingItem>> {
   const groupName = payload.groupName.trim();
   const customerName = payload.customerName.trim();
   if (!groupName || !customerName) {
     throw new Error('请填写企微群名称并选择归属客户');
   }
 
-  const localBinding: WecomGroupBinding = {
+  const localBinding: WecomBindingItem = {
     id: payload.id || `wb-${Date.now()}`,
+    chatId: payload.chatId,
     groupName,
     channelName: payload.channelName.trim() || `企微群-${payload.productLine.trim() || '售后通道'}`,
     customerName,
     productLine: payload.productLine.trim() || '深信服安全产品',
     autoCreate: payload.autoCreate,
+    defaultAssigneeId: payload.defaultAssigneeId?.trim() || '',
+    defaultAssigneeName: payload.defaultAssigneeName?.trim() || '',
   };
 
   if (API_MODE !== 'remote') {
@@ -1437,10 +1604,15 @@ export async function upsertWecomBinding(
       customerId: payload.customerId,
       customerName,
       channelName: payload.channelName.trim(),
+      defaultAssigneeId: payload.defaultAssigneeId?.trim() || '',
       active: payload.autoCreate,
     }),
   });
-  return { data: mapBackendBinding(res.data), source: 'remote' };
+  const mapped = mapBackendBinding(res.data);
+  if (!mapped.defaultAssigneeName && payload.defaultAssigneeName) {
+    mapped.defaultAssigneeName = payload.defaultAssigneeName;
+  }
+  return { data: mapped, source: 'remote' };
 }
 
 /* ============================================================================

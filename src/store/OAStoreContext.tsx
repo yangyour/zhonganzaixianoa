@@ -60,7 +60,13 @@ import {
 import { API_MODE, getAuthToken, setAuthToken } from '@/services/http';
 import { authApi } from '@/services/api/auth.api';
 import { editionApi } from '@/services/api/edition.api';
-import { listAdminConfigs } from '@/services/api/adminFoundation.api';
+import {
+  DEFAULT_RUNTIME_SETTINGS,
+  getRuntimeMenus,
+  getRuntimeSettings,
+  type RuntimeMenuItem,
+  type RuntimePublicSettings,
+} from '@/services/api/runtimeConfig.api';
 import { isTodoAssignedToCurrentUser } from '@/services/api/aiAssistant.api';
 import {
   WORKFLOW_MUTATED_EVENT,
@@ -869,7 +875,11 @@ interface OAStoreValue {
   remotePendingTodos: WorkflowTaskItem[];
   refreshWorkflowBadges: () => void;
   editionReady: boolean;
+  runtimeSettings: RuntimePublicSettings;
+  runtimeMenus: RuntimeMenuItem[];
+  refreshRuntimeConfig: () => Promise<void>;
   refreshEditionConfig: () => Promise<void>;
+  refreshRemoteWatermark: () => Promise<void>;
   syncEditionConfig: (config: EditionStateConfig) => void;
 
   // AI Digital Assistants & Department Agents
@@ -1118,6 +1128,8 @@ interface OAStoreValue {
   upsertSalesTarget: (target: SalesTargetRecord) => void;
   updateKaClientTarget: (customerId: string, annualTargetWan: number, quarterTargetWan?: number) => void;
   addArticle: (article: Omit<InfoArticle, 'id' | 'views'>) => void;
+  updateArticle: (id: string, patch: Partial<Omit<InfoArticle, 'id'>>) => void;
+  deleteArticle: (id: string) => void;
   markArticleRead: (id: string) => void;
   addDailyReport: (row: Omit<DailyReportRow, 'id' | 'code'> & { id?: string; code?: string }) => void;
   reviewDailyReport: (id: string, comment?: string) => void;
@@ -1169,6 +1181,12 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [editionUserId, setEditionUserId] = useState<string | null>(null);
   const editionFetchSeqRef = useRef(0);
   const editionFetchingKeyRef = useRef<string | null>(null);
+  const [runtimeSettings, setRuntimeSettings] = useState<RuntimePublicSettings>(() => ({
+    ...DEFAULT_RUNTIME_SETTINGS,
+    watermarkEnabled: state.watermarkEnabled,
+  }));
+  const [runtimeMenus, setRuntimeMenus] = useState<RuntimeMenuItem[]>([]);
+  const runtimeConfigSeqRef = useRef(0);
   const watermarkFetchSeqRef = useRef(0);
   const watermarkFetchingKeyRef = useRef<string | null>(null);
   const loggingOutRef = useRef(false);
@@ -1211,10 +1229,13 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     const onExpired = () => {
       badgeFetchSeqRef.current += 1;
+      runtimeConfigSeqRef.current += 1;
       watermarkFetchSeqRef.current += 1;
       watermarkFetchingKeyRef.current = null;
       setRemoteBadgeCounts(null);
       setRemotePendingTodos([]);
+      setRuntimeMenus([]);
+      setRuntimeSettings({ ...DEFAULT_RUNTIME_SETTINGS });
       setEditionUserId(null);
       setState((prev) => ({ ...prev, user: null }));
     };
@@ -1333,55 +1354,57 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [state.user?.id, state.user?.username, state.user?.personaId]);
 
-  const refreshRemoteWatermark = useCallback(async () => {
-    if (API_MODE !== 'remote') return;
-    const token = getAuthToken()?.trim();
-    const hasValidToken = Boolean(
-      token && token !== 'null' && token !== 'undefined' && !token.startsWith('local-session-')
-    );
-    const onLoginPage =
-      typeof window !== 'undefined' &&
-      (window.location.pathname === '/login' || window.location.pathname.startsWith('/login/'));
-    // /admin/configs 仅管理员可访问，严禁在非管理员账号下请求以免触发 403
-    if (!state.user?.id || !state.user.isAdmin || !hasValidToken || onLoginPage) {
+  const refreshRuntimeConfig = useCallback(async () => {
+    if (API_MODE === 'remote') {
+      const token = getAuthToken()?.trim();
+      const hasValidToken = Boolean(
+        token && token !== 'null' && token !== 'undefined' && !token.startsWith('local-session-')
+      );
+      const onLoginPage =
+        typeof window !== 'undefined' &&
+        (window.location.pathname === '/login' || window.location.pathname.startsWith('/login/'));
+      if (!state.user?.id || !hasValidToken || onLoginPage) {
+        return;
+      }
+    } else if (!state.user?.id) {
       return;
     }
 
-    const fetchKey = `${state.user.id}:${token}`;
-    if (watermarkFetchingKeyRef.current === fetchKey) {
-      return;
-    }
-    watermarkFetchingKeyRef.current = fetchKey;
-    const seq = ++watermarkFetchSeqRef.current;
+    const seq = ++runtimeConfigSeqRef.current;
+    const [settingsRes, menusRes] = await Promise.allSettled([
+      getRuntimeSettings(),
+      getRuntimeMenus(),
+    ]);
+    if (runtimeConfigSeqRef.current !== seq) return;
 
-    try {
-      const items = await listAdminConfigs({ keyword: 'security.watermark.enabled' });
-      if (watermarkFetchSeqRef.current !== seq) return;
-      const watermarkConfig = items.find((item) => item.configKey === 'security.watermark.enabled');
-      if (!watermarkConfig) return;
-      const enabled = watermarkConfig.configValue.trim().toLowerCase() === 'true';
+    if (settingsRes.status === 'fulfilled') {
+      const nextSettings = settingsRes.value;
+      setRuntimeSettings(nextSettings);
+      const enabled = Boolean(nextSettings.watermarkEnabled);
       setState((prev) =>
         prev.watermarkEnabled === enabled ? prev : { ...prev, watermarkEnabled: enabled }
       );
-    } catch {
-      // 后端未就绪或网络抖动时保留当前水印状态
-    } finally {
-      if (watermarkFetchingKeyRef.current === fetchKey) {
-        watermarkFetchingKeyRef.current = null;
-      }
     }
-  }, [state.user?.id, state.user?.isAdmin, state.user?.username, state.user?.personaId]);
 
-  // 远程模式下同步侧栏/顶栏真实待办与待阅角标，用户切换时立即重置并重拉
+    if (menusRes.status === 'fulfilled') {
+      setRuntimeMenus(menusRes.value);
+    }
+  }, [state.user?.id, state.user?.username, state.user?.personaId]);
+
+  const refreshRemoteWatermark = useCallback(async () => {
+    await refreshRuntimeConfig();
+  }, [refreshRuntimeConfig]);
+
+  // 远程与本地模式下同步待办/套餐/运行时菜单与设置（全员生效，不限于管理员）
   useEffect(() => {
     badgeFetchSeqRef.current += 1;
     setRemoteBadgeCounts(null);
     setRemotePendingTodos([]);
+    void refreshRuntimeConfig();
     if (API_MODE !== 'remote') return;
 
     refreshWorkflowBadges();
     void refreshEditionConfig();
-    void refreshRemoteWatermark();
     window.addEventListener(WORKFLOW_MUTATED_EVENT, refreshWorkflowBadges);
     return () => {
       badgeFetchSeqRef.current += 1;
@@ -1393,7 +1416,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     state.user?.personaId,
     refreshWorkflowBadges,
     refreshEditionConfig,
-    refreshRemoteWatermark,
+    refreshRuntimeConfig,
   ]);
 
   const dismissToast = useCallback((id: string) => {
@@ -1774,10 +1797,13 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       badgeFetchSeqRef.current += 1;
       editionFetchSeqRef.current += 1;
       editionFetchingKeyRef.current = null;
+      runtimeConfigSeqRef.current += 1;
       watermarkFetchSeqRef.current += 1;
       watermarkFetchingKeyRef.current = null;
       setRemoteBadgeCounts(null);
       setRemotePendingTodos([]);
+      setRuntimeMenus([]);
+      setRuntimeSettings({ ...DEFAULT_RUNTIME_SETTINGS });
       setEditionUserId(null);
       setState((prev) => ({ ...prev, user: null }));
       pushToast('已安全退出系统', 'info');
@@ -1787,12 +1813,21 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const toggleWatermark = useCallback(() => {
     watermarkFetchSeqRef.current += 1;
-    setState((prev) => ({ ...prev, watermarkEnabled: !prev.watermarkEnabled }));
+    setState((prev) => {
+      const next = !prev.watermarkEnabled;
+      setRuntimeSettings((curr) =>
+        curr.watermarkEnabled === next ? curr : { ...curr, watermarkEnabled: next }
+      );
+      return { ...prev, watermarkEnabled: next };
+    });
   }, []);
 
   const setWatermarkEnabled = useCallback((enabled: boolean) => {
     const next = Boolean(enabled);
     watermarkFetchSeqRef.current += 1;
+    setRuntimeSettings((curr) =>
+      curr.watermarkEnabled === next ? curr : { ...curr, watermarkEnabled: next }
+    );
     setState((prev) =>
       prev.watermarkEnabled === next ? prev : { ...prev, watermarkEnabled: next }
     );
@@ -4034,6 +4069,26 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [pushToast]
   );
 
+  const updateArticle = useCallback(
+    (id: string, patch: Partial<Omit<InfoArticle, 'id'>>) => {
+      setState((prev) => ({
+        ...prev,
+        articles: prev.articles.map((a) => (a.id === id ? { ...a, ...patch } : a)),
+      }));
+    },
+    []
+  );
+
+  const deleteArticle = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        articles: prev.articles.filter((a) => a.id !== id),
+      }));
+    },
+    []
+  );
+
   const markArticleRead = useCallback((id: string) => {
     setState((prev) => ({
       ...prev,
@@ -5295,7 +5350,11 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       unreadCount,
       remotePendingTodos,
       refreshWorkflowBadges,
+      runtimeSettings,
+      runtimeMenus,
+      refreshRuntimeConfig,
       refreshEditionConfig,
+      refreshRemoteWatermark,
       syncEditionConfig,
       setAiDrawerOpen,
       setActiveAiAgentId,
@@ -5414,6 +5473,8 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       upsertSalesTarget,
       updateKaClientTarget,
       addArticle,
+      updateArticle,
+      deleteArticle,
       markArticleRead,
       addDailyReport,
       reviewDailyReport,
@@ -5448,7 +5509,11 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       unreadCount,
       remotePendingTodos,
       refreshWorkflowBadges,
+      runtimeSettings,
+      runtimeMenus,
+      refreshRuntimeConfig,
       refreshEditionConfig,
+      refreshRemoteWatermark,
       editionUserId,
       syncEditionConfig,
       isFeatureEnabled,
@@ -5562,6 +5627,8 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       upsertSalesTarget,
       updateKaClientTarget,
       addArticle,
+      updateArticle,
+      deleteArticle,
       markArticleRead,
       addDailyReport,
       reviewDailyReport,

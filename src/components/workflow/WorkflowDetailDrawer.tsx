@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { useViewport } from '@/hooks/useViewport';
 import { useOAStore } from '@/store/OAStoreContext';
-import { ORG_EMPLOYEES } from '@/mock/businessData';
+import { useStaffDirectory } from '@/services/api/staffDirectory.api';
 import { API_MODE } from '@/services/http';
 import {
   generateIdempotencyKey,
@@ -55,16 +55,15 @@ const QUICK_COMMENTS = [
   '账期无误，同意用印',
 ];
 
-const ACTIVE_EMPLOYEES = ORG_EMPLOYEES.filter((emp) => emp.status === '在职');
-
 function shortDept(dept: string): string {
-  return dept.split('（')[0].split('/')[0].trim();
+  return (dept || '').split('（')[0].split('/')[0].trim();
 }
 
 type ActiveSubPanel = 'none' | 'transfer' | 'addSign' | 'reject' | 'forward';
 
 export const WorkflowDetailDrawer: React.FC = () => {
   const { isMobile } = useViewport();
+  const { staff: activeStaff } = useStaffDirectory(true);
   const {
     user,
     activeTaskModal,
@@ -191,16 +190,16 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
   const employeeOptions = useMemo(
     () =>
-      ACTIVE_EMPLOYEES.map((emp) => ({
+      activeStaff.map((emp) => ({
         value: emp.name,
         label: emp.name,
-        userId: resolveCanonicalUserId(emp.username, emp.id),
-        dept: shortDept(emp.dept),
+        userId: emp.id || resolveCanonicalUserId(emp.username, emp.id),
+        dept: shortDept(emp.deptName),
         title: emp.title,
         disabled: emp.name === currentUserName,
-        searchText: `${emp.name} ${emp.username} ${emp.dept} ${emp.title}`,
+        searchText: `${emp.name} ${emp.username} ${emp.deptName} ${emp.title}`,
       })),
-    [currentUserName]
+    [activeStaff, currentUserName]
   );
 
   const rejectNodeOptions = useMemo(() => {
@@ -299,14 +298,14 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
   const handleConfirmTransfer = async () => {
     if (!task || !transferTo || submittingAction !== null) return;
-    const emp = ACTIVE_EMPLOYEES.find((e) => e.name === transferTo);
+    const emp = activeStaff.find((e) => e.name === transferTo);
     setSubmittingAction('transfer');
     try {
       await workflowApi.actOnTask(task.id, {
         version: task.version,
         action: 'transfer',
         comment,
-        targetUserId: resolveCanonicalUserId(emp?.username, emp?.id),
+        targetUserId: emp?.id || resolveCanonicalUserId(emp?.username, emp?.id),
         targetUserName: transferTo,
         idempotencyKey: generateIdempotencyKey(`transfer-${task.id}`),
       });
@@ -328,14 +327,14 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
   const handleConfirmAddSign = async () => {
     if (!task || !addSigner || submittingAction !== null) return;
-    const emp = ACTIVE_EMPLOYEES.find((e) => e.name === addSigner);
+    const emp = activeStaff.find((e) => e.name === addSigner);
     setSubmittingAction('addSign');
     try {
       await workflowApi.actOnTask(task.id, {
         version: task.version,
         action: 'addSign',
         comment,
-        targetUserId: resolveCanonicalUserId(emp?.username, emp?.id),
+        targetUserId: emp?.id || resolveCanonicalUserId(emp?.username, emp?.id),
         targetUserName: addSigner,
         idempotencyKey: generateIdempotencyKey(`addsign-${task.id}`),
       });
@@ -384,14 +383,14 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
   const handleConfirmForward = async () => {
     if (!task || !forwardUser || submittingAction !== null) return;
-    const emp = ACTIVE_EMPLOYEES.find((e) => e.name === forwardUser);
+    const emp = activeStaff.find((e) => e.name === forwardUser);
     setSubmittingAction('forward');
     try {
       await workflowApi.actOnTask(task.id, {
         version: task.version,
         action: 'forwardRead',
         comment,
-        targetUserId: resolveCanonicalUserId(emp?.username, emp?.id),
+        targetUserId: emp?.id || resolveCanonicalUserId(emp?.username, emp?.id),
         targetUserName: forwardUser,
         idempotencyKey: generateIdempotencyKey(`fwd-${task.id}`),
       });

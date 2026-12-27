@@ -62,6 +62,7 @@ const ANALYTICS_KPI_ENDPOINTS = {
   targets: {
     salesSandbox: '/targets/sales-sandbox',
     salesUpsert: '/targets/sales',
+    salesById: (id: string) => `/targets/sales/${encodeURIComponent(id)}`,
     kaClients: '/targets/ka-clients',
     kaClientUpsert: (customerId: string) => `/targets/ka-clients/${encodeURIComponent(customerId)}`,
     quarterRatios: '/targets/quarter-ratios',
@@ -73,13 +74,153 @@ const ANALYTICS_KPI_ENDPOINTS = {
   },
   kpi: {
     metrics: '/kpi/indicators',
+    metricByCode: (code: string) => `/kpi/indicators/${encodeURIComponent(code)}`,
     templates: '/kpi/templates',
+    templateById: (id: string) => `/kpi/templates/${encodeURIComponent(id)}`,
     templateDispatch: (templateId: string) => `/kpi/templates/${encodeURIComponent(templateId)}/dispatch`,
     evaluations: '/kpi/evaluations',
     evidence: (evaluationId: string) => `/kpi/evaluations/${encodeURIComponent(evaluationId)}/evidence`,
     calibrate: (evaluationId: string) => `/kpi/evaluations/${encodeURIComponent(evaluationId)}/calibrate`,
   },
+  rules: {
+    kpi: '/rules/public/kpi',
+    vendors: '/rules/public/vendors',
+  },
 } as const;
+
+export interface KpiGradeBand {
+  grade: string;
+  minScore: number;
+  color: string;
+}
+
+export interface KpiRuleSet {
+  maxUncappedRatePct: number;
+  coverageAlertMultiplier: number;
+  enforceBaselineFloor: boolean;
+  gradeBands: KpiGradeBand[];
+}
+
+export const DEFAULT_KPI_RULE_SET: KpiRuleSet = {
+  maxUncappedRatePct: 130,
+  coverageAlertMultiplier: COVERAGE_ALERT_THRESHOLD,
+  enforceBaselineFloor: false,
+  gradeBands: [
+    { grade: 'S', minScore: 100, color: '#0F8A5F' },
+    { grade: 'A', minScore: 90, color: '#2356D8' },
+    { grade: 'B+', minScore: 80, color: '#4338CA' },
+    { grade: 'B', minScore: 70, color: '#D97706' },
+    { grade: 'C', minScore: 0, color: '#DC2626' },
+  ],
+};
+
+export interface KpiMetricDefinitionWithMeta extends KpiMetricDefinition {
+  builtin?: boolean;
+}
+
+export function isBuiltinKpiMetric(metric: KpiMetricDefinition): boolean {
+  const meta = metric as KpiMetricDefinitionWithMeta;
+  if (typeof meta.builtin === 'boolean') return meta.builtin;
+  return KPI_METRIC_LIBRARY.some((m) => isSameKpiMetricCode(m.code, metric.code));
+}
+
+export function resolveKpiScoreGrade(
+  score: number,
+  bands: KpiGradeBand[] = DEFAULT_KPI_RULE_SET.gradeBands
+): KpiGradeBand {
+  const sorted = [...(bands.length ? bands : DEFAULT_KPI_RULE_SET.gradeBands)].sort(
+    (a, b) => b.minScore - a.minScore
+  );
+  const val = Number.isFinite(score) ? score : 0;
+  return sorted.find((b) => val >= b.minScore) || sorted[sorted.length - 1];
+}
+
+function normalizeKpiRuleSetPayload(raw: unknown): KpiRuleSet {
+  if (!raw || typeof raw !== 'object') return DEFAULT_KPI_RULE_SET;
+  const r = raw as Partial<KpiRuleSet>;
+  const gradeBands: KpiGradeBand[] =
+    Array.isArray(r.gradeBands) && r.gradeBands.length > 0
+      ? r.gradeBands
+          .map((b) => ({
+            grade: String(b.grade || 'B').trim() || 'B',
+            minScore: Math.max(0, safeNumber(b.minScore, 0)),
+            color: typeof b.color === 'string' && b.color.trim() ? b.color.trim() : '#2356D8',
+          }))
+          .sort((a, b) => b.minScore - a.minScore)
+      : DEFAULT_KPI_RULE_SET.gradeBands;
+  return {
+    maxUncappedRatePct: Math.max(100, safeNumber(r.maxUncappedRatePct, DEFAULT_KPI_RULE_SET.maxUncappedRatePct)),
+    coverageAlertMultiplier: Math.max(
+      0.5,
+      safeNumber(r.coverageAlertMultiplier, DEFAULT_KPI_RULE_SET.coverageAlertMultiplier)
+    ),
+    enforceBaselineFloor: Boolean(r.enforceBaselineFloor),
+    gradeBands,
+  };
+}
+
+/**
+ * 读取公开 KPI 考核规则（不封顶上限、必签覆盖预警线、评分等级区间）
+ * GET /api/v1/rules/public/kpi
+ */
+export async function getPublicKpiRules(
+  signal?: AbortSignal
+): Promise<AnalyticsApiResult<KpiRuleSet>> {
+  if (API_MODE !== 'remote') {
+    try {
+      const raw = localStorage.getItem('zhonganoa_kpi_rules_v1');
+      if (raw) {
+        return { data: normalizeKpiRuleSetPayload(JSON.parse(raw)), source: 'mock' };
+      }
+    } catch {
+      // 忽略本地读取异常
+    }
+    return { data: DEFAULT_KPI_RULE_SET, source: 'mock' };
+  }
+  try {
+    const res = await request<KpiRuleSet>(ANALYTICS_KPI_ENDPOINTS.rules.kpi, {
+      method: 'GET',
+      signal,
+    });
+    return { data: normalizeKpiRuleSetPayload(res.data), source: 'remote' };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return {
+      data: DEFAULT_KPI_RULE_SET,
+      source: 'fallback',
+      fallbackReason: getErrMessage(err),
+    };
+  }
+}
+
+/**
+ * 读取已启用的原厂品牌名称列表（兼容回退默认品牌列表）
+ * GET /api/v1/rules/public/vendors
+ */
+export async function listPublicVendorNames(
+  fallbackBrands: string[],
+  signal?: AbortSignal
+): Promise<string[]> {
+  if (API_MODE !== 'remote') {
+    return fallbackBrands;
+  }
+  try {
+    const res = await request<
+      Array<{ displayName?: string; vendorCode?: string; enabled?: boolean; sortOrder?: number }>
+    >(ANALYTICS_KPI_ENDPOINTS.rules.vendors, { method: 'GET', signal });
+    if (Array.isArray(res.data) && res.data.length > 0) {
+      const names = res.data
+        .filter((v) => v && v.enabled !== false && (v.displayName || v.vendorCode))
+        .sort((a, b) => safeNumber(a.sortOrder, 999) - safeNumber(b.sortOrder, 999))
+        .map((v) => String(v.displayName || v.vendorCode || '').trim())
+        .filter(Boolean);
+      if (names.length > 0) return Array.from(new Set(names));
+    }
+  } catch {
+    // 回退默认品牌列表
+  }
+  return fallbackBrands;
+}
 
 export type ApiSourceMode = 'remote' | 'mock' | 'fallback';
 
@@ -240,6 +381,7 @@ export interface SalesTargetSandboxContext {
   projects: ProjectRecord[];
   quarterRatios: QuarterRatioConfig;
   contractModuleEnabled?: boolean;
+  coverageThreshold?: number;
 }
 
 export interface SalesTargetSandboxRow {
@@ -283,8 +425,8 @@ export function sumWan<T>(rows: readonly T[], amount: (row: T) => number): numbe
   return rows.reduce((sum, row) => sum + Math.round(amount(row) * 1e6), 0) / 1e6;
 }
 
-function coverageAlert(gap: number, mustWin: number): boolean {
-  return gap > 0 && Math.round(mustWin * 1e6) < Math.round(gap * 1e6) * COVERAGE_ALERT_THRESHOLD;
+function coverageAlert(gap: number, mustWin: number, threshold = COVERAGE_ALERT_THRESHOLD): boolean {
+  return gap > 0 && Math.round(mustWin * 1e6) < Math.round(gap * 1e6) * threshold;
 }
 
 function inSalesPeriod(date: string, year: number, period: SalesTargetPeriod, month: number): boolean {
@@ -372,7 +514,7 @@ export function computeSalesTargetSandbox(
 
       const mustWinCoverage = gapWan > 0 ? safeDivide(mustWinWan, gapWan, 0, 2) : null;
       const pipelineCoverage = gapWan > 0 ? safeDivide(pipelineWan, gapWan, 0, 2) : null;
-      const isCoverageAlert = coverageAlert(gapWan, mustWinWan);
+      const isCoverageAlert = coverageAlert(gapWan, mustWinWan, ctx.coverageThreshold);
       const achievePct = safePercent(signedWan, totalTargetWan, 1);
 
       return {
@@ -398,7 +540,7 @@ export function computeSalesTargetSandbox(
   const totalPipelineWan = sumWan(rows, r => r.pipelineWan);
   const mustWinCoverage = totalGapWan > 0 ? safeDivide(totalMustWinWan, totalGapWan, 0, 2) : null;
   const pipelineCoverage = totalGapWan > 0 ? safeDivide(totalPipelineWan, totalGapWan, 0, 2) : null;
-  const isCoverageAlert = coverageAlert(totalGapWan, totalMustWinWan);
+  const isCoverageAlert = coverageAlert(totalGapWan, totalMustWinWan, ctx.coverageThreshold);
   const alertOwnerCount = rows.filter((r) => r.isCoverageAlert).length;
   const achievePct = safePercent(totalSignedWan, totalTargetWan, 1);
 
@@ -488,7 +630,9 @@ function adaptRemoteSalesSandbox(
         : null;
     const pipelineCoverage = gapWan > 0 ? safeDivide(pipelineWan, gapWan, 0, 2) : null;
     const isCoverageAlert =
-      typeof progRaw.isCoverageAlert === 'boolean'
+      ctx.coverageThreshold !== undefined
+        ? coverageAlert(gapWan, mustWinWan, ctx.coverageThreshold)
+        : typeof progRaw.isCoverageAlert === 'boolean'
         ? progRaw.isCoverageAlert
         : coverageAlert(gapWan, mustWinWan);
     const achievePct = safeRound(
@@ -537,7 +681,7 @@ function adaptRemoteSalesSandbox(
   const totalPipelineWan = sumWan(rows, r => r.pipelineWan);
   const mustWinCoverage = totalGapWan > 0 ? safeDivide(totalMustWinWan, totalGapWan, 0, 2) : null;
   const pipelineCoverage = totalGapWan > 0 ? safeDivide(totalPipelineWan, totalGapWan, 0, 2) : null;
-  const isCoverageAlert = coverageAlert(totalGapWan, totalMustWinWan);
+  const isCoverageAlert = coverageAlert(totalGapWan, totalMustWinWan, ctx.coverageThreshold);
   const alertOwnerCount = rows.filter((r) => r.isCoverageAlert).length;
   const achievePct = safePercent(totalSignedWan, totalTargetWan, 1);
 
@@ -634,6 +778,27 @@ export async function upsertSalesTarget(
   }
 }
 
+/**
+ * 删除销售年度业绩目标
+ * DELETE /api/v1/targets/sales/:id
+ */
+export async function deleteSalesTarget(
+  targetId: string
+): Promise<AnalyticsApiResult<{ id: string; deleted: boolean }>> {
+  const local = { id: targetId, deleted: true };
+  if (API_MODE !== 'remote') {
+    return { data: local, source: 'mock' };
+  }
+  try {
+    await request<{ id?: string }>(ANALYTICS_KPI_ENDPOINTS.targets.salesById(targetId), {
+      method: 'DELETE',
+    });
+    return { data: local, source: 'remote' };
+  } catch (err) {
+    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
 export interface ListKaClientTargetsParams {
   tier?: string;
   onlyIron?: boolean;
@@ -646,6 +811,7 @@ export interface KaClientTargetsContext {
   salesContracts: HubRow[];
   deliveries: HubRow[];
   contractModuleEnabled?: boolean;
+  coverageThreshold?: number;
 }
 
 export interface KaClientTargetRow {
@@ -741,7 +907,7 @@ export function computeKaClientTargets(
       6
     );
     const mustWinCoverage = gapWan > 0 ? safeDivide(mustWinWan, gapWan, 0, 2) : null;
-    const isCoverageAlert = coverageAlert(gapWan, mustWinWan);
+    const isCoverageAlert = coverageAlert(gapWan, mustWinWan, ctx.coverageThreshold);
     const achievePct = safePercent(signedWan, annualTargetWan, 1);
     const isLagging = annualTargetWan > 0 && achievePct < 60;
     const ironProjectCount = activeProjects.filter((p) => p.operationMode === 'ironTriangle').length;
@@ -773,7 +939,7 @@ export function computeKaClientTargets(
   const totalMustWinWan = sumWan(rows, r => r.mustWinWan);
   const totalPipelineWan = sumWan(rows, r => r.pipelineWan);
   const mustWinCoverage = totalGapWan > 0 ? safeDivide(totalMustWinWan, totalGapWan, 0, 2) : null;
-  const isCoverageAlert = coverageAlert(totalGapWan, totalMustWinWan);
+  const isCoverageAlert = coverageAlert(totalGapWan, totalMustWinWan, ctx.coverageThreshold);
 
   return {
     rows,
@@ -832,7 +998,7 @@ function adaptRemoteKaClients(
     const pipelineWan = safeRound(safeNumber(item.pipelineWan), 6);
     const mustWinWan = safeRound(safeNumber(item.mustWinWan), 6);
     const mustWinCoverage = gapWan > 0 ? safeDivide(mustWinWan, gapWan, 0, 2) : null;
-    const isCoverageAlert = coverageAlert(gapWan, mustWinWan);
+    const isCoverageAlert = coverageAlert(gapWan, mustWinWan, ctx.coverageThreshold);
     const achievePct = safeRound(
       annualTargetWan > 0
         ? safeNumber(item.achievePct, safePercent(signedWan, annualTargetWan, 1))
@@ -882,7 +1048,7 @@ function adaptRemoteKaClients(
   const totalMustWinWan = sumWan(rows, r => r.mustWinWan);
   const totalPipelineWan = sumWan(rows, r => r.pipelineWan);
   const mustWinCoverage = totalGapWan > 0 ? safeDivide(totalMustWinWan, totalGapWan, 0, 2) : null;
-  const isCoverageAlert = coverageAlert(totalGapWan, totalMustWinWan);
+  const isCoverageAlert = coverageAlert(totalGapWan, totalMustWinWan, ctx.coverageThreshold);
 
   return {
     rows,
@@ -975,6 +1141,29 @@ export async function upsertKaClientTarget(
     return { data: normalized, source: 'remote' };
   } catch (err) {
     return { data: normalized, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+/**
+ * 删除指定年度的 KA 客户目标
+ * DELETE /api/v1/targets/ka-clients/:id?year=YYYY
+ */
+export async function deleteKaClientTarget(
+  customerId: string,
+  year: number = new Date().getFullYear()
+): Promise<AnalyticsApiResult<{ customerId: string; year: number; deleted: boolean }>> {
+  const local = { customerId, year, deleted: true };
+  if (API_MODE !== 'remote') {
+    return { data: local, source: 'mock' };
+  }
+  try {
+    await request<{ id?: string }>(
+      `${ANALYTICS_KPI_ENDPOINTS.targets.kaClientUpsert(customerId)}?year=${encodeURIComponent(String(year))}`,
+      { method: 'DELETE' }
+    );
+    return { data: local, source: 'remote' };
+  } catch (err) {
+    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
@@ -2137,15 +2326,15 @@ export function resolveKpiMetricDefinition(
 function enrichRemoteKpiMetric(
   raw: unknown,
   customMetrics: KpiMetricDefinition[] = []
-): KpiMetricDefinition | null {
+): KpiMetricDefinitionWithMeta | null {
   if (!raw || typeof raw !== 'object') return null;
   const m = raw as Record<string, unknown>;
   const code = String(m.code || '').trim();
   if (!code) return null;
   const feCode = KPI_GO_TO_FE_CODE[code] || code;
+  const builtinBase = KPI_METRIC_LIBRARY.find((x) => x.code === code || x.code === feCode);
   const base =
-    KPI_METRIC_LIBRARY.find((x) => x.code === code || x.code === feCode) ||
-    customMetrics.find((x) => x.code === code || x.code === feCode);
+    builtinBase || customMetrics.find((x) => x.code === code || x.code === feCode);
   const unit = String(m.unit || base?.unit || '项');
   const displayUnit = code === 'KPI_CONTRACT_SIGNED' || code === 'KPI_STRATEGIC_SIGNED'
     ? '万'
@@ -2165,6 +2354,7 @@ function enrichRemoteKpiMetric(
     ),
     behaviorSourceTable: String(m.behaviorSourceTable || base?.behaviorSourceTable || 'dailyReports'),
     desc: String(m.desc || base?.desc || '系统标准考核指标'),
+    builtin: typeof m.builtin === 'boolean' ? m.builtin : Boolean(builtinBase),
   };
 }
 
@@ -2304,6 +2494,98 @@ export async function createKpiMetric(
     return { data: merged, source: 'remote' };
   } catch (err) {
     return { data: created, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+/**
+ * 编辑自定义原子 KPI 指标
+ * PUT /api/v1/kpi/indicators/:code
+ */
+export async function updateKpiMetric(
+  code: string,
+  payload: CreateKpiMetricPayload
+): Promise<AnalyticsApiResult<KpiMetricDefinitionWithMeta>> {
+  const cleanName = payload.name.trim();
+  if (!cleanName) {
+    throw new Error('请填写指标名称');
+  }
+  const target = Math.max(1, safeNumber(payload.defaultTarget, 10));
+  const updated: KpiMetricDefinitionWithMeta = {
+    code,
+    name: cleanName,
+    category: payload.category,
+    unit: payload.unit.trim() || '次',
+    defaultWeight: Math.max(1, Math.min(100, safeNumber(payload.defaultWeight, 15))),
+    defaultBaseline:
+      payload.defaultBaseline !== undefined
+        ? Math.max(0, safeNumber(payload.defaultBaseline))
+        : Math.round(target * 0.7),
+    defaultTarget: target,
+    defaultCapped: payload.defaultCapped ?? true,
+    behaviorSourceLabel: payload.behaviorSourceLabel?.trim() || '取自企业自定义行为规则',
+    behaviorSourceTable: payload.behaviorSourceTable || 'dailyReports',
+    desc: payload.desc?.trim() || '企业自定义考核指标',
+    builtin: false,
+  };
+
+  if (API_MODE !== 'remote') {
+    return { data: updated, source: 'mock' };
+  }
+  try {
+    const res = await request<Record<string, unknown>>(
+      ANALYTICS_KPI_ENDPOINTS.kpi.metricByCode(code),
+      {
+        method: 'PUT',
+        body: JSON.stringify({ ...updated, builtin: false }),
+      }
+    );
+    const merged = enrichRemoteKpiMetric(res.data, [updated]);
+    if (!merged) throw new Error('指标更新结果不匹配');
+    return { data: merged, source: 'remote' };
+  } catch (err) {
+    return { data: updated, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+/**
+ * 删除自定义原子 KPI 指标
+ * DELETE /api/v1/kpi/indicators/:code
+ */
+export async function deleteKpiMetric(
+  code: string
+): Promise<AnalyticsApiResult<{ code: string; deleted: boolean }>> {
+  const local = { code, deleted: true };
+  if (API_MODE !== 'remote') {
+    return { data: local, source: 'mock' };
+  }
+  try {
+    await request<{ code?: string }>(ANALYTICS_KPI_ENDPOINTS.kpi.metricByCode(code), {
+      method: 'DELETE',
+    });
+    return { data: local, source: 'remote' };
+  } catch (err) {
+    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+/**
+ * 删除 KPI 考核模板
+ * DELETE /api/v1/kpi/templates/:id
+ */
+export async function deleteKpiTemplate(
+  templateId: string
+): Promise<AnalyticsApiResult<{ id: string; deleted: boolean }>> {
+  const local = { id: templateId, deleted: true };
+  if (API_MODE !== 'remote') {
+    return { data: local, source: 'mock' };
+  }
+  try {
+    await request<{ id?: string }>(ANALYTICS_KPI_ENDPOINTS.kpi.templateById(templateId), {
+      method: 'DELETE',
+    });
+    return { data: local, source: 'remote' };
+  } catch (err) {
+    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
