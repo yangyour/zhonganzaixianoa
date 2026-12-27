@@ -222,7 +222,11 @@ func normalizeReport(in *ReportInput) error {
 }
 
 func (m *Module) saveReport(ctx context.Context, u *shared.AuthUser, in ReportInput, project string) (string, error) {
-	original := in.WorkMode
+	return m.saveLinked(ctx, u, in, &reportLinks{ProjectID: project})
+}
+
+// 项目模块已写入跟进，只同步计划，不能再反向追加一条。
+func (m *Module) saveProjectPlan(ctx context.Context, u *shared.AuthUser, in ReportInput, project string) (string, error) {
 	if err := normalizeReport(&in); err != nil {
 		return "", err
 	}
@@ -231,15 +235,11 @@ func (m *Module) saveReport(ctx context.Context, u *shared.AuthUser, in ReportIn
 	args := []any{newID("dr"), in.Date, in.Date[:7], u.ID, u.Name, u.DeptID, u.Department, in.WorkType, in.WorkMode, in.CustomerShort, in.Plan, in.Result, in.Status}
 	const insert = `INSERT INTO syn_daily_reports AS r
         (id,report_date,report_month,owner_id,owner_name,dept_id,dept_name,work_type,work_mode,customer_short,plan_content,result_content,status,`
-	if project == "" {
-		err := m.db(ctx).Raw(insert+`reported_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, append(args, original)...).Row().Scan(&id)
-		return id, err
-	}
 	err := m.db(ctx).Raw(insert+`source_project_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(owner_id,report_date,source_project_id) DO UPDATE SET
         work_type=excluded.work_type,work_mode=excluded.work_mode,customer_short=excluded.customer_short,
         plan_content=excluded.plan_content
-        WHERE r.review_status='未批复' OR (r.work_type,r.work_mode,r.customer_short,r.plan_content)
+        WHERE (r.review_status='未批复' AND coalesce(to_jsonb(r)->>'expense_claimed_id','')='' AND r.reported_mode='') OR (r.work_type,r.work_mode,r.customer_short,r.plan_content)
         IS NOT DISTINCT FROM (excluded.work_type,excluded.work_mode,excluded.customer_short,excluded.plan_content)
         RETURNING id`, append(args, project)...).Row().Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -259,7 +259,7 @@ func (m *Module) UpsertFromProjectPlan(ctx context.Context, u *shared.AuthUser, 
 	if in.WorkMode == "" {
 		in.WorkMode = "公司坐班"
 	}
-	return m.saveReport(ctx, u, in, projectID)
+	return m.saveProjectPlan(ctx, u, in, projectID)
 }
 
 // OnsiteDaysByMonth 由调用方限定可见的员工和月份，按自然日去重。
@@ -369,9 +369,34 @@ func (m *Module) acknowledge(ctx context.Context, u *shared.AuthUser, id string)
 	return at, err
 }
 
+// 编辑或删除日报时撤销这一次计数，不覆盖另行登记的较新跟进。
+func (m *Module) removeVisit(tx *gorm.DB, u *shared.AuthUser, customerID, id, date string) error {
+	if !m.canRead(tx.Statement.Context, u, "basics.customer") {
+		return nil
+	}
+	var locked string
+	if err := m.visible(tx, u, "crm_customers").Select("id").Where("id=?", customerID).Clauses(clause.Locking{Strength: "UPDATE"}).Row().Scan(&locked); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errDenied
+		}
+		return err
+	}
+	old, _ := time.ParseInLocation(time.DateOnly, date, china)
+	return tx.Exec(`UPDATE crm_customers SET visit_count=greatest(visit_count-1,0),
+ last_visit_at=CASE WHEN last_visit_at=? THEN prior.at ELSE last_visit_at END,
+ last_follow_at=CASE WHEN last_follow_at=? THEN prior.at ELSE last_follow_at END,updated_at=now()
+ FROM (SELECT max(report_date)::timestamp AT TIME ZONE 'Asia/Shanghai' AS at FROM syn_daily_reports
+ WHERE customer_id=? AND id<>? AND customer_follow_json IS NOT NULL) prior WHERE id=?`, old, old, customerID, id, locked).Error
+}
+
 func (m *Module) report(c *gin.Context) {
 	ctx, u, id := c.Request.Context(), shared.CurrentUser(c), c.Param("id")
-	var r DailyReport
+	var r struct {
+		DailyReport
+		CustomerID       string `json:"customerId,omitempty"`
+		ExpenseClaimedID string `json:"expenseClaimedId,omitempty"`
+		HasVisit         bool   `json:"-"`
+	}
 	err := m.db(ctx).Transaction(func(tx *gorm.DB) error {
 		q := tx.Table("syn_daily_reports").Where("id=?", id)
 		if c.Request.Method == http.MethodGet {
@@ -384,20 +409,34 @@ func (m *Module) report(c *gin.Context) {
 		if err := q.Select(`id,owner_id,owner_name,dept_id,dept_name,report_date::text AS date,
             work_type,COALESCE(NULLIF(reported_mode,''),work_mode) AS work_mode,customer_short,
             plan_content AS plan,result_content AS result,status,review_status,review_comment,
-            reviewer_id,reviewer_name AS reviewer,reviewed_at,read_by_owner,read_at,source_project_id`).Take(&r).Error; err != nil {
+            reviewer_id,reviewer_name AS reviewer,reviewed_at,read_by_owner,read_at,source_project_id,
+            to_jsonb(syn_daily_reports)->>'customer_id' AS customer_id,
+            to_jsonb(syn_daily_reports)->>'expense_claimed_id' AS expense_claimed_id,
+            (to_jsonb(syn_daily_reports)->>'customer_follow_json') IS NOT NULL AS has_visit`).Take(&r).Error; err != nil {
 			return err
 		}
 		r.Reviewed = r.ReviewStatus == "已批复"
 		if c.Request.Method == http.MethodGet {
 			return nil
 		}
-		if (!u.IsAdmin && u.ID != r.OwnerID) || r.Reviewed || r.SourceProjectID != "" {
+		if (!u.IsAdmin && u.ID != r.OwnerID) || r.Reviewed || r.SourceProjectID != "" || r.ExpenseClaimedID != "" {
 			return errDenied
 		}
 		if c.Request.Method == http.MethodDelete {
+			if r.HasVisit {
+				if err := m.removeVisit(tx, u, r.CustomerID, id, r.Date); err != nil {
+					return err
+				}
+			}
 			return tx.Exec("DELETE FROM syn_daily_reports WHERE id=?", id).Error
 		}
-		if c.ShouldBindJSON(&r.ReportInput) != nil {
+		oldDate, oldKind := r.Date, r.WorkType
+		links := reportLinks{CustomerID: r.CustomerID}
+		input := struct {
+			*ReportInput
+			*reportLinks
+		}{&r.ReportInput, &links}
+		if c.ShouldBindJSON(&input) != nil {
 			return errInvalid
 		}
 		original := r.WorkMode
@@ -406,11 +445,43 @@ func (m *Module) report(c *gin.Context) {
 		}
 		mode := r.WorkMode
 		r.WorkMode = original
-		return tx.Table("syn_daily_reports").Where("id=?", id).Updates(map[string]any{
-			"report_date": r.Date, "report_month": r.Date[:7], "work_type": r.WorkType, "work_mode": mode,
+		if err := m.resolveProject(ctx, u, &links); err != nil {
+			return err
+		}
+		if links.CustomerID != r.CustomerID && r.CustomerID != "" {
+			return errInvalid
+		}
+		if r.HasVisit && (oldDate != r.Date || oldKind != r.WorkType) && m.canRead(ctx, u, "basics.customer") {
+			if err := m.removeVisit(tx, u, r.CustomerID, id, oldDate); err != nil {
+				return err
+			}
+			if err := tx.Table("syn_daily_reports").Where("id=?", id).Update("customer_follow_json", nil).Error; err != nil {
+				return err
+			}
+			r.HasVisit = false
+		}
+		if links.ProjectID != "" || r.CustomerID != "" || links.CustomerID != "" || isVisit(r.WorkType) && r.CustomerShort != "" {
+			if u.ID != r.OwnerID {
+				return errDenied
+			}
+			if err := m.syncReport(tx, u, id, r.ReportInput, &links, r.HasVisit); err != nil {
+				return err
+			}
+			r.CustomerID, r.SourceProjectID = links.CustomerID, links.ProjectID
+			if links.customerLabel != "" {
+				r.CustomerShort = links.customerLabel
+			}
+		}
+		err := tx.Table("syn_daily_reports").Where("id=?", id).Updates(map[string]any{
+			"source_project_id": gorm.Expr("nullif(?, '')", links.ProjectID),
+			"report_date":       r.Date, "report_month": r.Date[:7], "work_type": r.WorkType, "work_mode": mode,
 			"reported_mode": original, "customer_short": r.CustomerShort, "plan_content": r.Plan,
 			"result_content": r.Result, "status": r.Status,
 		}).Error
+		if errors.Is(err, gorm.ErrDuplicatedKey) {
+			return errInvalid
+		}
+		return err
 	})
 	date, _ := time.Parse(time.DateOnly, r.Date)
 	r.Day = date.Day()
