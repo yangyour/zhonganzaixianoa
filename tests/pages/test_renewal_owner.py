@@ -82,3 +82,39 @@ def test_renewal_owner(page, login, base_url):
     assert saved["amount"] == 1860.25 and saved["renewalContractCode"] == won["contractCode"]
     assert saved["progress"] == 100
     assert page.request.post(api + root + "/scan-expiring", headers=admin, data={}).json()["data"]["createdCount"] == 0
+
+def test_abandoned_renewal_is_archived(page, login, base_url):
+    login(page)
+    root = base_url + "/api/v1/operations/renewals"
+    headers = {"Authorization": "Bearer " + page.evaluate("localStorage.getItem('zhonganoa_jwt_token')")}
+    assert page.request.post(root + "/scan-expiring", headers=headers, data={}).ok
+    with page.expect_response("**/operations/renewals/board*") as loaded:
+        page.goto("/application/operation/renewProjectManage")
+    rows = loaded.value.json()["data"]["items"]
+    row = next(r for r in rows if r["status"] == "参与" and r["progress"] < 100)
+    page.get_by_role("button", name="参与跟进池").click()
+    page.locator("div.group.cursor-pointer:visible").filter(has_text=row["code"]).get_by_text(row["customer"], exact=True).click()
+    abandon = page.get_by_role("button", name="弃续", exact=True)
+    abandon.click()
+    reason = page.get_by_placeholder("补充客户反馈、价格差距或后续二次激活时机")
+    reason.fill("取消后应清空")
+    page.get_by_role("button", name="取消", exact=True).click()
+    abandon.click()
+    expect(reason).to_have_value("")
+    reason.fill("设备已撤场")
+    page.get_by_role("button", name="设备下线停用").click()
+    target = root + "/" + row["id"]
+    with page.expect_response(target + "/mark-lost") as closed:
+        page.get_by_role("button", name="确认弃续归档").click()
+    assert closed.value.ok
+    page.wait_for_load_state("networkidle")
+    stale = page.request.patch(target, headers=headers, data={"extra": "迟到的备注"})
+    with page.expect_response("**/operations/renewals/board*") as fresh:
+        page.reload()
+    assert stale.status == 409
+    assert row["id"] not in {r["id"] for r in fresh.value.json()["data"]["items"]}
+    history = page.request.get(root, headers=headers).json()["data"]["pools"]
+    saved, = [r for pool in history.values() for r in pool["items"] if r["id"] == row["id"]]
+    assert saved["stage"] == "已弃续"
+    assert "设备下线停用" in saved["extra"] and "设备已撤场" in saved["extra"]
+    assert page.request.post(root + "/scan-expiring", headers=headers, data={}).json()["data"]["createdCount"] == 0

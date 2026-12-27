@@ -20,6 +20,10 @@ import (
 	"zhonganoa-server/internal/shared"
 )
 
+var errRenewalArchived = errors.New("续费单已归档，请刷新看板")
+
+const notArchived = "stage NOT IN ('已弃续','已合并')"
+
 var errContractExists = errors.New("续约合同编号已占用，请核对合同")
 var errContractDenied = errors.New("请由有合同权限的续费负责人提交")
 var errChecksIncomplete = errors.New("请先完成两项续签核验，再确认赢单")
@@ -84,7 +88,7 @@ func failed(c *gin.Context, err error) bool {
 		response.NotFound(c, "记录不存在或无权访问")
 	case errors.Is(err, errContractDenied):
 		response.Forbidden(c, err.Error())
-	case errors.Is(err, errBusy), errors.Is(err, errContractExists), errors.Is(err, errReplayConflict):
+	case errors.Is(err, errRenewalArchived), errors.Is(err, errBusy), errors.Is(err, errContractExists), errors.Is(err, errReplayConflict):
 		response.Fail(c, http.StatusConflict, 40901, err.Error())
 	case errors.Is(err, errInvalidItem):
 		response.BadRequest(c, err.Error())
@@ -140,6 +144,10 @@ func (s service) renewals(c *gin.Context) {
 	}
 
 	q := s.scoped(s.db(c), u, "op_renewal_projects")
+	// 看板只统计仍在跟进或签约的单据。归档明细仍可从续费清单查询。
+	if board {
+		q = q.Where(notArchived)
+	}
 	q = listFilters(c, q, "customer_name,renewal_no,sn_code,orig_contract_no")
 	if pool := c.Query("pool"); pool != "" {
 		q = q.Where("win_status=?", pool)
@@ -229,7 +237,7 @@ func (s service) renewals(c *gin.Context) {
 			OwnerName   string
 		}
 		if err := s.scoped(s.db(c), u, "op_renewal_projects").
-			Select("DISTINCT vendor_brand, owner_name").
+			Where(notArchived).Select("DISTINCT vendor_brand, owner_name").
 			Find(&metaRows).Error; failed(c, err) {
 			return
 		}
@@ -411,6 +419,9 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 		}
 
 		// 行锁串行化赢单与更新。重复确认直接返回原合同，避免金额、时间与合同脱节。
+		if row.Stage == "已弃续" || row.Stage == "已合并" {
+			return errRenewalArchived
+		}
 		if row.Stage == "已签约" {
 			now = row.UpdatedAt
 			if s.deps.Features.IsEnabled(c.Request.Context(), "commerce.salesContract") {
@@ -591,6 +602,9 @@ func (s service) updateRenewal(c *gin.Context) {
 	if in.Stage != nil {
 		stage := strings.TrimSpace(*in.Stage)
 		switch stage {
+		case "已弃续", "已合并":
+			response.BadRequest(c, "请通过弃续或合并操作归档")
+			return
 		case "已签约", "已续签", "续签成功", "签约", "成交", "已成交", "已续费":
 			response.BadRequest(c, "请通过确认续签完成赢单")
 			return
@@ -635,7 +649,7 @@ func (s service) updateRenewal(c *gin.Context) {
 	id := c.Param("id")
 	now := time.Now()
 	patch["updated_at"] = now
-	q := s.scoped(s.db(c), shared.CurrentUser(c), "op_renewal_projects").Where("id=?", id)
+	q := s.scoped(s.db(c), shared.CurrentUser(c), "op_renewal_projects").Where("id=?", id).Where(notArchived)
 	if len(patch) != 2 || in.Extra == nil {
 		q = q.Where("stage <> ?", "已签约")
 	}
@@ -644,11 +658,16 @@ func (s service) updateRenewal(c *gin.Context) {
 		return
 	}
 	if result.RowsAffected == 0 {
-		var count int64
-		if err := s.scoped(s.db(c), shared.CurrentUser(c), "op_renewal_projects").Where("id=? AND stage='已签约'", id).Count(&count).Error; failed(c, err) {
+		var row renewal
+		if failed(c, s.scoped(s.db(c), shared.CurrentUser(c), "op_renewal_projects").
+			Select("stage").Where("id=?", id).Take(&row).Error) {
 			return
 		}
-		if count > 0 {
+		if row.Stage == "已弃续" || row.Stage == "已合并" {
+			failed(c, errRenewalArchived)
+			return
+		}
+		if row.Stage == "已签约" {
 			response.Fail(c, http.StatusConflict, 40902, "已签约的续费项目仅能更新备注")
 			return
 		}
