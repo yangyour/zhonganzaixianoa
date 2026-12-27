@@ -1,13 +1,34 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  AlertTriangle, CalendarClock, CheckCircle2, ChevronDown, Download, FileCheck2, Plus, Save, ShieldCheck, Wallet,
+  AlertTriangle,
+  CalendarClock,
+  CheckCircle2,
+  ChevronDown,
+  Download,
+  FileCheck2,
+  Loader2,
+  Plus,
+  Save,
+  ShieldCheck,
+  Wallet,
+  X,
 } from 'lucide-react';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import {
-  createBidDeposit, diffCalendarDays, exportProjectSow, getProjectBidding, listBidDeposits, refundBidDeposit, saveProjectBidding,
-  type AuthLetterStatus, type BidDepositRecord, type BidDepositType, type ProjectBiddingInfo, type VendorAuthLetterItem,
+  createBidDeposit,
+  diffCalendarDays,
+  exportProjectSow,
+  getProjectBidding,
+  listBidDeposits,
+  refundBidDeposit,
+  saveProjectBidding,
+  type AuthLetterStatus,
+  type BidDepositRecord,
+  type BidDepositType,
+  type ProjectBiddingInfo,
+  type VendorAuthLetterItem,
 } from '@/services/api/salesUpgrade.api';
 import { getTodayStr } from '@/utils/date';
 import type { EquipmentLineItem } from '@/types/oa';
@@ -23,25 +44,37 @@ export interface ProjectBiddingDepositCardProps {
   onNotify?: (message: string, tone?: 'success' | 'warning' | 'info') => void;
 }
 
+const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 const AUTH_ORDER: AuthLetterStatus[] = ['未申请', '审批中', '已签发', '已驳回'];
 const AUTH_STYLE: Record<AuthLetterStatus, string> = {
-  未申请: 'bg-slate-100 text-slate-600',
-  审批中: 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200',
-  已签发: 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200',
-  已驳回: 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200',
+  未申请: 'bg-slate-100 text-slate-600 hover:bg-slate-200/80',
+  审批中: 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200 hover:bg-amber-100/70',
+  已签发: 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200 hover:bg-emerald-100/70',
+  已驳回: 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200 hover:bg-rose-100/70',
 };
 
 export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps> = ({
-  projectId, projectCode, projectName, customerName, brand, expectedAmount, items, onNotify,
+  projectId,
+  projectCode,
+  projectName,
+  customerName,
+  brand,
+  expectedAmount,
+  items,
+  onNotify,
 }) => {
   const [expanded, setExpanded] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [bidding, setBidding] = useState<ProjectBiddingInfo | null>(null);
+  const [biddingDirty, setBiddingDirty] = useState(false);
   const [deposits, setDeposits] = useState<BidDepositRecord[]>([]);
   const [savingBid, setSavingBid] = useState(false);
   const [exportingSow, setExportingSow] = useState(false);
   const [newAuthBrand, setNewAuthBrand] = useState(brand || '深信服');
   const [newAuthType, setNewAuthType] = useState<VendorAuthLetterItem['authType']>('唯一授权函');
   const [addingDeposit, setAddingDeposit] = useState(false);
+  const [submittingDeposit, setSubmittingDeposit] = useState(false);
+  const [depositError, setDepositError] = useState('');
   const [depositDraft, setDepositDraft] = useState({
     depositType: '现金保证金' as BidDepositType,
     payeeAgency: '',
@@ -51,35 +84,71 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
   });
   const [refundingId, setRefundingId] = useState<string | null>(null);
   const [refundAmountDraft, setRefundAmountDraft] = useState('');
+  const [submittingRefund, setSubmittingRefund] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoading(true);
+    setBiddingDirty(false);
     void Promise.all([
       getProjectBidding(projectId, brand, controller.signal),
       listBidDeposits(projectId, controller.signal),
-    ]).then(([bidRes, depRes]) => {
-      if (controller.signal.aborted) return;
-      setBidding(bidRes);
-      setDeposits(depRes);
-      setDepositDraft((p) => ({ ...p, payeeAgency: p.payeeAgency || bidRes.agencyName || '' }));
-    });
+    ])
+      .then(([bidRes, depRes]) => {
+        if (controller.signal.aborted) return;
+        setBidding(bidRes);
+        setDeposits(depRes);
+        setDepositDraft((p) => ({ ...p, payeeAgency: p.payeeAgency || bidRes.agencyName || '' }));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
     return () => controller.abort();
   }, [projectId, brand]);
 
-  const bidOpenDays = useMemo(() => (bidding?.bidOpenAt ? diffCalendarDays(bidding.bidOpenAt) : null), [bidding?.bidOpenAt]);
+  const bidOpenDays = useMemo(
+    () => (bidding?.bidOpenAt ? diffCalendarDays(bidding.bidOpenAt) : null),
+    [bidding?.bidOpenAt]
+  );
   const overdueDeposits = useMemo(
-    () => deposits.filter((d) => d.status !== '已全额退还' && d.status !== '已转履约' && (diffCalendarDays(d.expectedRefundDate) ?? 0) < 0),
+    () =>
+      deposits.filter(
+        (d) =>
+          d.status !== '已全额退还' &&
+          d.status !== '已转履约' &&
+          (diffCalendarDays(d.expectedRefundDate) ?? 0) < 0
+      ),
+    [deposits]
+  );
+  const totalUnrefunded = useMemo(
+    () =>
+      deposits.reduce((sum, d) => {
+        if (d.status === '已全额退还' || d.status === '已转履约') return sum;
+        return sum + Math.max(0, d.amount - d.refundedAmount);
+      }, 0),
     [deposits]
   );
   const issuedAuthCount = (bidding?.authLetters || []).filter((a) => a.status === '已签发').length;
   const totalAuthCount = (bidding?.authLetters || []).length;
+
+  const updateBidding = (updater: (prev: ProjectBiddingInfo) => ProjectBiddingInfo) => {
+    setBidding((prev) => (prev ? updater(prev) : prev));
+    setBiddingDirty(true);
+  };
 
   const handleExportSow = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (exportingSow) return;
     setExportingSow(true);
     try {
-      await exportProjectSow(projectId, { code: projectCode, name: projectName, customerName, brand, expectedAmount, items });
+      await exportProjectSow(projectId, {
+        code: projectCode,
+        name: projectName,
+        customerName,
+        brand,
+        expectedAmount,
+        items,
+      });
       onNotify?.('工作说明书 SOW 已导出', 'success');
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : 'SOW 导出失败', 'warning');
@@ -100,6 +169,7 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
         authLetters: bidding.authLetters,
       });
       setBidding(saved);
+      setBiddingDirty(false);
       onNotify?.('招投标与授权函信息已保存', 'success');
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : '保存失败', 'warning');
@@ -109,29 +179,48 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
   };
 
   const cycleAuthStatus = (letterId: string) => {
-    if (!bidding) return;
-    setBidding({
-      ...bidding,
-      authLetters: bidding.authLetters.map((item) =>
-        item.id !== letterId ? item : { ...item, status: AUTH_ORDER[(AUTH_ORDER.indexOf(item.status) + 1) % AUTH_ORDER.length] }
+    updateBidding((prev) => ({
+      ...prev,
+      authLetters: prev.authLetters.map((item) =>
+        item.id !== letterId
+          ? item
+          : {
+              ...item,
+              status: AUTH_ORDER[(AUTH_ORDER.indexOf(item.status) + 1) % AUTH_ORDER.length],
+            }
       ),
-    });
+    }));
   };
 
   const handleAddAuthLetter = () => {
     if (!bidding || !newAuthBrand.trim()) return;
-    setBidding({
-      ...bidding,
-      authLetters: [...bidding.authLetters, { id: `auth-${Date.now()}`, brand: newAuthBrand.trim(), authType: newAuthType, status: '未申请' }],
-    });
+    updateBidding((prev) => ({
+      ...prev,
+      authLetters: [
+        ...prev.authLetters,
+        {
+          id: `auth-${Date.now()}`,
+          brand: newAuthBrand.trim(),
+          authType: newAuthType,
+          status: '未申请',
+        },
+      ],
+    }));
   };
 
   const handleCreateDeposit = async () => {
+    if (submittingDeposit) return;
     const amount = Number(depositDraft.amount);
-    if (!depositDraft.payeeAgency.trim() || !Number.isFinite(amount) || amount <= 0) {
-      onNotify?.('请填写收款机构与有效保证金金额', 'warning');
+    if (!depositDraft.payeeAgency.trim()) {
+      setDepositError('请填写收款机构');
       return;
     }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setDepositError('请输入大于 0 的保证金金额');
+      return;
+    }
+    setDepositError('');
+    setSubmittingDeposit(true);
     try {
       const created = await createBidDeposit({
         projectId,
@@ -147,15 +236,19 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
       onNotify?.('保证金记录已登记', 'success');
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : '登记失败', 'warning');
+    } finally {
+      setSubmittingDeposit(false);
     }
   };
 
   const handleConfirmRefund = async (dep: BidDepositRecord) => {
+    if (submittingRefund) return;
     const amt = Number(refundAmountDraft);
     if (!Number.isFinite(amt) || amt <= 0) {
       onNotify?.('请输入有效退还金额', 'warning');
       return;
     }
+    setSubmittingRefund(true);
     try {
       const updated = await refundBidDeposit(dep.id, { projectId, refundedAmount: amt });
       setDeposits((prev) => prev.map((d) => (d.id === dep.id ? updated : d)));
@@ -164,6 +257,8 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
       onNotify?.('保证金退还已核销', 'success');
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : '核销失败', 'warning');
+    } finally {
+      setSubmittingRefund(false);
     }
   };
 
@@ -172,179 +267,500 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
       <div
         role="button"
         tabIndex={0}
+        aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded((v) => !v); } }}
-        className="flex min-h-[44px] cursor-pointer flex-wrap items-center justify-between gap-2 px-4 py-2.5 transition hover:bg-[#F8FAFC]"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setExpanded((v) => !v);
+          }
+        }}
+        className="flex min-h-[44px] cursor-pointer flex-wrap items-center justify-between gap-2 px-4 py-2.5 transition hover:bg-[#F8FAFC] focus-visible:bg-[#EEF3FF]/40 focus-visible:outline-none"
       >
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="h-3.5 w-1 shrink-0 rounded-full bg-[#2356D8]" />
           <span className="text-[13px] font-bold text-slate-900">招投标与保证金</span>
           {bidOpenDays !== null && (
-            <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ${bidOpenDays < 0 ? 'bg-slate-100 text-slate-500' : bidOpenDays <= 5 ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200' : 'bg-[#EEF3FF] text-[#1D46B8]'}`}>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ${
+                bidOpenDays < 0
+                  ? 'bg-slate-100 text-slate-500'
+                  : bidOpenDays <= 5
+                  ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
+                  : 'bg-[#EEF3FF] text-[#1D46B8]'
+              }`}
+            >
               <CalendarClock className="h-3 w-3" />
               {bidOpenDays < 0 ? `已开标 ${Math.abs(bidOpenDays)} 天` : `距开标 ${bidOpenDays} 天`}
             </span>
           )}
           <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-slate-600">
-            <ShieldCheck className="h-3 w-3 text-[#0F8A5F]" />授权函 {issuedAuthCount}/{totalAuthCount}
+            <ShieldCheck className="h-3 w-3 text-[#0F8A5F]" />
+            授权函 {issuedAuthCount}/{totalAuthCount}
           </span>
+          {totalUnrefunded > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#F3F6FA] px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-slate-600">
+              待退 ¥{totalUnrefunded.toLocaleString('zh-CN')}
+            </span>
+          )}
           {overdueDeposits.length > 0 && (
             <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#DC2626] ring-1 ring-rose-200">
-              <AlertTriangle className="h-3 w-3" />{overdueDeposits.length} 笔保证金超期未退
+              <AlertTriangle className="h-3 w-3" />
+              {overdueDeposits.length} 笔超期未退
             </span>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <button type="button" disabled={exportingSow} onClick={(e) => void handleExportSow(e)} className="oa-btn-ghost h-7 px-2.5 text-[11px]">
-            <Download className="h-3 w-3 text-[#2356D8]" />{exportingSow ? '导出中...' : '导出 SOW 工作说明书'}
+          <button
+            type="button"
+            disabled={exportingSow}
+            onClick={(e) => void handleExportSow(e)}
+            className="oa-btn-ghost h-7 px-2.5 text-[11px] active:scale-[0.98]"
+          >
+            {exportingSow ? (
+              <Loader2 className="h-3 w-3 animate-spin text-[#2356D8]" />
+            ) : (
+              <Download className="h-3 w-3 text-[#2356D8]" />
+            )}
+            {exportingSow ? '导出中...' : '导出 SOW'}
           </button>
-          <ChevronDown className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${expanded ? 'rotate-180 text-[#2356D8]' : ''}`} />
+          <ChevronDown
+            className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${
+              expanded ? 'rotate-180 text-[#2356D8]' : ''
+            }`}
+          />
         </div>
       </div>
 
       <AnimatePresence initial={false}>
-        {expanded && bidding && (
+        {expanded && (
           <motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.2, ease: EASE_OUT }}
             className="overflow-hidden border-t border-[#EDF2F7]"
           >
-            <div className="divide-y divide-[#EDF2F7] text-xs">
-              <div className="space-y-2.5 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-800">标书与开标节点</span>
-                  <button type="button" disabled={savingBid} onClick={() => void handleSaveBidding()} className="oa-btn-brand h-7 px-2.5 text-[11px]">
-                    <Save className="h-3 w-3" />{savingBid ? '保存中...' : '保存'}
-                  </button>
+            {loading && !bidding ? (
+              <div className="space-y-3 p-4" aria-busy="true">
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  {[0, 1, 2, 3].map((i) => (
+                    <span key={i} className="oa-skeleton h-11 rounded-lg" />
+                  ))}
                 </div>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                  <label className="block"><span className="mb-1 block text-[11px] text-slate-500">招标编号</span><input value={bidding.tenderNo} onChange={(e) => setBidding({ ...bidding, tenderNo: e.target.value })} placeholder="输入招标编号" className="oa-input h-8 font-mono text-xs" /></label>
-                  <label className="block"><span className="mb-1 block text-[11px] text-slate-500">招标代理机构</span><input value={bidding.agencyName} onChange={(e) => setBidding({ ...bidding, agencyName: e.target.value })} placeholder="输入招标代理机构" className="oa-input h-8 text-xs" /></label>
-                  <label className="block"><span className="mb-1 block text-[11px] text-slate-500">报名截止</span><input type="date" value={bidding.signupDeadline.slice(0, 10)} onChange={(e) => setBidding({ ...bidding, signupDeadline: e.target.value })} className="oa-input h-8 text-xs tabular-nums" /></label>
-                  <label className="block"><span className="mb-1 block text-[11px] text-slate-500">开标日期</span><input type="date" value={bidding.bidOpenAt.slice(0, 10)} onChange={(e) => setBidding({ ...bidding, bidOpenAt: e.target.value })} className="oa-input h-8 text-xs tabular-nums" /></label>
-                </div>
+                <span className="oa-skeleton block h-16 w-full rounded-lg" />
               </div>
-
-              <div className="space-y-2.5 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800"><FileCheck2 className="h-3.5 w-3.5 text-[#2356D8]" />原厂授权函追踪</span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <input value={newAuthBrand} onChange={(e) => setNewAuthBrand(e.target.value)} placeholder="原厂品牌" className="oa-input h-7 w-24 px-2 text-[11px]" />
-                    <select value={newAuthType} onChange={(e) => setNewAuthType(e.target.value as VendorAuthLetterItem['authType'])} className="oa-input h-7 w-auto py-0 text-[11px]">
-                      <option value="唯一授权函">唯一授权函</option>
-                      <option value="原厂服务承诺函">原厂服务承诺函</option>
-                      <option value="原厂参数确认函">原厂参数确认函</option>
-                    </select>
-                    <button type="button" onClick={handleAddAuthLetter} className="oa-btn-ghost h-7 px-2 text-[11px]"><Plus className="h-3 w-3" />添加</button>
+            ) : bidding ? (
+              <div className="divide-y divide-[#EDF2F7] text-xs">
+                <div className="space-y-2.5 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-800">标书与开标节点</span>
+                      {biddingDirty && (
+                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-[#B45309]">
+                          未保存
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingBid}
+                      onClick={() => void handleSaveBidding()}
+                      className="oa-btn-brand h-7 px-2.5 text-[11px] active:scale-[0.98]"
+                    >
+                      {savingBid ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Save className="h-3 w-3" />
+                      )}
+                      {savingBid ? '保存中...' : '保存'}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] text-slate-500">招标编号</span>
+                      <input
+                        value={bidding.tenderNo}
+                        onChange={(e) => updateBidding((p) => ({ ...p, tenderNo: e.target.value }))}
+                        placeholder="输入招标编号"
+                        className="oa-input h-8 font-mono text-xs"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] text-slate-500">招标代理机构</span>
+                      <input
+                        value={bidding.agencyName}
+                        onChange={(e) => updateBidding((p) => ({ ...p, agencyName: e.target.value }))}
+                        placeholder="输入招标代理机构"
+                        className="oa-input h-8 text-xs"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] text-slate-500">报名截止</span>
+                      <input
+                        type="date"
+                        value={bidding.signupDeadline.slice(0, 10)}
+                        onChange={(e) =>
+                          updateBidding((p) => ({ ...p, signupDeadline: e.target.value }))
+                        }
+                        className="oa-input h-8 text-xs tabular-nums"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] text-slate-500">开标日期</span>
+                      <input
+                        type="date"
+                        value={bidding.bidOpenAt.slice(0, 10)}
+                        onChange={(e) => updateBidding((p) => ({ ...p, bidOpenAt: e.target.value }))}
+                        className="oa-input h-8 text-xs tabular-nums"
+                      />
+                    </label>
                   </div>
                 </div>
-                {bidding.authLetters.length === 0 ? (
-                  <div className="py-3 text-center text-slate-400">暂无原厂授权函记录</div>
-                ) : (
-                  <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
-                    {bidding.authLetters.map((item) => (
-                      <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                        <div className="flex items-center gap-2">
-                          <VendorLogo brand={item.brand} size="xs" showName />
-                          <span className="font-medium text-slate-700">{item.authType}</span>
-                          {item.authNo && <span className="font-mono text-[10.5px] text-slate-400">{item.authNo}</span>}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {item.validUntil && <span className="text-[11px] tabular-nums text-slate-400">有效期至 {item.validUntil}</span>}
-                          <button type="button" onClick={() => cycleAuthStatus(item.id)} title="点击切换签发状态" className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold transition ${AUTH_STYLE[item.status]}`}>
-                            {item.status}
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
 
-              <div className="space-y-2.5 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800"><Wallet className="h-3.5 w-3.5 text-[#2356D8]" />投标保证金与保函退还（{deposits.length}）</span>
-                  <button type="button" onClick={() => setAddingDeposit((v) => !v)} className="oa-btn-ghost h-7 px-2.5 text-[11px]"><Plus className="h-3 w-3" />登记保证金</button>
+                <div className="space-y-2.5 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                      <FileCheck2 className="h-3.5 w-3.5 text-[#2356D8]" />
+                      原厂授权函追踪
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <input
+                        value={newAuthBrand}
+                        onChange={(e) => setNewAuthBrand(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddAuthLetter();
+                          }
+                        }}
+                        placeholder="原厂品牌"
+                        className="oa-input h-7 w-24 px-2 text-[11px]"
+                      />
+                      <select
+                        value={newAuthType}
+                        onChange={(e) =>
+                          setNewAuthType(e.target.value as VendorAuthLetterItem['authType'])
+                        }
+                        className="oa-input h-7 w-auto py-0 text-[11px]"
+                      >
+                        <option value="唯一授权函">唯一授权函</option>
+                        <option value="原厂服务承诺函">原厂服务承诺函</option>
+                        <option value="原厂参数确认函">原厂参数确认函</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={handleAddAuthLetter}
+                        className="oa-btn-ghost h-7 px-2 text-[11px] active:scale-[0.98]"
+                      >
+                        <Plus className="h-3 w-3" />
+                        添加
+                      </button>
+                    </div>
+                  </div>
+                  {bidding.authLetters.length === 0 ? (
+                    <div className="py-3 text-center text-slate-400">暂无原厂授权函记录</div>
+                  ) : (
+                    <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
+                      {bidding.authLetters.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex flex-wrap items-center justify-between gap-2 py-2"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <VendorLogo brand={item.brand} size="xs" showName />
+                            <span className="font-medium text-slate-700">{item.authType}</span>
+                            {item.authNo && (
+                              <span className="truncate font-mono text-[10.5px] text-slate-400">
+                                {item.authNo}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            {item.validUntil && (
+                              <span className="text-[11px] tabular-nums text-slate-400">
+                                有效至 {item.validUntil}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => cycleAuthStatus(item.id)}
+                              title="点击切换签发状态"
+                              className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold transition active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${AUTH_STYLE[item.status]}`}
+                            >
+                              {item.status}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                {addingDeposit && (
-                  <div className="grid grid-cols-2 gap-2 border-y border-[#EDF2F7] bg-[#F7F9FC] p-3 sm:grid-cols-6">
-                    <select value={depositDraft.depositType} onChange={(e) => setDepositDraft((p) => ({ ...p, depositType: e.target.value as BidDepositType }))} className="oa-input h-8 py-0 text-xs">
-                      <option value="现金保证金">现金保证金</option>
-                      <option value="银行保函">银行保函</option>
-                      <option value="保险保函">保险保函</option>
-                    </select>
-                    <input value={depositDraft.payeeAgency} onChange={(e) => setDepositDraft((p) => ({ ...p, payeeAgency: e.target.value }))} placeholder="收款代理机构" className="oa-input col-span-2 h-8 text-xs" />
-                    <input type="number" value={depositDraft.amount} onChange={(e) => setDepositDraft((p) => ({ ...p, amount: e.target.value }))} placeholder="金额(元)" className="oa-input h-8 text-xs tabular-nums" />
-                    <input type="date" value={depositDraft.expectedRefundDate} onChange={(e) => setDepositDraft((p) => ({ ...p, expectedRefundDate: e.target.value }))} title="预计退还日期" className="oa-input h-8 text-xs tabular-nums" />
-                    <button type="button" onClick={() => void handleCreateDeposit()} className="oa-btn-brand h-8 justify-center text-xs">确认登记</button>
+                <div className="space-y-2.5 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                      <Wallet className="h-3.5 w-3.5 text-[#2356D8]" />
+                      投标保证金与保函退还（{deposits.length}）
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingDeposit((v) => !v);
+                        setDepositError('');
+                      }}
+                      className="oa-btn-ghost h-7 px-2.5 text-[11px] active:scale-[0.98]"
+                    >
+                      {addingDeposit ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                      {addingDeposit ? '取消登记' : '登记保证金'}
+                    </button>
                   </div>
-                )}
 
-                {deposits.length === 0 ? (
-                  <div className="py-3 text-center text-slate-400">暂无投标保证金或保函记录</div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="oa-table min-w-[540px] w-full text-[11.5px]">
-                      <thead>
-                        <tr>
-                          <th className="px-2 py-1.5">方式 / 收款机构</th>
-                          <th className="px-2 py-1.5 text-right">金额</th>
-                          <th className="px-2 py-1.5">应退日期</th>
-                          <th className="px-2 py-1.5 text-right">已退金额</th>
-                          <th className="px-2 py-1.5 text-right">状态 / 操作</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {deposits.map((dep) => {
-                          const remainDays = diffCalendarDays(dep.expectedRefundDate);
-                          const isSettled = dep.status === '已全额退还' || dep.status === '已转履约';
-                          const isOverdue = !isSettled && remainDays !== null && remainDays < 0;
-                          const unrefunded = Math.max(0, dep.amount - dep.refundedAmount);
-                          return (
-                            <tr key={dep.id} className={`oa-row ${isOverdue ? 'bg-rose-50/45' : ''}`}>
-                              <td className="px-2 py-2">
-                                <div className="font-semibold text-slate-900">{dep.payeeAgency}</div>
-                                <div className="text-[10.5px] text-slate-500">{dep.depositType} · 缴纳 {dep.paidDate}</div>
-                              </td>
-                              <td className="whitespace-nowrap px-2 py-2 text-right font-semibold tabular-nums text-slate-900">¥{dep.amount.toLocaleString('zh-CN')}</td>
-                              <td className="whitespace-nowrap px-2 py-2 tabular-nums">
-                                <span className={isOverdue ? 'font-semibold text-[#DC2626]' : 'text-slate-600'}>{dep.expectedRefundDate}</span>
-                                {isOverdue && remainDays !== null && (
-                                  <span className="ml-1.5 inline-flex items-center gap-0.5 rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-[#DC2626]">
-                                    <AlertTriangle className="h-2.5 w-2.5" />超期 {Math.abs(remainDays)} 天
+                  <AnimatePresence initial={false}>
+                    {addingDeposit && (
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.18, ease: EASE_OUT }}
+                        className="overflow-hidden"
+                      >
+                        <div className="space-y-2 border-y border-[#EDF2F7] bg-[#F7F9FC] p-3">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
+                            <label className="block">
+                              <span className="mb-1 block text-[10.5px] text-slate-500">缴纳方式</span>
+                              <select
+                                value={depositDraft.depositType}
+                                onChange={(e) =>
+                                  setDepositDraft((p) => ({
+                                    ...p,
+                                    depositType: e.target.value as BidDepositType,
+                                  }))
+                                }
+                                className="oa-input h-8 py-0 text-xs"
+                              >
+                                <option value="现金保证金">现金保证金</option>
+                                <option value="银行保函">银行保函</option>
+                                <option value="保险保函">保险保函</option>
+                              </select>
+                            </label>
+                            <label className="block sm:col-span-1 lg:col-span-2">
+                              <span className="mb-1 block text-[10.5px] text-slate-500">收款机构 *</span>
+                              <input
+                                value={depositDraft.payeeAgency}
+                                onChange={(e) => {
+                                  setDepositDraft((p) => ({ ...p, payeeAgency: e.target.value }));
+                                  if (depositError) setDepositError('');
+                                }}
+                                placeholder="收款代理机构"
+                                className="oa-input h-8 text-xs"
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="mb-1 block text-[10.5px] text-slate-500">金额 (元) *</span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={depositDraft.amount}
+                                onChange={(e) => {
+                                  setDepositDraft((p) => ({ ...p, amount: e.target.value }));
+                                  if (depositError) setDepositError('');
+                                }}
+                                placeholder="金额"
+                                className="oa-input h-8 text-xs tabular-nums"
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="mb-1 block text-[10.5px] text-slate-500">应退日期</span>
+                              <input
+                                type="date"
+                                value={depositDraft.expectedRefundDate}
+                                onChange={(e) =>
+                                  setDepositDraft((p) => ({
+                                    ...p,
+                                    expectedRefundDate: e.target.value,
+                                  }))
+                                }
+                                className="oa-input h-8 text-xs tabular-nums"
+                              />
+                            </label>
+                            <div className="flex items-end">
+                              <button
+                                type="button"
+                                disabled={submittingDeposit}
+                                onClick={() => void handleCreateDeposit()}
+                                className="oa-btn-brand h-8 w-full justify-center text-xs active:scale-[0.98]"
+                              >
+                                {submittingDeposit ? '提交中...' : '确认登记'}
+                              </button>
+                            </div>
+                          </div>
+                          {depositError && (
+                            <div className="text-[11px] font-medium text-[#DC2626]" role="alert">
+                              {depositError}
+                            </div>
+                          )}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  {deposits.length === 0 ? (
+                    <div className="py-3 text-center text-slate-400">暂无投标保证金或保函记录</div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="oa-table min-w-[560px] w-full text-[11.5px]">
+                        <thead>
+                          <tr>
+                            <th className="px-2 py-1.5">方式 / 收款机构</th>
+                            <th className="px-2 py-1.5 text-right">缴纳金额</th>
+                            <th className="px-2 py-1.5">应退日期</th>
+                            <th className="px-2 py-1.5 text-right">分次退款进度</th>
+                            <th className="px-2 py-1.5 text-right">状态 / 操作</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {deposits.map((dep) => {
+                            const remainDays = diffCalendarDays(dep.expectedRefundDate);
+                            const isSettled =
+                              dep.status === '已全额退还' || dep.status === '已转履约';
+                            const isOverdue = !isSettled && remainDays !== null && remainDays < 0;
+                            const unrefunded = Math.max(0, dep.amount - dep.refundedAmount);
+                            const refundPct =
+                              dep.amount > 0
+                                ? Math.min(100, Math.round((dep.refundedAmount / dep.amount) * 100))
+                                : 0;
+
+                            return (
+                              <tr
+                                key={dep.id}
+                                className={`oa-row ${isOverdue ? 'bg-rose-50/40' : ''}`}
+                              >
+                                <td className="px-2 py-2">
+                                  <div className="font-semibold text-slate-900">
+                                    {dep.payeeAgency}
+                                  </div>
+                                  <div className="text-[10.5px] tabular-nums text-slate-500">
+                                    {dep.depositType} · 缴纳 {dep.paidDate}
+                                  </div>
+                                </td>
+                                <td className="whitespace-nowrap px-2 py-2 text-right font-semibold tabular-nums text-slate-900">
+                                  ¥{dep.amount.toLocaleString('zh-CN')}
+                                </td>
+                                <td className="whitespace-nowrap px-2 py-2 tabular-nums">
+                                  <span
+                                    className={
+                                      isOverdue ? 'font-semibold text-[#DC2626]' : 'text-slate-600'
+                                    }
+                                  >
+                                    {dep.expectedRefundDate}
                                   </span>
-                                )}
-                              </td>
-                              <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-[#0F8A5F]">¥{dep.refundedAmount.toLocaleString('zh-CN')}</td>
-                              <td className="whitespace-nowrap px-2 py-2 text-right">
-                                {refundingId === dep.id ? (
-                                  <div className="inline-flex items-center gap-1">
-                                    <input type="number" value={refundAmountDraft} onChange={(e) => setRefundAmountDraft(e.target.value)} className="oa-input h-7 w-24 px-2 text-right text-[11px] tabular-nums" />
-                                    <button type="button" onClick={() => void handleConfirmRefund(dep)} className="oa-btn-brand h-7 px-2 text-[11px]"><CheckCircle2 className="h-3 w-3" />核销</button>
+                                  {isOverdue && remainDays !== null && (
+                                    <span className="ml-1.5 inline-flex items-center gap-0.5 rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-[#DC2626]">
+                                      <AlertTriangle className="h-2.5 w-2.5" />
+                                      超期 {Math.abs(remainDays)} 天
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">
+                                  <div className="flex items-center justify-end gap-1.5">
+                                    <span className="font-semibold text-[#0F8A5F]">
+                                      ¥{dep.refundedAmount.toLocaleString('zh-CN')}
+                                    </span>
+                                    <span className="text-[10px] text-slate-400">
+                                      ({refundPct}%)
+                                    </span>
                                   </div>
-                                ) : (
-                                  <div className="inline-flex items-center gap-1.5">
-                                    <StatusBadge value={dep.status} />
-                                    {!isSettled && (
-                                      <button type="button" onClick={() => { setRefundingId(dep.id); setRefundAmountDraft(String(unrefunded)); }} className="rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#2356D8] hover:bg-[#2356D8] hover:text-white">
-                                        退还核销
+                                  <div className="ml-auto mt-1 h-1.5 w-24 overflow-hidden rounded-full bg-[#EDF2F7]">
+                                    <div
+                                      className={`h-full rounded-full transition-all duration-300 ${
+                                        isSettled
+                                          ? 'bg-[#0F8A5F]'
+                                          : isOverdue
+                                          ? 'bg-[#DC2626]'
+                                          : refundPct > 0
+                                          ? 'bg-[#2356D8]'
+                                          : 'bg-slate-300'
+                                      }`}
+                                      style={{ width: `${refundPct}%` }}
+                                    />
+                                  </div>
+                                  {!isSettled && unrefunded > 0 && (
+                                    <div className="mt-0.5 text-[10px] text-slate-400">
+                                      待退 ¥{unrefunded.toLocaleString('zh-CN')}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="whitespace-nowrap px-2 py-2 text-right">
+                                  {refundingId === dep.id ? (
+                                    <div className="inline-flex items-center gap-1">
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        autoFocus
+                                        value={refundAmountDraft}
+                                        onChange={(e) => setRefundAmountDraft(e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            void handleConfirmRefund(dep);
+                                          } else if (e.key === 'Escape') {
+                                            setRefundingId(null);
+                                            setRefundAmountDraft('');
+                                          }
+                                        }}
+                                        placeholder={`待退 ${unrefunded}`}
+                                        className="oa-input h-7 w-24 px-2 text-right text-[11px] tabular-nums"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={submittingRefund}
+                                        onClick={() => void handleConfirmRefund(dep)}
+                                        className="oa-btn-brand h-7 px-2 text-[11px] active:scale-[0.98]"
+                                      >
+                                        <CheckCircle2 className="h-3 w-3" />
+                                        核销
                                       </button>
-                                    )}
-                                  </div>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                                      <button
+                                        type="button"
+                                        aria-label="取消核销"
+                                        onClick={() => {
+                                          setRefundingId(null);
+                                          setRefundAmountDraft('');
+                                        }}
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                                      >
+                                        <X className="h-3.5 w-3.5" />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <StatusBadge value={dep.status} />
+                                      {!isSettled && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setRefundingId(dep.id);
+                                            setRefundAmountDraft(String(unrefunded));
+                                          }}
+                                          className="rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#2356D8] transition hover:bg-[#2356D8] hover:text-white active:scale-[0.98]"
+                                        >
+                                          退还核销
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
+            ) : null}
           </motion.div>
         )}
       </AnimatePresence>

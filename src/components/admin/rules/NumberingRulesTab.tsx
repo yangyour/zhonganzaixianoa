@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Calendar, Check, Copy, Hash, RefreshCw, Save, Sparkles } from 'lucide-react';
+import { Calendar, Check, Copy, Hash, RefreshCw, RotateCcw, Save, Sparkles } from 'lucide-react';
 import { TactileStepper } from '@/components/admin/AdminCraftKit';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import {
@@ -117,6 +117,29 @@ export const NumberingRulesTab: React.FC = () => {
     () => buildNumberingSample(draft),
     [draft]
   );
+
+  const isDrawerDirty = useMemo(() => {
+    if (!editingRule) return false;
+    return (
+      draft.prefix.trim().toUpperCase() !== editingRule.prefix ||
+      draft.dateFormat !== (editingRule.dateFormat || 'YYYYMMDD') ||
+      (draft.separator ?? '') !== (editingRule.separator ?? '') ||
+      draft.seqDigits !== (editingRule.seqDigits || 4)
+    );
+  }, [draft, editingRule]);
+
+  const handleCopyText = async (text: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedBiz(key);
+      pushToast(`已复制样本 ${text}`, 'success');
+      window.setTimeout(() => {
+        setCopiedBiz((prev) => (prev === key ? null : prev));
+      }, 1500);
+    } catch {
+      pushToast('复制失败，请手动选中复制', 'warning');
+    }
+  };
 
   const openEditor = (rule: NumberingRuleItem) => {
     setEditingRule(rule);
@@ -253,7 +276,7 @@ export const NumberingRulesTab: React.FC = () => {
           </button>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[720px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[#EDF2F7] bg-[#FAFBFD] text-[11.5px] font-semibold text-slate-500">
@@ -276,6 +299,21 @@ export const NumberingRulesTab: React.FC = () => {
                     <EmptyState
                       icon={<Hash className="h-5 w-5 text-[#2356D8]" />}
                       title="未找到匹配的编号规则"
+                      action={
+                        keyword || dateFilter !== 'ALL' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setKeyword('');
+                              setDateFilter('ALL');
+                            }}
+                            className="oa-btn-ghost h-8 px-3 text-xs"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            重置筛选
+                          </button>
+                        ) : undefined
+                      }
                     />
                   </td>
                 </tr>
@@ -310,7 +348,7 @@ export const NumberingRulesTab: React.FC = () => {
                         type="button"
                         onClick={() => void handleCopySample(row)}
                         title="点击复制样本"
-                        className="group inline-flex items-center gap-1.5 rounded-md border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 py-1 font-mono text-[11.5px] font-semibold tabular-nums text-[#1D46B8] transition hover:border-[#2356D8] hover:bg-[#E2ECFF]"
+                        className="group inline-flex items-center gap-1.5 rounded-lg border border-[#C7D8FE] bg-gradient-to-b from-[#F4F8FF] to-[#E8F0FF] px-2.5 py-1 font-mono text-[11.5px] font-semibold tracking-wide tabular-nums text-[#1D46B8] shadow-[inset_0_1px_0_#FFFFFF] transition hover:border-[#2356D8] hover:to-[#DCE8FF] active:scale-[0.98]"
                       >
                         <span>{row.samplePreview}</span>
                         {copiedBiz === row.bizType ? (
@@ -334,6 +372,52 @@ export const NumberingRulesTab: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        {/* 手机端单号规则卡片流 */}
+        <div className="divide-y divide-[#EDF2F7] md:hidden">
+          {loading ? (
+            [1, 2, 3].map((i) => (
+              <div key={i} className="space-y-2 p-3.5">
+                <span className="oa-skeleton block h-4 w-36 rounded" />
+                <span className="oa-skeleton block h-7 w-52 rounded-md" />
+              </div>
+            ))
+          ) : filteredRules.length === 0 ? (
+            <EmptyState icon={<Hash className="h-5 w-5 text-[#2356D8]" />} title="未找到匹配的编号规则" />
+          ) : (
+            filteredRules.map((row) => (
+              <div key={row.bizType} className="space-y-2.5 p-3.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-semibold text-slate-900">{row.bizName}</div>
+                    <div className="mt-0.5 font-mono text-[11px] text-slate-400">
+                      {row.prefix} · {formatDateFormatLabel(row.dateFormat)} · {row.seqDigits}位流水
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openEditor(row)}
+                    className="oa-btn-ghost h-7 shrink-0 px-2.5 text-[11px]"
+                  >
+                    编辑
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopySample(row)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 py-1 font-mono text-[11.5px] font-semibold tabular-nums text-[#1D46B8]"
+                >
+                  <span>{row.samplePreview}</span>
+                  {copiedBiz === row.bizType ? (
+                    <Check className="h-3 w-3 text-[#0F8A5F]" />
+                  ) : (
+                    <Copy className="h-3 w-3 opacity-60" />
+                  )}
+                </button>
+              </div>
+            ))
+          )}
+        </div>
       </DataTableCard>
 
       <Drawer
@@ -341,6 +425,13 @@ export const NumberingRulesTab: React.FC = () => {
         onClose={() => !saving && setEditingRule(null)}
         title={editingRule ? `配置编号规则 · ${editingRule.bizName}` : '配置编号规则'}
         subtitle={editingRule?.bizType}
+        badge={
+          isDrawerDirty ? (
+            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200">
+              未保存修改
+            </span>
+          ) : null
+        }
         widthClass="max-w-lg"
         footer={
           <>
@@ -348,10 +439,10 @@ export const NumberingRulesTab: React.FC = () => {
               type="button"
               disabled={previewing || saving}
               onClick={() => void handleServerPreview()}
-              className="oa-btn-subtle h-8 px-3 text-xs"
+              className="oa-btn-subtle h-8 px-3 text-xs active:scale-[0.98]"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              {previewing ? '校验中...' : '生成样本'}
+              {previewing ? '校验中...' : '校验样本'}
             </button>
             <div className="flex items-center gap-2">
               <button
@@ -366,7 +457,7 @@ export const NumberingRulesTab: React.FC = () => {
                 type="button"
                 disabled={saving}
                 onClick={() => void handleSaveRule()}
-                className="oa-btn-brand h-8 px-4 text-xs"
+                className="oa-btn-brand h-8 px-4 text-xs active:scale-[0.98]"
               >
                 <Save className="h-3.5 w-3.5" />
                 {saving ? '保存中...' : '保存规则'}
@@ -376,16 +467,48 @@ export const NumberingRulesTab: React.FC = () => {
         }
       >
         <div className="space-y-4">
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#C7D8FE] bg-[#EEF3FF] px-4 py-3.5">
-            <div className="min-w-0">
-              <div className="text-[11px] font-medium text-[#1D46B8]/75">实时编号样本</div>
-              <div className="mt-1 truncate font-mono text-lg font-bold tracking-wide tabular-nums text-[#1D46B8]">
-                {remotePreview || liveSample || '—'}
-              </div>
+          <div className="rounded-xl border border-[#C7D8FE] bg-gradient-to-b from-[#F5F9FF] to-[#EAF1FF] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-[#1D46B8]/80">实时编号样本</span>
+              <button
+                type="button"
+                onClick={() => void handleCopyText(remotePreview || liveSample || '', '__drawer__')}
+                className="inline-flex items-center gap-1 rounded-md bg-white/90 px-2 py-0.5 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-white active:scale-[0.97]"
+              >
+                {copiedBiz === '__drawer__' ? (
+                  <>
+                    <Check className="h-3 w-3 text-[#0F8A5F]" />
+                    <span>已复制</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>复制样本</span>
+                  </>
+                )}
+              </button>
             </div>
-            <span className="shrink-0 rounded-md bg-white/80 px-2 py-1 font-mono text-[11px] font-semibold text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]">
-              {draft.seqDigits} 位流水
-            </span>
+            <div className="mt-1.5 truncate font-mono text-xl font-bold tracking-[0.04em] tabular-nums text-[#1D46B8]">
+              {remotePreview || liveSample || '—'}
+            </div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+              <span className="rounded bg-white/85 px-1.5 py-0.5 font-semibold text-slate-700 ring-1 ring-inset ring-[#D8E1EE]">
+                前缀 {draft.prefix || '—'}
+              </span>
+              {draft.dateFormat !== 'NONE' && (
+                <span className="rounded bg-white/85 px-1.5 py-0.5 font-semibold text-[#0E7490] ring-1 ring-inset ring-cyan-200/80">
+                  日期 {draft.dateFormat}
+                </span>
+              )}
+              <span className="rounded bg-white/85 px-1.5 py-0.5 font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                流水 {draft.seqDigits} 位
+              </span>
+              {draft.separator && (
+                <span className="rounded bg-white/85 px-1.5 py-0.5 text-slate-500 ring-1 ring-inset ring-[#D8E1EE]">
+                  分隔符 {draft.separator}
+                </span>
+              )}
+            </div>
           </div>
 
           <DrawerSection title="编码组成" icon={<Hash className="h-3.5 w-3.5" />}>

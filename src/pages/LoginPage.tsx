@@ -137,6 +137,7 @@ export const LoginPage: React.FC = () => {
     }
   });
   const [errorMsg, setErrorMsg] = useState('');
+  const [fieldError, setFieldError] = useState<'username' | 'password' | 'phone' | 'smsCode' | null>(null);
   const [errorSeq, setErrorSeq] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [ssoLoadingMethod, setSsoLoadingMethod] = useState<string | null>(null);
@@ -148,6 +149,10 @@ export const LoginPage: React.FC = () => {
   const [activePillarIdx, setActivePillarIdx] = useState(0);
   const [pillarHovered, setPillarHovered] = useState(false);
   const showcaseRef = useRef<HTMLDivElement | null>(null);
+  const usernameInputRef = useRef<HTMLInputElement | null>(null);
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
+  const phoneInputRef = useRef<HTMLInputElement | null>(null);
+  const smsCodeInputRef = useRef<HTMLInputElement | null>(null);
   const redirectTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -167,9 +172,17 @@ export const LoginPage: React.FC = () => {
     el.style.setProperty('--ly', `${e.clientY - rect.top}px`);
   };
 
-  const triggerError = (msg: string) => {
+  const triggerError = (
+    msg: string,
+    field: 'username' | 'password' | 'phone' | 'smsCode' | null = null
+  ) => {
     setErrorMsg(msg);
+    setFieldError(field);
     setErrorSeq((n) => n + 1);
+    if (field === 'username') usernameInputRef.current?.focus();
+    else if (field === 'password') passwordInputRef.current?.focus();
+    else if (field === 'phone') phoneInputRef.current?.focus();
+    else if (field === 'smsCode') smsCodeInputRef.current?.focus();
   };
 
   useEffect(() => {
@@ -202,16 +215,22 @@ export const LoginPage: React.FC = () => {
     setTabDirection(nextIdx >= prevIdx ? 1 : -1);
     setAuthTab(next);
     setErrorMsg('');
+    setFieldError(null);
   };
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setErrorMsg('');
+    setFieldError(null);
 
     const trimmedUser = username.trim();
-    if (!trimmedUser || !password.trim()) {
-      triggerError('请输入企业账号和登录密码');
+    if (!trimmedUser) {
+      triggerError('请输入企业账号', 'username');
+      return;
+    }
+    if (!password.trim()) {
+      triggerError('请输入登录密码', 'password');
       return;
     }
 
@@ -254,14 +273,14 @@ export const LoginPage: React.FC = () => {
     const trimmedPhone = phone.trim();
     const trimmedCode = smsCode.trim();
     if (!/^1\d{10}$/.test(trimmedPhone)) {
-      triggerError('请输入有效的 11 位手机号');
+      triggerError('请输入有效的 11 位手机号', 'phone');
       return;
     }
 
     const phoneMatched = BRAND_CONFIG.demoPersonas.find((p) => p.phone === trimmedPhone);
     if (!phoneMatched) {
       const msg = '该手机号未绑定企业账号';
-      triggerError(msg);
+      triggerError(msg, 'phone');
       pushToast(msg, 'error');
       return;
     }
@@ -271,7 +290,8 @@ export const LoginPage: React.FC = () => {
       triggerError(
         activeChallenge && activeChallenge.phone === trimmedPhone
           ? '请输入短信验证码'
-          : '请先点击获取验证码'
+          : '请先点击获取验证码',
+        'smsCode'
       );
       return;
     }
@@ -280,7 +300,7 @@ export const LoginPage: React.FC = () => {
       activeChallenge.phone !== trimmedPhone ||
       trimmedCode !== activeChallenge.code
     ) {
-      triggerError('验证码错误，请重新输入');
+      triggerError('验证码错误，请重新输入', 'smsCode');
       return;
     }
 
@@ -295,7 +315,14 @@ export const LoginPage: React.FC = () => {
       issuedSmsRef.current = null;
       setIssuedSms(null);
       loginWithSSO('手机验证码', res.data.user.personaId || phoneMatched.id);
-      navigate('/application/synergy/enterprisePortal');
+      setLoginSuccess(true);
+      if (redirectTimerRef.current !== null) {
+        window.clearTimeout(redirectTimerRef.current);
+      }
+      redirectTimerRef.current = window.setTimeout(() => {
+        redirectTimerRef.current = null;
+        navigate('/application/synergy/enterprisePortal', { replace: true });
+      }, 160);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '验证码登录失败，请稍后重试';
       triggerError(msg);
@@ -309,13 +336,13 @@ export const LoginPage: React.FC = () => {
     if (smsCooldown > 0) return;
     const trimmedPhone = phone.trim();
     if (!/^1\d{10}$/.test(trimmedPhone)) {
-      triggerError('请先输入有效的 11 位手机号');
+      triggerError('请先输入有效的 11 位手机号', 'phone');
       return;
     }
     const phoneMatched = BRAND_CONFIG.demoPersonas.find((p) => p.phone === trimmedPhone);
     if (!phoneMatched) {
       const msg = '该手机号未绑定企业账号';
-      triggerError(msg);
+      triggerError(msg, 'phone');
       pushToast(msg, 'error');
       return;
     }
@@ -324,7 +351,9 @@ export const LoginPage: React.FC = () => {
     issuedSmsRef.current = nextChallenge;
     setIssuedSms(nextChallenge);
     setErrorMsg('');
+    setFieldError(null);
     setSmsCooldown(60);
+    smsCodeInputRef.current?.focus();
     pushToast(`验证码 ${generatedCode} 已发送至绑定手机`, 'info');
   };
 
@@ -493,7 +522,7 @@ export const LoginPage: React.FC = () => {
                 <span className="absolute right-[-3.5px] top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-[#0F8A5F] shadow-[0_0_6px_rgba(15,138,95,0.5)]" />
               </div>
 
-              {/* 中心瓷白浮雕盾徽底座 */}
+              {/* 中心瓷白浮雕盾徽托盘 */}
               <motion.div
                 whileHover={{ scale: 1.045, y: -2 }}
                 transition={{ type: 'spring', stiffness: 360, damping: 24 }}
@@ -876,19 +905,29 @@ export const LoginPage: React.FC = () => {
                       <div className="group relative">
                         <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 transition-all duration-150 group-focus-within:scale-105 group-focus-within:text-[#2356D8]" />
                         <input
+                          ref={usernameInputRef}
                           value={username}
                           onChange={(e) => {
                             const val = e.target.value;
                             setUsername(val);
                             setErrorMsg('');
+                            if (fieldError === 'username') setFieldError(null);
                             const matched = BRAND_CONFIG.demoPersonas.find(
                               (p) => p.username === val.trim().toLowerCase()
                             );
                             if (matched) setSelectedPersona(matched.id);
                           }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && username.trim() && !password.trim()) {
+                              e.preventDefault();
+                              passwordInputRef.current?.focus();
+                            }
+                          }}
                           placeholder="请输入企业账号"
                           autoComplete="username"
-                          className="oa-input h-[44px] pl-9 pr-9"
+                          className={`oa-input h-[44px] pl-9 pr-9 ${
+                            fieldError === 'username' ? 'oa-input-error' : ''
+                          }`}
                         />
                         <span className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center">
                           <AnimatePresence>
@@ -936,18 +975,22 @@ export const LoginPage: React.FC = () => {
                       <div className="group relative">
                         <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 transition-all duration-150 group-focus-within:scale-105 group-focus-within:text-[#2356D8]" />
                         <input
+                          ref={passwordInputRef}
                           type={showPwd ? 'text' : 'password'}
                           value={password}
                           onChange={(e) => {
                             setPassword(e.target.value);
                             setErrorMsg('');
+                            if (fieldError === 'password') setFieldError(null);
                           }}
                           onKeyUp={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
                           onKeyDown={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
                           onBlur={() => setCapsLockOn(false)}
                           placeholder="请输入登录密码"
                           autoComplete="current-password"
-                          className="oa-input h-[44px] pl-9 pr-10"
+                          className={`oa-input h-[44px] pl-9 pr-10 ${
+                            fieldError === 'password' ? 'oa-input-error' : ''
+                          }`}
                         />
                         <button
                           type="button"
@@ -1061,15 +1104,21 @@ export const LoginPage: React.FC = () => {
                       <div className="group relative">
                         <Smartphone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 transition-all duration-150 group-focus-within:scale-105 group-focus-within:text-[#2356D8]" />
                         <input
+                          ref={phoneInputRef}
                           value={phone}
+                          inputMode="numeric"
+                          maxLength={11}
                           onChange={(e) => {
                             setPhone(e.target.value);
                             issuedSmsRef.current = null;
                             setIssuedSms(null);
                             setErrorMsg('');
+                            if (fieldError === 'phone') setFieldError(null);
                           }}
                           placeholder="请输入 11 位手机号"
-                          className="oa-input h-[44px] pl-9 tabular-nums"
+                          className={`oa-input h-[44px] pl-9 tabular-nums ${
+                            fieldError === 'phone' ? 'oa-input-error' : ''
+                          }`}
                         />
                       </div>
                     </div>
@@ -1079,13 +1128,20 @@ export const LoginPage: React.FC = () => {
                       </label>
                       <div className="flex gap-2">
                         <input
+                          ref={smsCodeInputRef}
                           value={smsCode}
+                          inputMode="numeric"
+                          maxLength={6}
+                          autoComplete="one-time-code"
                           onChange={(e) => {
                             setSmsCode(e.target.value);
                             setErrorMsg('');
+                            if (fieldError === 'smsCode') setFieldError(null);
                           }}
                           placeholder="6 位验证码"
-                          className="oa-input h-[44px] flex-1 tabular-nums"
+                          className={`oa-input h-[44px] flex-1 tabular-nums ${
+                            fieldError === 'smsCode' ? 'oa-input-error' : ''
+                          }`}
                         />
                         <button
                           type="button"
@@ -1099,10 +1155,17 @@ export const LoginPage: React.FC = () => {
                     </div>
                     <button
                       type="submit"
-                      disabled={submitting}
-                      className="oa-btn-primary group mt-2 h-[44px] w-full justify-center text-[13.5px] font-semibold"
+                      disabled={submitting || loginSuccess}
+                      className={`group mt-2 h-[44px] w-full justify-center text-[13.5px] font-semibold ${
+                        loginSuccess ? 'oa-btn-approve' : 'oa-btn-primary'
+                      }`}
                     >
-                      {submitting ? (
+                      {loginSuccess ? (
+                        <>
+                          <Check className="h-4 w-4 stroke-[2.6]" />
+                          <span>验证通过</span>
+                        </>
+                      ) : submitting ? (
                         <>
                           <Loader2 className="h-4 w-4 animate-spin" />
                           <span>验证登录中...</span>

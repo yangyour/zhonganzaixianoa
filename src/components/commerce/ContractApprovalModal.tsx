@@ -1,12 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
-  ChevronDown,
   CreditCard,
   FileSignature,
+  KeyRound,
+  Loader2,
+  PackageCheck,
   Plus,
   ShoppingCart,
   Trash2,
+  Truck,
+  Wrench,
 } from 'lucide-react';
 import { Modal } from '@/components/common/Modal';
 import { VendorLogo } from '@/components/common/VendorLogo';
@@ -30,6 +35,8 @@ import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 import type { HubRow } from '@/types/oa';
 
+const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
 const BRAND_CHOICES = [
   '深信服',
   '华为',
@@ -44,6 +51,13 @@ const BRAND_CHOICES = [
   '山石网科',
   '文亭',
 ] as const;
+
+const MODE_ICON_MAP: Record<FulfillmentMode, React.FC<{ className?: string }>> = {
+  warehouse: PackageCheck,
+  direct_ship: Truck,
+  software_license: KeyRound,
+  pure_service: Wrench,
+};
 
 interface DraftLine {
   id: string;
@@ -61,12 +75,19 @@ interface Props {
   onSubmitted: () => void;
 }
 
+function hasValidMoneyDecimals(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  return /^\d+(\.\d{1,2})?$/.test(trimmed);
+}
+
 export const ContractApprovalModal: React.FC<Props> = ({
   purchase,
   sale,
   onClose,
   onSubmitted,
 }) => {
+  const tplLayoutId = `approval-tpl-${useId()}`;
   const { customers, getVisibleHubRows, pushToast } = useOAStore();
   const [title, setTitle] = useState(sale?.title || '');
   const [party, setParty] = useState(sale?.code || '');
@@ -83,7 +104,14 @@ export const ContractApprovalModal: React.FC<Props> = ({
   const [templateMode, setTemplateMode] = useState<ContractTemplateMode>('standard');
   const [clausePreset, setClausePreset] = useState<ClausePreset>('hardware');
   const [lines, setLines] = useState<DraftLine[]>([
-    { id: 'ln-1', brand: sale?.brand || '深信服', productName: '', model: '', qty: '1', unitPrice: '' },
+    {
+      id: 'ln-1',
+      brand: sale?.brand || '深信服',
+      productName: '',
+      model: '',
+      qty: '1',
+      unitPrice: '',
+    },
   ]);
   const [options, setOptions] = useState<{ id: string; name: string }[]>([]);
   const [busy, setBusy] = useState(false);
@@ -135,7 +163,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
           }
         })
         .catch(() => {
-          // 允许手填降级
+          // 档案未返回时支持手填供应商全称
         });
     }
 
@@ -156,13 +184,23 @@ export const ContractApprovalModal: React.FC<Props> = ({
     return sumCents / 100;
   }, [lines]);
 
+  const usingDirectAmount = purchase || linesTotal === 0;
+  const amountDecimalInvalid =
+    (usingDirectAmount && amount.trim() !== '' && !hasValidMoneyDecimals(amount)) ||
+    (!purchase && lines.some((ln) => ln.unitPrice.trim() !== '' && !hasValidMoneyDecimals(ln.unitPrice)));
+
   const effectiveAmount = !purchase && linesTotal > 0 ? linesTotal : Number(amount);
   const resolvedSupplierName = selectedSupplier?.name || customSupplier.trim();
+  const estimatedTaxRate =
+    !purchase && (fulfillmentMode === 'pure_service' || clausePreset === 'service') ? 0.06 : 0.13;
+  const estimatedExclTax =
+    effectiveAmount > 0 ? Math.round((effectiveAmount / (1 + estimatedTaxRate)) * 100) / 100 : 0;
 
   const valid =
     Boolean(title.trim()) &&
     Boolean(party) &&
     (!purchase || Boolean(resolvedSupplierName)) &&
+    !amountDecimalInvalid &&
     Number.isFinite(effectiveAmount) &&
     effectiveAmount > 0 &&
     /^[0-9]{1,5}$/.test(term);
@@ -276,20 +314,30 @@ export const ContractApprovalModal: React.FC<Props> = ({
       icon={purchase ? <ShoppingCart className="h-4 w-4" /> : <FileSignature className="h-4 w-4" />}
       maxWidthClass={purchase ? 'max-w-xl' : 'max-w-2xl'}
       footerLeft={
-        !purchase && effectiveAmount > 0 ? (
-          <span className="text-xs font-medium text-slate-600 tabular-nums">
-            合同总额{' '}
-            <strong className="text-[#2356D8]">
-              ¥{effectiveAmount.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
-            </strong>
-          </span>
+        effectiveAmount > 0 && !amountDecimalInvalid ? (
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs font-medium text-slate-600 tabular-nums">
+            <span>
+              含税总额{' '}
+              <strong className="text-[#2356D8]">
+                ¥{effectiveAmount.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+              </strong>
+            </span>
+            {!purchase && (
+              <>
+                <span className="hidden text-slate-300 sm:inline">·</span>
+                <span className="hidden text-[11px] text-slate-400 sm:inline">
+                  不含税约 ¥{estimatedExclTax.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}（{Math.round(estimatedTaxRate * 100)}%）
+                </span>
+              </>
+            )}
+          </div>
         ) : null
       }
       footer={
         <div className="flex w-full items-center justify-end gap-2 pb-[env(safe-area-inset-bottom)] sm:w-auto">
           <button
             type="button"
-            className="oa-btn-ghost min-h-[40px] flex-1 justify-center text-xs sm:min-h-0 sm:flex-none"
+            className="oa-btn-ghost min-h-[40px] flex-1 justify-center text-xs active:scale-[0.98] sm:min-h-0 sm:flex-none"
             disabled={busy}
             onClick={onClose}
           >
@@ -297,11 +345,12 @@ export const ContractApprovalModal: React.FC<Props> = ({
           </button>
           <button
             type="button"
-            className="oa-btn-brand min-h-[40px] flex-1 justify-center text-xs sm:min-h-0 sm:flex-none"
+            className="oa-btn-brand min-h-[40px] flex-1 justify-center text-xs active:scale-[0.98] sm:min-h-0 sm:flex-none"
             disabled={!valid || busy}
             onClick={submit}
           >
-            {busy ? '提交中...' : '提交审批'}
+            {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <span>{busy ? '提交中' : '提交审批'}</span>
           </button>
         </div>
       }
@@ -326,33 +375,30 @@ export const ContractApprovalModal: React.FC<Props> = ({
           <span className="font-medium text-slate-700">
             {purchase ? '关联销售合同' : '合同客户'} <span className="text-[#DC2626]">*</span>
           </span>
-          <div className="relative mt-1.5">
-            <select
-              className="oa-input min-h-[40px] appearance-none pr-8 text-[13px] sm:min-h-0 sm:text-xs"
-              value={party}
-              onChange={(e) => setParty(e.target.value)}
-            >
-              <option value="">请选择</option>
-              {options.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-          </div>
+          <select
+            className="oa-input mt-1.5 min-h-[40px] text-[13px] sm:min-h-0 sm:text-xs"
+            value={party}
+            onChange={(e) => setParty(e.target.value)}
+          >
+            <option value="">请选择</option>
+            {options.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+          </select>
         </label>
 
         {purchase ? (
           <>
             <div className="block min-w-0 sm:col-span-2">
-              <span className="font-medium text-slate-700">
-                上游供应商（供应商档案） <span className="text-[#DC2626]">*</span>
-              </span>
-              {suppliers.length > 0 ? (
-                <div className="relative mt-1.5">
+              <label className="block">
+                <span className="font-medium text-slate-700">
+                  上游供应商 <span className="text-[#DC2626]">*</span>
+                </span>
+                {suppliers.length > 0 ? (
                   <select
-                    className="oa-input min-h-[40px] appearance-none pr-8 text-[13px] sm:min-h-0 sm:text-xs"
+                    className="oa-input mt-1.5 min-h-[40px] text-[13px] sm:min-h-0 sm:text-xs"
                     value={supplierId}
                     onChange={(e) => setSupplierId(e.target.value)}
                   >
@@ -363,16 +409,15 @@ export const ContractApprovalModal: React.FC<Props> = ({
                       </option>
                     ))}
                   </select>
-                  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                </div>
-              ) : (
-                <input
-                  className="oa-input mt-1.5 min-h-[40px] text-[13px] sm:min-h-0 sm:text-xs"
-                  placeholder="供应商全称"
-                  value={customSupplier}
-                  onChange={(e) => setCustomSupplier(e.target.value)}
-                />
-              )}
+                ) : (
+                  <input
+                    className="oa-input mt-1.5 min-h-[40px] text-[13px] sm:min-h-0 sm:text-xs"
+                    placeholder="请输入供应商全称"
+                    value={customSupplier}
+                    onChange={(e) => setCustomSupplier(e.target.value)}
+                  />
+                )}
+              </label>
               {selectedSupplier && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
                   <span className="inline-flex items-center gap-1">
@@ -388,10 +433,12 @@ export const ContractApprovalModal: React.FC<Props> = ({
 
             <label className="block min-w-0">
               <span className="font-medium text-slate-700">
-                采购金额（元） <span className="text-[#DC2626]">*</span>
+                采购合同金额（元） <span className="text-[#DC2626]">*</span>
               </span>
               <input
-                className="oa-input mt-1.5 min-h-[40px] text-[13px] tabular-nums sm:min-h-0 sm:text-xs"
+                className={`oa-input mt-1.5 min-h-[40px] text-right text-[13px] tabular-nums sm:min-h-0 sm:text-xs ${
+                  amountDecimalInvalid ? 'border-[#DC2626] focus:border-[#DC2626]' : ''
+                }`}
                 inputMode="decimal"
                 placeholder="0.00"
                 value={amount}
@@ -415,92 +462,107 @@ export const ContractApprovalModal: React.FC<Props> = ({
               <span className="font-medium text-slate-700">主原厂品牌</span>
               <div className="mt-1.5 flex items-center gap-2">
                 <VendorLogo brand={brand} size="sm" variant="tile" />
-                <div className="relative flex-1">
-                  <select
-                    className="oa-input min-h-[40px] appearance-none pr-8 text-[13px] sm:min-h-0 sm:text-xs"
-                    value={brand}
-                    onChange={(e) => setBrand(e.target.value)}
-                  >
-                    {Array.from(new Set([brand, ...BRAND_CHOICES].filter(Boolean))).map((b) => (
-                      <option key={b} value={b}>
-                        {b}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                </div>
+                <select
+                  aria-label="主原厂品牌"
+                  className="oa-input min-h-[40px] flex-1 text-[13px] sm:min-h-0 sm:text-xs"
+                  value={brand}
+                  onChange={(e) => setBrand(e.target.value)}
+                >
+                  {Array.from(new Set([brand, ...BRAND_CHOICES].filter(Boolean))).map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
           </>
         ) : (
           <>
-            {/* 履约形态选择 */}
-            <div className="sm:col-span-2">
-              <span className="font-medium text-slate-700">履约形态</span>
-              <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+            {/* 履约形态分段选择 */}
+            <div className="border-t border-[#EDF2F7] pt-3 sm:col-span-2">
+              <span className="font-semibold text-slate-800">履约形态</span>
+              <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {(
                   ['warehouse', 'direct_ship', 'software_license', 'pure_service'] as FulfillmentMode[]
-                ).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => {
-                      setFulfillmentMode(m);
-                      setClausePreset(
-                        m === 'software_license'
-                          ? 'software'
-                          : m === 'pure_service'
-                          ? 'service'
-                          : 'hardware'
-                      );
-                    }}
-                    className={`rounded-lg border px-2.5 py-2 text-center text-[11.5px] font-medium transition ${
-                      fulfillmentMode === m
-                        ? 'border-[#2356D8] bg-[#EEF3FF] font-semibold text-[#1D46B8]'
-                        : 'border-[#DCE4F0] bg-[#FAFBFD] text-slate-600 hover:bg-white'
-                    }`}
-                  >
-                    {FULFILLMENT_MODE_META[m].shortLabel}
-                  </button>
-                ))}
+                ).map((m) => {
+                  const Icon = MODE_ICON_MAP[m];
+                  const active = fulfillmentMode === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => {
+                        setFulfillmentMode(m);
+                        setClausePreset(
+                          m === 'software_license'
+                            ? 'software'
+                            : m === 'pure_service'
+                            ? 'service'
+                            : 'hardware'
+                        );
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11.5px] font-medium transition active:scale-[0.98] ${
+                        active
+                          ? 'border-[#2356D8] bg-[#EEF3FF] font-semibold text-[#1D46B8] shadow-[inset_0_1px_0_#FFFFFF]'
+                          : 'border-[#DCE4F0] bg-[#FAFBFD] text-slate-600 hover:border-[#B8C7DC] hover:bg-white'
+                      }`}
+                    >
+                      <Icon className={`h-3.5 w-3.5 ${active ? 'text-[#2356D8]' : 'text-slate-400'}`} />
+                      <span>{FULFILLMENT_MODE_META[m].shortLabel}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {/* 合同文本模式 */}
+            {/* 合同文本模式与条款预设 */}
             <div>
               <span className="font-medium text-slate-700">合同文本模式</span>
-              <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setTemplateMode('standard')}
-                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                    templateMode === 'standard'
-                      ? 'border-[#2356D8] bg-[#EEF3FF] font-semibold text-[#1D46B8]'
-                      : 'border-[#DCE4F0] bg-[#FAFBFD] text-slate-600'
-                  }`}
-                >
-                  我司标准制式
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTemplateMode('party_a_custom')}
-                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                    templateMode === 'party_a_custom'
-                      ? 'border-[#2356D8] bg-[#EEF3FF] font-semibold text-[#1D46B8]'
-                      : 'border-[#DCE4F0] bg-[#FAFBFD] text-slate-600'
-                  }`}
-                >
-                  甲方非标合同
-                </button>
+              <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-[9px] bg-[#F3F6FA] p-1">
+                {(
+                  [
+                    ['standard', '我司标准制式'],
+                    ['party_a_custom', '甲方非标合同'],
+                  ] as const
+                ).map(([val, label]) => {
+                  const active = templateMode === val;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setTemplateMode(val)}
+                      className={`relative rounded-[7px] px-2.5 py-1.5 text-xs transition-colors active:scale-[0.98] ${
+                        active ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId={tplLayoutId}
+                          transition={{ duration: 0.2, ease: EASE_OUT }}
+                          className="absolute inset-0 rounded-[7px] bg-white shadow-sm ring-1 ring-[#C7D8FE]"
+                        />
+                      )}
+                      <span className="relative z-10">{label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {templateMode === 'standard' ? (
-              <label className="block min-w-0">
-                <span className="font-medium text-slate-700">制式条款预设</span>
-                <div className="relative mt-1.5">
+            <AnimatePresence mode="wait">
+              {templateMode === 'standard' ? (
+                <motion.label
+                  key="std-preset"
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: EASE_OUT }}
+                  className="block min-w-0"
+                >
+                  <span className="font-medium text-slate-700">制式条款预设</span>
                   <select
-                    className="oa-input min-h-[36px] appearance-none pr-8 text-xs"
+                    className="oa-input mt-1.5 min-h-[38px] text-xs"
                     value={clausePreset}
                     onChange={(e) => setClausePreset(e.target.value as ClausePreset)}
                   >
@@ -508,34 +570,37 @@ export const ContractApprovalModal: React.FC<Props> = ({
                     <option value="software">软件授权条款</option>
                     <option value="service">技术服务条款</option>
                   </select>
-                  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                </div>
-              </label>
-            ) : (
-              <div className="flex items-end pb-1 text-[11px] text-amber-700">
-                审批通过后可在附件页完成 4 项法务核对并上传双章 PDF
-              </div>
-            )}
+                </motion.label>
+              ) : (
+                <motion.div
+                  key="custom-hint"
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: EASE_OUT }}
+                  className="flex items-end pb-1.5 text-[11px] font-medium text-[#B45309]"
+                >
+                  审批通过后在附件页完成核对并上传双章 PDF
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             <label className="block min-w-0">
               <span className="font-medium text-slate-700">业务类型</span>
-              <div className="relative mt-1.5">
-                <select
-                  className="oa-input min-h-[38px] appearance-none pr-8 text-xs"
-                  value={businessType}
-                  onChange={(e) => setBusinessType(e.target.value)}
-                >
-                  <option>自产</option>
-                  <option>过单</option>
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              </div>
+              <select
+                className="oa-input mt-1.5 min-h-[38px] text-xs"
+                value={businessType}
+                onChange={(e) => setBusinessType(e.target.value)}
+              >
+                <option>自产</option>
+                <option>过单</option>
+              </select>
             </label>
 
             <label className="block min-w-0">
               <span className="font-medium text-slate-700">账期（天）</span>
               <input
-                className="oa-input mt-1.5 min-h-[38px] text-xs tabular-nums"
+                className="oa-input mt-1.5 min-h-[38px] text-right text-xs tabular-nums"
                 type="number"
                 min={0}
                 value={term}
@@ -543,84 +608,114 @@ export const ContractApprovalModal: React.FC<Props> = ({
               />
             </label>
 
-            {/* 多品牌明细行 */}
-            <div className="space-y-2 border-t border-[#EDF2F7] pt-3 sm:col-span-2">
+            {/* 多品牌产品与服务明细行 */}
+            <div className="space-y-2.5 border-t border-[#EDF2F7] pt-3.5 sm:col-span-2">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-800">产品 / 服务明细（支持多品牌）</span>
+                <span className="font-semibold text-slate-800">
+                  产品 / 服务明细
+                  <span className="ml-1.5 text-[11px] font-normal text-slate-400">支持多品牌</span>
+                </span>
                 <button
                   type="button"
                   onClick={addLine}
-                  className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#2356D8] hover:underline"
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-semibold text-[#2356D8] transition hover:bg-[#EEF3FF] active:scale-[0.98]"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  添加品牌明细
+                  <span>添加明细行</span>
                 </button>
               </div>
+
               <div className="space-y-2">
-                {lines.map((ln) => (
-                  <div
-                    key={ln.id}
-                    className="grid grid-cols-1 gap-1.5 border-b border-[#EDF2F7] pb-2 sm:grid-cols-12 sm:items-center sm:border-b-0 sm:pb-0"
-                  >
-                    <div className="flex items-center gap-1.5 sm:col-span-3">
-                      <VendorLogo brand={ln.brand} size="xs" variant="tile" />
-                      <select
-                        aria-label="品牌"
-                        value={ln.brand}
-                        onChange={(e) => updateLine(ln.id, { brand: e.target.value })}
-                        className="oa-input h-8 flex-1 text-xs"
+                <AnimatePresence initial={false}>
+                  {lines.map((ln) => {
+                    const rowAmt =
+                      Math.round(
+                        Math.max(0, Number(ln.qty) || 0) * Math.max(0, Number(ln.unitPrice) || 0) * 100
+                      ) / 100;
+                    const priceErr =
+                      ln.unitPrice.trim() !== '' && !hasValidMoneyDecimals(ln.unitPrice);
+                    return (
+                      <motion.div
+                        key={ln.id}
+                        layout
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.18, ease: EASE_OUT }}
+                        className="grid grid-cols-1 gap-1.5 border-b border-[#EDF2F7] pb-2.5 sm:grid-cols-12 sm:items-center sm:border-b-0 sm:pb-0"
                       >
-                        {BRAND_CHOICES.map((b) => (
-                          <option key={b} value={b}>
-                            {b}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <input
-                      value={ln.productName}
-                      onChange={(e) => updateLine(ln.id, { productName: e.target.value })}
-                      placeholder="产品或服务名称"
-                      className="oa-input h-8 text-xs sm:col-span-4"
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      value={ln.qty}
-                      onChange={(e) => updateLine(ln.id, { qty: e.target.value })}
-                      placeholder="数量"
-                      className="oa-input h-8 text-right text-xs tabular-nums sm:col-span-2"
-                    />
-                    <input
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      value={ln.unitPrice}
-                      onChange={(e) => updateLine(ln.id, { unitPrice: e.target.value })}
-                      placeholder="含税单价"
-                      className="oa-input h-8 text-right text-xs tabular-nums sm:col-span-2"
-                    />
-                    <div className="flex justify-end sm:col-span-1">
-                      {lines.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => setLines((prev) => prev.filter((item) => item.id !== ln.id))}
-                          className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                        <div className="flex items-center gap-1.5 sm:col-span-3">
+                          <VendorLogo brand={ln.brand} size="xs" variant="tile" />
+                          <select
+                            aria-label="品牌"
+                            value={ln.brand}
+                            onChange={(e) => updateLine(ln.id, { brand: e.target.value })}
+                            className="oa-input h-8 flex-1 text-xs"
+                          >
+                            {BRAND_CHOICES.map((b) => (
+                              <option key={b} value={b}>
+                                {b}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <input
+                          value={ln.productName}
+                          onChange={(e) => updateLine(ln.id, { productName: e.target.value })}
+                          placeholder="产品或服务名称"
+                          className="oa-input h-8 text-xs sm:col-span-4"
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          value={ln.qty}
+                          onChange={(e) => updateLine(ln.id, { qty: e.target.value })}
+                          placeholder="数量"
+                          className="oa-input h-8 text-right text-xs tabular-nums sm:col-span-1"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          value={ln.unitPrice}
+                          onChange={(e) => updateLine(ln.id, { unitPrice: e.target.value })}
+                          placeholder="含税单价"
+                          className={`oa-input h-8 text-right text-xs tabular-nums sm:col-span-2 ${
+                            priceErr ? 'border-[#DC2626]' : ''
+                          }`}
+                        />
+                        <div className="flex items-center justify-between gap-1 sm:col-span-2 sm:justify-end">
+                          <span className="truncate text-[11px] font-semibold tabular-nums text-slate-600">
+                            {rowAmt > 0 ? `¥${rowAmt.toLocaleString('zh-CN')}` : '—'}
+                          </span>
+                          {lines.length > 1 && (
+                            <button
+                              type="button"
+                              aria-label="删除明细行"
+                              onClick={() =>
+                                setLines((prev) => prev.filter((item) => item.id !== ln.id))
+                              }
+                              className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626] active:scale-95"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </motion.div>
+                    );
+                  })}
+                </AnimatePresence>
               </div>
+
               {linesTotal === 0 && (
                 <label className="block min-w-0 pt-1">
                   <span className="font-medium text-slate-700">
-                    或直接填写合同总额（元） <span className="text-[#DC2626]">*</span>
+                    合同金额（元） <span className="text-[#DC2626]">*</span>
                   </span>
                   <input
-                    className="oa-input mt-1 h-8 text-xs tabular-nums"
+                    className={`oa-input mt-1 h-9 text-right text-xs tabular-nums sm:h-8 ${
+                      amountDecimalInvalid ? 'border-[#DC2626] focus:border-[#DC2626]' : ''
+                    }`}
                     inputMode="decimal"
                     placeholder="0.00"
                     value={amount}
@@ -630,6 +725,13 @@ export const ContractApprovalModal: React.FC<Props> = ({
               )}
             </div>
           </>
+        )}
+
+        {amountDecimalInvalid && (
+          <div className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-[11.5px] font-medium text-[#B45309] ring-1 ring-amber-200 sm:col-span-2">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            <span>金额最多保留两位小数</span>
+          </div>
         )}
 
         {error && (

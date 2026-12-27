@@ -5,13 +5,16 @@ import {
   Activity,
   AlertTriangle,
   ArrowRightLeft,
+  Ban,
   CheckCircle2,
   Clock,
+  Copy,
   FileWarning,
   GitPullRequestArrow,
   Mail,
   RotateCw,
   Send,
+  SkipForward,
   XCircle,
 } from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
@@ -28,6 +31,7 @@ import {
   PageShell,
   SearchPillInput,
   SegmentedTabs,
+  TableSkeletonRows,
 } from '@/components/ui/StripeKit';
 import { CodeChip } from '@/components/ui/TableKit';
 import {
@@ -100,8 +104,21 @@ function isSkipped(status: string) {
 }
 
 function renderEventStatusPill(status: string) {
-  if (isSkipped(status)) {
-    return <span className="text-slate-500">{status === 'discarded' ? '已停止' : '已跳过'}</span>;
+  if (status === 'discarded') {
+    return (
+      <span className="oa-gb oa-gb-silver">
+        <Ban className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+        <span>已停止</span>
+      </span>
+    );
+  }
+  if (status === 'skipped') {
+    return (
+      <span className="oa-gb oa-gb-silver">
+        <SkipForward className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+        <span>已跳过</span>
+      </span>
+    );
   }
   if (isMonitorEventSuccess(status)) {
     return (
@@ -371,7 +388,7 @@ export const IntegrationMonitorPage: React.FC = () => {
 
       {/* 单行筛选与切换工具条 */}
       <FilterToolbar className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5 xl:flex-nowrap">
           <SegmentedTabs
             layoutId="integration-monitor-tab"
             value={activeTab}
@@ -379,12 +396,12 @@ export const IntegrationMonitorPage: React.FC = () => {
             options={[
               {
                 value: 'erp',
-                label: 'ERP 订单同步队列',
+                label: 'ERP 同步队列',
                 count: erpCounts.total,
               },
               {
                 value: 'events',
-                label: '流程与消息事件日志',
+                label: '事件投递日志',
                 count: eventSummary.total,
               },
             ]}
@@ -447,14 +464,28 @@ export const IntegrationMonitorPage: React.FC = () => {
           {activeTab === 'erp' ? (
             <motion.div
               key="tab-erp"
-              initial={{ opacity: 0, y: 6 }}
+              initial={{ opacity: 0, y: 5 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.16 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             >
               {/* 移动端卡片列表 (<768px) */}
               <div className="space-y-2.5 md:hidden">
-                {filteredErp.length === 0 ? (
+                {loading && erpItems.length === 0 ? (
+                  [1, 2, 3].map((idx) => (
+                    <div key={idx} className="space-y-2.5 rounded-xl border border-[#DCE4F0] bg-white p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="oa-skeleton h-5 w-40 rounded" />
+                        <span className="oa-skeleton h-5 w-16 rounded-full" />
+                      </div>
+                      <span className="oa-skeleton block h-3 w-48 rounded" />
+                      <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-2.5">
+                        <span className="oa-skeleton h-3 w-24 rounded" />
+                        <span className="oa-skeleton h-7 w-20 rounded-lg" />
+                      </div>
+                    </div>
+                  ))
+                ) : filteredErp.length === 0 ? (
                   <DataTableCard>
                     <EmptyState
                       icon={<ArrowRightLeft className="h-5 w-5 text-[#2356D8]" />}
@@ -555,7 +586,9 @@ export const IntegrationMonitorPage: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredErp.length === 0 ? (
+                      {loading && erpItems.length === 0 ? (
+                        <TableSkeletonRows cols={7} rows={5} />
+                      ) : filteredErp.length === 0 ? (
                         <tr>
                           <td colSpan={7}>
                             <EmptyState
@@ -672,14 +705,25 @@ export const IntegrationMonitorPage: React.FC = () => {
           ) : (
             <motion.div
               key="tab-events"
-              initial={{ opacity: 0, y: 6 }}
+              initial={{ opacity: 0, y: 5 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.16 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             >
               {/* 移动端事件卡片 (<768px) */}
               <div className="space-y-2.5 md:hidden">
-                {filteredEvents.length === 0 ? (
+                {loading && events.length === 0 ? (
+                  [1, 2, 3].map((idx) => (
+                    <div key={idx} className="space-y-2.5 rounded-xl border border-[#DCE4F0] bg-white p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="oa-skeleton h-5 w-36 rounded" />
+                        <span className="oa-skeleton h-5 w-16 rounded-full" />
+                      </div>
+                      <span className="oa-skeleton block h-3.5 w-48 rounded" />
+                      <span className="oa-skeleton block h-3 w-32 rounded" />
+                    </div>
+                  ))
+                ) : filteredEvents.length === 0 ? (
                   <DataTableCard>
                     <EmptyState
                       icon={<Send className="h-5 w-5 text-[#2356D8]" />}
@@ -793,7 +837,9 @@ export const IntegrationMonitorPage: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredEvents.length === 0 ? (
+                      {loading && events.length === 0 ? (
+                        <TableSkeletonRows cols={8} rows={5} />
+                      ) : filteredEvents.length === 0 ? (
                         <tr>
                           <td colSpan={8}>
                             <EmptyState
@@ -1007,6 +1053,19 @@ export const IntegrationMonitorPage: React.FC = () => {
                 title="最近失败原因"
                 icon={<FileWarning className="h-3.5 w-3.5" />}
                 tone="rose"
+                extra={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(detailErp.lastError).catch(() => {});
+                      pushToast('已复制失败原因', 'info');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
+                  >
+                    <Copy className="h-3 w-3" />
+                    <span>复制</span>
+                  </button>
+                }
               >
                 <div className="whitespace-pre-wrap break-all font-mono text-[12px] leading-relaxed text-[#BE123C]">
                   {detailErp.lastError}
@@ -1095,6 +1154,19 @@ export const IntegrationMonitorPage: React.FC = () => {
                 title="异常详情"
                 icon={<FileWarning className="h-3.5 w-3.5" />}
                 tone="rose"
+                extra={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(detailEvent.lastError).catch(() => {});
+                      pushToast('已复制异常详情', 'info');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
+                  >
+                    <Copy className="h-3 w-3" />
+                    <span>复制</span>
+                  </button>
+                }
               >
                 <div className="whitespace-pre-wrap break-all font-mono text-[12px] leading-relaxed text-[#BE123C]">
                   {detailEvent.lastError}

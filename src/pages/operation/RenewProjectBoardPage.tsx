@@ -9,6 +9,7 @@ import {
   FileEdit,
   FileText,
   GitMerge,
+  Loader2,
   Lock,
   RefreshCw,
   RotateCcw,
@@ -44,7 +45,6 @@ import {
   ProgressBar,
   SearchPillInput,
 } from '@/components/ui/StripeKit';
-import { CodeChip } from '@/components/ui/TableKit';
 import { useViewport } from '@/hooks/useViewport';
 import { RENEWAL_CHECK_LABELS } from '@/mock/hubSeedData';
 import {
@@ -147,6 +147,7 @@ export const RenewProjectBoardPage: React.FC = () => {
   const [scanning, setScanning] = useState(false);
   const [confirmingWin, setConfirmingWin] = useState(false);
   const [remoteBoard, setRemoteBoard] = useState<RenewalBoardData | null>(null);
+  const [loadingBoard, setLoadingBoard] = useState(API_MODE === 'remote');
   const [forbiddenReason, setForbiddenReason] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [cachedActiveItem, setCachedActiveItem] = useState<RenewalItemView | null>(null);
@@ -194,10 +195,12 @@ export const RenewProjectBoardPage: React.FC = () => {
   useEffect(() => {
     if (API_MODE !== 'remote') {
       setRemoteBoard(null);
+      setLoadingBoard(false);
       setForbiddenReason(null);
       return;
     }
     const controller = new AbortController();
+    setLoadingBoard(true);
     listRenewalBoard(
       { expiryFilter, brand: brandFilter, keyword },
       fallbackCtxRef.current,
@@ -220,6 +223,9 @@ export const RenewProjectBoardPage: React.FC = () => {
         if (controller.signal.aborted) return;
         setForbiddenReason('续费项目加载失败，请刷新重试');
         setRemoteBoard(createEmptyRenewalBoardData());
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingBoard(false);
       });
     return () => controller.abort();
   }, [expiryFilter, brandFilter, keyword, refreshNonce, user?.id]);
@@ -493,11 +499,16 @@ export const RenewProjectBoardPage: React.FC = () => {
     [board.items, selectedIds]
   );
 
+  const selectedCustomerCount = useMemo(
+    () => new Set(selectedItems.map((i) => i.customer)).size,
+    [selectedItems]
+  );
+
   const canCotermSelected = useMemo(() => {
     if (selectedItems.length < 2) return false;
     if (selectedItems.some((i) => i.isWon)) return false;
-    return new Set(selectedItems.map((i) => i.customer)).size === 1;
-  }, [selectedItems]);
+    return selectedCustomerCount === 1;
+  }, [selectedItems, selectedCustomerCount]);
 
   const openCotermMerge = (targets: RenewalItemView[]) => {
     const valid = targets.filter((t) => !t.isWon);
@@ -898,41 +909,53 @@ export const RenewProjectBoardPage: React.FC = () => {
             )}
           </div>
 
-          {selectedIds.length > 0 && (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-3 py-1.5 text-xs">
-              <span className="font-semibold text-[#1D46B8] tabular-nums">
-                已勾选 {selectedIds.length} 项续费单
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setSelectedIds([])}
-                  className="rounded-md px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-white/70"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openCotermMerge(selectedItems)}
-                  className="inline-flex h-7 items-center gap-1 rounded-md bg-[#2356D8] px-2.5 text-[11px] font-semibold text-white"
-                >
-                  <GitMerge className="h-3 w-3" />
-                  {canCotermSelected ? '拉齐合并续签' : '合并申请'}
-                </button>
-              </div>
-            </div>
-          )}
+          <AnimatePresence>
+            {selectedIds.length > 0 && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden"
+              >
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-3 py-1.5 text-xs">
+                  <span className="truncate font-semibold text-[#1D46B8] tabular-nums">
+                    已选 {selectedIds.length} 项
+                    {!amountMasked &&
+                      ` · ¥${(selectedItems.reduce((s, i) => s + i.amount, 0) / 10000).toFixed(1)}万`}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedIds([])}
+                      className="rounded-md px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-white/70 active:scale-[0.97]"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openCotermMerge(selectedItems)}
+                      className="inline-flex h-7 items-center gap-1 rounded-md bg-[#2356D8] px-2.5 text-[11px] font-semibold text-white transition hover:bg-[#1B44B0] active:scale-[0.97]"
+                    >
+                      <GitMerge className="h-3 w-3" />
+                      {canCotermSelected ? '拉齐合并' : '合并申请'}
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
-        {/* 平板与桌面完整工具条（零退化） */}
+        {/* 平板与桌面单行工具条 */}
         <div className="hidden flex-wrap items-center justify-between gap-2 md:flex">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <FilterPillGroup
               layoutId="renew-expiry-pills"
               value={expiryFilter}
               onChange={(v) => setExpiryFilter(v as RenewalExpiryFilter)}
               options={[
-                { value: '全部', label: '全部到期窗', count: board.expiryCounts.all },
+                { value: '全部', label: '全部', count: board.expiryCounts.all },
                 { value: '已过保', label: '已过保', count: board.expiryCounts.expired },
                 { value: '30天内', label: '30天内', count: board.expiryCounts.within30 },
                 { value: '60天内', label: '60天内', count: board.expiryCounts.within60 },
@@ -958,7 +981,7 @@ export const RenewProjectBoardPage: React.FC = () => {
               <button
                 type="button"
                 onClick={resetFilters}
-                className="oa-btn-ghost h-[30px] px-2 text-xs"
+                className="oa-btn-ghost h-[30px] px-2 text-xs active:scale-[0.98]"
                 title="重置筛选"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -966,41 +989,42 @@ export const RenewProjectBoardPage: React.FC = () => {
             )}
           </div>
 
-          <div className="flex w-full items-center gap-2 xl:w-auto xl:flex-wrap">
+          <div className="flex w-full items-center gap-1.5 xl:w-auto xl:flex-nowrap">
             <SearchPillInput
               value={keyword}
               onChange={setKeyword}
               placeholder="搜客户 / 续费号 / SN"
-              widthClass="w-full xl:w-52"
+              widthClass="w-full xl:w-44 2xl:w-52"
               className="min-w-0 flex-1 xl:flex-none"
             />
             <button
               type="button"
               disabled={Boolean(forbiddenReason)}
               onClick={() => openCotermMerge(selectedItems)}
-              className={`h-8 shrink-0 text-xs disabled:cursor-not-allowed disabled:opacity-45 ${
+              className={`h-8 shrink-0 text-xs transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 ${
                 canCotermSelected
-                  ? 'inline-flex items-center gap-1.5 rounded-lg bg-[#2356D8] px-3 font-semibold text-white shadow-sm transition hover:bg-[#1B44B0]'
+                  ? 'inline-flex items-center gap-1.5 rounded-lg bg-[#2356D8] px-3 font-semibold text-white shadow-sm hover:bg-[#1B44B0]'
                   : selectedIds.length > 0
-                  ? 'inline-flex items-center gap-1.5 rounded-lg border border-[#93B4FD] bg-[#EEF3FF] px-3 font-semibold text-[#1D46B8] transition hover:bg-[#E0E9FF]'
-                  : 'oa-btn-ghost'
+                  ? 'inline-flex items-center gap-1.5 rounded-lg border border-[#93B4FD] bg-[#EEF3FF] px-2.5 font-semibold text-[#1D46B8] hover:bg-[#E0E9FF]'
+                  : 'oa-btn-ghost px-2.5'
               }`}
             >
               <GitMerge className={`h-3.5 w-3.5 ${canCotermSelected ? 'text-white' : 'text-[#2356D8]'}`} />
               <span>
                 {canCotermSelected
-                  ? `拉齐合并续签 (${selectedIds.length})`
-                  : `合并申请${selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}`}
+                  ? `拉齐合并 (${selectedIds.length})`
+                  : `合并续费${selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}`}
               </span>
             </button>
             <button
               type="button"
               disabled={scanning || Boolean(forbiddenReason)}
               onClick={handleScanExpiring}
-              className="oa-btn-ghost h-8 shrink-0 text-xs disabled:cursor-not-allowed disabled:opacity-45"
+              className="oa-btn-ghost h-8 shrink-0 px-2.5 text-xs active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
+              title="扫描 90 天内到期在保设备"
             >
               <RefreshCw className={`h-3.5 w-3.5 text-[#0F8A5F] ${scanning ? 'animate-spin' : ''}`} />
-              <span>扫描90天到期</span>
+              <span>扫描到期</span>
               {board.metrics.unclaimedExpiringAssetsCount > 0 && (
                 <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums text-[#B45309] ring-1 ring-inset ring-amber-200/80">
                   +{board.metrics.unclaimedExpiringAssetsCount}
@@ -1014,7 +1038,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                 const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === 'wf_renew') || WORKFLOW_TEMPLATES[0];
                 openStartWorkflow(tpl);
               }}
-              className="oa-btn-brand h-8 shrink-0 px-3 text-xs disabled:cursor-not-allowed disabled:opacity-45"
+              className="oa-btn-brand h-8 shrink-0 px-3 text-xs active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <DuoPlusStarIcon className="h-3 w-3" />
               <span>发起续费</span>
@@ -1023,8 +1047,34 @@ export const RenewProjectBoardPage: React.FC = () => {
         </div>
       </FilterToolbar>
 
-      {/* 必签 / 可控 / 参与 三端自适应工作台（手机：带条数与待续费总额的 SegmentedTabs 单栏聚焦流；平板：2 栏顺滑横滑轨；桌面：三栏水平弹簧手风琴零退化） */}
-      {forbiddenReason ? (
+      {/* 必签 / 可控 / 参与 三端自适应工作台 */}
+      {loadingBoard && !remoteBoard ? (
+        <div className="grid grid-cols-1 gap-3.5 px-3.5 pb-6 pt-3.5 sm:px-4 lg:px-6 xl:grid-cols-3" aria-busy="true">
+          {[0, 1, 2].map((colIdx) => (
+            <div
+              key={`renew-sk-${colIdx}`}
+              className="overflow-hidden rounded-xl border border-[#DCE4F0] bg-white"
+            >
+              <div className="border-b border-[#EDF2F7] bg-[#FAFBFD] px-4 py-3">
+                <div className="h-4 w-28 animate-pulse rounded bg-slate-200/80" />
+                <div className="mt-2 h-3 w-36 animate-pulse rounded bg-slate-100" />
+              </div>
+              <div className="divide-y divide-[#EDF2F7] px-4">
+                {[0, 1, 2].map((rowIdx) => (
+                  <div key={rowIdx} className="space-y-2 py-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="h-4 w-3/5 animate-pulse rounded bg-slate-200/75" />
+                      <div className="h-5 w-14 animate-pulse rounded-full bg-slate-100" />
+                    </div>
+                    <div className="h-3 w-1/2 animate-pulse rounded bg-slate-100" />
+                    <div className="h-3 w-2/3 animate-pulse rounded bg-slate-100/80" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : forbiddenReason ? (
         <DataTableCard>
           <EmptyState
             icon={<Lock className="h-5 w-5 text-slate-400" />}
@@ -1079,7 +1129,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                         </span>
                       </div>
                       <div className="mt-1 truncate text-[11.5px] font-bold tabular-nums text-slate-900">
-                        {amountMasked ? '脱敏' : `¥${(poolGroup.amount / 10000).toFixed(1)}万`}
+                        {amountMasked ? '已隐藏' : `¥${(poolGroup.amount / 10000).toFixed(1)}万`}
                       </div>
                     </div>
                   </button>
@@ -1177,7 +1227,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                                 <div className="min-w-0">
                                   <div className="text-[10px] text-slate-400">待续金额</div>
                                   <div className="mt-0.5 truncate text-[13px] font-bold text-[#2356D8]">
-                                    {item.amountMasked ? '脱敏' : `¥${(item.amount / 10000).toFixed(1)}万`}
+                                    {item.amountMasked ? '已隐藏' : `¥${(item.amount / 10000).toFixed(1)}万`}
                                   </div>
                                 </div>
                                 <div className="min-w-0">
@@ -1269,7 +1319,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                     </div>
                     <div className="flex shrink-0 items-center gap-2 text-[11.5px] tabular-nums text-slate-600">
                       <span className="font-bold text-slate-900">
-                        {amountMasked ? '权限脱敏' : `¥${(poolGroup.amount / 10000).toFixed(1)}万`}
+                        {amountMasked ? '已隐藏' : `¥${(poolGroup.amount / 10000).toFixed(1)}万`}
                       </span>
                       {!amountMasked && poolGroup.sharePct > 0 && (
                         <span className="text-[10.5px] text-slate-400">占比 {poolGroup.sharePct}%</span>
@@ -1332,7 +1382,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                                 <VendorLogo brand={item.brand} size="xs" />
                               </div>
                               <span className="shrink-0 font-bold tabular-nums text-[#2356D8]">
-                                {item.amountMasked ? '脱敏' : `¥${(item.amount / 10000).toFixed(1)}万`}
+                                {item.amountMasked ? '已隐藏' : `¥${(item.amount / 10000).toFixed(1)}万`}
                               </span>
                             </div>
 
@@ -1418,7 +1468,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                         </div>
                         <div className="mt-1 flex items-center gap-2 text-[11.5px] tabular-nums text-slate-600">
                           <span className="font-bold text-slate-900">
-                            {amountMasked ? '权限脱敏' : `¥${(poolGroup.amount / 10000).toFixed(1)} 万`}
+                            {amountMasked ? '已隐藏' : `¥${(poolGroup.amount / 10000).toFixed(1)} 万`}
                           </span>
                           {!amountMasked && poolGroup.sharePct > 0 && (
                             <span className="text-[10.5px] text-slate-400">占比 {poolGroup.sharePct}%</span>
@@ -1546,13 +1596,13 @@ export const RenewProjectBoardPage: React.FC = () => {
                                     }`}
                                   >
                                     {item.amountMasked
-                                      ? '权限脱敏'
+                                      ? '已隐藏'
                                       : `¥${(item.amount / 10000).toFixed(1)}万`}
                                   </div>
                                   <div className="mt-1 flex items-center justify-end gap-1 text-[10.5px] tabular-nums text-slate-400">
                                     <span>
                                       {item.amountMasked
-                                        ? '金额受控'
+                                        ? '无金额权限'
                                         : item.lastYearPremium ? `去年 ¥${(item.lastYearPremium / 10000).toFixed(1)}万` : null}
                                     </span>
                                     {!item.amountMasked && item.retentionDeltaPct !== null && (
@@ -1586,7 +1636,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                                 </div>
 
                                 <div
-                                  className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100"
+                                  className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   <button
@@ -1706,8 +1756,9 @@ export const RenewProjectBoardPage: React.FC = () => {
                   <button
                     key={tier}
                     type="button"
+                    disabled={activeItem.isWon}
                     onClick={() => handleMovePool(activeItem, tier)}
-                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-45 ${
                       activeItem.pool === tier
                         ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
                         : 'border-[#E2E8F0] bg-white text-slate-600 hover:bg-[#F7F9FC]'
@@ -1722,7 +1773,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => openRenewChangeWorkflow(activeItem)}
-                  className="oa-btn-ghost h-9 shrink-0 px-2.5 text-xs sm:h-8"
+                  className="oa-btn-ghost h-9 shrink-0 px-2.5 text-xs active:scale-[0.98] sm:h-8"
                 >
                   <FileEdit className="h-3.5 w-3.5" />
                   变更
@@ -1735,7 +1786,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                       : p.customer === activeItem.customer));
                     openCotermMerge(peers.length > 1 ? peers : [activeItem]);
                   }}
-                  className="oa-btn-ghost h-9 shrink-0 px-2.5 text-xs sm:h-8"
+                  className="oa-btn-ghost h-9 shrink-0 px-2.5 text-xs active:scale-[0.98] sm:h-8"
                 >
                   <GitMerge className="h-3.5 w-3.5" />
                   拉齐合并
@@ -1744,9 +1795,13 @@ export const RenewProjectBoardPage: React.FC = () => {
                   type="button"
                   disabled={downloadingReportId === activeItem.id}
                   onClick={() => void handleDownloadAnnualReport(activeItem)}
-                  className="oa-btn-ghost hidden h-8 shrink-0 px-2.5 text-xs sm:inline-flex"
+                  className="oa-btn-ghost hidden h-8 shrink-0 px-2.5 text-xs active:scale-[0.98] sm:inline-flex"
                 >
-                  <FileDown className="h-3.5 w-3.5 text-[#2356D8]" />
+                  {downloadingReportId === activeItem.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2356D8]" />
+                  ) : (
+                    <FileDown className="h-3.5 w-3.5 text-[#2356D8]" />
+                  )}
                   {downloadingReportId === activeItem.id ? '生成中...' : '年度报告'}
                 </button>
                 {!activeItem.isWon && (
@@ -1818,6 +1873,15 @@ export const RenewProjectBoardPage: React.FC = () => {
                             placeholder="待定价"
                             disabled={savingAmount || confirmingWin}
                             onChange={(e) => setAmountDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void saveAmount(activeItem);
+                              } else if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setAmountDraft(null);
+                              }
+                            }}
                           />
                           {amountDraft !== null && (
                             <button type="button" className="oa-btn-ghost h-8 px-2 text-xs"
@@ -1881,7 +1945,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                 )}
               </div>
 
-              {/* 手机端续费池内联切换（减少底栏高度，释放视口空间） */}
+              {/* 手机端续费池内联切换 */}
               <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-3 sm:hidden">
                 <span className="shrink-0 text-[11px] font-medium text-slate-500">所属续费池</span>
                 <div className="grid flex-1 max-w-[220px] grid-cols-3 gap-1 rounded-lg bg-[#F1F5F9] p-0.5">
@@ -1889,8 +1953,9 @@ export const RenewProjectBoardPage: React.FC = () => {
                     <button
                       key={tier}
                       type="button"
+                      disabled={activeItem.isWon}
                       onClick={() => handleMovePool(activeItem, tier)}
-                      className={`h-7 rounded-md text-[11.5px] font-semibold transition ${
+                      className={`h-7 rounded-md text-[11.5px] font-semibold transition disabled:opacity-45 ${
                         activeItem.pool === tier
                           ? 'bg-white text-[#1D46B8] shadow-sm'
                           : 'text-slate-500'
@@ -1901,6 +1966,12 @@ export const RenewProjectBoardPage: React.FC = () => {
                   ))}
                 </div>
               </div>
+              {lostIds[activeItem.id] && (
+                <div className="mt-3 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-[#DC2626]">
+                  <XCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>已归档弃续原因：{lostIds[activeItem.id]}</span>
+                </div>
+              )}
             </DrawerSection>
 
             {/* 设备 SN 与原合同追溯（单层白卡极细分割线布局，零卡片套卡片、零 375px 溢出） */}
@@ -2033,9 +2104,10 @@ export const RenewProjectBoardPage: React.FC = () => {
                       <span className="flex items-center gap-2.5">
                         <input
                           type="checkbox"
+                          disabled={activeItem.isWon}
                           checked={checked}
                           onChange={() => handleToggleCheck(activeItem, idx)}
-                          className="h-4 w-4 accent-[#0F8A5F]"
+                          className="h-4 w-4 accent-[#0F8A5F] disabled:opacity-50"
                         />
                         <span className="font-medium text-slate-800">{label}</span>
                       </span>
@@ -2104,39 +2176,43 @@ export const RenewProjectBoardPage: React.FC = () => {
         )}
       </Drawer>
 
-      {/* 同客户勾选 2 项及以上续费单时的底部浮动拉齐合并条 */}
+      {/* 勾选多张续费单时的底部浮动拉齐合并条 */}
       <AnimatePresence>
-        {canCotermSelected && (
+        {selectedItems.length >= 2 && (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 16 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             className="fixed bottom-5 left-1/2 z-40 hidden -translate-x-1/2 items-center gap-3 rounded-2xl border border-[#93B4FD] bg-white/95 px-4 py-2.5 text-xs shadow-[0_12px_32px_rgba(15,23,42,0.14)] backdrop-blur-md md:flex"
           >
-            <span className="font-semibold text-slate-800">
-              {selectedItems[0]?.customer}
+            <span className="max-w-[180px] truncate font-semibold text-slate-800">
+              {canCotermSelected
+                ? selectedItems[0]?.customer
+                : `跨 ${selectedCustomerCount} 家客户`}
             </span>
             <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 font-semibold text-[#1D46B8] tabular-nums">
-              已选 {selectedItems.length} 项续费单
+              已选 {selectedItems.length} 项
             </span>
-            <span className="text-slate-400 tabular-nums">
-              年费合计 ¥{(selectedItems.reduce((s, i) => s + i.amount, 0) / 10000).toFixed(1)}万
-            </span>
+            {!amountMasked && (
+              <span className="text-slate-500 tabular-nums">
+                年费合计 ¥{(selectedItems.reduce((s, i) => s + i.amount, 0) / 10000).toFixed(1)}万
+              </span>
+            )}
             <button
               type="button"
               onClick={() => setSelectedIds([])}
-              className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              className="rounded-lg px-2 py-1 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 active:scale-[0.97]"
             >
               清空
             </button>
             <button
               type="button"
               onClick={() => openCotermMerge(selectedItems)}
-              className="oa-btn-brand h-8 px-3 text-xs"
+              className="oa-btn-brand h-8 px-3 text-xs active:scale-[0.98]"
             >
               <GitMerge className="h-3.5 w-3.5" />
-              拉齐合并续签
+              {canCotermSelected ? '拉齐合并续签' : '发起合并申请'}
             </button>
           </motion.div>
         )}

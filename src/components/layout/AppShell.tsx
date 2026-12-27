@@ -3,18 +3,17 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bell,
-  Bot,
   Check,
   ChevronDown,
   ChevronRight,
   Compass,
+  Eye,
+  EyeOff,
   KeyRound,
   LayoutGrid,
   Loader2,
   LogOut,
   Menu,
-  Monitor,
-  Plus,
   Search,
   Settings,
   ShieldCheck,
@@ -101,10 +100,12 @@ export const AppShell: React.FC = () => {
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
   const [oldPwd, setOldPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
+  const [showPwdText, setShowPwdText] = useState(false);
   const [pwdSaving, setPwdSaving] = useState(false);
   const [pwdError, setPwdError] = useState('');
   const [editionSwitchingId, setEditionSwitchingId] = useState<EditionId | null>(null);
   const navSlotRef = useRef<HTMLDivElement | null>(null);
+  const newPwdInputRef = useRef<HTMLInputElement | null>(null);
   const [navSlotWidth, setNavSlotWidth] = useState<number>(820);
 
   const disabledMenus = useMemo(() => getCurrentDisabledMenus(), [getCurrentDisabledMenus]);
@@ -227,9 +228,17 @@ export const AppShell: React.FC = () => {
       : `${activeModule.name} · ${displayBrandName}`;
   }, [location.pathname, activeModule.name, displayBrandName, editionConfig.features, user?.isAdmin, disabledMenus]);
 
-  // 快捷键 Ctrl/Cmd + B 收起/展开侧边栏
+  // 快捷键 Ctrl/Cmd + B 收起/展开侧边栏；Esc 关闭浮层菜单与抽屉
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (appMenuOpen) setAppMenuOpen(false);
+        if (userMenuOpen) setUserMenuOpen(false);
+        if (allModulesOpen) setAllModulesOpen(false);
+        if (mobileSidebarOpen) setMobileSidebarOpen(false);
+        if (tabletSidebarOverlay) setTabletSidebarOverlay(false);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
         const target = e.target as HTMLElement | null;
         if (
@@ -244,7 +253,15 @@ export const AppShell: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sidebarCollapsed, setSidebarCollapsed]);
+  }, [
+    allModulesOpen,
+    appMenuOpen,
+    mobileSidebarOpen,
+    setSidebarCollapsed,
+    sidebarCollapsed,
+    tabletSidebarOverlay,
+    userMenuOpen,
+  ]);
 
   // AppShell 挂载在登录后的路由内，登录跳转或切换账号后立即同步最新流程待办/待阅角标、商业套餐与运行时配置
   useEffect(() => {
@@ -289,6 +306,7 @@ export const AppShell: React.FC = () => {
     setPwdModalOpen(false);
     setOldPwd('');
     setNewPwd('');
+    setShowPwdText(false);
     setPwdError('');
   };
 
@@ -530,7 +548,7 @@ export const AppShell: React.FC = () => {
                   <motion.span
                     layoutId="stripe-top-nav-pill"
                     transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-                    className="absolute inset-0 rounded-[8px] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.06)] ring-1 ring-[#C7D8FE]"
+                    className="absolute inset-0 rounded-[8.5px] border border-[#B8D0FE] bg-gradient-to-b from-white to-[#F5F9FF] shadow-[0_1px_3px_rgba(15,23,42,0.07),inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(37,99,235,0.12)]"
                   />
                 )}
                 <span
@@ -741,8 +759,9 @@ export const AppShell: React.FC = () => {
                 closeAllMenus();
                 navigate('/screen/command');
               }}
-              className="oa-btn-cockpit-dawn hidden h-[30px] px-2.5 text-xs md:inline-flex"
+              className="oa-btn-cockpit-dawn hidden h-[30px] px-2 text-xs md:inline-flex xl:px-2.5"
               title="打开全屏经营指挥大屏"
+              aria-label="打开全屏经营指挥大屏"
             >
               <DuoCockpitIcon className="h-3.5 w-3.5" />
               <span className="hidden xl:inline">大屏</span>
@@ -757,8 +776,9 @@ export const AppShell: React.FC = () => {
                 closeAllMenus();
                 navigate('/workflow-center/start-workflow');
               }}
-              className="oa-btn-create hidden h-[30px] !pl-1.5 !pr-2.5 text-xs md:inline-flex"
+              className="oa-btn-create hidden h-[30px] w-[30px] !p-0 text-xs md:inline-flex lg:w-auto lg:!pl-1.5 lg:!pr-2.5"
               title="发起流程"
+              aria-label="发起流程"
             >
               <span className="oa-btn-orb !h-[18px] !w-[18px]">
                 <DuoPlusStarIcon className="h-3 w-3" />
@@ -867,67 +887,75 @@ export const AppShell: React.FC = () => {
                         {user?.phone || ''}
                       </div>
                     </div>
-                    <div className="border-b border-[#EEF2F7] bg-[#FAFBFD] px-2.5 py-2">
-                      {API_MODE !== 'remote' && (<>
-                      <div className="mb-1.5 flex items-center justify-between px-1 text-[10.5px] font-semibold text-slate-400">
-                        <span className="flex items-center gap-1">
-                          <UserCheck className="h-3 w-3 text-[#2356D8]" />
-                          体验角色切换
-                        </span>
-                        <span className="text-[10px] font-medium text-[#1D46B8]">即时生效</span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-1.5 sm:gap-1">
-                        {BRAND_CONFIG.demoPersonas.map((p) => {
-                          const active = user?.personaId === p.id;
-                          return (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onClick={() => {
-                                switchPersona(p.id);
-                                setUserMenuOpen(false);
-                              }}
-                              title={p.summary}
-                              className={`min-h-[36px] truncate rounded-md px-2.5 py-1.5 text-left text-[11.5px] font-medium transition sm:min-h-0 sm:px-2 sm:py-1 sm:text-[11px] ${
-                                active
-                                  ? 'bg-[#2356D8] text-white'
-                                  : 'bg-white text-slate-600 ring-1 ring-[#E2E8F0] hover:text-[#2356D8]'
-                              }`}
-                            >
-                              {p.name} · {p.role.split('（')[0]}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      </>)}
-                      {(API_MODE !== 'remote' || user?.isAdmin) && <div className="mt-2 pt-2">
-                        <div className="mb-1.5 px-1 text-[11px] font-semibold text-slate-500">
-                          <span>切换套餐</span>
+                    {(API_MODE !== 'remote' || user?.isAdmin) && (
+                      <div className="border-b border-[#EEF2F7] bg-[#FAFBFD] px-2.5 py-2">
+                        {API_MODE !== 'remote' && (
+                          <>
+                            <div className="mb-1.5 flex items-center justify-between px-1 text-[10.5px] font-semibold text-slate-400">
+                              <span className="flex items-center gap-1">
+                                <UserCheck className="h-3 w-3 text-[#2356D8]" />
+                                体验角色切换
+                              </span>
+                              <span className="text-[10px] font-medium text-[#1D46B8]">即时生效</span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5 sm:gap-1">
+                              {BRAND_CONFIG.demoPersonas.map((p) => {
+                                const active = user?.personaId === p.id;
+                                return (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    onClick={() => {
+                                      switchPersona(p.id);
+                                      setUserMenuOpen(false);
+                                    }}
+                                    title={p.summary}
+                                    className={`min-h-[36px] truncate rounded-md px-2.5 py-1.5 text-left text-[11.5px] font-medium transition active:scale-[0.98] sm:min-h-0 sm:px-2 sm:py-1 sm:text-[11px] ${
+                                      active
+                                        ? 'bg-[#2356D8] text-white'
+                                        : 'bg-white text-slate-600 ring-1 ring-[#E2E8F0] hover:text-[#2356D8]'
+                                    }`}
+                                  >
+                                    {p.name} · {p.role.split('（')[0]}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </>
+                        )}
+                        <div
+                          className={
+                            API_MODE !== 'remote' ? 'mt-2 border-t border-[#EDF2F7] pt-2' : ''
+                          }
+                        >
+                          <div className="mb-1.5 px-1 text-[11px] font-semibold text-slate-500">
+                            <span>切换套餐</span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5 sm:gap-1">
+                            {EDITION_LIST.map((ed) => {
+                              const active = editionConfig.editionId === ed.id;
+                              const switching = editionSwitchingId === ed.id;
+                              return (
+                                <button
+                                  key={ed.id}
+                                  type="button"
+                                  disabled={editionSwitchingId !== null}
+                                  onClick={() => void handleQuickSwitchEdition(ed.id)}
+                                  className={`inline-flex min-h-[36px] items-center justify-between gap-1 rounded-md px-2.5 py-1.5 text-left text-[11.5px] font-medium transition active:scale-[0.98] disabled:opacity-60 sm:min-h-0 sm:px-2 sm:py-1 sm:text-[11px] ${
+                                    active
+                                      ? 'bg-[#0F8A5F] text-white'
+                                      : 'bg-white text-slate-600 ring-1 ring-[#E2E8F0] hover:text-[#0F8A5F]'
+                                  }`}
+                                >
+                                  <span className="truncate">{ed.name.split('（')[0]}</span>
+                                  {switching && <Loader2 className="h-3 w-3 shrink-0 animate-spin" />}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                        <div className="grid grid-cols-2 gap-1.5 sm:gap-1">
-                          {EDITION_LIST.map((ed) => {
-                            const active = editionConfig.editionId === ed.id;
-                            const switching = editionSwitchingId === ed.id;
-                            return (
-                              <button
-                                key={ed.id}
-                                type="button"
-                                disabled={editionSwitchingId !== null}
-                                onClick={() => void handleQuickSwitchEdition(ed.id)}
-                                className={`inline-flex min-h-[36px] items-center justify-between gap-1 rounded-md px-2.5 py-1.5 text-left text-[11.5px] font-medium transition disabled:opacity-60 sm:min-h-0 sm:px-2 sm:py-1 sm:text-[11px] ${
-                                  active
-                                    ? 'bg-[#0F8A5F] text-white'
-                                    : 'bg-white text-slate-600 ring-1 ring-[#E2E8F0] hover:text-[#0F8A5F]'
-                                }`}
-                              >
-                                <span className="truncate">{ed.name.split('（')[0]}</span>
-                                {switching && <Loader2 className="h-3 w-3 shrink-0 animate-spin" />}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>}
-                    </div>
+                      </div>
+                    )}
                     <div className="space-y-0.5 p-1.5 text-xs">
                       {user?.isAdmin && (
                         <button
@@ -1454,22 +1482,52 @@ export const AppShell: React.FC = () => {
           </AnimatePresence>
           <div>
             <label className="mb-1.5 block text-xs font-medium text-slate-600">当前密码</label>
-            <input
-              type="password"
-              value={oldPwd}
-              disabled={pwdSaving}
-              onChange={(e) => {
-                setOldPwd(e.target.value);
-                if (pwdError) setPwdError('');
-              }}
-              placeholder="输入当前密码"
-              className="oa-input"
-            />
+            <div className="relative">
+              <input
+                type={showPwdText ? 'text' : 'password'}
+                autoFocus
+                value={oldPwd}
+                disabled={pwdSaving}
+                onChange={(e) => {
+                  setOldPwd(e.target.value);
+                  if (pwdError) setPwdError('');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    newPwdInputRef.current?.focus();
+                  }
+                }}
+                placeholder="输入当前密码"
+                className={`oa-input pr-9 ${pwdError && !oldPwd.trim() ? 'oa-input-error' : ''}`}
+              />
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => setShowPwdText((v) => !v)}
+                aria-label={showPwdText ? '隐藏密码' : '显示密码'}
+                className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+              >
+                {showPwdText ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+            </div>
           </div>
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-600">新密码</label>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label className="block text-xs font-medium text-slate-600">新密码</label>
+              {newPwd.length > 0 && (
+                <span
+                  className={`text-[11px] font-medium tabular-nums ${
+                    newPwd.trim().length >= 6 ? 'text-[#0F8A5F]' : 'text-[#D97706]'
+                  }`}
+                >
+                  {newPwd.trim().length >= 6 ? '长度合规' : `还差 ${6 - newPwd.trim().length} 位`}
+                </span>
+              )}
+            </div>
             <input
-              type="password"
+              ref={newPwdInputRef}
+              type={showPwdText ? 'text' : 'password'}
               value={newPwd}
               disabled={pwdSaving}
               onChange={(e) => {
@@ -1483,7 +1541,9 @@ export const AppShell: React.FC = () => {
                 }
               }}
               placeholder="至少 6 位字符"
-              className="oa-input"
+              className={`oa-input ${
+                pwdError && (newPwd.trim().length < 6 || oldPwd === newPwd) ? 'oa-input-error' : ''
+              }`}
             />
           </div>
         </div>

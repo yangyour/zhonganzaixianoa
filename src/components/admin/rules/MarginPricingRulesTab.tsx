@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Popconfirm } from 'antd';
 import {
+  Check,
   Percent,
   Plus,
   RefreshCw,
@@ -145,6 +146,7 @@ export const MarginPricingRulesTab: React.FC = () => {
   const [savedPricingSnapshot, setSavedPricingSnapshot] =
     useState<PricingRuleSet>(DEFAULT_PRICING_RULE_SET);
   const [savingRule, setSavingRule] = useState(false);
+  const [savedFlash, setSavedFlash] = useState(false);
 
   const [redlines, setRedlines] = useState<MarginRedlineItem[]>([]);
   const [vendors, setVendors] = useState<VendorMasterItem[]>([]);
@@ -213,6 +215,8 @@ export const MarginPricingRulesTab: React.FC = () => {
       const saved = await saveRuleSet<PricingRuleSet>('pricing', pricingRule);
       setPricingRule(saved);
       setSavedPricingSnapshot(saved);
+      setSavedFlash(true);
+      window.setTimeout(() => setSavedFlash(false), 1800);
       pushToast('报价规则已保存', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '保存报价规则失败', 'error');
@@ -385,19 +389,32 @@ export const MarginPricingRulesTab: React.FC = () => {
                 type="button"
                 disabled={!isPricingDirty || savingRule}
                 onClick={() => setPricingRule(savedPricingSnapshot)}
-                className="oa-btn-ghost h-8 px-2.5 text-xs disabled:opacity-45"
+                className="oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98] disabled:opacity-45"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 还原
               </button>
               <button
                 type="button"
-                disabled={savingRule || !isPricingDirty}
+                disabled={savingRule || (!isPricingDirty && !savedFlash)}
                 onClick={() => void handleSavePricingRule()}
-                className="oa-btn-brand h-8 px-3.5 text-xs disabled:opacity-50"
+                className={`h-8 px-3.5 text-xs active:scale-[0.98] ${
+                  savedFlash
+                    ? 'inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 font-semibold text-[#0F8A5F]'
+                    : 'oa-btn-brand disabled:opacity-50'
+                }`}
               >
-                <Save className="h-3.5 w-3.5" />
-                {savingRule ? '保存中...' : '保存规则'}
+                {savedFlash ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    已保存
+                  </>
+                ) : (
+                  <>
+                    <Save className="h-3.5 w-3.5" />
+                    {savingRule ? '保存中...' : '保存规则'}
+                  </>
+                )}
               </button>
             </>
           }
@@ -629,7 +646,7 @@ export const MarginPricingRulesTab: React.FC = () => {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[680px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[#EDF2F7] bg-[#FAFBFD] text-[11.5px] font-semibold text-slate-500">
@@ -650,16 +667,30 @@ export const MarginPricingRulesTab: React.FC = () => {
                   <td colSpan={7}>
                     <EmptyState
                       icon={<ShieldAlert className="h-5 w-5 text-[#2356D8]" />}
-                      title="暂无毛利红线规则"
+                      title={keyword || statusFilter !== 'all' ? '未找到匹配的毛利红线' : '暂无毛利红线规则'}
                       action={
-                        <button
-                          type="button"
-                          onClick={openCreateDrawer}
-                          className="oa-btn-brand h-8 px-3.5 text-xs"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          新建红线
-                        </button>
+                        keyword || statusFilter !== 'all' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setKeyword('');
+                              setStatusFilter('all');
+                            }}
+                            className="oa-btn-ghost h-8 px-3 text-xs"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            重置筛选
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={openCreateDrawer}
+                            className="oa-btn-brand h-8 px-3.5 text-xs"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            新建红线
+                          </button>
+                        )
                       }
                     />
                   </td>
@@ -744,6 +775,87 @@ export const MarginPricingRulesTab: React.FC = () => {
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* 手机端毛利红线卡片流 */}
+        <div className="divide-y divide-[#EDF2F7] md:hidden">
+          {loading ? (
+            [1, 2, 3].map((i) => (
+              <div key={i} className="space-y-2 p-3.5">
+                <div className="flex justify-between">
+                  <span className="oa-skeleton h-4 w-32 rounded" />
+                  <span className="oa-skeleton h-5 w-14 rounded-md" />
+                </div>
+                <span className="oa-skeleton block h-3 w-48 rounded" />
+              </div>
+            ))
+          ) : filteredRedlines.length === 0 ? (
+            <EmptyState
+              icon={<ShieldAlert className="h-5 w-5 text-[#2356D8]" />}
+              title={keyword || statusFilter !== 'all' ? '未找到匹配的毛利红线' : '暂无毛利红线规则'}
+              action={
+                <button type="button" onClick={openCreateDrawer} className="oa-btn-brand h-8 px-3.5 text-xs">
+                  <Plus className="h-3.5 w-3.5" />
+                  新建红线
+                </button>
+              }
+            />
+          ) : (
+            filteredRedlines.map((row) => (
+              <div key={row.id} className="space-y-2.5 p-3.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="font-semibold text-slate-900">{row.productLine || '全产品线'}</span>
+                    {row.vendorBrand ? (
+                      <VendorLogo brand={row.vendorBrand} size="xs" variant="pill" />
+                    ) : (
+                      <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10.5px] text-slate-500">
+                        全品牌
+                      </span>
+                    )}
+                  </div>
+                  <span className="shrink-0 rounded-md bg-[#EEF3FF] px-2 py-0.5 font-mono text-xs font-bold tabular-nums text-[#1D46B8]">
+                    {row.minMarginPct.toFixed(1)}%
+                  </span>
+                </div>
+                {row.remark && <div className="text-[11.5px] text-slate-500">{row.remark}</div>}
+                <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-2">
+                  <div className="inline-flex items-center gap-2">
+                    <SpringSwitch
+                      checked={row.enabled}
+                      onChange={(checked) => void handleToggleRedline(row, checked)}
+                      ariaLabel={`切换 ${row.productLine || '全产品线'} 红线状态`}
+                    />
+                    <StatusBadge value={row.enabled ? '已启用' : '已停用'} />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditDrawer(row)}
+                      className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+                    >
+                      编辑
+                    </button>
+                    <Popconfirm
+                      title="确认删除该红线规则？"
+                      okText="删除"
+                      cancelText="取消"
+                      okButtonProps={{ danger: true }}
+                      onConfirm={() => void handleDeleteRedline(row)}
+                    >
+                      <button
+                        type="button"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        aria-label="删除"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </Popconfirm>
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
         </div>
       </DataTableCard>
 

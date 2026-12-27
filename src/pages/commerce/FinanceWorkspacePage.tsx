@@ -7,10 +7,12 @@ import {
   ArrowUpRight,
   Banknote,
   Calculator,
+  Check,
   CheckCircle2,
   ChevronDown,
   Clock3,
   Download,
+  Equal,
   FileCheck2,
   FileSpreadsheet,
   FileText,
@@ -20,9 +22,11 @@ import {
   Plus,
   ReceiptText,
   RefreshCw,
+  RotateCcw,
   Trash2,
   UploadCloud,
   Wallet,
+  X,
 } from 'lucide-react';
 import { useOAStore } from '@/store/OAStoreContext';
 import { Drawer, DrawerKvGrid, DrawerSection } from '@/components/common/Drawer';
@@ -32,6 +36,7 @@ import {
   ActionPill,
   AvatarChip,
   DataTableCard,
+  EmptyState,
   FilterPillGroup,
   FilterToolbar,
   MetricBand,
@@ -41,7 +46,7 @@ import {
   SegmentedTabs,
   TableSkeletonRows,
 } from '@/components/ui/StripeKit';
-import { CodeChip, TableEmptyState } from '@/components/ui/TableKit';
+import { CodeChip } from '@/components/ui/TableKit';
 import { API_MODE } from '@/services/http';
 import { generateIdempotencyKey, createInvoice, listPurchaseOrders, listSalesContracts } from '@/services/api/commerce.api';
 import {
@@ -95,6 +100,35 @@ const RECEIPT_STATUS_LABEL: Record<BankReceiptRecord['status'], string> = {
   allocated: '已完成',
 };
 
+const TAB_TRANSITION = {
+  initial: { opacity: 0, y: 6 },
+  animate: { opacity: 1, y: 0 },
+  exit: { opacity: 0, y: -4 },
+  transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] as const },
+};
+
+const MobileCardSkeleton: React.FC<{ count?: number }> = ({ count = 3 }) => (
+  <div className="divide-y divide-[#EDF2F7] md:hidden" aria-busy="true" aria-label="列表加载中">
+    {Array.from({ length: count }).map((_, i) => (
+      <div key={i} className="space-y-2.5 p-3.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex-1 space-y-1.5">
+            <span className="oa-skeleton block h-4 w-3/5 rounded" />
+            <span className="oa-skeleton block h-3 w-2/5 rounded" />
+          </div>
+          <span className="oa-skeleton h-5 w-14 shrink-0 rounded-full" />
+        </div>
+        <span className="oa-skeleton block h-9 w-full rounded-lg" />
+        <div className="flex justify-end gap-2">
+          <span className="oa-skeleton h-7 w-20 rounded-lg" />
+        </div>
+      </div>
+    ))}
+  </div>
+);
+
+type AgingBucketKey = 'all' | 'notDue' | 'd1_30' | 'd31_60' | 'd61_90' | 'd90Plus';
+
 export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
   defaultTab = 'bank-pool',
   onSwitchToContracts,
@@ -122,14 +156,17 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
     items: [],
   });
   const [agingFilter, setAgingFilter] = useState<'all' | 'overdue' | 'high'>('all');
+  const [agingBucketFilter, setAgingBucketFilter] = useState<AgingBucketKey>('all');
   const [agingLoading, setAgingLoading] = useState(false);
   const [downloadingDunningId, setDownloadingDunningId] = useState<string | null>(null);
+  const [downloadedDunningId, setDownloadedDunningId] = useState<string | null>(null);
 
   // 提成核算状态
   const [commissions, setCommissions] = useState<CommissionStatementItem[]>([]);
   const [commissionsLoading, setCommissionsLoading] = useState(false);
   const [generatingCommission, setGeneratingCommission] = useState(false);
   const [syncingCommissionId, setSyncingCommissionId] = useState<string | null>(null);
+  const [recentlySyncedId, setRecentlySyncedId] = useState<string | null>(null);
   const [drillCommission, setDrillCommission] = useState<CommissionStatementItem | null>(null);
 
   // 凭证导出菜单
@@ -279,6 +316,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
     return arAging.items.filter((item) => {
       if (agingFilter === 'overdue' && item.overdueDays <= 0) return false;
       if (agingFilter === 'high' && item.overdueDays <= 60) return false;
+      if (agingBucketFilter !== 'all' && Number(item[agingBucketFilter] || 0) <= 0) return false;
       if (
         kw &&
         !item.contractNo.toLowerCase().includes(kw) &&
@@ -289,7 +327,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
       }
       return true;
     });
-  }, [agingFilter, arAging.items, keyword]);
+  }, [agingBucketFilter, agingFilter, arAging.items, keyword]);
 
   const filteredCommissions = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
@@ -415,10 +453,49 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
   );
 
   const allocExceeds = Boolean(allocTarget && allocSum > allocTarget.remainingAmount + 0.01);
+  const allocRemainingAfter = useMemo(
+    () =>
+      allocTarget
+        ? Number((allocTarget.remainingAmount - allocSum).toFixed(2))
+        : 0,
+    [allocSum, allocTarget]
+  );
+  const allocPct = useMemo(() => {
+    if (!allocTarget || allocTarget.remainingAmount <= 0) return 0;
+    return Math.min(100, Math.max(0, Math.round((allocSum / allocTarget.remainingAmount) * 100)));
+  }, [allocSum, allocTarget]);
   const allocHasDuplicate = useMemo(() => {
     const ids = allocRows.map((r) => r.contractId).filter(Boolean);
     return new Set(ids).size !== ids.length;
   }, [allocRows]);
+
+  const handleEvenSplitAlloc = () => {
+    if (!allocTarget || allocRows.length === 0) return;
+    const totalCents = Math.round(allocTarget.remainingAmount * 100);
+    const baseCents = Math.floor(totalCents / allocRows.length);
+    const remainderCents = totalCents - baseCents * allocRows.length;
+    setAllocRows((prev) =>
+      prev.map((row, idx) => ({
+        ...row,
+        amount: (baseCents + (idx === prev.length - 1 ? remainderCents : 0)) / 100,
+      }))
+    );
+  };
+
+  const handleFillRowRemain = (uid: string) => {
+    if (!allocTarget) return;
+    const otherSum = allocRows
+      .filter((r) => r.uid !== uid)
+      .reduce((s, r) => s + Number(r.amount || 0), 0);
+    const fillVal = Math.max(0, Number((allocTarget.remainingAmount - otherSum).toFixed(2)));
+    setAllocRows((prev) => prev.map((r) => (r.uid === uid ? { ...r, amount: fillVal } : r)));
+  };
+
+  const einvoiceTotalDelta = useMemo(() => {
+    if (!parsedInvoice) return 0;
+    const expected = Number((parsedInvoice.amountExclTax + parsedInvoice.taxAmount).toFixed(2));
+    return Number((parsedInvoice.totalAmount - expected).toFixed(2));
+  }, [parsedInvoice]);
 
   const handleConfirmAllocate = async () => {
     if (!allocTarget) return;
@@ -536,6 +613,10 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
     setDownloadingDunningId(item.contractId);
     try {
       await downloadDunningPdf(item);
+      setDownloadedDunningId(item.contractId);
+      window.setTimeout(() => {
+        setDownloadedDunningId((cur) => (cur === item.contractId ? null : cur));
+      }, 2200);
       pushToast(`已下载《对账催款函》${item.contractNo}`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '下载催款函失败', 'error');
@@ -577,6 +658,10 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
       if (drillCommission?.id === item.id) {
         setDrillCommission(res.data);
       }
+      setRecentlySyncedId(item.id);
+      window.setTimeout(() => {
+        setRecentlySyncedId((cur) => (cur === item.id ? null : cur));
+      }, 2800);
       pushToast(`已锁单并同步 ${item.employeeName} 提成至 ${item.periodMonth} 工资条`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '同步工资条失败', 'error');
@@ -587,9 +672,9 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
 
   return (
     <PageShell>
-      {/* 单行核心工具条：页签切换 + 全局财务主操作（零顶部 H1 横幅） */}
-      <FilterToolbar className="flex items-center justify-between gap-2.5 overflow-x-auto tabular-nums">
-        <div className="flex shrink-0 items-center gap-2">
+      {/* 单行核心工具条：页签切换 + 全局财务主操作（1280/1440 单行零挤压，窄屏优雅折行） */}
+      <FilterToolbar className="sticky top-0 z-20 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between tabular-nums">
+        <div className="min-w-0">
           <SegmentedTabs
             layoutId="finance-workspace-tabs"
             value={activeTab}
@@ -597,6 +682,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               setActiveTab(val as FinanceWorkspaceTab);
               setKeyword('');
             }}
+            className="!flex-nowrap overflow-x-auto"
             options={[
               {
                 value: 'bank-pool',
@@ -606,924 +692,1296 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               },
               {
                 value: 'invoices',
-                label: '全局发票台账',
+                label: '发票台账',
                 count: invoices.length || undefined,
                 icon: <ReceiptText className="h-3.5 w-3.5" />,
               },
               {
                 value: 'ar-aging',
-                label: '应收账龄与催款',
+                label: '应收账龄',
                 count: arAging.summary.overdueCount || undefined,
                 icon: <Clock3 className="h-3.5 w-3.5" />,
               },
               {
                 value: 'commissions',
-                label: '回款提成核算',
+                label: '回款提成',
                 icon: <Calculator className="h-3.5 w-3.5" />,
               },
             ]}
           />
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
           {onSwitchToContracts && (
             <button
               type="button"
               onClick={onSwitchToContracts}
-              className="oa-btn-ghost h-8 text-xs"
+              className="oa-btn-ghost hidden h-8 shrink-0 px-2.5 text-xs active:scale-[0.98] sm:inline-flex"
             >
               <ArrowLeftRight className="h-3.5 w-3.5" />
-              <span>切回{contractBoardLabel}</span>
+              <span>{contractBoardLabel}</span>
             </button>
           )}
 
           <button
             type="button"
-            onClick={() => setCreateReceiptOpen(true)}
-            className="oa-btn-brand h-8 text-xs"
+            onClick={() => setEinvoiceOpen(true)}
+            className="oa-btn-subtle h-8 shrink-0 px-2.5 text-xs active:scale-[0.98]"
           >
-            <Plus className="h-3.5 w-3.5" />
-            <span>登记/导入水单</span>
+            <UploadCloud className="h-3.5 w-3.5 text-[#2356D8]" />
+            <span>识别发票</span>
           </button>
+
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            disabled={exportingErp}
+            menu={{
+              items: [
+                { key: 'kingdee', label: '导出金蝶 K3 / 云星空凭证', onClick: () => void handleExportErp('kingdee') },
+                { key: 'yonyou', label: '导出用友 U8 / YonBIP凭证', onClick: () => void handleExportErp('yonyou') },
+                ...(onSwitchToContracts
+                  ? [
+                      { type: 'divider' as const },
+                      { key: 'contracts', label: `切换至${contractBoardLabel}`, onClick: onSwitchToContracts },
+                    ]
+                  : []),
+              ],
+            }}
+          >
+            <button type="button" disabled={exportingErp} className="oa-btn-ghost h-8 shrink-0 px-2.5 text-xs active:scale-[0.98]">
+              {exportingErp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5 text-[#0F8A5F]" />}
+              <span>导出凭证</span>
+              <ChevronDown className="h-3 w-3 opacity-70" />
+            </button>
+          </Dropdown>
 
           <button
             type="button"
-            onClick={() => setEinvoiceOpen(true)}
-            className="oa-btn-subtle h-8 text-xs"
+            onClick={() => setCreateReceiptOpen(true)}
+            className="oa-btn-brand h-8 shrink-0 px-3 text-xs active:scale-[0.98]"
           >
-            <UploadCloud className="h-3.5 w-3.5 text-[#2356D8]" />
-            <span>识别数电发票</span>
+            <Plus className="h-3.5 w-3.5" />
+            <span>登记水单</span>
           </button>
-
-          <Dropdown trigger={['click']} placement="bottomRight" disabled={exportingErp} menu={{
-            items: [
-              { key: 'kingdee', label: '金蝶 K3 / 云星空', onClick: () => void handleExportErp('kingdee') },
-              { key: 'yonyou', label: '用友 U8 / YonBIP', onClick: () => void handleExportErp('yonyou') },
-            ],
-          }}>
-            <button type="button" disabled={exportingErp} className="oa-btn-ghost h-8 text-xs">
-              {exportingErp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5 text-[#0F8A5F]" />}
-              <span>导出金蝶/用友凭证</span>
-              <ChevronDown className="h-3 w-3" />
-            </button>
-          </Dropdown>
         </div>
       </FilterToolbar>
 
-      {/* 动态四格核心指标带 */}
-      {activeTab === 'bank-pool' && (
-        <MetricBand cols={4} className="[&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4">
-          <MetricTile
-            label="待认领/部分核销"
-            value={bankMetrics.pendingCount}
-            unit="笔"
-            subLabel={`公户水单共 ${receipts.length} 笔`}
-            icon={<Banknote className="h-3.5 w-3.5" />}
-            tone={bankMetrics.pendingCount > 0 ? 'amber' : 'emerald'}
-          />
-          <MetricTile
-            label="待分配余额"
-            value={fmtWan(bankMetrics.remainingTotal)}
-            subLabel={fmtMoney(bankMetrics.remainingTotal)}
-            icon={<Wallet className="h-3.5 w-3.5" />}
-            tone="brand"
-          />
-          <MetricTile
-            label="池内到账总额"
-            value={fmtWan(bankMetrics.totalInflow)}
-            subLabel={fmtMoney(bankMetrics.totalInflow)}
-            icon={<Layers className="h-3.5 w-3.5" />}
-            tone="brand"
-          />
-          <MetricTile
-            label="水单核销进度"
-            value={`${bankMetrics.rate}%`}
-            progress={bankMetrics.rate}
-            subLabel="已拆分核销占比"
-            icon={<CheckCircle2 className="h-3.5 w-3.5" />}
-            tone="emerald"
-          />
-        </MetricBand>
-      )}
-
-      {activeTab === 'invoices' && (
-        <MetricBand cols={4} className="[&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4">
-          <MetricTile
-            label="台账发票数"
-            value={invoiceMetrics.count}
-            unit="张"
-            subLabel={`${month} 归档记录`}
-            icon={<ReceiptText className="h-3.5 w-3.5" />}
-            tone="brand"
-          />
-          <MetricTile
-            label="销项价税合计"
-            value={fmtWan(invoiceMetrics.salesTotal)}
-            subLabel={fmtMoney(invoiceMetrics.salesTotal)}
-            icon={<FileCheck2 className="h-3.5 w-3.5" />}
-            tone="emerald"
-          />
-          <MetricTile
-            label="进项价税合计"
-            value={fmtWan(invoiceMetrics.purchaseTotal)}
-            subLabel={fmtMoney(invoiceMetrics.purchaseTotal)}
-            icon={<FileText className="h-3.5 w-3.5" />}
-            tone="brand"
-          />
-          <MetricTile
-            label="销进项税额差"
-            value={fmtMoney(invoiceMetrics.netTax)}
-            subLabel="销项税额减进项税额"
-            icon={<Calculator className="h-3.5 w-3.5" />}
-            tone="amber"
-          />
-        </MetricBand>
-      )}
-
-      {activeTab === 'ar-aging' && (
-        <MetricBand cols={4} className="[&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4">
-          <MetricTile
-            label="应收未收总额"
-            value={fmtWan(arAging.summary.totalUnpaid)}
-            subLabel={fmtMoney(arAging.summary.totalUnpaid)}
-            icon={<Wallet className="h-3.5 w-3.5" />}
-            tone="brand"
-          />
-          <MetricTile
-            label="尚未到期应收"
-            value={fmtWan(arAging.summary.notDue)}
-            subLabel={fmtMoney(arAging.summary.notDue)}
-            icon={<CheckCircle2 className="h-3.5 w-3.5" />}
-            tone="emerald"
-          />
-          <MetricTile
-            label="已逾期应收"
-            value={fmtWan(arAging.summary.totalUnpaid - arAging.summary.notDue)}
-            subLabel={`共 ${arAging.summary.overdueCount} 份逾期合同`}
-            icon={<Clock3 className="h-3.5 w-3.5" />}
-            tone={arAging.summary.overdueCount > 0 ? 'amber' : 'emerald'}
-          />
-          <MetricTile
-            label="逾期 90 天以上"
-            value={fmtWan(arAging.summary.d90Plus)}
-            subLabel={fmtMoney(arAging.summary.d90Plus)}
-            icon={<AlertTriangle className="h-3.5 w-3.5" />}
-            tone={arAging.summary.d90Plus > 0 ? 'rose' : 'emerald'}
-            highlight={arAging.summary.d90Plus > 0}
-          />
-        </MetricBand>
-      )}
-
-      {activeTab === 'commissions' && (
-        <MetricBand cols={4} className="[&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4">
-          <MetricTile
-            label="核算人员"
-            value={commissions.length}
-            unit="人"
-            subLabel={`已锁单同步 ${commissionMetrics.synced} 人`}
-            icon={<Calculator className="h-3.5 w-3.5" />}
-            tone="brand"
-          />
-          <MetricTile
-            label="本月有效回款"
-            value={fmtWan(commissionMetrics.collected)}
-            subLabel={fmtMoney(commissionMetrics.collected)}
-            icon={<Banknote className="h-3.5 w-3.5" />}
-            tone="brand"
-          />
-          <MetricTile
-            label="实收净毛利"
-            value={fmtWan(commissionMetrics.profit)}
-            subLabel="已扣采购成本与项目报销"
-            icon={<Layers className="h-3.5 w-3.5" />}
-            tone="emerald"
-          />
-          <MetricTile
-            label="应发提成合计"
-            value={fmtMoney(commissionMetrics.payout)}
-            subLabel={`${month} 提成核算`}
-            icon={<Wallet className="h-3.5 w-3.5" />}
-            tone="amber"
-          />
-        </MetricBand>
-      )}
-
-      {/* 主体内容区 */}
-      <div className="space-y-4 px-4 pb-8 lg:px-6">
-        {/* ================= TAB 1: 待认领水单 ================= */}
-        {activeTab === 'bank-pool' && (
-          <DataTableCard>
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] px-4 py-3">
-              <FilterPillGroup
-                layoutId="bank-pool-status-filter"
-                value={receiptStatusFilter}
-                onChange={setReceiptStatusFilter}
-                options={[
-                  { value: 'all', label: '全部水单', count: receipts.length },
-                  {
-                    value: 'pending',
-                    label: '待认领',
-                    count: receipts.filter((r) => r.status === 'pending').length,
-                  },
-                  {
-                    value: 'partial',
-                    label: '部分认领',
-                    count: receipts.filter((r) => r.status === 'partial').length,
-                  },
-                  {
-                    value: 'allocated',
-                    label: '已全额核销',
-                    count: receipts.filter((r) => r.status === 'allocated').length,
-                  },
-                ]}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={activeTab} {...TAB_TRANSITION}>
+          {/* 动态四格核心指标带 */}
+          {activeTab === 'bank-pool' && (
+            <MetricBand cols={4}>
+              <MetricTile
+                label="待认领 / 部分核销"
+                value={bankMetrics.pendingCount}
+                unit="笔"
+                subLabel={`公户水单共 ${receipts.length} 笔`}
+                icon={<Banknote className="h-3.5 w-3.5" />}
+                tone={bankMetrics.pendingCount > 0 ? 'amber' : 'emerald'}
+                active={receiptStatusFilter === 'pending'}
+                onClick={() =>
+                  setReceiptStatusFilter((prev) => (prev === 'pending' ? 'all' : 'pending'))
+                }
               />
-              <SearchPillInput
-                value={keyword}
-                onChange={setKeyword}
-                placeholder="搜银行流水号 / 付款方 / 摘要"
-                widthClass="w-full sm:w-64"
+              <MetricTile
+                label="待分配余额"
+                value={fmtWan(bankMetrics.remainingTotal)}
+                subLabel={fmtMoney(bankMetrics.remainingTotal)}
+                icon={<Wallet className="h-3.5 w-3.5" />}
+                tone="brand"
+                highlight
               />
-            </div>
+              <MetricTile
+                label="池内到账总额"
+                value={fmtWan(bankMetrics.totalInflow)}
+                subLabel={fmtMoney(bankMetrics.totalInflow)}
+                icon={<Layers className="h-3.5 w-3.5" />}
+                tone="teal"
+              />
+              <MetricTile
+                label="水单核销进度"
+                value={`${bankMetrics.rate}%`}
+                progress={bankMetrics.rate}
+                subLabel="已拆分核销占比"
+                icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                tone="emerald"
+                active={receiptStatusFilter === 'allocated'}
+                onClick={() =>
+                  setReceiptStatusFilter((prev) => (prev === 'allocated' ? 'all' : 'allocated'))
+                }
+              />
+            </MetricBand>
+          )}
 
-            {/* 桌面端表格 */}
-            <div className="hidden overflow-x-auto md:block">
-              <table className="oa-table w-full text-xs">
-                <thead>
-                  <tr>
-                    <th className="py-2.5 pl-4 pr-3">交易日期</th>
-                    <th className="px-3 py-2.5">银行流水号</th>
-                    <th className="px-3 py-2.5">付款方户名</th>
-                    <th className="px-3 py-2.5">收款账户 / 摘要</th>
-                    <th className="px-3 py-2.5 text-right">到账金额</th>
-                    <th className="px-3 py-2.5 text-right">待认领余额</th>
-                    <th className="px-3 py-2.5">核销状态</th>
-                    <th className="py-2.5 pl-3 pr-4 text-right">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {receiptsLoading ? (
-                    <TableSkeletonRows cols={8} rows={4} />
-                  ) : filteredReceipts.length === 0 ? (
-                    <TableEmptyState colSpan={8} title="暂无匹配的公户水单" />
-                  ) : (
-                    filteredReceipts.map((row) => (
-                      <tr key={row.id} className="oa-row">
-                        <td className="whitespace-nowrap py-3 pl-4 pr-3 font-mono tabular-nums text-slate-600">
-                          {row.tradeDate}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-3">
-                          <CodeChip value={row.bankFlowNo} />
-                        </td>
-                        <td className="px-3 py-3 font-semibold text-slate-900">{row.payerName}</td>
-                        <td className="max-w-[240px] px-3 py-3">
-                          <div className="truncate text-slate-700">{row.bankAccountName}</div>
-                          <div className="mt-0.5 truncate text-[11px] text-slate-400">{row.summary}</div>
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-3 text-right font-mono font-semibold tabular-nums text-slate-900">
-                          {fmtMoney(row.totalAmount)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums">
-                          <span
-                            className={
-                              row.remainingAmount > 0
-                                ? 'font-bold text-[#1D46B8]'
-                                : 'text-slate-400'
-                            }
-                          >
-                            {fmtMoney(row.remainingAmount)}
-                          </span>
-                          {row.allocatedAmount > 0 && (
-                            <div className="text-[10.5px] text-[#0F8A5F]">
-                              已核销 {fmtMoney(row.allocatedAmount)}
+          {activeTab === 'invoices' && (
+            <MetricBand cols={4}>
+              <MetricTile
+                label="台账发票数"
+                value={invoiceMetrics.count}
+                unit="张"
+                subLabel={`${month} 归档记录`}
+                icon={<ReceiptText className="h-3.5 w-3.5" />}
+                tone="brand"
+                active={invoiceDirection === 'all'}
+                onClick={() => setInvoiceDirection('all')}
+              />
+              <MetricTile
+                label="销项价税合计"
+                value={fmtWan(invoiceMetrics.salesTotal)}
+                subLabel={fmtMoney(invoiceMetrics.salesTotal)}
+                icon={<FileCheck2 className="h-3.5 w-3.5" />}
+                tone="emerald"
+                active={invoiceDirection === 'sales'}
+                onClick={() =>
+                  setInvoiceDirection((prev) => (prev === 'sales' ? 'all' : 'sales'))
+                }
+              />
+              <MetricTile
+                label="进项价税合计"
+                value={fmtWan(invoiceMetrics.purchaseTotal)}
+                subLabel={fmtMoney(invoiceMetrics.purchaseTotal)}
+                icon={<FileText className="h-3.5 w-3.5" />}
+                tone="teal"
+                active={invoiceDirection === 'purchase'}
+                onClick={() =>
+                  setInvoiceDirection((prev) => (prev === 'purchase' ? 'all' : 'purchase'))
+                }
+              />
+              <MetricTile
+                label="销进项税额差"
+                value={fmtMoney(invoiceMetrics.netTax)}
+                subLabel="销项税额减进项税额"
+                icon={<Calculator className="h-3.5 w-3.5" />}
+                tone="amber"
+              />
+            </MetricBand>
+          )}
+
+          {activeTab === 'ar-aging' && (
+            <MetricBand cols={4}>
+              <MetricTile
+                label="应收未收总额"
+                value={fmtWan(arAging.summary.totalUnpaid)}
+                subLabel={fmtMoney(arAging.summary.totalUnpaid)}
+                icon={<Wallet className="h-3.5 w-3.5" />}
+                tone="brand"
+                active={agingFilter === 'all' && agingBucketFilter === 'all'}
+                onClick={() => {
+                  setAgingFilter('all');
+                  setAgingBucketFilter('all');
+                }}
+              />
+              <MetricTile
+                label="尚未到期应收"
+                value={fmtWan(arAging.summary.notDue)}
+                subLabel={fmtMoney(arAging.summary.notDue)}
+                icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                tone="emerald"
+                active={agingBucketFilter === 'notDue'}
+                onClick={() => {
+                  setAgingFilter('all');
+                  setAgingBucketFilter((prev) => (prev === 'notDue' ? 'all' : 'notDue'));
+                }}
+              />
+              <MetricTile
+                label="已逾期应收"
+                value={fmtWan(arAging.summary.totalUnpaid - arAging.summary.notDue)}
+                subLabel={`共 ${arAging.summary.overdueCount} 份逾期合同`}
+                icon={<Clock3 className="h-3.5 w-3.5" />}
+                tone={arAging.summary.overdueCount > 0 ? 'amber' : 'emerald'}
+                active={agingFilter === 'overdue' && agingBucketFilter === 'all'}
+                onClick={() => {
+                  setAgingBucketFilter('all');
+                  setAgingFilter((prev) => (prev === 'overdue' ? 'all' : 'overdue'));
+                }}
+              />
+              <MetricTile
+                label="逾期 90 天以上"
+                value={fmtWan(arAging.summary.d90Plus)}
+                subLabel={fmtMoney(arAging.summary.d90Plus)}
+                icon={<AlertTriangle className="h-3.5 w-3.5" />}
+                tone={arAging.summary.d90Plus > 0 ? 'rose' : 'emerald'}
+                highlight={arAging.summary.d90Plus > 0}
+                active={agingBucketFilter === 'd90Plus'}
+                onClick={() => {
+                  setAgingFilter('all');
+                  setAgingBucketFilter((prev) => (prev === 'd90Plus' ? 'all' : 'd90Plus'));
+                }}
+              />
+            </MetricBand>
+          )}
+
+          {activeTab === 'commissions' && (
+            <MetricBand cols={4}>
+              <MetricTile
+                label="核算人员"
+                value={commissions.length}
+                unit="人"
+                subLabel={`已锁单同步 ${commissionMetrics.synced} 人`}
+                icon={<Calculator className="h-3.5 w-3.5" />}
+                tone="brand"
+              />
+              <MetricTile
+                label="本月有效回款"
+                value={fmtWan(commissionMetrics.collected)}
+                subLabel={fmtMoney(commissionMetrics.collected)}
+                icon={<Banknote className="h-3.5 w-3.5" />}
+                tone="teal"
+              />
+              <MetricTile
+                label="实收净毛利"
+                value={fmtWan(commissionMetrics.profit)}
+                subLabel="已扣采购成本与项目报销"
+                icon={<Layers className="h-3.5 w-3.5" />}
+                tone="emerald"
+              />
+              <MetricTile
+                label="应发提成合计"
+                value={fmtMoney(commissionMetrics.payout)}
+                subLabel={`${month} 提成核算`}
+                icon={<Wallet className="h-3.5 w-3.5" />}
+                tone="amber"
+                highlight
+              />
+            </MetricBand>
+          )}
+
+          {/* 主体内容区（与 MetricBand 严格对齐 px-3 sm:px-4 lg:px-6） */}
+          <div className="space-y-3.5 px-3 pb-8 sm:px-4 lg:px-6">
+            {/* ================= TAB 1: 待认领水单 ================= */}
+            {activeTab === 'bank-pool' && (
+              <DataTableCard className="!mx-0 !my-0">
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] px-3.5 py-2.5 sm:px-5 sm:py-3">
+                  <FilterPillGroup
+                    layoutId="bank-pool-status-filter"
+                    value={receiptStatusFilter}
+                    onChange={setReceiptStatusFilter}
+                    options={[
+                      { value: 'all', label: '全部水单', count: receipts.length },
+                      {
+                        value: 'pending',
+                        label: '待认领',
+                        count: receipts.filter((r) => r.status === 'pending').length,
+                      },
+                      {
+                        value: 'partial',
+                        label: '部分认领',
+                        count: receipts.filter((r) => r.status === 'partial').length,
+                      },
+                      {
+                        value: 'allocated',
+                        label: '已结清',
+                        count: receipts.filter((r) => r.status === 'allocated').length,
+                      },
+                    ]}
+                  />
+                  <SearchPillInput
+                    value={keyword}
+                    onChange={setKeyword}
+                    placeholder="搜银行流水号 / 付款方 / 摘要"
+                    widthClass="w-full sm:w-64"
+                  />
+                </div>
+
+                {/* 桌面端表格 */}
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="oa-table w-full text-xs">
+                    <thead>
+                      <tr>
+                        <th className="py-2.5 pl-5 pr-3">交易日期</th>
+                        <th className="px-3 py-2.5">银行流水号</th>
+                        <th className="px-3 py-2.5">付款方户名</th>
+                        <th className="px-3 py-2.5">收款账户 / 摘要</th>
+                        <th className="px-3 py-2.5 text-right">到账金额</th>
+                        <th className="px-3 py-2.5 text-right">待认领余额</th>
+                        <th className="px-3 py-2.5">核销状态</th>
+                        <th className="py-2.5 pl-3 pr-5 text-right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {receiptsLoading ? (
+                        <TableSkeletonRows cols={8} rows={5} />
+                      ) : filteredReceipts.length === 0 ? (
+                        <tr>
+                          <td colSpan={8}>
+                            <EmptyState
+                              icon={<Banknote className="h-5 w-5 text-[#2356D8]" />}
+                              title={keyword || receiptStatusFilter !== 'all' ? '未找到匹配的公户水单' : '暂无公户水单记录'}
+                              action={
+                                keyword || receiptStatusFilter !== 'all' ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setKeyword('');
+                                      setReceiptStatusFilter('all');
+                                    }}
+                                    className="oa-btn-ghost h-8 px-3 text-xs"
+                                  >
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                    重置筛选
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setCreateReceiptOpen(true)}
+                                    className="oa-btn-brand h-8 px-3.5 text-xs"
+                                  >
+                                    <Plus className="h-3.5 w-3.5" />
+                                    登记首笔水单
+                                  </button>
+                                )
+                              }
+                            />
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredReceipts.map((row) => (
+                          <tr key={row.id} className="oa-row">
+                            <td className="whitespace-nowrap py-3 pl-5 pr-3 font-mono tabular-nums text-slate-600">
+                              {row.tradeDate}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-3">
+                              <CodeChip value={row.bankFlowNo} />
+                            </td>
+                            <td className="max-w-[220px] truncate px-3 py-3 font-semibold text-slate-900">
+                              {row.payerName}
+                            </td>
+                            <td className="max-w-[240px] px-3 py-3">
+                              <div className="truncate text-slate-700">{row.bankAccountName}</div>
+                              <div className="mt-0.5 truncate text-[11px] text-slate-400">{row.summary}</div>
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-3 text-right font-mono font-semibold tabular-nums text-slate-900">
+                              {fmtMoney(row.totalAmount)}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums">
+                              <span
+                                className={
+                                  row.remainingAmount > 0
+                                    ? 'font-bold text-[#1D46B8]'
+                                    : 'text-slate-400'
+                                }
+                              >
+                                {fmtMoney(row.remainingAmount)}
+                              </span>
+                              {row.allocatedAmount > 0 && (
+                                <div className="text-[10.5px] text-[#0F8A5F]">
+                                  已核销 {fmtMoney(row.allocatedAmount)}
+                                </div>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-3">
+                              <StatusBadge value={RECEIPT_STATUS_LABEL[row.status]} />
+                            </td>
+                            <td className="whitespace-nowrap py-3 pl-3 pr-5 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                {row.allocations.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setHistoryReceipt(row)}
+                                    className="oa-btn-ghost h-7 px-2 text-[11px] active:scale-[0.98]"
+                                  >
+                                    明细 ({row.allocations.length})
+                                  </button>
+                                )}
+                                {row.remainingAmount > 0 ? (
+                                  <ActionPill variant="brand" onClick={() => openAllocateModal(row)}>
+                                    拆分认领
+                                  </ActionPill>
+                                ) : (
+                                  <span className="text-[11px] font-medium text-[#0F8A5F]">已结清</span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* 手机端卡片流 */}
+                {receiptsLoading ? (
+                  <MobileCardSkeleton count={3} />
+                ) : (
+                  <div className="divide-y divide-[#EDF2F7] md:hidden">
+                    {filteredReceipts.length === 0 ? (
+                      <EmptyState
+                        icon={<Banknote className="h-5 w-5 text-[#2356D8]" />}
+                        title={keyword || receiptStatusFilter !== 'all' ? '未找到匹配水单' : '暂无公户水单'}
+                        action={
+                          keyword || receiptStatusFilter !== 'all' ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setKeyword('');
+                                setReceiptStatusFilter('all');
+                              }}
+                              className="oa-btn-ghost h-8 px-3 text-xs"
+                            >
+                              重置筛选
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setCreateReceiptOpen(true)}
+                              className="oa-btn-brand h-8 px-3.5 text-xs"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              登记水单
+                            </button>
+                          )
+                        }
+                      />
+                    ) : (
+                      filteredReceipts.map((row) => (
+                        <div key={row.id} className="space-y-2.5 p-3.5 text-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate font-semibold text-slate-900">{row.payerName}</div>
+                              <div className="mt-0.5 truncate font-mono text-[11px] tabular-nums text-slate-400">
+                                {row.tradeDate} · {row.bankFlowNo}
+                              </div>
                             </div>
+                            <StatusBadge value={RECEIPT_STATUS_LABEL[row.status]} />
+                          </div>
+                          {row.summary && (
+                            <div className="truncate text-[11.5px] text-slate-500">{row.summary}</div>
                           )}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-3">
-                          <StatusBadge value={RECEIPT_STATUS_LABEL[row.status]} />
-                        </td>
-                        <td className="whitespace-nowrap py-3 pl-3 pr-4 text-right">
-                          <div className="inline-flex items-center gap-1.5">
+                          <div className="flex items-center justify-between border-y border-[#EDF2F7] py-2 font-mono tabular-nums">
+                            <div>
+                              <span className="font-sans text-[11px] text-slate-400">到账 </span>
+                              <span className="font-semibold text-slate-800">{fmtMoney(row.totalAmount)}</span>
+                            </div>
+                            <div>
+                              <span className="font-sans text-[11px] text-slate-400">余额 </span>
+                              <span className={row.remainingAmount > 0 ? 'font-bold text-[#1D46B8]' : 'text-slate-400'}>
+                                {fmtMoney(row.remainingAmount)}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-end gap-2">
                             {row.allocations.length > 0 && (
                               <button
                                 type="button"
                                 onClick={() => setHistoryReceipt(row)}
-                                className="oa-btn-ghost h-7 px-2 text-[11px]"
+                                className="oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98]"
                               >
                                 明细 ({row.allocations.length})
                               </button>
                             )}
                             {row.remainingAmount > 0 ? (
-                              <ActionPill variant="brand" onClick={() => openAllocateModal(row)}>
+                              <button
+                                type="button"
+                                onClick={() => openAllocateModal(row)}
+                                className="oa-btn-brand h-8 px-3 text-xs active:scale-[0.98]"
+                              >
                                 拆分认领
-                              </ActionPill>
+                              </button>
                             ) : (
-                              <span className="text-[11px] text-slate-400">已结清</span>
+                              <span className="text-[11px] font-medium text-[#0F8A5F]">已结清</span>
                             )}
                           </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            {/* 手机端卡片流 */}
-            <div className="divide-y divide-[#EDF2F7] md:hidden">
-              {filteredReceipts.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-400">暂无匹配的公户水单</div>
-              ) : (
-                filteredReceipts.map((row) => (
-                  <div key={row.id} className="space-y-2 p-3.5 text-xs">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="truncate font-semibold text-slate-900">{row.payerName}</div>
-                        <div className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-400">
-                          {row.tradeDate} · {row.bankFlowNo}
                         </div>
-                      </div>
-                      <StatusBadge value={RECEIPT_STATUS_LABEL[row.status]} />
-                    </div>
-                    <div className="flex items-center justify-between rounded-lg bg-[#F7F9FC] px-3 py-2 font-mono tabular-nums">
-                      <div>
-                        <span className="text-[10.5px] text-slate-400">到账 </span>
-                        <span className="font-semibold text-slate-800">{fmtMoney(row.totalAmount)}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10.5px] text-slate-400">余额 </span>
-                        <span className="font-bold text-[#1D46B8]">{fmtMoney(row.remainingAmount)}</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-end gap-2">
-                      {row.allocations.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setHistoryReceipt(row)}
-                          className="oa-btn-ghost h-8 px-2.5 text-xs"
-                        >
-                          核销明细 ({row.allocations.length})
-                        </button>
-                      )}
-                      {row.remainingAmount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => openAllocateModal(row)}
-                          className="oa-btn-brand h-8 px-3 text-xs"
-                        >
-                          拆分认领
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </DataTableCard>
-        )}
-
-        {/* ================= TAB 2: 全局发票台账 ================= */}
-        {activeTab === 'invoices' && (
-          <div className="space-y-4">
-            {/* 精简拖拽识别条 */}
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setEinvoiceDragging(true);
-              }}
-              onDragLeave={() => setEinvoiceDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setEinvoiceDragging(false);
-                const f = e.dataTransfer.files?.[0];
-                if (f) void handleEinvoiceFile(f);
-              }}
-              onClick={() => einvoiceInputRef.current?.click()}
-              className={`flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed px-4 py-3 text-xs transition ${
-                einvoiceDragging
-                  ? 'border-[#2356D8] bg-[#EEF3FF]'
-                  : 'border-[#CBD5E1] bg-white hover:border-[#2356D8] hover:bg-[#F8FAFF]'
-              }`}
-            >
-              <div className="flex items-center gap-2.5">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#2356D8]">
-                  {einvoiceParsing ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <UploadCloud className="h-4 w-4" />
-                  )}
-                </span>
-                <div>
-                  <div className="font-semibold text-slate-900">
-                    拖拽数电发票 .pdf / .xml 至此，或点击选择文件
-                  </div>
-                </div>
-              </div>
-              <span className="oa-btn-subtle h-7 px-2.5 text-[11px]">选择文件</span>
-            </div>
-
-            <DataTableCard>
-              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] px-4 py-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <FilterPillGroup
-                    layoutId="invoice-direction-filter"
-                    value={invoiceDirection}
-                    onChange={(v) => setInvoiceDirection(v as 'all' | 'sales' | 'purchase')}
-                    options={[
-                      { value: 'all', label: '全部发票', count: invoices.length },
-                      {
-                        value: 'sales',
-                        label: '销项发票',
-                        count: invoices.filter((i) => i.direction === 'sales').length,
-                      },
-                      {
-                        value: 'purchase',
-                        label: '进项发票',
-                        count: invoices.filter((i) => i.direction === 'purchase').length,
-                      },
-                    ]}
-                  />
-                  <input
-                    type="month"
-                    value={month}
-                    onChange={(e) => setMonth(e.target.value)}
-                    className="oa-input h-8 w-36 text-xs tabular-nums"
-                  />
-                </div>
-                <SearchPillInput
-                  value={keyword}
-                  onChange={setKeyword}
-                  placeholder="搜发票号 / 抬头 / 合同号"
-                  widthClass="w-full sm:w-64"
-                />
-              </div>
-
-              <div className="hidden overflow-x-auto md:block">
-                <table className="oa-table w-full text-xs">
-                  <thead>
-                    <tr>
-                      <th className="py-2.5 pl-4 pr-3">方向</th>
-                      <th className="px-3 py-2.5">发票号码</th>
-                      <th className="px-3 py-2.5">{API_MODE === 'remote' ? '登记日期' : '开票日期'}</th>
-                      <th className="px-3 py-2.5">购/销对方抬头</th>
-                      <th className="px-3 py-2.5">关联合同</th>
-                      <th className="px-3 py-2.5 text-right">税率</th>
-                      <th className="px-3 py-2.5 text-right">不含税金额</th>
-                      <th className="px-3 py-2.5 text-right">税额</th>
-                      <th className="px-3 py-2.5 text-right">价税合计</th>
-                      <th className="py-2.5 pl-3 pr-4">状态</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {invoicesLoading ? (
-                      <TableSkeletonRows cols={10} rows={4} />
-                    ) : filteredInvoices.length === 0 ? (
-                      <TableEmptyState colSpan={10} title="当月暂无匹配发票记录" />
-                    ) : (
-                      filteredInvoices.map((inv) => (
-                        <tr key={inv.id} className="oa-row">
-                          <td className="whitespace-nowrap py-3 pl-4 pr-3">
-                            <span
-                              className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
-                                inv.direction === 'sales'
-                                  ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
-                                  : 'bg-cyan-50 text-[#0E7490] ring-cyan-200'
-                              }`}
-                            >
-                              {inv.direction === 'sales' ? '销项' : '进项'}
-                            </span>
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3">
-                            <CodeChip value={inv.invoiceNo} />
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 font-mono tabular-nums text-slate-600">
-                            {inv.issueDate}
-                          </td>
-                          <td className="max-w-[220px] truncate px-3 py-3 font-semibold text-slate-900">
-                            {inv.counterpartyName}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-slate-500">
-                            {inv.contractNo || '—'}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-slate-600">
-                            {inv.taxRate}%
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-slate-700">
-                            {fmtMoney(inv.amountExclTax)}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-slate-600">
-                            {fmtMoney(inv.taxAmount)}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono font-bold tabular-nums text-slate-900">
-                            {fmtMoney(inv.totalAmount)}
-                          </td>
-                          <td className="whitespace-nowrap py-3 pl-3 pr-4">
-                            <StatusBadge value={inv.status === '已认证抵扣' ? '已完成' : '已审批'} />
-                          </td>
-                        </tr>
                       ))
                     )}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="divide-y divide-[#EDF2F7] md:hidden">
-                {filteredInvoices.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-slate-400">当月暂无发票记录</div>
-                ) : (
-                  filteredInvoices.map((inv) => (
-                    <div key={inv.id} className="space-y-1.5 p-3.5 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-900">{inv.counterpartyName}</span>
-                        <span className="font-mono font-bold tabular-nums text-[#1D46B8]">
-                          {fmtMoney(inv.totalAmount)}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-500">
-                        <span>{inv.direction === 'sales' ? '销项' : '进项'}</span>
-                        <span>{inv.invoiceNo}</span>
-                        <span>{inv.issueDate}</span>
-                        <span>税率 {inv.taxRate}%</span>
-                      </div>
-                    </div>
-                  ))
+                  </div>
                 )}
-              </div>
-            </DataTableCard>
-          </div>
-        )}
+              </DataTableCard>
+            )}
 
-        {/* ================= TAB 3: 应收账龄与催款 ================= */}
-        {activeTab === 'ar-aging' && (
-          <div className="space-y-4">
-            {/* 五档账龄结构条 */}
-            <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-slate-800">应收账龄分布</span>
-                <span className="font-mono tabular-nums text-slate-500">
-                  总未收 {fmtMoney(arAging.summary.totalUnpaid)}
-                </span>
-              </div>
-              <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-                {[
-                  { key: 'notDue', val: arAging.summary.notDue, cls: 'bg-[#0F8A5F]' },
-                  { key: 'd1_30', val: arAging.summary.d1_30, cls: 'bg-[#2356D8]' },
-                  { key: 'd31_60', val: arAging.summary.d31_60, cls: 'bg-[#D97706]' },
-                  { key: 'd61_90', val: arAging.summary.d61_90, cls: 'bg-[#EA580C]' },
-                  { key: 'd90Plus', val: arAging.summary.d90Plus, cls: 'bg-[#DC2626]' },
-                ].map((seg) => {
-                  const pct =
-                    arAging.summary.totalUnpaid > 0
-                      ? (seg.val / arAging.summary.totalUnpaid) * 100
-                      : 0;
-                  if (pct <= 0) return null;
-                  return <div key={seg.key} style={{ width: `${pct}%` }} className={seg.cls} />;
-                })}
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-2 text-[11.5px] sm:grid-cols-5">
-                {[
-                  { label: '未到期', val: arAging.summary.notDue, dot: 'bg-[#0F8A5F]' },
-                  { label: '1-30 天', val: arAging.summary.d1_30, dot: 'bg-[#2356D8]' },
-                  { label: '31-60 天', val: arAging.summary.d31_60, dot: 'bg-[#D97706]' },
-                  { label: '61-90 天', val: arAging.summary.d61_90, dot: 'bg-[#EA580C]' },
-                  { label: '90 天+', val: arAging.summary.d90Plus, dot: 'bg-[#DC2626]' },
-                ].map((b) => (
-                  <div key={b.label} className="flex items-center justify-between rounded-lg bg-[#F7F9FC] px-2.5 py-1.5">
-                    <span className="inline-flex items-center gap-1.5 text-slate-600">
-                      <span className={`h-2 w-2 rounded-full ${b.dot}`} />
-                      {b.label}
+            {/* ================= TAB 2: 全局发票台账 ================= */}
+            {activeTab === 'invoices' && (
+              <div className="space-y-3.5">
+                {/* 拖拽识别条 */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      einvoiceInputRef.current?.click();
+                    }
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setEinvoiceDragging(true);
+                  }}
+                  onDragLeave={() => setEinvoiceDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setEinvoiceDragging(false);
+                    const f = e.dataTransfer.files?.[0];
+                    if (f) void handleEinvoiceFile(f);
+                  }}
+                  onClick={() => einvoiceInputRef.current?.click()}
+                  className={`flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed px-4 py-3 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
+                    einvoiceDragging
+                      ? 'border-[#2356D8] bg-[#EEF3FF] shadow-[0_0_0_3px_rgba(35,86,216,0.10)]'
+                      : 'border-[#CBD5E1] bg-white hover:border-[#2356D8] hover:bg-[#F8FAFF]'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]">
+                      {einvoiceParsing ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <UploadCloud className="h-4 w-4" />
+                      )}
                     </span>
-                    <span className="font-mono font-semibold tabular-nums text-slate-900">
-                      {fmtWan(b.val)}
-                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold text-slate-900">
+                        {einvoiceParsing ? '正在提取票面信息…' : '拖入数电发票 PDF / XML 快速识别入账'}
+                      </div>
+                    </div>
                   </div>
-                ))}
-              </div>
-            </div>
+                  <span className="oa-btn-subtle h-7 shrink-0 px-2.5 text-[11px]">选择文件</span>
+                </div>
 
-            <DataTableCard>
-              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] px-4 py-3">
-                <FilterPillGroup
-                  layoutId="ar-aging-filter"
-                  value={agingFilter}
-                  onChange={(v) => setAgingFilter(v as 'all' | 'overdue' | 'high')}
-                  options={[
-                    { value: 'all', label: '全部应收', count: arAging.items.length },
-                    {
-                      value: 'overdue',
-                      label: '已逾期',
-                      count: arAging.items.filter((i) => i.overdueDays > 0).length,
-                    },
-                    {
-                      value: 'high',
-                      label: '高危 60天+',
-                      count: arAging.items.filter((i) => i.overdueDays > 60).length,
-                    },
-                  ]}
-                />
-                <SearchPillInput
-                  value={keyword}
-                  onChange={setKeyword}
-                  placeholder="搜合同号 / 客户 / 负责人"
-                  widthClass="w-full sm:w-64"
-                />
-              </div>
+                <DataTableCard className="!mx-0 !my-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] px-3.5 py-2.5 sm:px-5 sm:py-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <FilterPillGroup
+                        layoutId="invoice-direction-filter"
+                        value={invoiceDirection}
+                        onChange={(v) => setInvoiceDirection(v as 'all' | 'sales' | 'purchase')}
+                        options={[
+                          { value: 'all', label: '全部发票', count: invoices.length },
+                          {
+                            value: 'sales',
+                            label: '销项',
+                            count: invoices.filter((i) => i.direction === 'sales').length,
+                          },
+                          {
+                            value: 'purchase',
+                            label: '进项',
+                            count: invoices.filter((i) => i.direction === 'purchase').length,
+                          },
+                        ]}
+                      />
+                      <input
+                        type="month"
+                        aria-label="筛选发票月份"
+                        value={month}
+                        onChange={(e) => setMonth(e.target.value)}
+                        className="oa-input h-8 w-36 text-xs tabular-nums"
+                      />
+                    </div>
+                    <SearchPillInput
+                      value={keyword}
+                      onChange={setKeyword}
+                      placeholder="搜发票号 / 抬头 / 合同号"
+                      widthClass="w-full sm:w-64"
+                    />
+                  </div>
 
-              <div className="hidden overflow-x-auto md:block">
-                <table className="oa-table w-full text-xs">
-                  <thead>
-                    <tr>
-                      <th className="py-2.5 pl-4 pr-3">合同编号</th>
-                      <th className="px-3 py-2.5">客户与合同名称</th>
-                      <th className="px-3 py-2.5">负责人</th>
-                      <th className="px-3 py-2.5 text-right">未到期</th>
-                      <th className="px-3 py-2.5 text-right">1-30天</th>
-                      <th className="px-3 py-2.5 text-right">31-60天</th>
-                      <th className="px-3 py-2.5 text-right">61-90天</th>
-                      <th className="px-3 py-2.5 text-right">90天+</th>
-                      <th className="py-2.5 pl-3 pr-4 text-right">催款函</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {agingLoading ? (
-                      <TableSkeletonRows cols={9} rows={4} />
-                    ) : filteredAging.length === 0 ? (
-                      <TableEmptyState colSpan={9} title="当前筛选下无应收账款" />
-                    ) : (
-                      filteredAging.map((row) => (
-                        <tr key={row.contractId} className="oa-row">
-                          <td className="whitespace-nowrap py-3 pl-4 pr-3">
-                            <CodeChip value={row.contractNo} />
-                            <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-slate-400">
-                              到期 {row.dueDate}
-                            </div>
-                          </td>
-                          <td className="max-w-[240px] px-3 py-3">
-                            <div className="truncate font-semibold text-slate-900">{row.customerName}</div>
-                            <div className="mt-0.5 truncate text-[11px] text-slate-500">
-                              {row.contractTitle}
-                            </div>
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3">
-                            <AvatarChip name={row.salesOwner || '未分配'} showName size="sm" />
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-[#0F8A5F]">
-                            {row.notDue > 0 ? fmtMoney(row.notDue) : '—'}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-[#1D46B8]">
-                            {row.d1_30 > 0 ? fmtMoney(row.d1_30) : '—'}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-[#B45309]">
-                            {row.d31_60 > 0 ? fmtMoney(row.d31_60) : '—'}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-[#C2410C]">
-                            {row.d61_90 > 0 ? fmtMoney(row.d61_90) : '—'}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono font-bold tabular-nums text-[#DC2626]">
-                            {row.d90Plus > 0 ? fmtMoney(row.d90Plus) : '—'}
-                          </td>
-                          <td className="whitespace-nowrap py-3 pl-3 pr-4 text-right">
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="oa-table w-full text-xs">
+                      <thead>
+                        <tr>
+                          <th className="py-2.5 pl-5 pr-3">方向</th>
+                          <th className="px-3 py-2.5">发票号码</th>
+                          <th className="px-3 py-2.5">{API_MODE === 'remote' ? '登记日期' : '开票日期'}</th>
+                          <th className="px-3 py-2.5">购 / 销对方抬头</th>
+                          <th className="px-3 py-2.5">关联合同</th>
+                          <th className="px-3 py-2.5 text-right">税率</th>
+                          <th className="px-3 py-2.5 text-right">不含税金额</th>
+                          <th className="px-3 py-2.5 text-right">税额</th>
+                          <th className="px-3 py-2.5 text-right">价税合计</th>
+                          <th className="py-2.5 pl-3 pr-5">状态</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {invoicesLoading ? (
+                          <TableSkeletonRows cols={10} rows={5} />
+                        ) : filteredInvoices.length === 0 ? (
+                          <tr>
+                            <td colSpan={10}>
+                              <EmptyState
+                                icon={<ReceiptText className="h-5 w-5 text-[#2356D8]" />}
+                                title={`${month} 暂无匹配发票记录`}
+                                action={
+                                  keyword || invoiceDirection !== 'all' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setKeyword('');
+                                        setInvoiceDirection('all');
+                                      }}
+                                      className="oa-btn-ghost h-8 px-3 text-xs"
+                                    >
+                                      <RotateCcw className="h-3.5 w-3.5" />
+                                      重置筛选
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEinvoiceOpen(true)}
+                                      className="oa-btn-brand h-8 px-3.5 text-xs"
+                                    >
+                                      <UploadCloud className="h-3.5 w-3.5" />
+                                      识别数电发票
+                                    </button>
+                                  )
+                                }
+                              />
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredInvoices.map((inv) => (
+                            <tr key={inv.id} className="oa-row">
+                              <td className="whitespace-nowrap py-3 pl-5 pr-3">
+                                <span
+                                  className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
+                                    inv.direction === 'sales'
+                                      ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
+                                      : 'bg-cyan-50 text-[#0E7490] ring-cyan-200'
+                                  }`}
+                                >
+                                  {inv.direction === 'sales' ? '销项' : '进项'}
+                                </span>
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3">
+                                <CodeChip value={inv.invoiceNo} />
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3 font-mono tabular-nums text-slate-600">
+                                {inv.issueDate}
+                              </td>
+                              <td className="max-w-[220px] truncate px-3 py-3 font-semibold text-slate-900">
+                                {inv.counterpartyName}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-slate-500">
+                                {inv.contractNo ? <CodeChip value={inv.contractNo} /> : '—'}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-slate-600">
+                                {inv.taxRate}%
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-slate-700">
+                                {fmtMoney(inv.amountExclTax)}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-slate-600">
+                                {fmtMoney(inv.taxAmount)}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3 text-right font-mono font-bold tabular-nums text-slate-900">
+                                {fmtMoney(inv.totalAmount)}
+                              </td>
+                              <td className="whitespace-nowrap py-3 pl-3 pr-5">
+                                <StatusBadge value={inv.status === '已认证抵扣' ? '已完成' : '已审批'} />
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {invoicesLoading ? (
+                    <MobileCardSkeleton count={3} />
+                  ) : (
+                    <div className="divide-y divide-[#EDF2F7] md:hidden">
+                      {filteredInvoices.length === 0 ? (
+                        <EmptyState
+                          icon={<ReceiptText className="h-5 w-5 text-[#2356D8]" />}
+                          title={`${month} 暂无发票记录`}
+                          action={
                             <button
                               type="button"
-                              disabled={downloadingDunningId === row.contractId}
-                              onClick={() => void handleDownloadDunning(row)}
-                              className="oa-btn-subtle h-7 px-2.5 text-[11px]"
+                              onClick={() => setEinvoiceOpen(true)}
+                              className="oa-btn-brand h-8 px-3.5 text-xs"
                             >
-                              {downloadingDunningId === row.contractId ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Download className="h-3 w-3 text-[#2356D8]" />
-                              )}
-                              <span>对账催款函</span>
+                              <UploadCloud className="h-3.5 w-3.5" />
+                              识别数电发票
                             </button>
+                          }
+                        />
+                      ) : (
+                        filteredInvoices.map((inv) => (
+                          <div key={inv.id} className="space-y-2 p-3.5 text-xs">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-semibold text-slate-900">
+                                  {inv.counterpartyName}
+                                </div>
+                                <div className="mt-0.5 truncate font-mono text-[11px] tabular-nums text-slate-400">
+                                  {inv.invoiceNo} · {inv.issueDate}
+                                </div>
+                              </div>
+                              <span className="shrink-0 font-mono font-bold tabular-nums text-[#1D46B8]">
+                                {fmtMoney(inv.totalAmount)}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset ${
+                                    inv.direction === 'sales'
+                                      ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
+                                      : 'bg-cyan-50 text-[#0E7490] ring-cyan-200'
+                                  }`}
+                                >
+                                  {inv.direction === 'sales' ? '销项' : '进项'}
+                                </span>
+                                <span className="font-mono tabular-nums">税率 {inv.taxRate}%</span>
+                                <span className="font-mono tabular-nums">税额 {fmtMoney(inv.taxAmount)}</span>
+                              </div>
+                              <StatusBadge value={inv.status === '已认证抵扣' ? '已完成' : '已审批'} />
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </DataTableCard>
+              </div>
+            )}
+
+            {/* ================= TAB 3: 应收账龄与催款 ================= */}
+            {activeTab === 'ar-aging' && (
+              <div className="space-y-3.5">
+                {/* 五档账龄结构条（支持点击任意分桶筛选下表） */}
+                <div className="rounded-xl border border-[#DCE4F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-900">账龄结构分布</span>
+                      {agingBucketFilter !== 'all' && (
+                        <button
+                          type="button"
+                          onClick={() => setAgingBucketFilter('all')}
+                          className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FF]"
+                        >
+                          <span>清除分桶筛选</span>
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                    <span className="font-mono tabular-nums text-slate-500">
+                      总未收 <strong className="text-slate-900">{fmtMoney(arAging.summary.totalUnpaid)}</strong>
+                    </span>
+                  </div>
+                  <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[#EDF2F7]">
+                    {(
+                      [
+                        { key: 'notDue' as const, val: arAging.summary.notDue, cls: 'bg-[#0F8A5F]' },
+                        { key: 'd1_30' as const, val: arAging.summary.d1_30, cls: 'bg-[#2356D8]' },
+                        { key: 'd31_60' as const, val: arAging.summary.d31_60, cls: 'bg-[#D97706]' },
+                        { key: 'd61_90' as const, val: arAging.summary.d61_90, cls: 'bg-[#EA580C]' },
+                        { key: 'd90Plus' as const, val: arAging.summary.d90Plus, cls: 'bg-[#DC2626]' },
+                      ] as const
+                    ).map((seg) => {
+                      const pct =
+                        arAging.summary.totalUnpaid > 0
+                          ? (seg.val / arAging.summary.totalUnpaid) * 100
+                          : 0;
+                      if (pct <= 0) return null;
+                      const dimmed = agingBucketFilter !== 'all' && agingBucketFilter !== seg.key;
+                      return (
+                        <motion.div
+                          key={seg.key}
+                          initial={{ width: 0 }}
+                          animate={{ width: `${pct}%`, opacity: dimmed ? 0.25 : 1 }}
+                          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                          className={`h-full ${seg.cls}`}
+                        />
+                      );
+                    })}
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-1.5 text-[11.5px] sm:grid-cols-5">
+                    {(
+                      [
+                        { key: 'notDue' as const, label: '未到期', val: arAging.summary.notDue, dot: 'bg-[#0F8A5F]' },
+                        { key: 'd1_30' as const, label: '1-30 天', val: arAging.summary.d1_30, dot: 'bg-[#2356D8]' },
+                        { key: 'd31_60' as const, label: '31-60 天', val: arAging.summary.d31_60, dot: 'bg-[#D97706]' },
+                        { key: 'd61_90' as const, label: '61-90 天', val: arAging.summary.d61_90, dot: 'bg-[#EA580C]' },
+                        { key: 'd90Plus' as const, label: '90 天+', val: arAging.summary.d90Plus, dot: 'bg-[#DC2626]' },
+                      ] as const
+                    ).map((b) => {
+                      const active = agingBucketFilter === b.key;
+                      const pct =
+                        arAging.summary.totalUnpaid > 0
+                          ? Math.round((b.val / arAging.summary.totalUnpaid) * 100)
+                          : 0;
+                      return (
+                        <button
+                          key={b.key}
+                          type="button"
+                          onClick={() => {
+                            setAgingFilter('all');
+                            setAgingBucketFilter((cur) => (cur === b.key ? 'all' : b.key));
+                          }}
+                          className={`flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-2 text-left transition active:scale-[0.98] ${
+                            active
+                              ? 'bg-[#EEF3FF] ring-1 ring-inset ring-[#93B4FD]'
+                              : 'bg-[#F7F9FC] hover:bg-[#EEF2F7]/80'
+                          }`}
+                        >
+                          <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-slate-600">
+                            <span className={`h-2 w-2 shrink-0 rounded-full ${b.dot}`} />
+                            <span className="truncate">{b.label}</span>
+                          </span>
+                          <span className="shrink-0 text-right font-mono tabular-nums">
+                            <span className="font-semibold text-slate-900">{fmtWan(b.val)}</span>
+                            <span className="ml-1 text-[10px] text-slate-400">{pct}%</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <DataTableCard className="!mx-0 !my-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] px-3.5 py-2.5 sm:px-5 sm:py-3">
+                    <FilterPillGroup
+                      layoutId="ar-aging-filter"
+                      value={agingFilter}
+                      onChange={(v) => {
+                        setAgingBucketFilter('all');
+                        setAgingFilter(v as 'all' | 'overdue' | 'high');
+                      }}
+                      options={[
+                        { value: 'all', label: '全部应收', count: arAging.items.length },
+                        {
+                          value: 'overdue',
+                          label: '已逾期',
+                          count: arAging.items.filter((i) => i.overdueDays > 0).length,
+                        },
+                        {
+                          value: 'high',
+                          label: '高危 60天+',
+                          count: arAging.items.filter((i) => i.overdueDays > 60).length,
+                        },
+                      ]}
+                    />
+                    <SearchPillInput
+                      value={keyword}
+                      onChange={setKeyword}
+                      placeholder="搜合同号 / 客户 / 负责人"
+                      widthClass="w-full sm:w-64"
+                    />
+                  </div>
+
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="oa-table w-full text-xs">
+                      <thead>
+                        <tr>
+                          <th className="py-2.5 pl-5 pr-3">合同编号</th>
+                          <th className="px-3 py-2.5">客户与合同名称</th>
+                          <th className="px-3 py-2.5">负责人</th>
+                          <th className="px-3 py-2.5 text-right">未到期</th>
+                          <th className="px-3 py-2.5 text-right">1-30天</th>
+                          <th className="px-3 py-2.5 text-right">31-60天</th>
+                          <th className="px-3 py-2.5 text-right">61-90天</th>
+                          <th className="px-3 py-2.5 text-right">90天+</th>
+                          <th className="py-2.5 pl-3 pr-5 text-right">催款函</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {agingLoading ? (
+                          <TableSkeletonRows cols={9} rows={5} />
+                        ) : filteredAging.length === 0 ? (
+                          <tr>
+                            <td colSpan={9}>
+                              <EmptyState
+                                icon={<CheckCircle2 className="h-5 w-5 text-[#0F8A5F]" />}
+                                title="当前筛选下无应收账款"
+                                action={
+                                  keyword || agingFilter !== 'all' || agingBucketFilter !== 'all' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setKeyword('');
+                                        setAgingFilter('all');
+                                        setAgingBucketFilter('all');
+                                      }}
+                                      className="oa-btn-ghost h-8 px-3 text-xs"
+                                    >
+                                      <RotateCcw className="h-3.5 w-3.5" />
+                                      查看全部应收
+                                    </button>
+                                  ) : undefined
+                                }
+                              />
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredAging.map((row) => {
+                            const isDownloaded = downloadedDunningId === row.contractId;
+                            return (
+                              <tr key={row.contractId} className="oa-row">
+                                <td className="whitespace-nowrap py-3 pl-5 pr-3">
+                                  <CodeChip value={row.contractNo} />
+                                  <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-slate-400">
+                                    到期 {row.dueDate}
+                                  </div>
+                                </td>
+                                <td className="max-w-[240px] px-3 py-3">
+                                  <div className="truncate font-semibold text-slate-900">{row.customerName}</div>
+                                  <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                                    {row.contractTitle}
+                                  </div>
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-3">
+                                  <AvatarChip name={row.salesOwner || '未分配'} showName size="sm" />
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-[#0F8A5F]">
+                                  {row.notDue > 0 ? fmtMoney(row.notDue) : <span className="text-slate-300">—</span>}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-[#1D46B8]">
+                                  {row.d1_30 > 0 ? fmtMoney(row.d1_30) : <span className="text-slate-300">—</span>}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-[#B45309]">
+                                  {row.d31_60 > 0 ? fmtMoney(row.d31_60) : <span className="text-slate-300">—</span>}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-[#C2410C]">
+                                  {row.d61_90 > 0 ? fmtMoney(row.d61_90) : <span className="text-slate-300">—</span>}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-3 text-right font-mono font-bold tabular-nums text-[#DC2626]">
+                                  {row.d90Plus > 0 ? fmtMoney(row.d90Plus) : <span className="text-slate-300">—</span>}
+                                </td>
+                                <td className="whitespace-nowrap py-3 pl-3 pr-5 text-right">
+                                  <button
+                                    type="button"
+                                    disabled={downloadingDunningId === row.contractId}
+                                    onClick={() => void handleDownloadDunning(row)}
+                                    className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-medium transition active:scale-[0.98] ${
+                                      isDownloaded
+                                        ? 'border border-emerald-200 bg-emerald-50 text-[#0F8A5F]'
+                                        : 'oa-btn-subtle'
+                                    }`}
+                                  >
+                                    {downloadingDunningId === row.contractId ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : isDownloaded ? (
+                                      <Check className="h-3 w-3" />
+                                    ) : (
+                                      <Download className="h-3 w-3 text-[#2356D8]" />
+                                    )}
+                                    <span>{isDownloaded ? '已下载' : '催款函'}</span>
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {agingLoading ? (
+                    <MobileCardSkeleton count={3} />
+                  ) : (
+                    <div className="divide-y divide-[#EDF2F7] md:hidden">
+                      {filteredAging.length === 0 ? (
+                        <EmptyState
+                          icon={<CheckCircle2 className="h-5 w-5 text-[#0F8A5F]" />}
+                          title="当前筛选下无应收账款"
+                          action={
+                            keyword || agingFilter !== 'all' || agingBucketFilter !== 'all' ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setKeyword('');
+                                  setAgingFilter('all');
+                                  setAgingBucketFilter('all');
+                                }}
+                                className="oa-btn-ghost h-8 px-3 text-xs"
+                              >
+                                查看全部
+                              </button>
+                            ) : undefined
+                          }
+                        />
+                      ) : (
+                        filteredAging.map((row) => {
+                          const isDownloaded = downloadedDunningId === row.contractId;
+                          return (
+                            <div key={row.contractId} className="space-y-2 p-3.5 text-xs">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate font-semibold text-slate-900">{row.customerName}</div>
+                                  <div className="mt-0.5 truncate font-mono text-[11px] tabular-nums text-slate-400">
+                                    {row.contractNo} · 到期 {row.dueDate}
+                                  </div>
+                                </div>
+                                <span
+                                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ${
+                                    row.overdueDays > 60
+                                      ? 'bg-rose-50 text-[#DC2626]'
+                                      : row.overdueDays > 0
+                                      ? 'bg-amber-50 text-[#B45309]'
+                                      : 'bg-emerald-50 text-[#0F8A5F]'
+                                  }`}
+                                >
+                                  {row.overdueDays > 0 ? `逾期 ${row.overdueDays} 天` : '未到期'}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-2">
+                                <span className="font-mono font-bold tabular-nums text-slate-900">
+                                  未收 {fmtMoney(row.unpaidAmount)}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={downloadingDunningId === row.contractId}
+                                  onClick={() => void handleDownloadDunning(row)}
+                                  className={`inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium active:scale-[0.98] ${
+                                    isDownloaded
+                                      ? 'border border-emerald-200 bg-emerald-50 text-[#0F8A5F]'
+                                      : 'oa-btn-subtle'
+                                  }`}
+                                >
+                                  {downloadingDunningId === row.contractId ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : isDownloaded ? (
+                                    <Check className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <Download className="h-3.5 w-3.5 text-[#2356D8]" />
+                                  )}
+                                  <span>{isDownloaded ? '已下载' : '催款函 PDF'}</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </DataTableCard>
+              </div>
+            )}
+
+            {/* ================= TAB 4: 回款提成核算 ================= */}
+            {activeTab === 'commissions' && (
+              <DataTableCard className="!mx-0 !my-0">
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] px-3.5 py-2.5 sm:px-5 sm:py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="month"
+                      aria-label="选择核算月份"
+                      value={month}
+                      onChange={(e) => setMonth(e.target.value)}
+                      className="oa-input h-8 w-36 text-xs tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      disabled={generatingCommission}
+                      onClick={() => void handleGenerateCommissions()}
+                      className="oa-btn-subtle h-8 px-3 text-xs active:scale-[0.98]"
+                    >
+                      {generatingCommission ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5 text-[#2356D8]" />
+                      )}
+                      <span>{generatingCommission ? '核算中...' : '生成本月提成'}</span>
+                    </button>
+                  </div>
+                  <SearchPillInput
+                    value={keyword}
+                    onChange={setKeyword}
+                    placeholder="搜员工姓名 / 部门 / 序列"
+                    widthClass="w-full sm:w-64"
+                  />
+                </div>
+
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="oa-table w-full text-xs">
+                    <thead>
+                      <tr>
+                        <th className="py-2.5 pl-5 pr-3">员工</th>
+                        <th className="px-3 py-2.5">岗位序列</th>
+                        <th className="px-3 py-2.5 text-right">本月有效回款</th>
+                        <th className="px-3 py-2.5 text-right">扣减后净毛利</th>
+                        <th className="px-3 py-2.5 text-right">提成比例</th>
+                        <th className="px-3 py-2.5 text-right">应发提成额</th>
+                        <th className="px-3 py-2.5">状态</th>
+                        <th className="py-2.5 pl-3 pr-5 text-right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {commissionsLoading ? (
+                        <TableSkeletonRows cols={8} rows={5} />
+                      ) : filteredCommissions.length === 0 ? (
+                        <tr>
+                          <td colSpan={8}>
+                            <EmptyState
+                              icon={<Calculator className="h-5 w-5 text-[#2356D8]" />}
+                              title={keyword ? '未找到匹配的提成核算单' : `${month} 暂无提成核算记录`}
+                              action={
+                                keyword ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setKeyword('')}
+                                    className="oa-btn-ghost h-8 px-3 text-xs"
+                                  >
+                                    清空搜索
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={generatingCommission}
+                                    onClick={() => void handleGenerateCommissions()}
+                                    className="oa-btn-brand h-8 px-3.5 text-xs"
+                                  >
+                                    <RefreshCw className="h-3.5 w-3.5" />
+                                    生成本月提成
+                                  </button>
+                                )
+                              }
+                            />
                           </td>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="divide-y divide-[#EDF2F7] md:hidden">
-                {filteredAging.map((row) => (
-                  <div key={row.contractId} className="space-y-2 p-3.5 text-xs">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-semibold text-slate-900">{row.customerName}</div>
-                        <div className="font-mono text-[11px] text-slate-400">
-                          {row.contractNo} · 到期 {row.dueDate}
-                        </div>
-                      </div>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ${
-                          row.overdueDays > 60
-                            ? 'bg-rose-50 text-[#DC2626]'
-                            : row.overdueDays > 0
-                            ? 'bg-amber-50 text-[#B45309]'
-                            : 'bg-emerald-50 text-[#0F8A5F]'
-                        }`}
-                      >
-                        {row.overdueDays > 0 ? `逾期 ${row.overdueDays} 天` : '未到期'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono font-bold tabular-nums text-slate-900">
-                        未收 {fmtMoney(row.unpaidAmount)}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={downloadingDunningId === row.contractId}
-                        onClick={() => void handleDownloadDunning(row)}
-                        className="oa-btn-subtle h-8 px-2.5 text-xs"
-                      >
-                        <Download className="h-3.5 w-3.5 text-[#2356D8]" />
-                        <span>催款函 PDF</span>
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </DataTableCard>
-          </div>
-        )}
-
-        {/* ================= TAB 4: 回款提成核算 ================= */}
-        {activeTab === 'commissions' && (
-          <DataTableCard>
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] px-4 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="month"
-                  value={month}
-                  onChange={(e) => setMonth(e.target.value)}
-                  className="oa-input h-8 w-36 text-xs tabular-nums"
-                />
-                <button
-                  type="button"
-                  disabled={generatingCommission}
-                  onClick={() => void handleGenerateCommissions()}
-                  className="oa-btn-subtle h-8 px-3 text-xs"
-                >
-                  {generatingCommission ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3.5 w-3.5 text-[#2356D8]" />
-                  )}
-                  <span>生成本月提成</span>
-                </button>
-              </div>
-              <SearchPillInput
-                value={keyword}
-                onChange={setKeyword}
-                placeholder="搜员工姓名 / 部门 / 序列"
-                widthClass="w-full sm:w-64"
-              />
-            </div>
-
-            <div className="hidden overflow-x-auto md:block">
-              <table className="oa-table w-full text-xs">
-                <thead>
-                  <tr>
-                    <th className="py-2.5 pl-4 pr-3">员工</th>
-                    <th className="px-3 py-2.5">岗位序列</th>
-                    <th className="px-3 py-2.5 text-right">本月有效回款</th>
-                    <th className="px-3 py-2.5 text-right">扣减后净毛利</th>
-                    <th className="px-3 py-2.5 text-right">提成比例</th>
-                    <th className="px-3 py-2.5 text-right">应发提成额</th>
-                    <th className="px-3 py-2.5">状态</th>
-                    <th className="py-2.5 pl-3 pr-4 text-right">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {commissionsLoading ? (
-                    <TableSkeletonRows cols={8} rows={4} />
-                  ) : filteredCommissions.length === 0 ? (
-                    <TableEmptyState colSpan={8} title="本月暂无提成核算记录，可点击上方生成" />
-                  ) : (
-                    filteredCommissions.map((row) => {
-                      const isLocked = row.status === 'synced' || row.status === 'locked';
-                      return (
-                        <tr key={row.id} className="oa-row">
-                          <td className="whitespace-nowrap py-3 pl-4 pr-3">
-                            <AvatarChip name={row.employeeName} showName size="sm" />
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-slate-600">
-                            <div>{row.roleTrack}</div>
-                            {row.deptName && (
-                              <div className="text-[10.5px] text-slate-400">
-                                {row.deptName.split('（')[0]}
-                              </div>
-                            )}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-slate-800">
-                            {fmtMoney(row.collectedAmount)}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-[#0F8A5F]">
-                            {fmtMoney(row.realizedNetProfit)}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-slate-600">
-                            {(row.commissionRate * 100).toFixed(1)}%
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => setDrillCommission(row)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#EEF3FF] px-2.5 py-1 font-mono font-bold tabular-nums text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FF]"
+                      ) : (
+                        filteredCommissions.map((row) => {
+                          const isLocked = row.status === 'synced' || row.status === 'locked';
+                          const justSynced = recentlySyncedId === row.id;
+                          return (
+                            <tr
+                              key={row.id}
+                              className={`oa-row transition-colors ${justSynced ? '!bg-emerald-50/60' : ''}`}
                             >
-                              <span>{fmtMoney(row.commissionAmount)}</span>
-                              <ArrowUpRight className="h-3.5 w-3.5" />
-                            </button>
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3">
-                            <StatusBadge value={isLocked ? '已同步' : '草稿'} />
-                          </td>
-                          <td className="whitespace-nowrap py-3 pl-3 pr-4 text-right">
-                            <div className="inline-flex items-center gap-1.5">
+                              <td className="whitespace-nowrap py-3 pl-5 pr-3">
+                                <AvatarChip name={row.employeeName} showName size="sm" />
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3 text-slate-600">
+                                <div>{row.roleTrack}</div>
+                                {row.deptName && (
+                                  <div className="text-[10.5px] text-slate-400">
+                                    {row.deptName.split('（')[0]}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-slate-800">
+                                {fmtMoney(row.collectedAmount)}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-[#0F8A5F]">
+                                {fmtMoney(row.realizedNetProfit)}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3 text-right font-mono tabular-nums text-slate-600">
+                                {(row.commissionRate * 100).toFixed(1)}%
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => setDrillCommission(row)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-[#EEF3FF] px-2.5 py-1 font-mono font-bold tabular-nums text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FF] active:scale-[0.98]"
+                                >
+                                  <span>{fmtMoney(row.commissionAmount)}</span>
+                                  <ArrowUpRight className="h-3.5 w-3.5" />
+                                </button>
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3">
+                                <StatusBadge value={isLocked ? '已同步' : '草稿'} />
+                              </td>
+                              <td className="whitespace-nowrap py-3 pl-3 pr-5 text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setDrillCommission(row)}
+                                    className="oa-btn-ghost h-7 px-2 text-[11px] active:scale-[0.98]"
+                                  >
+                                    明细
+                                  </button>
+                                  {!isLocked ? (
+                                    <ActionPill
+                                      variant="brand"
+                                      disabled={syncingCommissionId === row.id}
+                                      onClick={() => void handleSyncPayroll(row)}
+                                    >
+                                      {syncingCommissionId === row.id ? '同步中...' : '锁单同步'}
+                                    </ActionPill>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F8A5F]">
+                                      <Lock className="h-3 w-3" />
+                                      已锁单
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {commissionsLoading ? (
+                  <MobileCardSkeleton count={3} />
+                ) : (
+                  <div className="divide-y divide-[#EDF2F7] md:hidden">
+                    {filteredCommissions.length === 0 ? (
+                      <EmptyState
+                        icon={<Calculator className="h-5 w-5 text-[#2356D8]" />}
+                        title={`${month} 暂无提成核算记录`}
+                        action={
+                          <button
+                            type="button"
+                            disabled={generatingCommission}
+                            onClick={() => void handleGenerateCommissions()}
+                            className="oa-btn-brand h-8 px-3.5 text-xs"
+                          >
+                            生成本月提成
+                          </button>
+                        }
+                      />
+                    ) : (
+                      filteredCommissions.map((row) => {
+                        const isLocked = row.status === 'synced' || row.status === 'locked';
+                        return (
+                          <div key={row.id} className="space-y-2.5 p-3.5 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <AvatarChip name={row.employeeName} showName size="sm" />
+                              <StatusBadge value={isLocked ? '已同步' : '草稿'} />
+                            </div>
+                            <div className="grid grid-cols-3 gap-2 border-y border-[#EDF2F7] py-2 font-mono tabular-nums">
+                              <div>
+                                <div className="font-sans text-[10.5px] text-slate-400">回款</div>
+                                <div className="mt-0.5 font-semibold text-slate-800">{fmtWan(row.collectedAmount)}</div>
+                              </div>
+                              <div>
+                                <div className="font-sans text-[10.5px] text-slate-400">净毛利</div>
+                                <div className="mt-0.5 font-semibold text-[#0F8A5F]">{fmtWan(row.realizedNetProfit)}</div>
+                              </div>
+                              <div className="text-right">
+                                <div className="font-sans text-[10.5px] text-slate-400">应发提成</div>
+                                <button
+                                  type="button"
+                                  onClick={() => setDrillCommission(row)}
+                                  className="mt-0.5 font-bold text-[#1D46B8] underline"
+                                >
+                                  {fmtMoney(row.commissionAmount)}
+                                </button>
+                              </div>
+                            </div>
+                            <div className="flex justify-end gap-2">
                               <button
                                 type="button"
                                 onClick={() => setDrillCommission(row)}
-                                className="oa-btn-ghost h-7 px-2 text-[11px]"
+                                className="oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98]"
                               >
-                                单据穿透
+                                查看明细
                               </button>
-                              {!isLocked ? (
-                                <ActionPill
-                                  variant="brand"
+                              {!isLocked && (
+                                <button
+                                  type="button"
                                   disabled={syncingCommissionId === row.id}
                                   onClick={() => void handleSyncPayroll(row)}
+                                  className="oa-btn-brand h-8 px-3 text-xs active:scale-[0.98]"
                                 >
-                                  锁单同步工资条
-                                </ActionPill>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 text-[11px] text-[#0F8A5F]">
-                                  <Lock className="h-3 w-3" />
-                                  已锁单
-                                </span>
+                                  {syncingCommissionId === row.id ? '同步中...' : '锁单同步'}
+                                </button>
                               )}
                             </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="divide-y divide-[#EDF2F7] md:hidden">
-              {filteredCommissions.map((row) => {
-                const isLocked = row.status === 'synced' || row.status === 'locked';
-                return (
-                  <div key={row.id} className="space-y-2 p-3.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <AvatarChip name={row.employeeName} showName size="sm" />
-                      <StatusBadge value={isLocked ? '已同步' : '草稿'} />
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 rounded-lg bg-[#F7F9FC] p-2.5 font-mono tabular-nums">
-                      <div>
-                        <div className="text-[10px] text-slate-400">回款</div>
-                        <div className="font-semibold text-slate-800">{fmtWan(row.collectedAmount)}</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-slate-400">净毛利</div>
-                        <div className="font-semibold text-[#0F8A5F]">{fmtWan(row.realizedNetProfit)}</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-slate-400">应发提成</div>
-                        <button
-                          type="button"
-                          onClick={() => setDrillCommission(row)}
-                          className="font-bold text-[#1D46B8] underline"
-                        >
-                          {fmtMoney(row.commissionAmount)}
-                        </button>
-                      </div>
-                    </div>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setDrillCommission(row)}
-                        className="oa-btn-ghost h-8 px-2.5 text-xs"
-                      >
-                        单据穿透
-                      </button>
-                      {!isLocked && (
-                        <button
-                          type="button"
-                          disabled={syncingCommissionId === row.id}
-                          onClick={() => void handleSyncPayroll(row)}
-                          className="oa-btn-brand h-8 px-3 text-xs"
-                        >
-                          锁单同步工资条
-                        </button>
-                      )}
-                    </div>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
-                );
-              })}
-            </div>
-          </DataTableCard>
-        )}
-      </div>
+                )}
+              </DataTableCard>
+            )}
+          </div>
+        </motion.div>
+      </AnimatePresence>
 
       {/* 隐藏数电发票文件输入框 */}
       <input
@@ -1674,7 +2132,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
         maxWidthClass="max-w-2xl"
         footerLeft={
           allocTarget ? (
-            <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
               <span>
                 本次拆分{' '}
                 <strong className={allocExceeds ? 'text-[#DC2626]' : 'text-[#1D46B8]'}>
@@ -1683,12 +2141,18 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               </span>
               <span>
                 剩余可配{' '}
-                <strong className="text-slate-800">
-                  {fmtMoney(Math.max(0, allocTarget.remainingAmount - allocSum))}
+                <strong className={allocRemainingAfter === 0 ? 'text-[#0F8A5F]' : 'text-slate-800'}>
+                  {fmtMoney(Math.max(0, allocRemainingAfter))}
                 </strong>
               </span>
               {allocExceeds && (
-                <span className="font-sans font-semibold text-[#DC2626]">已超出水单余额</span>
+                <span className="inline-flex items-center gap-1 font-sans font-semibold text-[#DC2626]">
+                  <AlertTriangle className="h-3 w-3" />
+                  超出余额 {fmtMoney(Math.abs(allocRemainingAfter))}
+                </span>
+              )}
+              {!allocExceeds && allocHasDuplicate && (
+                <span className="font-sans font-semibold text-[#D97706]">存在重复合同</span>
               )}
             </div>
           ) : null
@@ -1707,133 +2171,194 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               type="button"
               disabled={allocSubmitting || allocExceeds || allocHasDuplicate || allocSum <= 0}
               onClick={() => void handleConfirmAllocate()}
-              className="oa-btn-brand h-8 text-xs disabled:opacity-45"
+              className="oa-btn-brand h-8 text-xs active:scale-[0.98] disabled:opacity-45"
             >
-              {allocSubmitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              <span>确认拆分核销</span>
+              {allocSubmitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+              <span>{allocSubmitting ? '核销中...' : '确认拆分核销'}</span>
             </button>
           </>
         }
       >
         {allocTarget && (
-          <div className="space-y-3.5 text-xs">
-            <div className="grid grid-cols-3 gap-2.5 rounded-xl border border-[#E2E8F0] bg-[#F7F9FC] p-3 font-mono tabular-nums">
-              <div>
-                <div className="font-sans text-[11px] text-slate-400">水单总额</div>
-                <div className="mt-0.5 font-semibold text-slate-900">
-                  {fmtMoney(allocTarget.totalAmount)}
+          <div className="space-y-4 text-xs">
+            {/* 顶部金额概览 + 实时动态分配进度条 */}
+            <div className="space-y-2.5 border-b border-[#EDF2F7] pb-3.5">
+              <div className="grid grid-cols-3 gap-3 font-mono tabular-nums">
+                <div>
+                  <div className="font-sans text-[11px] text-slate-400">水单总额</div>
+                  <div className="mt-0.5 text-sm font-semibold text-slate-900">
+                    {fmtMoney(allocTarget.totalAmount)}
+                  </div>
+                </div>
+                <div>
+                  <div className="font-sans text-[11px] text-slate-400">历史已核销</div>
+                  <div className="mt-0.5 text-sm font-semibold text-[#0F8A5F]">
+                    {fmtMoney(allocTarget.allocatedAmount)}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="font-sans text-[11px] text-slate-400">本次可分配余额</div>
+                  <div className="mt-0.5 text-sm font-bold text-[#1D46B8]">
+                    {fmtMoney(allocTarget.remainingAmount)}
+                  </div>
                 </div>
               </div>
+
               <div>
-                <div className="font-sans text-[11px] text-slate-400">已核销</div>
-                <div className="mt-0.5 font-semibold text-[#0F8A5F]">
-                  {fmtMoney(allocTarget.allocatedAmount)}
+                <div className="mb-1 flex items-center justify-between text-[11px]">
+                  <span className={allocExceeds ? 'font-semibold text-[#DC2626]' : 'text-slate-500'}>
+                    {allocExceeds
+                      ? `已超出可分配余额 ${fmtMoney(Math.abs(allocRemainingAfter))}`
+                      : allocRemainingAfter === 0 && allocSum > 0
+                      ? '已全额分配完毕'
+                      : `已分配 ${allocPct}%`}
+                  </span>
+                  <span className="font-mono font-semibold tabular-nums text-slate-700">
+                    {fmtMoney(allocSum)} / {fmtMoney(allocTarget.remainingAmount)}
+                  </span>
                 </div>
-              </div>
-              <div>
-                <div className="font-sans text-[11px] text-slate-400">当前可分配余额</div>
-                <div className="mt-0.5 font-bold text-[#1D46B8]">
-                  {fmtMoney(allocTarget.remainingAmount)}
+                <div className="h-2 w-full overflow-hidden rounded-full bg-[#EDF2F7]">
+                  <motion.div
+                    initial={false}
+                    animate={{ width: `${allocExceeds ? 100 : allocPct}%` }}
+                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                    className={`h-full rounded-full ${
+                      allocExceeds
+                        ? 'bg-[#DC2626]'
+                        : allocRemainingAfter === 0 && allocSum > 0
+                        ? 'bg-[#0F8A5F]'
+                        : 'bg-[#2356D8]'
+                    }`}
+                  />
                 </div>
               </div>
             </div>
 
-            <div className="space-y-2.5">
-              {allocRows.map((row, idx) => (
-                <div
-                  key={row.uid}
-                  className="grid grid-cols-1 gap-2 rounded-xl border border-[#E2E8F0] bg-white p-3 sm:grid-cols-12"
-                >
-                  <div className="sm:col-span-6">
-                    <label className="mb-1 block text-[11px] font-medium text-slate-500">
-                      拆分合同 #{idx + 1}
-                    </label>
-                    <Select
-                      showSearch
-                      optionFilterProp="label"
-                      className="w-full"
-                      placeholder="选择待核销销售合同"
-                      value={row.contractId || undefined}
-                      onChange={(val) =>
-                        setAllocRows((prev) =>
-                          prev.map((item) =>
-                            item.uid === row.uid ? { ...item, contractId: val } : item
-                          )
-                        )
-                      }
-                      options={contracts.map((c) => ({
-                        value: c.id,
-                        label: `${c.contractNo} · ${c.customerName}（未收 ${fmtMoney(c.unpaidAmount)}）`,
-                      }))}
-                    />
-                  </div>
-                  <div className="sm:col-span-3">
-                    <label className="mb-1 block text-[11px] font-medium text-slate-500">
-                      核销金额
-                    </label>
-                    <InputNumber
-                      min={0.01}
-                      precision={2}
-                      prefix="¥"
-                      className="w-full tabular-nums"
-                      value={row.amount || undefined}
-                      onChange={(val) =>
-                        setAllocRows((prev) =>
-                          prev.map((item) =>
-                            item.uid === row.uid ? { ...item, amount: Number(val || 0) } : item
-                          )
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="flex items-end gap-1.5 sm:col-span-3">
-                    <div className="min-w-0 flex-1">
+            {/* 拆分合同明细行（单层分割线，无卡片套卡片） */}
+            <div className="divide-y divide-[#EDF2F7]">
+              <AnimatePresence initial={false}>
+                {allocRows.map((row, idx) => (
+                  <motion.div
+                    key={row.uid}
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="grid grid-cols-1 gap-2.5 py-3 first:pt-0 sm:grid-cols-12"
+                  >
+                    <div className="sm:col-span-6">
                       <label className="mb-1 block text-[11px] font-medium text-slate-500">
-                        备注
+                        拆分合同 #{idx + 1}
                       </label>
-                      <Input
-                        value={row.remark}
-                        onChange={(e) =>
+                      <Select
+                        showSearch
+                        optionFilterProp="label"
+                        className="w-full"
+                        placeholder="选择待核销销售合同"
+                        value={row.contractId || undefined}
+                        onChange={(val) =>
                           setAllocRows((prev) =>
                             prev.map((item) =>
-                              item.uid === row.uid ? { ...item, remark: e.target.value } : item
+                              item.uid === row.uid ? { ...item, contractId: val } : item
                             )
                           )
                         }
-                        placeholder="期次/说明"
+                        options={contracts.map((c) => ({
+                          value: c.id,
+                          label: `${c.contractNo} · ${c.customerName}（未收 ${fmtMoney(c.unpaidAmount)}）`,
+                        }))}
                       />
                     </div>
-                    {allocRows.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAllocRows((prev) => prev.filter((item) => item.uid !== row.uid))
+                    <div className="sm:col-span-3">
+                      <div className="mb-1 flex items-center justify-between">
+                        <label className="text-[11px] font-medium text-slate-500">核销金额</label>
+                        {allocRemainingAfter > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleFillRowRemain(row.uid)}
+                            className="text-[10.5px] font-medium text-[#2356D8] hover:underline"
+                          >
+                            填满余款
+                          </button>
+                        )}
+                      </div>
+                      <InputNumber
+                        min={0.01}
+                        precision={2}
+                        prefix="¥"
+                        status={allocExceeds ? 'error' : undefined}
+                        className="w-full tabular-nums"
+                        value={row.amount || undefined}
+                        onChange={(val) =>
+                          setAllocRows((prev) =>
+                            prev.map((item) =>
+                              item.uid === row.uid ? { ...item, amount: Number(val || 0) } : item
+                            )
+                          )
                         }
-                        className="mb-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
-                        aria-label="移除合同行"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
+                      />
+                    </div>
+                    <div className="flex items-end gap-1.5 sm:col-span-3">
+                      <div className="min-w-0 flex-1">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                          备注
+                        </label>
+                        <Input
+                          value={row.remark}
+                          onChange={(e) =>
+                            setAllocRows((prev) =>
+                              prev.map((item) =>
+                                item.uid === row.uid ? { ...item, remark: e.target.value } : item
+                              )
+                            )
+                          }
+                          placeholder="期次 / 说明"
+                        />
+                      </div>
+                      {allocRows.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAllocRows((prev) => prev.filter((item) => item.uid !== row.uid))
+                          }
+                          className="mb-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
+                          aria-label="移除合同行"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </motion.div>
+                ))}
+              </AnimatePresence>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                const remain = Math.max(0, Number((allocTarget.remainingAmount - allocSum).toFixed(2)));
-                setAllocRows((prev) => [
-                  ...prev,
-                  { uid: `arow-${Date.now()}`, contractId: '', amount: remain, remark: '' },
-                ]);
-              }}
-              className="oa-btn-subtle h-8 w-full justify-center text-xs"
-            >
-              <Plus className="h-3.5 w-3.5 text-[#2356D8]" />
-              <span>添加拆分合同行</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const remain = Math.max(0, Number((allocTarget.remainingAmount - allocSum).toFixed(2)));
+                  setAllocRows((prev) => [
+                    ...prev,
+                    { uid: `arow-${Date.now()}`, contractId: '', amount: remain, remark: '' },
+                  ]);
+                }}
+                className="oa-btn-subtle h-8 flex-1 justify-center text-xs active:scale-[0.98]"
+              >
+                <Plus className="h-3.5 w-3.5 text-[#2356D8]" />
+                <span>添加拆分合同行</span>
+              </button>
+              {allocRows.length > 1 && (
+                <button
+                  type="button"
+                  onClick={handleEvenSplitAlloc}
+                  className="oa-btn-ghost h-8 shrink-0 px-3 text-xs active:scale-[0.98]"
+                >
+                  <Equal className="h-3.5 w-3.5 text-[#2356D8]" />
+                  <span>一键平摊</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
       </Modal>
@@ -1841,14 +2366,43 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
       {/* ================= MODAL: 数电发票识别与入账 ================= */}
       <Modal
         open={einvoiceOpen}
-        onClose={() => setEinvoiceOpen(false)}
+        onClose={() => !postingInvoice && setEinvoiceOpen(false)}
         title="识别数电发票（PDF / XML）"
         icon={<ReceiptText className="h-4 w-4" />}
         maxWidthClass="max-w-xl"
+        footerLeft={
+          parsedInvoice ? (
+            einvoiceTotalDelta === 0 ? (
+              <span className="inline-flex items-center gap-1 font-medium text-[#0F8A5F]">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                价税核验一致
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  setParsedInvoice((p) =>
+                    p
+                      ? {
+                          ...p,
+                          totalAmount: Number((p.amountExclTax + p.taxAmount).toFixed(2)),
+                        }
+                      : p
+                  )
+                }
+                className="inline-flex items-center gap-1 font-medium text-[#D97706] hover:underline"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                价税差 {fmtMoney(Math.abs(einvoiceTotalDelta))}，点此校准
+              </button>
+            )
+          ) : null
+        }
         footer={
           <>
             <button
               type="button"
+              disabled={postingInvoice}
               onClick={() => setEinvoiceOpen(false)}
               className="oa-btn-ghost h-8 text-xs"
             >
@@ -1858,15 +2412,24 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               type="button"
               disabled={!parsedInvoice || postingInvoice}
               onClick={handleSaveParsedInvoice}
-              className="oa-btn-brand h-8 text-xs disabled:opacity-45"
+              className="oa-btn-brand h-8 text-xs active:scale-[0.98] disabled:opacity-45"
             >
-              {postingInvoice ? '登记中…' : '计入全局台账'}
+              {postingInvoice ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+              <span>{postingInvoice ? '登记中...' : '计入发票台账'}</span>
             </button>
           </>
         }
       >
         <div className="space-y-4 text-xs">
           <div
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                einvoiceInputRef.current?.click();
+              }
+            }}
             onDragOver={(e) => {
               e.preventDefault();
               setEinvoiceDragging(true);
@@ -1879,134 +2442,166 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               if (f) void handleEinvoiceFile(f);
             }}
             onClick={() => einvoiceInputRef.current?.click()}
-            className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-6 text-center transition ${
+            className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-5 text-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
               einvoiceDragging
-                ? 'border-[#2356D8] bg-[#EEF3FF]'
+                ? 'border-[#2356D8] bg-[#EEF3FF] shadow-[0_0_0_3px_rgba(35,86,216,0.10)]'
+                : parsedInvoice
+                ? 'border-emerald-300 bg-emerald-50/40 hover:border-[#2356D8] hover:bg-[#F5F8FF]'
                 : 'border-[#CBD5E1] bg-[#FAFBFD] hover:border-[#2356D8] hover:bg-[#F5F8FF]'
             }`}
           >
             {einvoiceParsing ? (
               <Loader2 className="h-5 w-5 animate-spin text-[#2356D8]" />
+            ) : parsedInvoice ? (
+              <FileCheck2 className="h-5 w-5 text-[#0F8A5F]" />
             ) : (
               <UploadCloud className="h-5 w-5 text-[#2356D8]" />
             )}
             <div className="font-semibold text-slate-800">
-              {einvoiceFileName || '拖拽数电发票 .pdf / .xml 到此，或点击上传'}
+              {einvoiceParsing
+                ? '正在识别票面要素...'
+                : einvoiceFileName
+                ? `${einvoiceFileName}（点击重新上传）`
+                : '拖拽数电发票 .pdf / .xml 到此，或点击上传'}
             </div>
           </div>
 
-          {parsedInvoice && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block font-medium text-slate-600">台账方向</label>
-                <Select
-                  className="w-full"
-                  value={einvoiceDirection}
-                  onChange={(v) => setEinvoiceDirection(v)}
-                  options={[
-                    { value: 'sales', label: '销项发票' },
-                    { value: 'purchase', label: '进项发票' },
-                  ]}
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-slate-600">关联合同号</label>
-                <Input
-                  value={einvoiceContractNo}
-                  onChange={(e) => setEinvoiceContractNo(e.target.value)}
-                  placeholder={API_MODE === 'remote' ? '请输入完整合同号' : '选填'}
-                  className="font-mono"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-slate-600">发票号码</label>
-                <Input
-                  value={parsedInvoice.invoiceNo}
-                  onChange={(e) =>
-                    setParsedInvoice((p) => (p ? { ...p, invoiceNo: e.target.value } : p))
-                  }
-                  className="font-mono"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-slate-600">开票日期</label>
-                <input
-                  type="date"
-                  value={parsedInvoice.issueDate}
-                  onChange={(e) =>
-                    setParsedInvoice((p) => (p ? { ...p, issueDate: e.target.value } : p))
-                  }
-                  className="oa-input tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-slate-600">购方名称</label>
-                <Input
-                  value={parsedInvoice.buyerName}
-                  onChange={(e) =>
-                    setParsedInvoice((p) => (p ? { ...p, buyerName: e.target.value } : p))
-                  }
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-slate-600">销方名称</label>
-                <Input
-                  value={parsedInvoice.sellerName}
-                  onChange={(e) =>
-                    setParsedInvoice((p) => (p ? { ...p, sellerName: e.target.value } : p))
-                  }
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-slate-600">购方税号</label>
-                <Input
-                  value={parsedInvoice.buyerTaxNo}
-                  onChange={(e) =>
-                    setParsedInvoice((p) => (p ? { ...p, buyerTaxNo: e.target.value } : p))
-                  }
-                  className="font-mono"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-slate-600">税率 (%)</label>
-                <InputNumber
-                  min={0}
-                  max={30}
-                  className="w-full tabular-nums"
-                  value={parsedInvoice.taxRate}
-                  onChange={(v) =>
-                    setParsedInvoice((p) => (p ? { ...p, taxRate: Number(v || 0) } : p))
-                  }
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-slate-600">不含税金额</label>
-                <InputNumber
-                  min={0}
-                  precision={2}
-                  prefix="¥"
-                  className="w-full tabular-nums"
-                  value={parsedInvoice.amountExclTax}
-                  onChange={(v) =>
-                    setParsedInvoice((p) => (p ? { ...p, amountExclTax: Number(v || 0) } : p))
-                  }
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-slate-600">价税合计（含税额 {fmtMoney(parsedInvoice.taxAmount)}）</label>
-                <InputNumber
-                  min={0}
-                  precision={2}
-                  prefix="¥"
-                  className="w-full tabular-nums"
-                  value={parsedInvoice.totalAmount}
-                  onChange={(v) =>
-                    setParsedInvoice((p) => (p ? { ...p, totalAmount: Number(v || 0) } : p))
-                  }
-                />
-              </div>
-            </div>
-          )}
+          <AnimatePresence>
+            {parsedInvoice && (
+              <motion.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 4 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="grid grid-cols-1 gap-3 border-t border-[#EDF2F7] pt-3.5 sm:grid-cols-2"
+              >
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">台账方向</label>
+                  <Select
+                    className="w-full"
+                    value={einvoiceDirection}
+                    onChange={(v) => setEinvoiceDirection(v)}
+                    options={[
+                      { value: 'sales', label: '销项发票' },
+                      { value: 'purchase', label: '进项发票' },
+                    ]}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">
+                    关联合同号 {API_MODE === 'remote' ? '*' : ''}
+                  </label>
+                  <Input
+                    value={einvoiceContractNo}
+                    onChange={(e) => setEinvoiceContractNo(e.target.value)}
+                    placeholder={API_MODE === 'remote' ? '请输入完整合同号' : '选填'}
+                    className="font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">发票号码 *</label>
+                  <Input
+                    value={parsedInvoice.invoiceNo}
+                    onChange={(e) =>
+                      setParsedInvoice((p) => (p ? { ...p, invoiceNo: e.target.value } : p))
+                    }
+                    className="font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">开票日期</label>
+                  <input
+                    type="date"
+                    value={parsedInvoice.issueDate}
+                    onChange={(e) =>
+                      setParsedInvoice((p) => (p ? { ...p, issueDate: e.target.value } : p))
+                    }
+                    className="oa-input tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">购方名称</label>
+                  <Input
+                    value={parsedInvoice.buyerName}
+                    onChange={(e) =>
+                      setParsedInvoice((p) => (p ? { ...p, buyerName: e.target.value } : p))
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">销方名称</label>
+                  <Input
+                    value={parsedInvoice.sellerName}
+                    onChange={(e) =>
+                      setParsedInvoice((p) => (p ? { ...p, sellerName: e.target.value } : p))
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">购方税号</label>
+                  <Input
+                    value={parsedInvoice.buyerTaxNo}
+                    onChange={(e) =>
+                      setParsedInvoice((p) => (p ? { ...p, buyerTaxNo: e.target.value } : p))
+                    }
+                    className="font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">税率 (%)</label>
+                  <InputNumber
+                    min={0}
+                    max={30}
+                    className="w-full tabular-nums"
+                    value={parsedInvoice.taxRate}
+                    onChange={(v) =>
+                      setParsedInvoice((p) => (p ? { ...p, taxRate: Number(v || 0) } : p))
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">不含税金额</label>
+                  <InputNumber
+                    min={0}
+                    precision={2}
+                    prefix="¥"
+                    className="w-full tabular-nums"
+                    value={parsedInvoice.amountExclTax}
+                    onChange={(v) =>
+                      setParsedInvoice((p) => (p ? { ...p, amountExclTax: Number(v || 0) } : p))
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">税额</label>
+                  <InputNumber
+                    min={0}
+                    precision={2}
+                    prefix="¥"
+                    className="w-full tabular-nums"
+                    value={parsedInvoice.taxAmount}
+                    onChange={(v) =>
+                      setParsedInvoice((p) => (p ? { ...p, taxAmount: Number(v || 0) } : p))
+                    }
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block font-medium text-slate-600">价税合计</label>
+                  <InputNumber
+                    min={0}
+                    precision={2}
+                    prefix="¥"
+                    status={einvoiceTotalDelta !== 0 ? 'warning' : undefined}
+                    className="w-full font-semibold tabular-nums"
+                    value={parsedInvoice.totalAmount}
+                    onChange={(v) =>
+                      setParsedInvoice((p) => (p ? { ...p, totalAmount: Number(v || 0) } : p))
+                    }
+                  />
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </Modal>
 
@@ -2112,6 +2707,22 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
       >
         {drillCommission && (
           <div className="space-y-4">
+            {(drillCommission.status === 'synced' || drillCommission.status === 'locked') && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs font-medium text-[#0F8A5F]"
+              >
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>
+                  {drillCommission.lockedAt
+                    ? `已于 ${drillCommission.lockedAt} 由 ${drillCommission.lockedBy || '财务'} 锁单并同步至 ${drillCommission.periodMonth} 工资条`
+                    : `已锁单并同步至 ${drillCommission.periodMonth} 工资条`}
+                </span>
+              </motion.div>
+            )}
+
             <DrawerKvGrid
               cols={4}
               items={[
@@ -2151,73 +2762,117 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
             />
 
             <DrawerSection
-              title="回款水单 · 成本 · 报销扣减 · 账龄系数穿透明细"
+              title="回款 · 成本 · 报销扣减明细"
               icon={<Calculator className="h-3.5 w-3.5" />}
               tone="brand"
+              badge={
+                <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums text-[#1D46B8]">
+                  {drillCommission.evidence.length} 笔
+                </span>
+              }
               noPadding
             >
               {drillCommission.evidence.length === 0 ? (
                 <div className="px-4 py-8 text-center text-xs text-slate-400">暂无穿透单据明细</div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="oa-table min-w-[680px] text-xs">
-                    <thead>
-                      <tr>
-                        <th className="py-2.5 pl-4 pr-2">水单 / 合同</th>
-                        <th className="px-2 py-2.5">客户</th>
-                        <th className="px-2 py-2.5 text-right">实收回款</th>
-                        <th className="px-2 py-2.5 text-right">采购成本</th>
-                        <th className="px-2 py-2.5 text-right">项目报销扣减</th>
-                        <th className="px-2 py-2.5 text-right">账龄系数</th>
-                        <th className="px-2 py-2.5 text-right">有效净毛利</th>
-                        <th className="py-2.5 pl-2 pr-4 text-right">提成额</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {drillCommission.evidence.map((ev, i) => (
-                        <tr key={`${ev.receiptFlowNo}-${i}`} className="oa-row">
-                          <td className="whitespace-nowrap py-2.5 pl-4 pr-2">
-                            <div className="font-mono text-[11px] font-semibold text-[#1D46B8]">
-                              {ev.contractNo}
-                            </div>
-                            <div className="font-mono text-[10.5px] text-slate-400">
-                              {ev.receiptFlowNo} · {ev.collectedDate}
-                            </div>
-                          </td>
-                          <td className="max-w-[150px] truncate px-2 py-2.5 text-slate-700">
-                            {ev.customerName}
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono tabular-nums text-slate-900">
-                            {fmtMoney(ev.collectedAmount)}
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono tabular-nums text-slate-600">
-                            -{fmtMoney(ev.purchaseCost)}
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono tabular-nums text-[#B45309]">
-                            -{fmtMoney(ev.expenseDeduction)}
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono tabular-nums">
-                            <span
-                              className={`rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
-                                ev.agingFactor >= 1
-                                  ? 'bg-emerald-50 text-[#0F8A5F]'
-                                  : 'bg-amber-50 text-[#B45309]'
-                              }`}
-                            >
-                              {ev.agingFactor.toFixed(2)}x
-                            </span>
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono font-semibold tabular-nums text-[#0F8A5F]">
-                            {fmtMoney(ev.netProfit)}
-                          </td>
-                          <td className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right font-mono font-bold tabular-nums text-[#1D46B8]">
-                            {fmtMoney(ev.commissionAmount)}
-                          </td>
+                <>
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="oa-table min-w-[680px] text-xs">
+                      <thead>
+                        <tr>
+                          <th className="py-2.5 pl-4 pr-2">水单 / 合同</th>
+                          <th className="px-2 py-2.5">客户</th>
+                          <th className="px-2 py-2.5 text-right">实收回款</th>
+                          <th className="px-2 py-2.5 text-right">采购成本</th>
+                          <th className="px-2 py-2.5 text-right">报销扣减</th>
+                          <th className="px-2 py-2.5 text-right">账龄系数</th>
+                          <th className="px-2 py-2.5 text-right">有效净毛利</th>
+                          <th className="py-2.5 pl-2 pr-4 text-right">提成额</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {drillCommission.evidence.map((ev, i) => (
+                          <tr key={`${ev.receiptFlowNo}-${i}`} className="oa-row">
+                            <td className="whitespace-nowrap py-2.5 pl-4 pr-2">
+                              <div className="font-mono text-[11px] font-semibold text-[#1D46B8]">
+                                {ev.contractNo}
+                              </div>
+                              <div className="font-mono text-[10.5px] text-slate-400">
+                                {ev.receiptFlowNo} · {ev.collectedDate}
+                              </div>
+                            </td>
+                            <td className="max-w-[150px] truncate px-2 py-2.5 text-slate-700">
+                              {ev.customerName}
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono tabular-nums text-slate-900">
+                              {fmtMoney(ev.collectedAmount)}
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono tabular-nums text-slate-600">
+                              -{fmtMoney(ev.purchaseCost)}
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono tabular-nums text-[#B45309]">
+                              -{fmtMoney(ev.expenseDeduction)}
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono tabular-nums">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                                  ev.agingFactor >= 1
+                                    ? 'bg-emerald-50 text-[#0F8A5F]'
+                                    : 'bg-amber-50 text-[#B45309]'
+                                }`}
+                              >
+                                {ev.agingFactor.toFixed(2)}x
+                              </span>
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono font-semibold tabular-nums text-[#0F8A5F]">
+                              {fmtMoney(ev.netProfit)}
+                            </td>
+                            <td className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right font-mono font-bold tabular-nums text-[#1D46B8]">
+                              {fmtMoney(ev.commissionAmount)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* 手机端提成明细卡片流 */}
+                  <div className="divide-y divide-[#EDF2F7] md:hidden">
+                    {drillCommission.evidence.map((ev, i) => (
+                      <div key={`m-${ev.receiptFlowNo}-${i}`} className="space-y-2 p-3.5 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-semibold text-slate-900">{ev.customerName}</div>
+                            <div className="mt-0.5 truncate font-mono text-[10.5px] tabular-nums text-slate-400">
+                              {ev.contractNo} · {ev.collectedDate}
+                            </div>
+                          </div>
+                          <span className="shrink-0 font-mono font-bold tabular-nums text-[#1D46B8]">
+                            {fmtMoney(ev.commissionAmount)}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-1 border-t border-[#EDF2F7] pt-2 font-mono text-[11px] tabular-nums">
+                          <div className="flex justify-between">
+                            <span className="font-sans text-slate-400">实收回款</span>
+                            <span className="text-slate-800">{fmtMoney(ev.collectedAmount)}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="font-sans text-slate-400">采购成本</span>
+                            <span className="text-slate-600">-{fmtMoney(ev.purchaseCost)}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="font-sans text-slate-400">报销扣减</span>
+                            <span className="text-[#B45309]">-{fmtMoney(ev.expenseDeduction)}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="font-sans text-slate-400">有效净毛利</span>
+                            <span className="font-semibold text-[#0F8A5F]">{fmtMoney(ev.netProfit)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
               )}
             </DrawerSection>
           </div>
