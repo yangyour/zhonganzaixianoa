@@ -492,9 +492,12 @@ const priceReviewerSQL = `(COALESCE(NULLIF(t.delegated_from,''),t.assignee_id) I
  AND d.delegatee_id IN ? AND (d.scope_templates='[]'::jsonb OR jsonb_exists(d.scope_templates,'wf_price_approval'))))`
 
 func (s service) visibleApprovals(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
+	return approvalRows(db, u).Where("a.project_id IN (?)", s.projects(db, u).Select("p.id"))
+}
+
+func approvalRows(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
 	return approvalQuery(db).
 		Joins("LEFT JOIN sal_projects AS sp ON sp.id=a.project_id").
-		Where("a.project_id IN (?)", s.projects(db, u).Select("p.id")).
 		Select(`a.id,a.approval_no,a.title,a.business_type,a.service_type,a.apply_reason,a.sales_payment_cycle,a.project_id,a.project_name,a.customer_name,a.owner_id,
  sp.owner_id AS project_owner,
  EXISTS(SELECT 1 FROM wf_tasks t WHERE t.instance_id=w.id AND t.task_type='APPROVE'
@@ -616,7 +619,13 @@ func (s service) hydrateApprovals(db *gorm.DB, u *shared.AuthUser, rows []Approv
 
 func (s service) getByID(db *gorm.DB, u *shared.AuthUser, id string, unmask bool) (*Approval, error) {
 	var a Approval
-	if err := s.visibleApprovals(db, u).Where("a.id=?", id).Take(&a).Error; err != nil {
+	// 跨部门会签只允许读取本人当前待办绑定的单条报价，不扩展项目、列表和附件范围。
+	query := approvalRows(db, u).Where("a.id=?", id).
+		Where(`(a.project_id IN (?) OR (w.status='RUNNING' AND EXISTS (
+ SELECT 1 FROM wf_tasks t WHERE t.instance_id=w.id AND t.node_index=w.current_node_index
+ AND t.task_type='APPROVE' AND t.state='PENDING' AND `+priceReviewerSQL+`)))`,
+			s.projects(db, u).Select("p.id"), userIDs(u), userIDs(u))
+	if err := query.Take(&a).Error; err != nil {
 		return nil, err
 	}
 	slice := []Approval{a}
