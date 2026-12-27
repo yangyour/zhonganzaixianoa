@@ -152,11 +152,6 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({ 
     () => (overview?.coveredAssets || []).filter((a) => { const d = calcRemainingDays(a.warrantyEndDate); return a.status !== '在保' || (d !== null && d <= 60); }).length,
     [overview?.coveredAssets]
   );
-  const totalRemainingQuota = useMemo(
-    () => (overview?.entitlements || []).reduce((sum, item) => sum + item.remainingQuota, 0),
-    [overview?.entitlements]
-  );
-
   const sectionTabs: Array<{ key: SectionFilter; label: string }> = [
     { key: 'all', label: '全部' },
     { key: 'deliveries', label: `交付 (${overview?.activeDeliveries.length || 0})` },
@@ -263,7 +258,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({ 
               <div className="grid grid-cols-2 divide-x divide-y divide-[#EDF2F7] sm:grid-cols-4 sm:divide-y-0">
                 <div className="px-4 py-3 sm:px-5"><div className="text-[11px] font-medium text-slate-500">在途交付项目</div><div className="mt-1 text-xl font-bold text-slate-900 tabular-nums">{overview.activeDeliveries.length}</div></div>
                 <div className="px-4 py-3 sm:px-5"><div className="text-[11px] font-medium text-slate-500">在保资产 / 临期</div><div className="mt-1 flex items-baseline gap-1.5 text-xl font-bold text-slate-900 tabular-nums"><span>{overview.coveredAssets.length}</span>{expiringAssetCount > 0 && <span className="text-xs font-semibold text-[#D97706]">{expiringAssetCount} 临期</span>}</div></div>
-                <div className="px-4 py-3 sm:px-5"><div className="text-[11px] font-medium text-slate-500">服务包余量合计</div><div className="mt-1 text-xl font-bold text-[#2356D8] tabular-nums">{totalRemainingQuota}</div></div>
+                <div className="px-4 py-3 sm:px-5"><div className="text-[11px] font-medium text-slate-500">有效服务包</div><div className="mt-1 text-xl font-bold text-[#2356D8] tabular-nums">{overview.entitlements.length}</div></div>
                 <div className="px-4 py-3 sm:px-5"><div className="text-[11px] font-medium text-slate-500">近期 400 工单</div><div className="mt-1 text-xl font-bold text-slate-900 tabular-nums">{overview.recentTickets.length}</div></div>
               </div>
             </section>
@@ -283,7 +278,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({ 
                             <div className="min-w-0 flex-1">
                               <div className="break-words text-sm font-semibold text-slate-900">{dlv.projectName}</div>
                               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-slate-500">
-                                <span>当前阶段：{dlv.currentStage}</span><span>交付经理：{dlv.projectManagerName}</span>
+                                <span>当前阶段：{dlv.currentStage}</span>{dlv.projectManagerName && <span>交付经理：{dlv.projectManagerName}</span>}
                                 {dlv.targetDate && <span className="tabular-nums">计划完成：{dlv.targetDate}</span>}
                               </div>
                             </div>
@@ -397,7 +392,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({ 
                           </div>
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                             <span className="font-mono tabular-nums">{tk.ticketNo}</span>
-                            <span className="tabular-nums">{tk.engineerName ? `${tk.engineerName} · ` : ''}{tk.updatedAt}</span>
+                            <span className="tabular-nums">{tk.engineerName ? `${tk.engineerName} · ` : ''}{tk.updatedAt.slice(0, 16).replace("T", " ")}</span>
                           </div>
                         </div>
                       ))}
@@ -422,7 +417,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({ 
                 <div className="space-y-3 p-5 text-center">
                   <CheckCircle2 className="mx-auto h-10 w-10 text-[#0F8A5F]" />
                   <div className="text-sm font-bold text-slate-900">需求已直达专属客户经理</div>
-                  <div className="font-mono text-xs text-slate-500 tabular-nums">受理编号：{inquiryReceipt.inquiryId}</div>
+                  <div className="break-all font-mono text-xs text-slate-500 tabular-nums">受理编号：{inquiryReceipt.inquiryId}</div>
                   <button type="button" onClick={() => setInquiryOpen(false)} className="mt-2 inline-flex h-9 items-center justify-center rounded-xl bg-[#2356D8] px-5 text-xs font-semibold text-white hover:bg-[#1B44B0]">完成</button>
                 </div>
               ) : (

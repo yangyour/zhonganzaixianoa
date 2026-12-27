@@ -1,3 +1,4 @@
+import { API_MODE } from '@/services/http';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -223,7 +224,7 @@ const LegalRedlinesRulesSection: React.FC = () => {
         title="红线条款规则库"
         badge={`${ruleSet.rules.filter((r) => r.enabled !== false).length} / ${ruleSet.rules.length} 启用`}
         badgeTone="brand"
-        extra={
+        extra={API_MODE !== 'remote' &&
           <button
             type="button"
             onClick={handleAddRule}
@@ -263,7 +264,7 @@ const LegalRedlinesRulesSection: React.FC = () => {
                   </select>
                   <StatusBadge value={sevBadge(rule.severity)} />
                 </div>
-                <button
+                {API_MODE !== 'remote' && <button
                   type="button"
                   disabled={ruleSet.rules.length <= 1}
                   onClick={() =>
@@ -276,7 +277,7 @@ const LegalRedlinesRulesSection: React.FC = () => {
                   aria-label="删除红线条款"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                </button>}
               </div>
 
               <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">

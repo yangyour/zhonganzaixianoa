@@ -39,6 +39,7 @@ func (d *document) add(n int, page bool, s string) {
 	}
 	if len(d.Segments) > 0 {
 		if d.left <= 1 {
+			d.text.WriteByte('\n')
 			d.left = 0
 			return
 		}
@@ -63,9 +64,28 @@ func ExtractText(filename string, raw []byte) (PlainDoc, error) {
 	if len(raw) > maxInput {
 		return PlainDoc{}, errLarge
 	}
+	return extract(filename, raw, maxChars)
+}
+
+// 审阅须覆盖全文，多读一个字符用于区分达到上限和实际超限。
+func ReviewText(filename string, raw []byte) (string, error) {
+	if len(raw) > maxInput {
+		return "", errLarge
+	}
+	doc, err := extract(filename, raw, maxChars+1)
+	if err != nil {
+		return "", err
+	}
+	if utf8.RuneCountInString(doc.FullText) > maxChars {
+		return "", errors.New("正文超过 12 万字，请分段提交")
+	}
+	return doc.FullText, nil
+}
+
+func extract(filename string, raw []byte, limit int) (PlainDoc, error) {
 	base := filepath.Base(strings.ReplaceAll(filename, "\\", "/"))
 	ext := filepath.Ext(base)
-	d := document{left: maxChars}
+	d := document{left: limit}
 	d.Title = strings.TrimSuffix(base, ext)
 	var err error
 	switch strings.ToLower(ext) {

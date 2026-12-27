@@ -89,7 +89,7 @@ export const TenantQuotaPanel: React.FC = () => {
       name: item.name, code: item.code, editionId: item.editionId, status: item.status,
       maxSeats: item.maxSeats, dailyAiTokenLimit: item.dailyAiTokenLimit,
       storageQuotaGb: Math.max(1, Math.round(item.storageQuotaMb / 1024)),
-      expireDate: item.expireDate || '2027-12-31', adminName: '', adminUsername: '', adminPassword: '',
+      expireDate: item.expireDate || '', adminName: '', adminUsername: '', adminPassword: '',
     });
     setDrawerOpen(true);
   };
@@ -116,7 +116,7 @@ export const TenantQuotaPanel: React.FC = () => {
           name: form.name,
           editionId: form.editionId,
           maxSeats: Number(form.maxSeats) || 50,
-          dailyAiTokenLimit: Number(form.dailyAiTokenLimit) || 1000000,
+          dailyAiTokenLimit: Number(form.dailyAiTokenLimit),
           storageQuotaMb: Math.max(1, Number(form.storageQuotaGb) || 20) * 1024,
           expireDate: form.expireDate,
           adminName: form.adminName,
@@ -150,21 +150,21 @@ export const TenantQuotaPanel: React.FC = () => {
 
   return (
     <div className="min-w-0">
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <FilterToolbar className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           {usage && (
             <>
               <span className="truncate text-xs font-semibold text-slate-900">{usage.name}</span>
-              <span className="rounded-md bg-[#EEF3FF] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#1D46B8]">{usage.code}</span>
+              <span className="hidden sm:inline rounded-md bg-[#EEF3FF] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#1D46B8]">{usage.code}</span>
               <StatusBadge value={TENANT_STATUS_LABELS[usage.status]} />
-              <span className="rounded-full bg-[#F3F6FA] px-2 py-0.5 text-[11px] font-medium text-slate-600">{TENANT_EDITION_LABELS[usage.editionId]}</span>
+              <span className="hidden sm:inline rounded-full bg-[#F3F6FA] px-2 py-0.5 text-[11px] font-medium text-slate-600">{TENANT_EDITION_LABELS[usage.editionId]}</span>
             </>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <button type="button" disabled={loading} onClick={() => void loadData()} className="oa-btn-ghost h-8 px-2.5 text-xs">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            刷新
+            <span className="sr-only sm:not-sr-only">刷新</span>
           </button>
           {isPlatformAdmin && (
             <button type="button" onClick={openCreate} className="oa-btn-brand h-8 px-3 text-xs">
@@ -279,8 +279,8 @@ export const TenantQuotaPanel: React.FC = () => {
                 <input type="number" min={1} required value={form.maxSeats} onChange={(e) => setForm((p) => ({ ...p, maxSeats: Number(e.target.value) }))} className="oa-input h-9 tabular-nums" />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-600">今日智能体日上限</label>
-                <input type="number" min={0} step={100000} required value={form.dailyAiTokenLimit} onChange={(e) => setForm((p) => ({ ...p, dailyAiTokenLimit: Number(e.target.value) }))} className="oa-input h-9 tabular-nums" />
+                <label className="mb-1 block font-medium text-slate-600">智能体每日上限</label>
+                <input type="number" min={0} step={1} required value={form.dailyAiTokenLimit} onChange={(e) => setForm((p) => ({ ...p, dailyAiTokenLimit: Number(e.target.value) }))} className="oa-input h-9 tabular-nums" />
               </div>
               <div>
                 <label className="mb-1 block font-medium text-slate-600">存储配额（GB）</label>
@@ -288,7 +288,7 @@ export const TenantQuotaPanel: React.FC = () => {
               </div>
               <div>
                 <label className="mb-1 block font-medium text-slate-600">套餐有效期</label>
-                <input type="date" value={form.expireDate} onChange={(e) => setForm((p) => ({ ...p, expireDate: e.target.value }))} className="oa-input h-9 tabular-nums" />
+                <input type="date" disabled={editing?.id === 'default'} value={form.expireDate} onChange={(e) => setForm((p) => ({ ...p, expireDate: e.target.value }))} className="oa-input h-9 tabular-nums" />
               </div>
               {editing && editing.id !== 'default' && (
                 <div className="sm:col-span-2">

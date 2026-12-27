@@ -2383,7 +2383,7 @@ function normalizeEntitlement(raw: Partial<ServiceEntitlement>): ServiceEntitlem
     serviceStart: raw.serviceStart || '',
     serviceEnd,
     upsellLeadId: raw.upsellLeadId || '',
-    upsellLeadNo: raw.upsellLeadNo || (raw.upsellLeadId ? raw.upsellLeadId : ''),
+    upsellLeadNo: raw.upsellLeadNo || '',
     ownerId: raw.ownerId || '',
     status: raw.status || computeEntitlementStatus(totalQuota, usedQuota, serviceEnd),
     usages: Array.isArray(raw.usages) ? raw.usages : [],

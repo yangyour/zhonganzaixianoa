@@ -1,3 +1,4 @@
+import { API_MODE } from '@/services/http';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Popconfirm } from 'antd';
 import {
@@ -211,6 +212,9 @@ export const MarginPricingRulesTab: React.FC = () => {
     () => JSON.stringify(laborRates) !== JSON.stringify(savedLaborSnapshot),
     [laborRates, savedLaborSnapshot]
   );
+
+  const isSavedRate = (id: string) =>
+    API_MODE === 'remote' && savedLaborSnapshot.some((rate) => rate.id === id);
 
   const handleSaveLaborRates = async () => {
     if (laborRates.length === 0) {
@@ -955,7 +959,7 @@ export const MarginPricingRulesTab: React.FC = () => {
                 <tr key={row.id} className="hover:bg-[#FAFBFD]">
                   <td className="py-2.5 pr-3">
                     <select
-                      value={row.roleTrack}
+                      disabled={isSavedRate(row.id)} value={row.roleTrack}
                       onChange={(e) =>
                         setLaborRates((prev) =>
                           prev.map((it) =>
@@ -974,7 +978,7 @@ export const MarginPricingRulesTab: React.FC = () => {
                   </td>
                   <td className="py-2.5 px-3">
                     <select
-                      value={row.gradeLevel}
+                      disabled={isSavedRate(row.id)} value={row.gradeLevel}
                       onChange={(e) =>
                         setLaborRates((prev) =>
                           prev.map((it) =>
@@ -1035,7 +1039,7 @@ export const MarginPricingRulesTab: React.FC = () => {
                   <td className="py-2.5 pl-2 text-right">
                     <button
                       type="button"
-                      disabled={laborRates.length <= 1}
+                      disabled={laborRates.length <= 1 || isSavedRate(row.id)}
                       onClick={() =>
                         setLaborRates((prev) => prev.filter((it) => it.id !== row.id))
                       }
@@ -1057,7 +1061,7 @@ export const MarginPricingRulesTab: React.FC = () => {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <select
-                    value={row.roleTrack}
+                    disabled={isSavedRate(row.id)} value={row.roleTrack}
                     onChange={(e) =>
                       setLaborRates((prev) =>
                         prev.map((it) =>
@@ -1074,7 +1078,7 @@ export const MarginPricingRulesTab: React.FC = () => {
                     ))}
                   </select>
                   <select
-                    value={row.gradeLevel}
+                    disabled={isSavedRate(row.id)} value={row.gradeLevel}
                     onChange={(e) =>
                       setLaborRates((prev) =>
                         prev.map((it) =>
@@ -1093,7 +1097,7 @@ export const MarginPricingRulesTab: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  disabled={laborRates.length <= 1}
+                  disabled={laborRates.length <= 1 || isSavedRate(row.id)}
                   onClick={() => setLaborRates((prev) => prev.filter((it) => it.id !== row.id))}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-35"
                   aria-label="删除"

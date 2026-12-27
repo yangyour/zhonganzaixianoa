@@ -512,6 +512,13 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
     }
   };
 
+  const toolEndpointUrl = useMemo(() => {
+    const path = usageSummary?.mcpEndpointPath || '/api/v1/ai/mcp';
+    if (/^https?:\/\//i.test(path)) return path;
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    return `${origin}${path.startsWith('/') ? path : `/${path}`}`;
+  }, [usageSummary?.mcpEndpointPath]);
+
   if (loadStatus !== 'ready') {
     if (loadStatus === 'error') {
       return (
@@ -559,13 +566,6 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
     visibilityFilter === 'all'
       ? activeKnowledgeItems
       : activeKnowledgeItems.filter((k) => (k.visibility || 'public') === visibilityFilter);
-
-  const toolEndpointUrl = useMemo(() => {
-    const path = usageSummary?.mcpEndpointPath || '/api/v1/ai/mcp';
-    if (/^https?:\/\//i.test(path)) return path;
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    return `${origin}${path.startsWith('/') ? path : `/${path}`}`;
-  }, [usageSummary?.mcpEndpointPath]);
 
   const formatQuotaUnit = (val: number) =>
     val >= 10000 ? `${(val / 10000).toFixed(val % 10000 === 0 ? 0 : 1)} 万` : val.toLocaleString('zh-CN');

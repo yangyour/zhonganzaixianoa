@@ -80,6 +80,10 @@ func TestMCPAndStream(t *testing.T) {
 			t.Fatal(stream)
 		}
 	}
+	// 工作计划接口把 targetMonth 解释为月初，按日确认时只能发送 date。
+	if strings.Contains(stream, "targetMonth") || !strings.Contains(stream, "\"date\":") {
+		t.Fatal(stream)
+	}
 	match := regexp.MustCompile(`"auditId":"([^"]+)"`).FindStringSubmatch(stream)
 	if len(match) != 2 {
 		t.Fatal(stream)

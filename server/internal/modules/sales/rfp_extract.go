@@ -109,9 +109,9 @@ func extractRFP(f io.ReaderAt, size int64, name string) (string, error) {
 	if err != nil {
 		return "", invalid("文件读取失败")
 	}
-	doc, err := docparse.ExtractText(name, raw)
+	text, err := docparse.ReviewText(name, raw)
 	if err != nil {
 		return "", invalid(err.Error())
 	}
-	return doc.FullText, nil
+	return text, nil
 }

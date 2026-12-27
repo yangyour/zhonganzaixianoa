@@ -161,7 +161,7 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
       footerLeft={review ? (
         <span className="inline-flex items-center gap-1.5 text-[11.5px] tabular-nums text-slate-500">
           {review.confirmedAt ? (
-            <><CheckCircle2 className="h-3.5 w-3.5 text-[#0F8A5F]" />已确认 · {review.confirmedBy || '已核对'} {review.confirmedAt}</>
+            <><CheckCircle2 className="h-3.5 w-3.5 text-[#0F8A5F]" />已确认 · {review.confirmedAt.slice(0, 16).replace("T", " ")}</>
           ) : (
             <><AlertTriangle className="h-3.5 w-3.5 text-[#D97706]" />{dirty ? '偏离表有未保存改动' : '请人工复核后确认保存'}</>
           )}
@@ -191,7 +191,7 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
             <div className="flex min-w-0 items-center gap-2">
               <FileText className="h-4 w-4 shrink-0 text-[#2356D8]" />
               <span className="truncate font-semibold text-slate-900">{review.fileName}</span>
-              <span className="shrink-0 text-[11px] text-slate-400">拆标时间 {review.createdAt}</span>
+              <span className="shrink-0 text-[11px] text-slate-400">拆标时间 {review.createdAt.slice(0, 16).replace("T", " ")}</span>
             </div>
             <button type="button" onClick={() => setShowInputBox(true)} className="oa-btn-ghost h-7 shrink-0 px-2.5 text-[11px] active:scale-[0.98]">
               <RefreshCw className="h-3 w-3 text-[#2356D8]" />重新上传 / 粘贴标书
@@ -331,7 +331,7 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
                             </div>
                             <StatusBadge value={badge.label} className={badge.cls} />
                           </div>
-                          <div className="leading-relaxed text-slate-700">{risk.requirement}</div>
+                          <div className="leading-relaxed text-slate-700">{cleanClauseNo(risk.requirement)}</div>
                           <div className="text-[11px] leading-relaxed text-slate-500">应对建议：{risk.advice}</div>
                         </div>
                       );
@@ -404,7 +404,7 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
                             <td className="px-3 py-2.5 text-center font-mono text-slate-400">{idx + 1}</td>
                             <td className="px-3 py-2.5">
                               <div className="font-semibold text-slate-800">{row.section}</div>
-                              <div className="mt-0.5 text-[11px] leading-relaxed text-slate-500">{row.tenderSpec}</div>
+                              <div className="mt-0.5 text-[11px] leading-relaxed text-slate-500">{cleanClauseNo(row.tenderSpec)}</div>
                             </td>
                             <td className="px-2.5 py-2">
                               <input value={row.ourModel} onChange={(e) => updateRow(idx, { ourModel: e.target.value })} placeholder="应标型号" className="oa-input h-8 text-xs font-medium" />

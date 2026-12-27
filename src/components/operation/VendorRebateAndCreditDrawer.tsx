@@ -122,7 +122,7 @@ export const VendorRebateAndCreditDrawer: React.FC<VendorRebateAndCreditDrawerPr
   const openPolicyEditor = (item: VendorRebateOverviewItem) => {
     setEditingBrand(item.brand);
     const [t1, t2] = item.tiers || [];
-    setTierForm({ t1Wan: t1 ? String(Math.round(t1.thresholdYuan / 10000)) : '300', t1Pct: t1 ? String(t1.rebatePct) : '5', t2Wan: t2 ? String(Math.round(t2.thresholdYuan / 10000)) : '600', t2Pct: t2 ? String(t2.rebatePct) : '8', bonus: String(item.strategicBonusPct ?? 0) });
+    setTierForm({ t1Wan: t1 ? String(t1.thresholdYuan / 10000) : '300', t1Pct: t1 ? String(t1.rebatePct) : '5', t2Wan: t2 ? String(t2.thresholdYuan / 10000) : t1 ? '' : '600', t2Pct: t2 ? String(t2.rebatePct) : '8', bonus: String(item.strategicBonusPct ?? 0) });
   };
 
   const handleSavePolicy = async () => {
@@ -137,7 +137,7 @@ export const VendorRebateAndCreditDrawer: React.FC<VendorRebateAndCreditDrawerPr
         vendorCode: overview.find((i) => i.brand === editingBrand)?.vendorCode || resolveVendorCode(editingBrand),
         brand: editingBrand,
         periodLabel: period,
-        tiers,
+        tiers: [...tiers, ...(overview.find((i) => i.brand === editingBrand)?.tiers?.slice(2) || [])],
         strategicBonusPct: Number(tierForm.bonus) || 0,
       });
       pushToast(`已保存 ${editingBrand} 返点阶梯`, 'success');
@@ -183,20 +183,18 @@ export const VendorRebateAndCreditDrawer: React.FC<VendorRebateAndCreditDrawerPr
       tone="brand"
       widthClass="max-w-4xl"
       bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
-      headerExtra={
+    >
+      <div className="space-y-4 text-xs">
         <SegmentedTabs
           layoutId="rebate-drawer-tabs"
           value={tab}
           onChange={(v) => setTab(v as RebateDrawerTab)}
           options={[
-            { value: 'rebates', label: '阶梯返点测算', count: summary.sprintCount || undefined },
-            { value: 'vouchers', label: '已兑现返点池', count: vouchers.filter((v) => v.status === 'available').length },
-            { value: 'credit', label: '总代授信水位', count: waterlines.length },
+            { value: 'rebates', label: '阶梯返点', count: summary.sprintCount || undefined },
+            { value: 'vouchers', label: '返点券', count: vouchers.filter((v) => v.status === 'available').length },
+            { value: 'credit', label: '总代授信', count: waterlines.length },
           ]}
         />
-      }
-    >
-      <div className="space-y-4 text-xs">
         <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#EDF2F7] sm:grid-cols-4">
           {[
             { label: '冲刺升档品牌', value: `${summary.sprintCount} 家`, cls: 'text-[#D97706]' },
@@ -269,7 +267,7 @@ export const VendorRebateAndCreditDrawer: React.FC<VendorRebateAndCreditDrawerPr
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <VendorLogo brand={item.brand} size="sm" variant="pill" />
-                        <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#2356D8]">当前 {item.currentTierPct}%</span>
+                        {!hideMoney && <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#2356D8]">当前 {item.currentTierPct}%</span>}
                         {item.nextTierPct > item.currentTierPct && <span className="text-[11px] tabular-nums text-slate-500">下一档 {item.nextTierPct}%</span>}
                         {sprint && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-amber-100/90 px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309]">

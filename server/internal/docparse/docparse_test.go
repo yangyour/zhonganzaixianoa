@@ -43,3 +43,15 @@ func TestExtractText(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewTextLimit(t *testing.T) {
+	body := strings.Repeat("甲", maxChars)
+	if text, err := ReviewText("a.txt", []byte(body)); err != nil || text != body {
+		t.Fatal("exact limit", err)
+	}
+	for _, suffix := range []string{"乙", "\n乙"} {
+		if _, err := ReviewText("a.txt", []byte(body+suffix)); err == nil {
+			t.Fatal("truncated review accepted")
+		}
+	}
+}

@@ -260,7 +260,7 @@ export const ServiceEntitlementPanel: React.FC<ServiceEntitlementPanelProps> = (
                               <div className="flex items-center gap-3 tabular-nums text-slate-500">
                                 <strong className="text-slate-800">-{u.deductQty} {item.unitLabel}</strong>
                                 <span>{u.operatorName}</span>
-                                <span className="text-slate-400">{u.createdAt}</span>
+                                <span className="text-slate-400">{u.createdAt?.slice(0, 16).replace("T", " ")}</span>
                               </div>
                             </div>
                           ))}

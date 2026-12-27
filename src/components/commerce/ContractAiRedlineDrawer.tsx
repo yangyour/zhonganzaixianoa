@@ -152,7 +152,7 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
         ? { liabilityCap: true, ipOwnership: true, paymentTerms: true, disputeJurisdiction: true }
         : res.data.autoChecklist;
       onAcknowledged?.(res.data, nextChecklist);
-      onToast(syncChecklist ? '复核意见已确认，并同步勾选法务四项核验' : '法务复核意见已保存', 'success');
+      onToast(syncChecklist ? '已确认并更新核对清单' : '法务复核意见已保存', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : '提交复核确认失败', 'error');
     } finally {
@@ -178,13 +178,13 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
           <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-600 select-none">
               <input type="checkbox" checked={syncChecklist} onChange={(e) => setSyncChecklist(e.target.checked)} className="h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#2356D8] focus:ring-[#2356D8]" />
-              <span>确认后同步勾选法务四项核验</span>
+              <span>同步更新法务核对清单</span>
             </label>
             <div className="flex items-center justify-end gap-2">
               <button type="button" onClick={onClose} className="oa-btn-ghost h-8 px-3 text-xs">关闭</button>
               <button type="button" disabled={acking} onClick={() => void handleConfirmAck()} className="oa-btn-brand h-8 px-3.5 text-xs active:scale-[0.98]">
                 {acking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ClipboardCheck className="h-3.5 w-3.5" />}
-                <span>{acking ? '提交中' : '确认并同步核验清单'}</span>
+                <span>{acking ? '提交中' : '确认复核'}</span>
               </button>
             </div>
           </div>
@@ -278,7 +278,7 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
               <div className="flex min-w-0 items-center gap-2">
                 <FileText className="h-4 w-4 shrink-0 text-[#2356D8]" />
                 <span className="truncate text-xs font-semibold text-slate-900">{review.draftFileName}</span>
-                {review.createdAt && <span className="hidden text-[11px] tabular-nums text-slate-400 sm:inline">{review.createdAt}</span>}
+                {review.createdAt && <span className="hidden text-[11px] tabular-nums text-slate-400 sm:inline">{review.createdAt.slice(0, 16).replace("T", " ")}</span>}
               </div>
               <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
                 <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#DC2626] ring-1 ring-rose-200/80">
@@ -349,7 +349,7 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
                 <span className="text-xs font-semibold text-slate-800">人工核验备注</span>
                 {review.acknowledgedAt && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-[#0F8A5F] ring-1 ring-emerald-200">
-                    <CheckCircle2 className="h-3 w-3" />已由 {review.acknowledgedBy || '经办人'} 确认 · {review.acknowledgedAt}
+                    <CheckCircle2 className="h-3 w-3" />已确认 · {review.acknowledgedAt.slice(0, 16).replace("T", " ")}
                   </span>
                 )}
               </div>

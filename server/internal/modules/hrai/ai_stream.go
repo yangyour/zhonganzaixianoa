@@ -171,7 +171,7 @@ func (m module) stream(c *gin.Context) {
 		if runes := []rune(title); len(runes) > 100 {
 			title = string(runes[:100])
 		}
-		if !streamEvent(c, "action_confirm", gin.H{"actionId": uuid.NewString(), "auditId": reply.AuditID, "title": "创建工作计划", "summary": title, "method": "POST", "endpoint": "/api/v1/synergy/work-plans", "payload": gin.H{"title": title, "date": day.Format(time.DateOnly), "targetMonth": day.Format("2006-01")}}) {
+		if !streamEvent(c, "action_confirm", gin.H{"actionId": uuid.NewString(), "auditId": reply.AuditID, "title": "创建工作计划", "summary": title, "method": "POST", "endpoint": "/api/v1/synergy/work-plans", "payload": gin.H{"title": title, "date": day.Format(time.DateOnly)}}) {
 			return
 		}
 	}

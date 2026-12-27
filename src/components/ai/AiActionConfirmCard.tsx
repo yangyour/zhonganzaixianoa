@@ -21,7 +21,7 @@ const FIELD_LABELS: Record<string, string> = {
   amount: '金额（元）',
 };
 
-const HIDDEN_KEYS = new Set(['id', 'tenantId', 'userId', 'auditId', 'actionId']);
+const HIDDEN_KEYS = new Set(['id', 'tenantId', 'userId', 'auditId', 'actionId', 'targetMonth']);
 
 interface EditableField {
   key: string;
@@ -70,11 +70,13 @@ export const AiActionConfirmCard: React.FC<AiActionConfirmCardProps> = ({
     setStatus('submitting');
     setErrorMsg('');
     try {
-      await aiAssistantApi.executeConfirmedAiAction(action, values);
+      const payload = { ...values };
+      if (payload.date && action.endpoint.endsWith('/work-plans')) delete payload.targetMonth;
+      await aiAssistantApi.executeConfirmedAiAction(action, payload);
       const now = new Date();
       setExecutedAt(`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`);
       setStatus('executed');
-      onSuccess?.(action, values);
+      onSuccess?.(action, payload);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '执行失败，请检查内容后重试';
       setErrorMsg(msg);
