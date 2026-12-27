@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
   AlertTriangle,
+  BookOpen,
   Camera,
   CheckCircle2,
   ClipboardCheck,
@@ -15,6 +16,7 @@ import {
   Headphones,
   Image as ImageIcon,
   Link2,
+  Loader2,
   MessageSquare,
   Plus,
   Search,
@@ -44,6 +46,7 @@ import {
   ProgressBar,
   SearchPillInput,
   SegmentedTabs,
+  TableSkeletonRows,
 } from '@/components/ui/StripeKit';
 import {
   CodeChip,
@@ -89,6 +92,7 @@ import {
   type WecomScreenshotSample,
 } from '@/services/api/serviceTicket.api';
 import { useStaffDirectory } from '@/services/api/staffDirectory.api';
+import { ingestWinCase } from '@/services/api/salesUpgrade.api';
 import { API_MODE } from '@/services/http';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
 import type { CustomerAssetItem, HubRow } from '@/types/oa';
@@ -236,6 +240,10 @@ export const ServiceTicketHubPage: React.FC = () => {
     DEFAULT_SERVICE_TICKET_RULE_SET
   );
   const [slaNowMs, setSlaNowMs] = useState<number>(() => Date.now());
+  const [slaFilter400, setSlaFilter400] = useState<'all' | 'overdue' | 'soon'>('all');
+  const [ingestingCaseId, setIngestingCaseId] = useState<string | null>(null);
+  const [ingestedCaseIds, setIngestedCaseIds] = useState<Record<string, boolean>>({});
+  const replyInputRef = useRef<HTMLInputElement | null>(null);
   const [mockBindingAssignees, setMockBindingAssignees] = useState<
     Record<string, { id: string; name: string }>
   >({});
@@ -586,6 +594,41 @@ export const ServiceTicketHubPage: React.FC = () => {
     [tickets400]
   );
   const closed400Count = tickets400.length - open400Count;
+  const sla400Stats = useMemo(() => {
+    let overdue = 0;
+    let soon = 0;
+    for (const row of tickets400) {
+      if (row.status === '完成') continue;
+      const badge = resolveRealTicketSlaBadge(row as Ticket400Row, slaNowMs, serviceRules);
+      if (badge.tone === 'overdue') overdue += 1;
+      else if (badge.tone === 'soon') soon += 1;
+    }
+    return { overdue, soon };
+  }, [tickets400, slaNowMs, serviceRules]);
+
+  const handleIngestTicketCase = async (row: HubRow) => {
+    if (ingestingCaseId === row.id || ingestedCaseIds[row.id]) return;
+    setIngestingCaseId(row.id);
+    try {
+      const latestReply = row.wecomReplies?.[row.wecomReplies.length - 1]?.text;
+      const summary = [row.wecomIssuePoint, row.extra, latestReply].filter(Boolean).join(' · ') || row.title;
+      const res = await ingestWinCase({
+        projectId: row.id,
+        projectName: row.title,
+        customerIndustry: '运维排障',
+        brand: row.brand || '通用设备',
+        amountWan: 0,
+        summary,
+        desensitize: true,
+      });
+      setIngestedCaseIds((prev) => ({ ...prev, [row.id]: true }));
+      pushToast(`已沉淀排障案例「${res.desensitizedTitle}」至经验库`, 'success');
+    } catch {
+      pushToast('案例入库失败，请稍后重试', 'warning');
+    } finally {
+      setIngestingCaseId(null);
+    }
+  };
   const wecomCount = useMemo(
     () => tickets400.filter((r) => r.ticketSource === '企业微信群截图').length,
     [tickets400]
@@ -618,6 +661,10 @@ export const ServiceTicketHubPage: React.FC = () => {
       if (statusFilter400 === '已完成' && r.status !== '完成') return false;
       if (sourceFilter400 !== '全部' && (r.ticketSource || '400热线') !== sourceFilter400) {
         return false;
+      }
+      if (slaFilter400 !== 'all') {
+        const sla = resolveRealTicketSlaBadge(r as Ticket400Row, slaNowMs, serviceRules);
+        if (sla.tone !== slaFilter400) return false;
       }
       if (!kw) return true;
       return (
@@ -1832,6 +1879,43 @@ export const ServiceTicketHubPage: React.FC = () => {
                   />
                 </div>
 
+                {(sla400Stats.overdue > 0 || sla400Stats.soon > 0 || slaFilter400 !== 'all') && (
+                  <div className="hidden items-center gap-1.5 md:flex">
+                    {(sla400Stats.overdue > 0 || slaFilter400 === 'overdue') && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSlaFilter400((cur) => (cur === 'overdue' ? 'all' : 'overdue'))
+                        }
+                        className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition active:scale-[0.98] ${
+                          slaFilter400 === 'overdue'
+                            ? 'bg-[#DC2626] text-white'
+                            : 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200 hover:bg-rose-100'
+                        }`}
+                      >
+                        <AlertTriangle className="h-3 w-3" />
+                        <span>SLA 超期 ({sla400Stats.overdue})</span>
+                      </button>
+                    )}
+                    {(sla400Stats.soon > 0 || slaFilter400 === 'soon') && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSlaFilter400((cur) => (cur === 'soon' ? 'all' : 'soon'))
+                        }
+                        className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition active:scale-[0.98] ${
+                          slaFilter400 === 'soon'
+                            ? 'bg-[#D97706] text-white'
+                            : 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200 hover:bg-amber-100'
+                        }`}
+                      >
+                        <Clock className="h-3 w-3" />
+                        <span>SLA 临期 ({sla400Stats.soon})</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* 手机端紧凑来源下拉（与状态筛选同行，省出整行首屏空间） */}
                 <select
                   aria-label="报障来源筛选"
@@ -1879,9 +1963,37 @@ export const ServiceTicketHubPage: React.FC = () => {
               {/* 手机端（<768px）400 工单精工卡片流（紧凑全宽标签行 + SLA 倒计时 + 来源徽章 + SN 胶囊 + 快速派单/结单） */}
               <div className="divide-y divide-[#EDF2F7] md:hidden">
                 {filtered400.length === 0 ? (
-                  <div className="px-4 py-12 text-center text-xs text-slate-400">
-                    暂无匹配的 400 售后工单
-                  </div>
+                  remote && remoteCoreLoading && remote400Rows === null ? (
+                    <div className="divide-y divide-[#EDF2F7]" aria-busy="true">
+                      {[0, 1, 2].map((i) => (
+                        <div key={i} className="space-y-2.5 bg-white px-3.5 py-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="oa-skeleton h-4 w-3/5 rounded" />
+                            <span className="oa-skeleton h-5 w-16 rounded-full" />
+                          </div>
+                          <span className="oa-skeleton block h-11 w-full rounded-lg" />
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="px-4 py-12 text-center text-xs text-slate-400">
+                      <div>暂无匹配的 400 售后工单</div>
+                      {(statusFilter400 !== '全部' || sourceFilter400 !== '全部' || slaFilter400 !== 'all' || keyword) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStatusFilter400('全部');
+                            setSourceFilter400('全部');
+                            setSlaFilter400('all');
+                            setKeyword('');
+                          }}
+                          className="oa-btn-ghost mt-3 h-8 px-3 text-xs active:scale-[0.98]"
+                        >
+                          重置筛选
+                        </button>
+                      )}
+                    </div>
+                  )
                 ) : (
                   filtered400.map((row: HubRow) => {
                     const linkedAsset = row.snCode
@@ -2032,7 +2144,24 @@ export const ServiceTicketHubPage: React.FC = () => {
                   </thead>
                   <tbody>
                     {filtered400.length === 0 ? (
-                      <TableEmptyState colSpan={7} title="暂无匹配的 400 售后工单" />
+                      remote && remoteCoreLoading && remote400Rows === null ? (
+                        <TableSkeletonRows cols={7} rows={6} />
+                      ) : (
+                        <TableEmptyState
+                          colSpan={7}
+                          title="暂无匹配的 400 售后工单"
+                          onReset={
+                            statusFilter400 !== '全部' || sourceFilter400 !== '全部' || slaFilter400 !== 'all' || keyword
+                              ? () => {
+                                  setStatusFilter400('全部');
+                                  setSourceFilter400('全部');
+                                  setSlaFilter400('all');
+                                  setKeyword('');
+                                }
+                              : undefined
+                          }
+                        />
+                      )
                     ) : (
                       filtered400.map((row: HubRow) => {
                         const linkedAsset = row.snCode
@@ -2308,7 +2437,11 @@ export const ServiceTicketHubPage: React.FC = () => {
                   </thead>
                   <tbody>
                     {filteredMsp.length === 0 ? (
-                      <TableEmptyState colSpan={8} title="暂无匹配的 MSP 托管工单" />
+                      remote && remoteCoreLoading && remoteMspRows === null ? (
+                        <TableSkeletonRows cols={8} rows={5} />
+                      ) : (
+                        <TableEmptyState colSpan={8} title="暂无匹配的 MSP 托管工单" />
+                      )
                     ) : (
                       filteredMsp.map((t) => (
                         <tr
@@ -2526,7 +2659,11 @@ export const ServiceTicketHubPage: React.FC = () => {
                   </thead>
                   <tbody>
                     {filteredInspections.length === 0 ? (
-                      <TableEmptyState colSpan={7} title="暂无匹配的客户巡检记录" />
+                      remote && remoteCoreLoading && remoteInspectionRows === null ? (
+                        <TableSkeletonRows cols={7} rows={5} />
+                      ) : (
+                        <TableEmptyState colSpan={7} title="暂无匹配的客户巡检记录" />
+                      )
                     ) : (
                       filteredInspections.map((row) => {
                         const mode = extractInspectMode(row);
@@ -3065,20 +3202,31 @@ export const ServiceTicketHubPage: React.FC = () => {
 
                       {/* 快捷常用答复（消费 /rules/public/serviceticket 配置） */}
                       <div className="-mx-0.5 mt-2.5 flex flex-nowrap gap-1.5 overflow-x-auto px-0.5 pb-0.5 no-scrollbar sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
-                        {serviceRules.quickReplies.map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => setWecomReplyDraft(preset)}
-                            className="shrink-0 whitespace-nowrap rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-[10.5px] text-slate-600 transition hover:border-[#93B4FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8] sm:py-0.5"
-                          >
-                            {preset}
-                          </button>
-                        ))}
+                        {serviceRules.quickReplies.map((preset) => {
+                          const picked = wecomReplyDraft.trim() === preset.trim();
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => {
+                                setWecomReplyDraft(preset);
+                                window.requestAnimationFrame(() => replyInputRef.current?.focus());
+                              }}
+                              className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[10.5px] font-medium transition active:scale-[0.97] sm:py-0.5 ${
+                                picked
+                                  ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
+                                  : 'border-[#E2E8F0] bg-[#F8FAFC] text-slate-600 hover:border-[#93B4FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
+                              }`}
+                            >
+                              {preset}
+                            </button>
+                          );
+                        })}
                       </div>
 
                       <div className="mt-2 flex gap-2">
                         <input
+                          ref={replyInputRef}
                           value={wecomReplyDraft}
                           onChange={(e) => setWecomReplyDraft(e.target.value)}
                           onKeyDown={(e) => {
@@ -3094,9 +3242,13 @@ export const ServiceTicketHubPage: React.FC = () => {
                           type="button"
                           disabled={sendingReply || !wecomReplyDraft.trim()}
                           onClick={() => void handleSendWecomReply()}
-                          className="oa-btn-brand h-9 shrink-0 px-3 text-xs disabled:opacity-50 sm:h-8"
+                          className="oa-btn-brand h-9 shrink-0 px-3 text-xs active:scale-[0.98] disabled:opacity-50 sm:h-8"
                         >
-                          <Send className="h-3 w-3" />
+                          {sendingReply ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Send className="h-3 w-3" />
+                          )}
                           <span>{sendingReply ? '发送中' : isMobile ? '发送' : '发送至企微群'}</span>
                         </button>
                       </div>
@@ -3108,6 +3260,30 @@ export const ServiceTicketHubPage: React.FC = () => {
                   title={isInsp ? '巡检记录与结论' : '处理进展'}
                   icon={<FileText className="h-3.5 w-3.5" />}
                   tone="brand"
+                  extra={
+                    !isInsp ? (
+                      ingestedCaseIds[activeRow.id] ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
+                          <CheckCircle2 className="h-3 w-3" />
+                          已入实战经验库
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={ingestingCaseId === activeRow.id}
+                          onClick={() => void handleIngestTicketCase(activeRow)}
+                          className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#EEF3FF] px-2.5 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white active:scale-[0.98] disabled:opacity-60"
+                        >
+                          {ingestingCaseId === activeRow.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <BookOpen className="h-3 w-3" />
+                          )}
+                          <span>{ingestingCaseId === activeRow.id ? '入库中...' : '沉淀排障案例'}</span>
+                        </button>
+                      )
+                    ) : undefined
+                  }
                 >
                   <p className="leading-relaxed text-slate-700">
                     {activeRow.extra || '暂无记录'}
@@ -3521,8 +3697,9 @@ export const ServiceTicketHubPage: React.FC = () => {
                         {wecomFileName || '故障截图.png'}
                       </span>
                       {wecomParsing ? (
-                        <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
-                          正在识别截图内容...
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          识别中...
                         </span>
                       ) : remote ? (
                         <span className={ocrState === 'parsed' ? 'text-[#0F8A5F]' : 'text-[#DC2626]'}>
@@ -3943,7 +4120,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                     onChange={(e) => setBindDefaultAssigneeId(e.target.value)}
                     className="oa-input"
                   >
-                    <option value="">不指定（沿用全局默认兜底处理人）</option>
+                    <option value="">不指定（沿用默认处理人）</option>
                     {staffDirectory.map((emp) => (
                       <option key={emp.id} value={emp.id}>
                         {emp.name} · {emp.deptName}（{emp.title}）

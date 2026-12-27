@@ -1,7 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Input, Select } from 'antd';
-import { Briefcase, Building2, CheckCircle2, ClipboardList, Loader2, Mic, MicOff, Sparkles } from 'lucide-react';
+import {
+  Briefcase,
+  Building2,
+  Check,
+  CheckCircle2,
+  ClipboardList,
+  Loader2,
+  Mic,
+  MicOff,
+  RotateCcw,
+  Sparkles,
+} from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { useOAStore } from '@/store/OAStoreContext';
 import { API_MODE } from '@/services/http';
@@ -44,6 +55,7 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
   const [extracting, setExtracting] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [draft, setDraft] = useState<FieldMemoDraft | null>(null);
+  const [resultError, setResultError] = useState(false);
   const recRef = useRef<SpeechRecognitionLike | null>(null);
 
   useEffect(() => {
@@ -52,7 +64,10 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
     setListening(false);
     setRawText('');
     setDraft(null);
+    setResultError(false);
   }, [open]);
+
+  const currentStep = draft ? 3 : extracting ? 2 : 1;
 
   const toggleVoiceInput = () => {
     if (listening) {
@@ -109,11 +124,13 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
   };
 
   const handleCommit = async () => {
-    if (!draft) return;
+    if (!draft || committing) return;
     if (!draft.dailyReportDraft.result.trim()) {
+      setResultError(true);
       pushToast('请补全工作结果', 'warning');
       return;
     }
+    setResultError(false);
     setCommitting(true);
     try {
       const res = await commitFieldMemo({ rawText, ...draft });
@@ -165,26 +182,36 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
     <Drawer
       open={open}
       onClose={() => !committing && onClose()}
-      title="外勤 15 秒速记"
-      badge={<span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">三处一次同步</span>}
+      title="外勤速记"
+      badge={<span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">三处同步</span>}
       tone="brand"
       widthClass="max-w-2xl"
       footer={
-        <div className="flex w-full items-center justify-between gap-2">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <span className="text-[11.5px] text-slate-500">
-            {draft ? '核对后一次写入日报、客户与商机' : '口述或输入拜访经过，点击整理纪要'}
+            {draft ? '核对无误后一次写入日报、客户与商机' : '输入或口述拜访内容（Ctrl+Enter 快捷整理）'}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-2">
             <button type="button" disabled={committing} onClick={onClose} className="oa-btn-ghost h-8 text-xs">取消</button>
             {draft ? (
-              <button type="button" disabled={committing} onClick={() => void handleCommit()} className="oa-btn-brand h-8 text-xs">
+              <button
+                type="button"
+                disabled={committing}
+                onClick={() => void handleCommit()}
+                className="oa-btn-brand h-8 text-xs active:scale-[0.98]"
+              >
                 {committing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                <span>{committing ? '同步中...' : '确认同步'}</span>
+                <span>{committing ? '提交中...' : '一次提交'}</span>
               </button>
             ) : (
-              <button type="button" disabled={extracting || !rawText.trim()} onClick={() => void handleExtract()} className="oa-btn-brand h-8 text-xs disabled:opacity-45">
+              <button
+                type="button"
+                disabled={extracting || !rawText.trim()}
+                onClick={() => void handleExtract()}
+                className="oa-btn-brand h-8 text-xs active:scale-[0.98] disabled:opacity-45"
+              >
                 {extracting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                <span>{extracting ? '整理中...' : '整理纪要'}</span>
+                <span>{extracting ? '整理中...' : '提取纪要'}</span>
               </button>
             )}
           </div>
@@ -192,8 +219,56 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
       }
     >
       <div className="space-y-4">
+        {/* 轻量三步进度条 */}
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-xs">
+          {[
+            { step: 1, label: '输入拜访经过' },
+            { step: 2, label: '提取三端要素' },
+            { step: 3, label: '核对并提交' },
+          ].map((item, idx) => {
+            const done = currentStep > item.step;
+            const active = currentStep === item.step;
+            return (
+              <React.Fragment key={item.step}>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10.5px] font-bold tabular-nums transition-colors ${
+                      done
+                        ? 'bg-[#0F8A5F] text-white'
+                        : active
+                        ? 'bg-[#2356D8] text-white'
+                        : 'bg-[#EEF2F7] text-slate-400'
+                    }`}
+                  >
+                    {done ? <Check className="h-3 w-3 stroke-[2.8]" /> : item.step}
+                  </span>
+                  <span
+                    className={`truncate text-[11.5px] ${
+                      done
+                        ? 'font-medium text-[#0F8A5F]'
+                        : active
+                        ? 'font-semibold text-slate-900'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    {item.label}
+                  </span>
+                </div>
+                {idx < 2 && (
+                  <span
+                    aria-hidden="true"
+                    className={`h-px flex-1 transition-colors ${
+                      currentStep > item.step ? 'bg-[#0F8A5F]/50' : 'bg-[#E2E8F0]'
+                    }`}
+                  />
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+
         <DrawerSection
-          title="拜访口述输入"
+          title="拜访口述或粘贴"
           icon={<Mic className="h-3.5 w-3.5" />}
           tone="brand"
           extra={
@@ -201,16 +276,34 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
               <button
                 type="button"
                 onClick={toggleVoiceInput}
-                className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11.5px] font-medium transition ${
-                  listening ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-300' : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#DCE7FF]'
+                className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] font-medium transition active:scale-[0.98] ${
+                  listening
+                    ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-300'
+                    : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#DCE7FF]'
                 }`}
               >
-                {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-                <span>{listening ? '停止听写' : '语音听写'}</span>
+                {listening ? (
+                  <>
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-[#DC2626]" />
+                    <MicOff className="h-3.5 w-3.5" />
+                    <span>停止听写</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="h-3.5 w-3.5" />
+                    <span>语音听写</span>
+                  </>
+                )}
               </button>
               {draft && (
-                <button type="button" disabled={extracting} onClick={() => void handleExtract()} className="oa-btn-subtle h-7 px-2.5 text-[11px]">
-                  重新整理
+                <button
+                  type="button"
+                  disabled={extracting}
+                  onClick={() => void handleExtract()}
+                  className="oa-btn-subtle h-7 px-2.5 text-[11px] active:scale-[0.98]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>重新提取</span>
                 </button>
               )}
             </div>
@@ -221,27 +314,93 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
               rows={3}
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && rawText.trim() && !extracting) {
+                  e.preventDefault();
+                  void handleExtract();
+                }
+              }}
               placeholder="例如：今天上午拜访华强智造梁主任，确认双活交换机配置，下周二前报终版价，预计月底签约。"
             />
-            <div className="flex flex-wrap gap-1.5">
-              {SAMPLE_MEMOS.map((sample, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => setRawText(sample)}
-                  className="rounded-full bg-[#F3F6FA] px-2.5 py-1 text-[11px] text-slate-600 ring-1 ring-inset ring-[#E2E8F0] transition hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
-                >
-                  示例 {idx + 1}：{sample.slice(0, 18)}…
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap gap-1.5">
+                {SAMPLE_MEMOS.map((sample, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setRawText(sample)}
+                    className="max-w-full truncate rounded-full bg-[#F3F6FA] px-2.5 py-1 text-[11px] text-slate-600 ring-1 ring-inset ring-[#E2E8F0] transition hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                  >
+                    示例 {idx + 1}：{sample.slice(0, 16)}…
+                  </button>
+                ))}
+              </div>
+              <div className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-slate-400">
+                <span>{rawText.length} 字</span>
+                {rawText && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRawText('');
+                      setDraft(null);
+                      setResultError(false);
+                    }}
+                    className="text-slate-500 hover:text-slate-800"
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </DrawerSection>
 
-        <AnimatePresence>
+        <AnimatePresence mode="wait">
+          {extracting && !draft && (
+            <motion.div
+              key="memo-skeleton"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-3"
+              aria-busy="true"
+              aria-label="正在提取纪要"
+            >
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="rounded-xl border border-[#DCE4F0] bg-white p-4">
+                  <div className="mb-3 flex items-center gap-2">
+                    <span className="oa-skeleton h-5 w-5 rounded-md" />
+                    <span className="oa-skeleton h-4 w-24 rounded" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <span className="oa-skeleton h-8 rounded-lg" />
+                    <span className="oa-skeleton h-8 rounded-lg" />
+                  </div>
+                </div>
+              ))}
+            </motion.div>
+          )}
+
           {draft && (
-            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.22 }} className="space-y-3.5">
-              <DrawerSection title="1. 工作日报" icon={<ClipboardList className="h-3.5 w-3.5" />} tone="brand">
+            <motion.div
+              key="memo-preview"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-3.5"
+            >
+              <DrawerSection
+                title="1. 工作日报"
+                icon={<ClipboardList className="h-3.5 w-3.5" />}
+                tone="brand"
+                badge={
+                  <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums text-[#1D46B8]">
+                    {draft.dailyReportDraft.date}
+                  </span>
+                }
+              >
                 <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block font-medium text-slate-600">日期</label>
@@ -264,13 +423,35 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
                     </select>
                   </div>
                   <div className="sm:col-span-3">
-                    <label className="mb-1 block font-medium text-slate-600">工作结果</label>
-                    <Input.TextArea rows={2} value={draft.dailyReportDraft.result} onChange={(e) => patchReport({ result: e.target.value })} />
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="font-medium text-slate-600">工作结果 *</label>
+                      {resultError && <span className="text-[11px] font-medium text-[#DC2626]">请填写工作结果</span>}
+                    </div>
+                    <Input.TextArea
+                      rows={2}
+                      status={resultError ? 'error' : undefined}
+                      value={draft.dailyReportDraft.result}
+                      onChange={(e) => {
+                        setResultError(false);
+                        patchReport({ result: e.target.value });
+                      }}
+                    />
                   </div>
                 </div>
               </DrawerSection>
 
-              <DrawerSection title="2. 客户跟进" icon={<Building2 className="h-3.5 w-3.5" />} tone="emerald">
+              <DrawerSection
+                title="2. 客户跟进"
+                icon={<Building2 className="h-3.5 w-3.5" />}
+                tone="emerald"
+                badge={
+                  draft.customerFollowDraft.customerId ? (
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F]">
+                      已关联档案
+                    </span>
+                  ) : null
+                }
+              >
                 <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block font-medium text-slate-600">关联客户</label>
@@ -300,7 +481,18 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
                 </div>
               </DrawerSection>
 
-              <DrawerSection title="3. 商机进展与下一步" icon={<Briefcase className="h-3.5 w-3.5" />} tone="indigo">
+              <DrawerSection
+                title="3. 商机进展与下一步"
+                icon={<Briefcase className="h-3.5 w-3.5" />}
+                tone="indigo"
+                badge={
+                  draft.projectPatch.projectId ? (
+                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#4338CA]">
+                      已关联商机
+                    </span>
+                  ) : null
+                }
+              >
                 <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block font-medium text-slate-600">关联商机项目</label>

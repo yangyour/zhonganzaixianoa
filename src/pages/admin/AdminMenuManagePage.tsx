@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   DndContext,
   DragOverlay,
@@ -21,6 +21,7 @@ import {
 import { Empty, Popover, Tooltip } from 'antd';
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -35,7 +36,6 @@ import {
   Network,
   Pencil,
   Plus,
-  RefreshCw,
   Search,
   ShieldAlert,
   SlidersHorizontal,
@@ -1423,7 +1423,16 @@ export const AdminMenuManagePage: React.FC = () => {
                   </div>
 
                   <div className="sidebar-scroll flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
-                    {activeDirPages.length === 0 ? (
+                    {loading && menuTree.length === 0 ? (
+                      <div className="space-y-1.5 pt-1">
+                        {[1, 2, 3, 4, 5].map((i) => (
+                          <div key={i} className="flex items-center gap-2 rounded-lg px-2 py-2">
+                            <span className="oa-skeleton h-5 w-5 shrink-0 rounded-md" />
+                            <span className="oa-skeleton h-3.5 flex-1 rounded" />
+                          </div>
+                        ))}
+                      </div>
+                    ) : activeDirPages.length === 0 ? (
                       <div className="py-10 text-center text-xs text-slate-400">
                         该目录下暂无页面菜单
                       </div>
@@ -1676,9 +1685,10 @@ export const AdminMenuManagePage: React.FC = () => {
                                   <button
                                     type="button"
                                     onClick={() => void handleGrowCrudButtons(activePage)}
-                                    className="font-medium text-[#2356D8] hover:underline"
+                                    className="inline-flex items-center gap-1 font-medium text-[#2356D8] hover:underline"
                                   >
-                                    一键生成常用操作 →
+                                    <span>一键生成常用操作</span>
+                                    <ArrowRight className="h-3 w-3" />
                                   </button>
                                 )}
                               </div>
@@ -1843,65 +1853,75 @@ export const AdminMenuManagePage: React.FC = () => {
                                   );
                                 })}
 
-                                {/* 内联极速新增行（回车直落库，无需弹出整页抽屉） */}
-                                {inlineAddOpen && !isLensMode && (
-                                  <div className="flex flex-wrap items-center gap-2 bg-[#F8FAFF] px-2.5 py-2 text-xs">
-                                    <input
-                                      autoFocus
-                                      value={inlineBtnTitle}
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        setInlineBtnTitle(val);
-                                        if (!inlineBtnPerms) {
-                                          const pfx =
-                                            activePage.featureKey?.replace(/\./g, ':') ||
-                                            activePage.menuKey;
-                                          if (val.trim()) {
-                                            setInlineBtnPerms(`${pfx}:${suggestPermSlug(val)}`);
-                                          }
-                                        }
-                                      }}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                          e.preventDefault();
-                                          void handleQuickAddButton();
-                                        }
-                                      }}
-                                      placeholder="操作名称，如：导出台账"
-                                      className="h-7 w-40 rounded-md border border-[#C7D8FE] bg-white px-2 text-xs text-slate-900 outline-none focus:border-[#2356D8]"
-                                    />
-                                    <input
-                                      value={inlineBtnPerms}
-                                      onChange={(e) => setInlineBtnPerms(e.target.value)}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                          e.preventDefault();
-                                          void handleQuickAddButton();
-                                        }
-                                      }}
-                                      placeholder="权限标识（可自动生成）"
-                                      className="h-7 min-w-[160px] flex-1 rounded-md border border-[#E2E8F0] bg-white px-2 font-mono text-[11px] text-slate-700 outline-none focus:border-[#2356D8]"
-                                    />
-                                    <div className="flex shrink-0 items-center gap-1">
-                                      <button
-                                        type="button"
-                                        disabled={savingInlineBtn}
-                                        onClick={() => void handleQuickAddButton()}
-                                        className="oa-btn-brand h-7 px-2.5 text-[11px]"
-                                      >
-                                        {savingInlineBtn ? '保存中…' : '回车保存'}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setInlineAddOpen(false)}
-                                        className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-slate-700"
-                                        aria-label="取消新增操作"
-                                      >
-                                        <X className="h-3.5 w-3.5" />
-                                      </button>
-                                    </div>
-                                  </div>
-                                )}
+                                {/* 内联极速新增行（平滑展开，回车直落库） */}
+                                <AnimatePresence initial={false}>
+                                  {inlineAddOpen && !isLensMode && (
+                                    <motion.div
+                                      initial={{ opacity: 0, height: 0 }}
+                                      animate={{ opacity: 1, height: 'auto' }}
+                                      exit={{ opacity: 0, height: 0 }}
+                                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                                      className="overflow-hidden"
+                                    >
+                                      <div className="flex flex-wrap items-center gap-2 bg-[#F8FAFF] px-2.5 py-2 text-xs">
+                                        <input
+                                          autoFocus
+                                          value={inlineBtnTitle}
+                                          onChange={(e) => {
+                                            const val = e.target.value;
+                                            setInlineBtnTitle(val);
+                                            if (!inlineBtnPerms) {
+                                              const pfx =
+                                                activePage.featureKey?.replace(/\./g, ':') ||
+                                                activePage.menuKey;
+                                              if (val.trim()) {
+                                                setInlineBtnPerms(`${pfx}:${suggestPermSlug(val)}`);
+                                              }
+                                            }
+                                          }}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                              e.preventDefault();
+                                              void handleQuickAddButton();
+                                            }
+                                          }}
+                                          placeholder="操作名称，如：导出台账"
+                                          className="h-7 w-40 rounded-md border border-[#C7D8FE] bg-white px-2 text-xs text-slate-900 outline-none focus:border-[#2356D8]"
+                                        />
+                                        <input
+                                          value={inlineBtnPerms}
+                                          onChange={(e) => setInlineBtnPerms(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                              e.preventDefault();
+                                              void handleQuickAddButton();
+                                            }
+                                          }}
+                                          placeholder="权限标识（可自动生成）"
+                                          className="h-7 min-w-[160px] flex-1 rounded-md border border-[#E2E8F0] bg-white px-2 font-mono text-[11px] text-slate-700 outline-none focus:border-[#2356D8]"
+                                        />
+                                        <div className="flex shrink-0 items-center gap-1">
+                                          <button
+                                            type="button"
+                                            disabled={savingInlineBtn}
+                                            onClick={() => void handleQuickAddButton()}
+                                            className="oa-btn-brand h-7 px-2.5 text-[11px]"
+                                          >
+                                            {savingInlineBtn ? '保存中…' : '回车保存'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setInlineAddOpen(false)}
+                                            className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-slate-700"
+                                            aria-label="取消新增操作"
+                                          >
+                                            <X className="h-3.5 w-3.5" />
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </motion.div>
+                                  )}
+                                </AnimatePresence>
                               </div>
                             )}
                           </div>
@@ -1985,6 +2005,22 @@ export const AdminMenuManagePage: React.FC = () => {
                         </motion.div>
                       );
                     })()
+                  ) : loading && menuTree.length === 0 ? (
+                    <div className="space-y-4 py-2">
+                      <div className="flex items-center gap-3 border-b border-[#EDF2F7] pb-4">
+                        <span className="oa-skeleton h-8 w-8 rounded-lg" />
+                        <div className="space-y-1.5">
+                          <span className="oa-skeleton block h-4 w-36 rounded" />
+                          <span className="oa-skeleton block h-3 w-52 rounded" />
+                        </div>
+                      </div>
+                      {[1, 2, 3].map((row) => (
+                        <div key={row} className="flex items-center justify-between py-2">
+                          <span className="oa-skeleton h-3.5 w-48 rounded" />
+                          <span className="oa-skeleton h-5 w-12 rounded-full" />
+                        </div>
+                      ))}
+                    </div>
                   ) : (
                     <div className="flex h-full items-center justify-center">
                       <Empty

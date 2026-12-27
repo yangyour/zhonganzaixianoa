@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Edit3,
+  Loader2,
   Shield,
   ShieldCheck,
   Target,
@@ -24,6 +25,7 @@ import {
   MetricBand,
   MetricTile,
   PageShell,
+  PageSkeleton,
   ProgressBar,
   SearchPillInput,
 } from '@/components/ui/StripeKit';
@@ -157,12 +159,28 @@ export const KaClientTargetPage: React.FC = () => {
   }, [tierFilter, ironEnabled, onlyIron, keyword, contractEnabled, user?.id, revision]);
 
   if (API_MODE === 'remote' && !remoteData) {
-    return <PageShell>
-      <div className="flex items-center justify-center gap-3 py-12 text-sm text-slate-600" role="status">
-        {failed ? '客户目标加载失败' : '正在读取客户目标'}
-        {failed && <button type="button" className="oa-btn-ghost" onClick={() => reload(n => n + 1)}>重新加载</button>}
-      </div>
-    </PageShell>;
+    return (
+      <PageShell>
+        {failed ? (
+          <div
+            className="mx-3 my-6 rounded-xl border border-[#E2E8F0] bg-white px-5 py-10 text-center sm:mx-4 lg:mx-6"
+            role="status"
+          >
+            <div className="text-sm font-semibold text-slate-800">客户目标加载失败</div>
+            <div className="mt-1 text-xs text-slate-400">请稍后重试刷新数据</div>
+            <button
+              type="button"
+              className="oa-btn-brand mt-4 h-8 text-xs active:scale-[0.98]"
+              onClick={() => reload((n) => n + 1)}
+            >
+              重新加载
+            </button>
+          </div>
+        ) : (
+          <PageSkeleton variant="table" />
+        )}
+      </PageShell>
+    );
   }
   const data = remoteData ?? localData;
   const validDraft = [annualDraft, quarterDraft].every(value =>
@@ -637,28 +655,37 @@ export const KaClientTargetPage: React.FC = () => {
                           <div className="flex items-center justify-end gap-1">
                             <input
                               type="number"
-                              min={0} step={0.000001}
-                              value={annualDraft} disabled={savingId !== null}
+                              autoFocus
+                              min={0}
+                              step={0.000001}
+                              value={annualDraft}
+                              disabled={savingId !== null}
                               onChange={(e) => setAnnualDraft(e.target.value)}
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') commitInlineEdit(c.id);
                                 if (e.key === 'Escape') setEditingId(null);
                               }}
                               title="年度目标（万）"
-                              className="oa-input h-7 w-20 lg:w-24 px-1.5 py-0 text-right font-bold tabular-nums"
+                              className={`oa-input h-7 w-20 px-1.5 py-0 text-right font-bold tabular-nums lg:w-24 ${
+                                !validDraft ? '!border-[#DC2626]' : ''
+                              }`}
                             />
                             <span className="text-slate-300">/</span>
                             <input
                               type="number"
-                              min={0} step={0.000001}
-                              value={quarterDraft} disabled={savingId !== null}
+                              min={0}
+                              step={0.000001}
+                              value={quarterDraft}
+                              disabled={savingId !== null}
                               onChange={(e) => setQuarterDraft(e.target.value)}
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') commitInlineEdit(c.id);
                                 if (e.key === 'Escape') setEditingId(null);
                               }}
                               title="Q4 目标（万）"
-                              className="oa-input h-7 w-20 lg:w-24 px-1.5 py-0 text-right tabular-nums"
+                              className={`oa-input h-7 w-20 px-1.5 py-0 text-right tabular-nums lg:w-24 ${
+                                !validDraft ? '!border-[#DC2626]' : ''
+                              }`}
                             />
                           </div>
                         ) : (
@@ -709,11 +736,11 @@ export const KaClientTargetPage: React.FC = () => {
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-2 py-2.5 text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
+                        <div className="inline-flex items-center justify-end gap-2">
                           <ProgressBar
                             value={Math.min(100, row.achievePct)}
                             showLabel={false}
-                            widthClass="w-8 lg:w-10"
+                            widthClass="w-10 lg:w-14"
                             tone={
                               row.achievePct >= 100
                                 ? 'emerald'
@@ -722,19 +749,30 @@ export const KaClientTargetPage: React.FC = () => {
                                 : 'brand'
                             }
                           />
-                          <span className="w-10 text-right font-semibold tabular-nums text-slate-700 lg:w-11">
+                          <span
+                            className={`w-12 text-right font-semibold tabular-nums ${
+                              row.achievePct >= 100
+                                ? 'text-[#0F8A5F]'
+                                : row.isLagging
+                                ? 'text-[#DC2626]'
+                                : 'text-slate-700'
+                            }`}
+                          >
                             {row.achievePct.toFixed(1)}%
                           </span>
-                          {row.isLagging && (
-                            <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-[#DC2626] ring-1 ring-rose-200">
-                              滞后
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-end gap-1.5 text-[10px] tabular-nums text-slate-400">
+                          {row.isLagging ? (
+                            <span className="font-semibold text-[#DC2626]">
+                              低于时序 {elapsedPct.toFixed(0)}%
+                            </span>
+                          ) : (
+                            <span className="lg:hidden">
+                              {row.mustWinCoverage === null
+                                ? '覆盖达标'
+                                : `覆盖 ${row.mustWinCoverage.toFixed(2)}x`}
                             </span>
                           )}
-                        </div>
-                        <div className="mt-0.5 text-[10px] tabular-nums text-slate-400 lg:hidden">
-                          {row.mustWinCoverage === null
-                            ? '覆盖达标'
-                            : `覆盖 ${row.mustWinCoverage.toFixed(2)}x`}
                         </div>
                       </td>
                       <td
@@ -747,9 +785,13 @@ export const KaClientTargetPage: React.FC = () => {
                               type="button"
                               disabled={!validDraft || savingId !== null}
                               onClick={() => commitInlineEdit(c.id)}
-                              className="oa-btn-brand h-7 px-2.5 text-[11px] disabled:opacity-60"
+                              className="oa-btn-brand h-7 px-2.5 text-[11px] active:scale-[0.98] disabled:opacity-60"
                             >
-                              <Check className="h-3 w-3" />
+                              {savingId === c.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Check className="h-3 w-3" />
+                              )}
                               保存
                             </button>
                             <button

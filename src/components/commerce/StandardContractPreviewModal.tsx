@@ -1,9 +1,12 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertCircle,
   CheckCircle2,
   Download,
   FileSignature,
+  Loader2,
+  Lock,
   Maximize2,
   MoveHorizontal,
   Printer,
@@ -216,6 +219,8 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
   contract: initialContract,
   onSigned,
 }) => {
+  const tplLayoutId = `std-tpl-${useId()}`;
+  const zoomLayoutId = `std-zoom-${useId()}`;
   const { isMobile } = useViewport();
   const [detail, setDetail] = useState<SalesContractFulfillmentAggregate | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -347,17 +352,62 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
 
   if (!contract) return null;
   if (remote && !currentDetail?.sealedSnapshot && (!currentDetail || templateState !== 'ready' || !templates.length)) {
+    const isErr = loadFailed || templateState === 'error';
+    const isEmptyTpl = templateState === 'ready' && !templates.length;
     return (
       <Modal
         open={open}
         onClose={onClose}
         title={`${contract.code} · 制式电子合同`}
+        icon={<FileSignature className="h-4 w-4" />}
+        canvas
         maxWidthClass="max-w-4xl"
       >
-        <div role="status" className="py-12 text-center text-sm text-slate-500">
-          {loadFailed || templateState === 'error' ? '读取失败，请重新打开合同'
-            : templateState === 'ready' && !templates.length ? '暂无可用合同模板' : '正在读取合同…'}
-        </div>
+        {isErr || isEmptyTpl ? (
+          <div role="status" className="flex flex-col items-center justify-center gap-2.5 py-14 text-center text-sm text-slate-600">
+            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-rose-50 text-[#DC2626] ring-1 ring-rose-200">
+              <AlertCircle className="h-4 w-4" />
+            </span>
+            <span className="font-medium">
+              {isErr ? '读取失败，请重新打开合同' : '暂无可用合同模板'}
+            </span>
+          </div>
+        ) : (
+          <div role="status" aria-busy="true" className="mx-auto max-w-[740px] rounded-lg border border-[#D8E0EB] bg-white px-8 py-9 shadow-sm sm:px-11">
+            <span className="sr-only">正在读取合同…</span>
+            <div className="flex items-center justify-between border-b border-[#EDF2F7] pb-3">
+              <span className="oa-skeleton h-3 w-28 rounded" />
+              <span className="oa-skeleton h-3 w-36 rounded" />
+              <span className="oa-skeleton h-3 w-16 rounded" />
+            </div>
+            <div className="flex flex-col items-center gap-2.5 border-b-2 border-[#E2E8F0] py-6">
+              <span className="oa-skeleton h-2.5 w-48 rounded" />
+              <span className="oa-skeleton h-6 w-56 rounded-md" />
+              <span className="oa-skeleton h-3 w-64 rounded" />
+            </div>
+            <div className="mt-5 grid grid-cols-2 gap-6 border-b border-[#EDF2F7] pb-5">
+              {[0, 1].map((col) => (
+                <div key={col} className="space-y-2">
+                  <span className="oa-skeleton block h-3 w-24 rounded" />
+                  <span className="oa-skeleton block h-4 w-40 rounded" />
+                  <span className="oa-skeleton block h-3 w-full rounded" />
+                  <span className="oa-skeleton block h-3 w-4/5 rounded" />
+                </div>
+              ))}
+            </div>
+            <div className="mt-5 space-y-2.5">
+              <span className="oa-skeleton block h-4 w-44 rounded" />
+              {[0, 1, 2].map((r) => (
+                <span key={r} className="oa-skeleton block h-8 w-full rounded" />
+              ))}
+            </div>
+            <div className="mt-6 space-y-2">
+              <span className="oa-skeleton block h-3 w-full rounded" />
+              <span className="oa-skeleton block h-3 w-11/12 rounded" />
+              <span className="oa-skeleton block h-3 w-4/5 rounded" />
+            </div>
+          </div>
+        )}
       </Modal>
     );
   }
@@ -557,7 +607,9 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           : undefined
       }
       className={`relative overflow-hidden rounded-lg border border-[#D8E0EB] bg-white px-11 py-10 text-[12px] leading-relaxed text-slate-800 ${
-        isFitScaled ? '' : 'mx-auto max-w-[740px] shadow-[0_10px_32px_rgba(15,23,42,0.08)]'
+        isFitScaled
+          ? ''
+          : 'mx-auto max-w-[740px] shadow-[0_14px_38px_-10px_rgba(15,23,42,0.11),0_2px_6px_rgba(15,23,42,0.05)] ring-1 ring-black/[0.03]'
       }`}
     >
       {/* 页眉编号栏 */}
@@ -845,14 +897,14 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
         )
       }
       footer={
-        <div className="no-print flex w-[calc(100vw-2rem)] items-center gap-2 sm:w-auto sm:flex-wrap sm:justify-end">
+        <div className="no-print flex w-full items-center gap-2 sm:w-auto sm:flex-wrap sm:justify-end">
           <button
             type="button"
             disabled={!canDownload}
             onClick={handlePrint}
             aria-label="打印合同"
             title="打印"
-            className="oa-btn-ghost order-1 min-h-[38px] shrink-0 px-3 text-xs sm:order-2 sm:min-h-0"
+            className="oa-btn-ghost order-1 min-h-[38px] shrink-0 px-3 text-xs active:scale-[0.98] sm:order-2 sm:min-h-0"
           >
             <Printer className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">打印</span>
@@ -867,13 +919,19 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
               type="button"
               disabled={signing || (remote && (!saleApproved(contract) || !lineItems.length))}
               onClick={handleToggleSign}
-              className={`order-2 min-h-[38px] flex-1 justify-center whitespace-nowrap text-xs sm:order-1 sm:min-h-0 sm:flex-none ${
+              className={`order-2 min-h-[38px] flex-1 justify-center whitespace-nowrap text-xs active:scale-[0.98] sm:order-1 sm:min-h-0 sm:flex-none ${
                 isStamped
                   ? 'oa-btn-ghost border-rose-200 text-[#BE123C] hover:border-rose-300 hover:bg-rose-50/50'
                   : 'oa-btn-subtle'
               }`}
             >
-              {isStamped ? <Undo2 className="h-3.5 w-3.5" /> : <Stamp className="h-3.5 w-3.5" />}
+              {signing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : isStamped ? (
+                <Undo2 className="h-3.5 w-3.5" />
+              ) : (
+                <Stamp className="h-3.5 w-3.5" />
+              )}
               {signing
                 ? '用印中...'
                 : isStamped
@@ -889,38 +947,58 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
             type="button"
             disabled={!canDownload || downloading || (remote && !isStamped)}
             onClick={handleDownloadPdf}
-            className="oa-btn-brand order-3 min-h-[38px] flex-1 justify-center whitespace-nowrap text-xs sm:min-h-0 sm:flex-none"
+            className="oa-btn-brand order-3 min-h-[38px] flex-1 justify-center whitespace-nowrap text-xs active:scale-[0.98] sm:min-h-0 sm:flex-none"
           >
-            <Download className="h-3.5 w-3.5" />
+            {downloading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
             {!canDownload ? '无导出权限' : downloading ? '导出中...' : '下载 PDF'}
           </button>
         </div>
       }
     >
       {/* 顶部控制条（支持窄屏等比适应屏宽 / 原比例一键切换，打印时隐藏） */}
-      <div className="no-print mb-2.5 flex flex-col gap-2 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs sm:mb-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5 sm:px-4 sm:py-2.5">
+      <div className="no-print mb-2.5 flex flex-col gap-2 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:mb-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5 sm:px-4 sm:py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="hidden shrink-0 font-medium text-slate-500 sm:inline">制式模板</span>
-          <div className="ax-segmented no-scrollbar flex w-full flex-nowrap overflow-x-auto sm:w-auto">
-            {(isRemotelyArchived ? [activeTemplate] : templates).map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                disabled={signing || isRemotelyArchived}
-                onClick={() => {
-                  setSelectedTemplateId(tpl.id);
-                  setTemplateType(tpl.templateType === 'service' ? 'service' : 'sales');
-                }}
-                className={`min-h-[30px] flex-1 whitespace-nowrap rounded-[6px] px-2.5 py-1 text-xs transition sm:min-h-0 sm:flex-none ${
-                  activeTemplate.id === tpl.id
-                    ? 'bg-white font-semibold text-[#1D46B8] shadow-sm ring-1 ring-[#C7D8FE]'
-                    : 'font-medium text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {tpl.name}
-              </button>
-            ))}
-          </div>
+          {isRemotelyArchived ? (
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#F3F6FA] px-2.5 py-1 text-xs font-semibold text-slate-700 ring-1 ring-[#E2E8F0]">
+              <Lock className="h-3 w-3 text-slate-400" />
+              <span className="truncate">{activeTemplate.name}</span>
+              <span className="text-[10.5px] font-normal text-slate-400">已锁定快照</span>
+            </span>
+          ) : (
+            <div className="ax-segmented no-scrollbar flex w-full flex-nowrap overflow-x-auto sm:w-auto">
+              {templates.map((tpl) => {
+                const active = activeTemplate.id === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    disabled={signing}
+                    onClick={() => {
+                      setSelectedTemplateId(tpl.id);
+                      setTemplateType(tpl.templateType === 'service' ? 'service' : 'sales');
+                    }}
+                    className={`relative min-h-[30px] flex-1 whitespace-nowrap rounded-[6px] px-2.5 py-1 text-xs transition-colors sm:min-h-0 sm:flex-none ${
+                      active ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId={tplLayoutId}
+                        transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                        className="absolute inset-0 rounded-[6px] bg-white shadow-sm ring-1 ring-[#C7D8FE]"
+                      />
+                    )}
+                    <span className="relative z-10">{tpl.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end sm:gap-3">
@@ -949,30 +1027,34 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
               role="group"
               aria-label="纸面缩放比例"
             >
-              <button
-                type="button"
-                onClick={() => setZoomMode('fit')}
-                className={`inline-flex min-h-[30px] items-center gap-1 whitespace-nowrap rounded-[6px] px-2 py-1 text-[11px] transition sm:min-h-0 sm:text-[11.5px] ${
-                  zoomMode === 'fit'
-                    ? 'bg-white font-semibold text-[#1D46B8] shadow-sm ring-1 ring-[#C7D8FE]'
-                    : 'font-medium text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Maximize2 className="h-3 w-3 shrink-0" />
-                <span className="tabular-nums">适应屏宽 {fitPercent}%</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setZoomMode('actual')}
-                className={`inline-flex min-h-[30px] items-center gap-1 whitespace-nowrap rounded-[6px] px-2 py-1 text-[11px] transition sm:min-h-0 sm:text-[11.5px] ${
-                  zoomMode === 'actual'
-                    ? 'bg-white font-semibold text-[#1D46B8] shadow-sm ring-1 ring-[#C7D8FE]'
-                    : 'font-medium text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <ZoomIn className="h-3 w-3 shrink-0" />
-                <span>原比例查看</span>
-              </button>
+              {(
+                [
+                  { id: 'fit' as const, label: `适应屏宽 ${fitPercent}%`, Icon: Maximize2 },
+                  { id: 'actual' as const, label: '原比例', Icon: ZoomIn },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = zoomMode === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setZoomMode(id)}
+                    className={`relative inline-flex min-h-[30px] items-center gap-1 whitespace-nowrap rounded-[6px] px-2 py-1 text-[11px] transition-colors sm:min-h-0 sm:text-[11.5px] ${
+                      active ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId={zoomLayoutId}
+                        transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                        className="absolute inset-0 rounded-[6px] bg-white shadow-sm ring-1 ring-[#C7D8FE]"
+                      />
+                    )}
+                    <Icon className="relative z-10 h-3 w-3 shrink-0" />
+                    <span className="relative z-10 tabular-nums">{label}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -996,27 +1078,34 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           </div>
         )}
 
-        {isFitScaled ? (
-          <div
-            data-a4-zoom-mode="fit"
-            className="relative mx-auto overflow-hidden rounded-lg shadow-[0_10px_32px_rgba(15,23,42,0.08)]"
-            style={{
-              width: Math.floor(A4_BASE_WIDTH * fitScale),
-              height: paperHeight > 0 ? Math.ceil(paperHeight * fitScale) : undefined,
-            }}
-          >
-            {paperDocument}
-          </div>
-        ) : needsScaling ? (
-          <div
-            data-a4-zoom-mode="actual"
-            className="w-full overflow-x-auto overscroll-x-contain rounded-lg pb-1.5"
-          >
-            {paperDocument}
-          </div>
-        ) : (
-          <div data-a4-zoom-mode="native">{paperDocument}</div>
-        )}
+        <motion.div
+          key={activeTemplate.id}
+          initial={{ opacity: 0.85, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+        >
+          {isFitScaled ? (
+            <div
+              data-a4-zoom-mode="fit"
+              className="relative mx-auto overflow-hidden rounded-lg shadow-[0_14px_38px_-10px_rgba(15,23,42,0.11),0_2px_6px_rgba(15,23,42,0.05)]"
+              style={{
+                width: Math.floor(A4_BASE_WIDTH * fitScale),
+                height: paperHeight > 0 ? Math.ceil(paperHeight * fitScale) : undefined,
+              }}
+            >
+              {paperDocument}
+            </div>
+          ) : needsScaling ? (
+            <div
+              data-a4-zoom-mode="actual"
+              className="w-full overflow-x-auto overscroll-x-contain rounded-lg pb-1.5"
+            >
+              {paperDocument}
+            </div>
+          ) : (
+            <div data-a4-zoom-mode="native">{paperDocument}</div>
+          )}
+        </motion.div>
       </div>
     </Modal>
   );

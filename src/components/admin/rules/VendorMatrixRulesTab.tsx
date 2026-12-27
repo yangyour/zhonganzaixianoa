@@ -5,6 +5,7 @@ import {
   Building2,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   ShieldCheck,
   Star,
@@ -301,7 +302,7 @@ export const VendorMatrixRulesTab: React.FC = () => {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[780px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[#EDF2F7] bg-[#FAFBFD] text-[11.5px] font-semibold text-slate-500">
@@ -325,14 +326,28 @@ export const VendorMatrixRulesTab: React.FC = () => {
                       icon={<Building2 className="h-5 w-5 text-[#2356D8]" />}
                       title="暂无匹配的原厂品牌"
                       action={
-                        <button
-                          type="button"
-                          onClick={openCreateDrawer}
-                          className="oa-btn-brand h-8 px-3.5 text-xs"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          新增原厂
-                        </button>
+                        keyword || filterMode !== 'all' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setKeyword('');
+                              setFilterMode('all');
+                            }}
+                            className="oa-btn-ghost h-8 px-3 text-xs"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            重置筛选
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={openCreateDrawer}
+                            className="oa-btn-brand h-8 px-3.5 text-xs"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            新增原厂
+                          </button>
+                        )
                       }
                     />
                   </td>
@@ -462,6 +477,79 @@ export const VendorMatrixRulesTab: React.FC = () => {
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* 手机端原厂矩阵卡片流 */}
+        <div className="divide-y divide-[#EDF2F7] md:hidden">
+          {loading ? (
+            [1, 2, 3].map((i) => (
+              <div key={i} className="flex items-center gap-3 p-3.5">
+                <span className="oa-skeleton h-8 w-8 shrink-0 rounded-lg" />
+                <div className="flex-1 space-y-1.5">
+                  <span className="oa-skeleton block h-4 w-28 rounded" />
+                  <span className="oa-skeleton block h-3 w-40 rounded" />
+                </div>
+              </div>
+            ))
+          ) : filteredVendors.length === 0 ? (
+            <EmptyState
+              icon={<Building2 className="h-5 w-5 text-[#2356D8]" />}
+              title="暂无匹配的原厂品牌"
+              action={
+                <button type="button" onClick={openCreateDrawer} className="oa-btn-brand h-8 px-3.5 text-xs">
+                  <Plus className="h-3.5 w-3.5" />
+                  新增原厂
+                </button>
+              }
+            />
+          ) : (
+            filteredVendors.map((v) => (
+              <div key={v.vendorCode} className="space-y-2.5 p-3.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <VendorLogo brand={v.displayName} size="sm" variant="tile" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-semibold text-slate-900">{v.displayName}</span>
+                        {v.isStrategic && (
+                          <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
+                            战略
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-slate-400">
+                        {formatTierWan(v.tierTargetAmount)} · 持证 {v.requiredCertsCount > 0 ? `${v.requiredCertsCount}人` : '不限'}
+                      </div>
+                    </div>
+                  </div>
+                  <StatusBadge value={v.enabled ? '已启用' : '已停用'} />
+                </div>
+                <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-2">
+                  <div className="inline-flex items-center gap-2 text-[11px] text-slate-500">
+                    <span>启用</span>
+                    <SpringSwitch
+                      checked={v.enabled}
+                      onChange={(checked) =>
+                        void handleQuickPatch(
+                          v,
+                          { enabled: checked },
+                          checked ? `已启用「${v.displayName}」` : `已停用「${v.displayName}」`
+                        )
+                      }
+                      ariaLabel={`切换 ${v.displayName} 状态`}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openEditDrawer(v)}
+                    className="oa-btn-subtle h-7 px-2.5 text-[11px]"
+                  >
+                    编辑
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
         </div>
       </DataTableCard>
 

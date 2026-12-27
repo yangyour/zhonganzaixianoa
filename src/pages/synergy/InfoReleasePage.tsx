@@ -183,6 +183,7 @@ export const InfoReleasePage: React.FC = () => {
   const [newPinned, setNewPinned] = useState(false);
   const [newSummary, setNewSummary] = useState('');
   const [newContent, setNewContent] = useState('');
+  const [publishInvalid, setPublishInvalid] = useState<'title' | 'content' | null>(null);
 
   const canManageArticle = useCallback(
     (art: InfoArticle) => Boolean(user?.isAdmin || (user?.name && art.author === user.name)),
@@ -486,6 +487,7 @@ export const InfoReleasePage: React.FC = () => {
     setNewPinned(false);
     setNewSummary('');
     setNewContent('');
+    setPublishInvalid(null);
     setCreateOpen(true);
   }, []);
 
@@ -498,6 +500,7 @@ export const InfoReleasePage: React.FC = () => {
     setNewPinned(Boolean(art.pinned));
     setNewSummary(art.summary || '');
     setNewContent(art.content || '');
+    setPublishInvalid(null);
     setCreateOpen(true);
   }, []);
 
@@ -528,8 +531,15 @@ export const InfoReleasePage: React.FC = () => {
   );
 
   const handlePublish = async () => {
-    if (!newTitle.trim() || !newContent.trim()) {
-      pushToast('请填写标题和正文', 'warning');
+    setPublishInvalid(null);
+    if (!newTitle.trim()) {
+      setPublishInvalid('title');
+      pushToast('请填写公告标题', 'warning');
+      return;
+    }
+    if (!newContent.trim()) {
+      setPublishInvalid('content');
+      pushToast('请填写公告正文', 'warning');
       return;
     }
     setPublishing(true);
@@ -638,6 +648,8 @@ export const InfoReleasePage: React.FC = () => {
     setNewSummary(tpl.summary);
     setNewContent(tpl.content);
     setNewPinned(Boolean(tpl.pinned));
+    setPublishInvalid(null);
+    pushToast(`已套用「${tpl.label}」模板`, 'info');
   };
 
   const handleManualReadReceipt = useCallback(async () => {
@@ -757,7 +769,7 @@ export const InfoReleasePage: React.FC = () => {
 
               {/* 手机与平板（<1280px）同行丝滑横滑目录胶囊条 + 右缘渐变提示 */}
               <div className="relative min-w-0 flex-1 xl:hidden">
-                <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pr-7">
+                <div className="oa-scroll-fade-r no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pr-7">
                   {(['全部', ...ALL_CATEGORIES] as const).map((cat) => {
                     const active = selectedKey === cat;
                     const count =
@@ -769,7 +781,7 @@ export const InfoReleasePage: React.FC = () => {
                         key={cat}
                         type="button"
                         onClick={() => setSelectedKey(cat)}
-                        className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs transition ${
+                        className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs transition active:scale-[0.98] ${
                           active
                             ? 'border border-[#BFD5FE] bg-[#EEF3FF] font-semibold text-[#1D46B8] shadow-[0_1px_2px_rgba(35,86,216,0.08)]'
                             : 'border border-[#E2E8F0] bg-[#FAFBFD] font-medium text-slate-600 hover:bg-white hover:text-slate-900'
@@ -787,10 +799,6 @@ export const InfoReleasePage: React.FC = () => {
                     );
                   })}
                 </div>
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-white to-transparent"
-                />
               </div>
             </div>
           </FilterToolbar>
@@ -1299,22 +1307,36 @@ export const InfoReleasePage: React.FC = () => {
                     <Eye className="h-3.5 w-3.5 text-slate-400" />
                     <span className="tabular-nums">累计阅读 {readingArticle.views} 次</span>
                   </span>
-                  {!readingArticle.unread || Boolean(localReadByMe[readingArticle.id]) ? (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F8A5F]">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      已确认阅读回执
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={confirmingReceipt}
-                      onClick={() => void handleManualReadReceipt()}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#2356D8] px-3.5 text-xs font-semibold text-white shadow-[0_2px_8px_rgba(35,86,216,0.22)] transition hover:bg-[#1B44B0] active:scale-[0.98]"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span>{confirmingReceipt ? '提交中...' : '一键确认已读回执'}</span>
-                    </button>
-                  )}
+                  <AnimatePresence mode="wait" initial={false}>
+                    {!readingArticle.unread || Boolean(localReadByMe[readingArticle.id]) ? (
+                      <motion.span
+                        key="receipt-confirmed"
+                        initial={{ opacity: 0, scale: 0.94 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.94 }}
+                        transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        已确认阅读回执
+                      </motion.span>
+                    ) : (
+                      <motion.button
+                        key="receipt-action"
+                        type="button"
+                        initial={{ opacity: 0, scale: 0.94 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.94 }}
+                        transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                        disabled={confirmingReceipt}
+                        onClick={() => void handleManualReadReceipt()}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#2356D8] px-3.5 text-xs font-semibold text-white shadow-[0_2px_8px_rgba(35,86,216,0.22)] transition hover:bg-[#1B44B0] active:scale-[0.98]"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>{confirmingReceipt ? '提交中...' : '确认已读回执'}</span>
+                      </motion.button>
+                    )}
+                  </AnimatePresence>
                 </div>
               </div>
 
@@ -1362,13 +1384,15 @@ export const InfoReleasePage: React.FC = () => {
                         style={{ width: `${Math.min(100, Math.max(0, readingReceipt.readRate))}%` }}
                       />
                     </div>
-                    <div
-                      className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
-                        showReceiptDetail ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
-                      }`}
-                    >
-                      <div className="overflow-hidden">
-                        {showReceiptDetail && (
+                    <AnimatePresence initial={false}>
+                      {showReceiptDetail && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                          className="overflow-hidden"
+                        >
                           <div className="border-t border-[#EDF2F7] pt-3">
                             <div className="mb-2.5 flex items-center justify-between">
                               <SegmentedTabs
@@ -1385,7 +1409,7 @@ export const InfoReleasePage: React.FC = () => {
                               key={receiptTab}
                               initial={{ opacity: 0, y: 4 }}
                               animate={{ opacity: 1, y: 0 }}
-                              transition={{ duration: 0.16 }}
+                              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                               className="flex flex-wrap gap-1.5"
                             >
                               {(receiptTab === 'read'
@@ -1408,9 +1432,9 @@ export const InfoReleasePage: React.FC = () => {
                               )}
                             </motion.div>
                           </div>
-                        )}
-                      </div>
-                    </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 </DrawerSection>
               )}
@@ -1473,7 +1497,7 @@ export const InfoReleasePage: React.FC = () => {
                   key={tpl.label}
                   type="button"
                   onClick={() => applyTemplate(tpl)}
-                  className="rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FF]"
+                  className="rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FF] active:scale-[0.98]"
                 >
                   {tpl.label}
                 </button>
@@ -1484,12 +1508,20 @@ export const InfoReleasePage: React.FC = () => {
           <DrawerSection title="内容编辑" icon={<Plus className="h-3.5 w-3.5" />} tone="brand">
             <div className="space-y-4 text-xs">
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">标题 *</label>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="font-medium text-slate-600">标题 *</label>
+                  <span className="font-mono text-[10.5px] tabular-nums text-slate-400">
+                    {newTitle.length} 字
+                  </span>
+                </div>
                 <input
                   value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
+                  onChange={(e) => {
+                    setNewTitle(e.target.value);
+                    if (publishInvalid === 'title') setPublishInvalid(null);
+                  }}
                   placeholder="输入公告或资讯标题"
-                  className="oa-input"
+                  className={`oa-input ${publishInvalid === 'title' ? 'oa-input-error' : ''}`}
                 />
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1498,7 +1530,7 @@ export const InfoReleasePage: React.FC = () => {
                   <select
                     value={newCat}
                     onChange={(e) => setNewCat(e.target.value as InfoArticle['category'])}
-                    className="oa-input"
+                    className="oa-input h-9"
                   >
                     {ALL_CATEGORIES.map((c) => (
                       <option key={c} value={c}>
@@ -1512,7 +1544,7 @@ export const InfoReleasePage: React.FC = () => {
                   <select
                     value={newAudience}
                     onChange={(e) => setNewAudience(e.target.value)}
-                    className="oa-input"
+                    className="oa-input h-9"
                   >
                     <option value="全体员工">全体员工</option>
                     <option value="销售/商务/财务">销售/商务/财务</option>
@@ -1526,7 +1558,7 @@ export const InfoReleasePage: React.FC = () => {
                     value={newVersion}
                     onChange={(e) => setNewVersion(e.target.value)}
                     placeholder="V1.0"
-                    className="oa-input font-mono"
+                    className="oa-input h-9 font-mono"
                   />
                 </div>
               </div>
@@ -1544,9 +1576,12 @@ export const InfoReleasePage: React.FC = () => {
                 <textarea
                   rows={6}
                   value={newContent}
-                  onChange={(e) => setNewContent(e.target.value)}
+                  onChange={(e) => {
+                    setNewContent(e.target.value);
+                    if (publishInvalid === 'content') setPublishInvalid(null);
+                  }}
                   placeholder="输入公告或知识库正文内容"
-                  className="oa-input"
+                  className={`oa-input ${publishInvalid === 'content' ? 'oa-input-error' : ''}`}
                 />
               </div>
               <label className="inline-flex cursor-pointer items-center gap-2 text-slate-600">

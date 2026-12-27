@@ -4,12 +4,17 @@ import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
+  Check,
   Clock,
+  Copy,
   Crosshair,
   Download,
+  ExternalLink,
   HardDrive,
+  Loader2,
   MoreHorizontal,
   Plus,
+  Printer,
   QrCode,
   Search,
   ShieldCheck,
@@ -23,8 +28,9 @@ import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useOrgDirectory } from '@/hooks/useOrgDirectory';
 import { useViewport } from '@/hooks/useViewport';
 import { VENDOR_REGISTRY, VendorLogo } from '@/components/common/VendorLogo';
+import { QrMatrixSvg } from '@/components/common/QrMatrixSvg';
 import { StatusBadge } from '@/components/common/StatusBadge';
-import { DuoExportDocIcon, DuoImportCloudIcon, DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
+import { DuoExportDocIcon, DuoImportCloudIcon } from '@/components/common/ArtisanIcons';
 import { Modal } from '@/components/common/Modal';
 import { AssetWarrantyLedger } from '@/components/ui/AssetWarrantyLedger';
 import {
@@ -45,6 +51,7 @@ import {
   type GroupedCustomerAssetsResult,
   type SnLookupResult,
 } from '@/services/api/assetChannel.api';
+import { createPublicPortalToken } from '@/services/api/portalRenewUpgrade.api';
 import { getTodayStr } from '@/utils/date';
 import { exportSafeCsv } from '@/utils/exportCsv';
 
@@ -91,6 +98,7 @@ const AssetLedger: React.FC = () => {
   const [remoteAllResult, setRemoteAllResult] = useState<GroupedCustomerAssetsResult | null>(null);
   const [remoteFilteredResult, setRemoteFilteredResult] =
     useState<GroupedCustomerAssetsResult | null>(null);
+  const [assetsLoading, setAssetsLoading] = useState<boolean>(remote);
   const [reloadSeq, setReloadSeq] = useState(0);
 
   // 弹窗与菜单状态
@@ -100,6 +108,9 @@ const AssetLedger: React.FC = () => {
     remote ? '' : '深信服,下一代防火墙,AF-2000-FH2130B,SF-IMP-9901,2028-12-31'
   );
   const [qrOpen, setQrOpen] = useState(false);
+  const [qrUrlMap, setQrUrlMap] = useState<Record<string, string>>({});
+  const [qrGenerating, setQrGenerating] = useState(false);
+  const [copiedQrId, setCopiedQrId] = useState<string | null>(null);
   const [ownerModalOpen, setOwnerModalOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
@@ -182,6 +193,7 @@ const AssetLedger: React.FC = () => {
   // remote 模式下先拉取全量权限内真实资产（用于品牌筛选列表与无延迟防抖预览）
   useEffect(() => {
     const controller = new AbortController();
+    if (remote) setAssetsLoading(true);
     void assetChannelApi
       .listCustomerGroupedAssets({}, visibleAssets, controller.signal)
       .then((res) => {
@@ -195,6 +207,9 @@ const AssetLedger: React.FC = () => {
       .catch(() => {
         if (controller.signal.aborted) return;
         setRemoteAllResult(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setAssetsLoading(false);
       });
     return () => controller.abort();
   }, [user?.id, reloadSeq]);
@@ -489,9 +504,111 @@ const AssetLedger: React.FC = () => {
     [brands]
   );
 
+  const qrPreviewItems = useMemo(() => filteredItems.slice(0, 6), [filteredItems]);
+
+  // 打开二维码弹窗时为展示设备生成真实扫码报修短链
+  useEffect(() => {
+    if (!qrOpen || qrPreviewItems.length === 0) return;
+    const missing = qrPreviewItems.filter((a) => !qrUrlMap[a.id]);
+    if (missing.length === 0) return;
+    let cancelled = false;
+    setQrGenerating(true);
+    void Promise.allSettled(
+      missing.map(async (asset) => {
+        const res = await createPublicPortalToken({
+          scene: 'asset_repair',
+          bizId: asset.id,
+          bizNo: asset.contractCode || asset.snCode,
+          title: `${asset.brand} ${asset.productName}`,
+          customerName: asset.customerName,
+          vendor: asset.brand,
+          snCode: asset.snCode,
+          expiresInHours: 24 * 365,
+        });
+        return { id: asset.id, url: res.data.url };
+      })
+    )
+      .then((results) => {
+        if (cancelled) return;
+        const next: Record<string, string> = {};
+        results.forEach((r) => {
+          if (r.status === 'fulfilled' && r.value.url) {
+            next[r.value.id] = r.value.url;
+          }
+        });
+        if (Object.keys(next).length > 0) {
+          setQrUrlMap((prev) => ({ ...prev, ...next }));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setQrGenerating(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [qrOpen, qrPreviewItems, qrUrlMap]);
+
+  const handleCopyRepairUrl = (assetId: string, url: string) => {
+    navigator.clipboard?.writeText(url).catch(() => {});
+    setCopiedQrId(assetId);
+    pushToast('已复制设备报修链接', 'info');
+    window.setTimeout(() => {
+      setCopiedQrId((cur) => (cur === assetId ? null : cur));
+    }, 1800);
+  };
+
   return (
     <PageShell>
-      {/* 筛选与动作工具条：手机双行 / 平板紧凑双行 / 桌面单行，绝不出现 3 行碎片 */}
+      {/* 核心指标带（与全站一致：顶层直接进入指标带，手机紧凑 2 列，平板与桌面 4 列一行） */}
+      <MetricBand
+        cols={4}
+        className="!px-3 sm:!px-4 lg:!px-6 [&>div>div]:!grid-cols-2 md:[&>div>div]:!grid-cols-4 [&>div>div>*]:min-w-0 max-md:[&>div>div>div]:!px-3 max-md:[&>div>div>div]:!py-2.5 md:max-lg:[&>div>div>div]:!px-3 md:max-lg:[&>div>div>div]:!py-2.5"
+      >
+        <MetricTile
+          label={brandFilter !== '全部' ? `${brandFilter} 在档资产` : '在档资产'}
+          value={activeSummary.totalItems}
+          unit="项"
+          subLabel={`共 ${activeSummary.totalDevices} 台设备`}
+          icon={<HardDrive className="h-3.5 w-3.5" />}
+          tone="brand"
+          onClick={() => setStatusFilter('全部')}
+        />
+        <MetricTile
+          label="在保运行"
+          value={activeSummary.activeCount}
+          unit="项"
+          subLabel={`占比 ${activeSummary.totalItems ? Math.round((activeSummary.activeCount / activeSummary.totalItems) * 100) : 0}%`}
+          icon={<ShieldCheck className="h-3.5 w-3.5" />}
+          tone="emerald"
+          active={statusFilter === '在使用'}
+          onClick={() => setStatusFilter((prev) => (prev === '在使用' ? '全部' : '在使用'))}
+        />
+        <MetricTile
+          label="90天临期"
+          value={activeSummary.expiringCount}
+          unit="项"
+          badge={activeSummary.expiringCount > 0 && width >= 1280 ? '待续费' : undefined}
+          subLabel={activeSummary.expiringCount > 0 ? '90天内到期' : '暂无临期'}
+          icon={<Clock className="h-3.5 w-3.5" />}
+          tone="amber"
+          highlight={activeSummary.expiringCount > 0}
+          active={statusFilter === '即将过保'}
+          onClick={() => setStatusFilter((prev) => (prev === '即将过保' ? '全部' : '即将过保'))}
+        />
+        <MetricTile
+          label="已过保"
+          value={activeSummary.expiredCount}
+          unit="项"
+          subLabel={activeSummary.expiredCount > 0 ? '已超维保期' : '无过保资产'}
+          icon={<AlertTriangle className="h-3.5 w-3.5" />}
+          tone="rose"
+          highlight={activeSummary.expiredCount > 0}
+          active={statusFilter === '已过保'}
+          onClick={() => setStatusFilter((prev) => (prev === '已过保' ? '全部' : '已过保'))}
+        />
+      </MetricBand>
+
+      {/* 筛选与动作工具条：手机双行 / 平板紧凑双行 / 桌面单行 */}
       <FilterToolbar className="relative z-30 flex flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
         {/* 第一行（全端）：SN 反查 + 桌面/平板品牌与动作 */}
         <div className="flex min-w-0 flex-1 flex-col gap-2 md:flex-row md:items-center md:justify-between xl:justify-start">
@@ -865,79 +982,51 @@ const AssetLedger: React.FC = () => {
         </div>
       </FilterToolbar>
 
-      {/* 核心指标带（手机紧凑 2 列，平板与桌面 4 列一行） */}
-      <MetricBand
-        cols={4}
-        className="!px-3 sm:!px-4 lg:!px-6 [&>div>div]:!grid-cols-2 md:[&>div>div]:!grid-cols-4 [&>div>div>*]:min-w-0 max-md:[&>div>div>div]:!px-3 max-md:[&>div>div>div]:!py-2.5 md:max-lg:[&>div>div>div]:!px-3 md:max-lg:[&>div>div>div]:!py-2.5"
-      >
-        <MetricTile
-          label={brandFilter !== '全部' ? `${brandFilter} 在档资产` : '在档资产'}
-          value={activeSummary.totalItems}
-          unit="项"
-          subLabel={`共 ${activeSummary.totalDevices} 台设备`}
-          icon={<HardDrive className="h-3.5 w-3.5" />}
-          tone="brand"
-          onClick={() => setStatusFilter('全部')}
+      {/* 资产维保台账内容区（含远端首次加载骨架屏） */}
+      {assetsLoading && remote && remoteAllResult === null && remoteFilteredResult === null ? (
+        <div className="mx-3 my-4 space-y-3 sm:mx-4 lg:mx-6" aria-busy="true">
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+            <div className="h-4 w-32 animate-pulse rounded bg-slate-200/80" />
+            <div className="mt-3 h-2 w-full animate-pulse rounded-full bg-slate-100" />
+          </div>
+          <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="flex items-center justify-between gap-3 border-b border-[#EDF2F7] px-4 py-3.5 last:border-b-0">
+                <div className="space-y-1.5">
+                  <div className="h-4 w-48 animate-pulse rounded bg-slate-200/80" />
+                  <div className="h-3 w-32 animate-pulse rounded bg-slate-100" />
+                </div>
+                <div className="h-5 w-16 animate-pulse rounded-full bg-slate-100" />
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <AssetWarrantyLedger
+          groups={groupedAssets}
+          totalCount={filteredItems.length}
+          totalUnfilteredCount={totalUnfilteredItems}
+          allAssets={filteredItems}
+          autoExpand={hasActiveFilter}
+          activeBrand={brandFilter}
+          onSelectBrand={setBrandFilter}
+          activeStatus={statusFilter}
+          onSelectStatus={setStatusFilter}
+          highlightedAssetId={highlightedAssetId}
+          focusCustomerName={groupedAssets.find(g => g.customerName === focusCustomerName)?.key ?? null}
+          onClearFilters={() => {
+            setKeyword('');
+            setBrandFilter('全部');
+            setStatusFilter('全部');
+            setHighlightedAssetId(null);
+            setFocusCustomerName(null);
+          }}
+          onRenewAsset={(asset) => {
+            pushToast(`正在前往续费看板定位「${asset.customerName}」`, 'info');
+            navigate(`/application/operation/renewProjectManage?q=${encodeURIComponent(asset.customerName)}`);
+          }}
         />
-        <MetricTile
-          label="在保运行"
-          value={activeSummary.activeCount}
-          unit="项"
-          subLabel={`占比 ${activeSummary.totalItems ? Math.round((activeSummary.activeCount / activeSummary.totalItems) * 100) : 0}%`}
-          icon={<ShieldCheck className="h-3.5 w-3.5" />}
-          tone="emerald"
-          active={statusFilter === '在使用'}
-          onClick={() => setStatusFilter((prev) => (prev === '在使用' ? '全部' : '在使用'))}
-        />
-        <MetricTile
-          label="90天临期"
-          value={activeSummary.expiringCount}
-          unit="项"
-          badge={activeSummary.expiringCount > 0 && width >= 1280 ? '待续费' : undefined}
-          subLabel={activeSummary.expiringCount > 0 ? '90天内到期' : '暂无临期'}
-          icon={<Clock className="h-3.5 w-3.5" />}
-          tone="amber"
-          highlight={activeSummary.expiringCount > 0}
-          active={statusFilter === '即将过保'}
-          onClick={() => setStatusFilter((prev) => (prev === '即将过保' ? '全部' : '即将过保'))}
-        />
-        <MetricTile
-          label="已过保"
-          value={activeSummary.expiredCount}
-          unit="项"
-          subLabel={activeSummary.expiredCount > 0 ? '已超维保期' : '无过保资产'}
-          icon={<AlertTriangle className="h-3.5 w-3.5" />}
-          tone="rose"
-          highlight={activeSummary.expiredCount > 0}
-          active={statusFilter === '已过保'}
-          onClick={() => setStatusFilter((prev) => (prev === '已过保' ? '全部' : '已过保'))}
-        />
-      </MetricBand>
-
-      <AssetWarrantyLedger
-        groups={groupedAssets}
-        totalCount={filteredItems.length}
-        totalUnfilteredCount={totalUnfilteredItems}
-        allAssets={filteredItems}
-        autoExpand={hasActiveFilter}
-        activeBrand={brandFilter}
-        onSelectBrand={setBrandFilter}
-        activeStatus={statusFilter}
-        onSelectStatus={setStatusFilter}
-        highlightedAssetId={highlightedAssetId}
-        focusCustomerName={groupedAssets.find(g => g.customerName === focusCustomerName)?.key ?? null}
-        onClearFilters={() => {
-          setKeyword('');
-          setBrandFilter('全部');
-          setStatusFilter('全部');
-          setHighlightedAssetId(null);
-          setFocusCustomerName(null);
-        }}
-        onRenewAsset={(asset) => {
-          pushToast(`正在前往续费看板定位「${asset.customerName}」`, 'info');
-          navigate(`/application/operation/renewProjectManage?q=${encodeURIComponent(asset.customerName)}`);
-        }}
-      />
+      )}
 
       {/* 新增客户资产弹窗 */}
       <Modal
@@ -1127,61 +1216,132 @@ const AssetLedger: React.FC = () => {
         </div>
       </Modal>
 
-      {/* 打印资产标签二维码弹窗 */}
+      {/* 打印资产扫码报修二维码标签弹窗（真可扫 ISO QR 矢量码） */}
       <Modal
         open={qrOpen}
         onClose={() => setQrOpen(false)}
-        title="资产巡检二维码标签"
+        title="资产扫码报修标签"
+        subtitle="贴于机房设备表面，手机扫码直达 400 一键报修"
         badge={
           <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#1D46B8]">
-            {Math.min(6, filteredItems.length)} 张
+            {qrPreviewItems.length} 张
           </span>
         }
         icon={<QrCode className="h-4 w-4" />}
         maxWidthClass="max-w-2xl"
         footer={
           <>
-            <button type="button" onClick={() => setQrOpen(false)} className="oa-btn-ghost text-xs">
+            <button type="button" onClick={() => setQrOpen(false)} className="oa-btn-ghost text-xs active:scale-[0.98]">
               关闭
             </button>
             <button
               type="button"
+              disabled={qrPreviewItems.length === 0}
               onClick={() => {
                 window.print();
                 pushToast('已调起标签打印预览', 'success');
               }}
-              className="oa-btn-brand text-xs"
+              className="oa-btn-brand text-xs active:scale-[0.98] disabled:opacity-45"
             >
+              <Printer className="h-3.5 w-3.5" />
               打印贴纸
             </button>
           </>
         }
       >
-        <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
-          {filteredItems.slice(0, 6).map((a) => (
-            <div
-              key={a.id}
-              className="flex items-center gap-3 rounded-xl border border-[#DCE3EE] bg-[#FAFBFD] p-3"
-            >
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#2356D8]">
-                <QrCode className="h-11 w-11" />
-              </div>
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="truncate font-bold text-slate-900">{a.customerName}</div>
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-600">
-                  <VendorLogo brand={a.brand} size="xs" />
-                  <span className="truncate">{a.productName}</span>
+        {qrPreviewItems.length === 0 ? (
+          <div className="py-10 text-center text-xs text-slate-400">
+            当前筛选下暂无可打印的资产设备
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+            {qrPreviewItems.map((a) => {
+              const repairUrl = qrUrlMap[a.id];
+              const track = computeWarrantyTrack(a.serviceStart, a.serviceEnd, a.status as AssetWarrantyStatus);
+              return (
+                <div
+                  key={a.id}
+                  className="flex items-start gap-3 rounded-xl border border-[#DCE3EE] bg-white p-3"
+                >
+                  <div className="flex h-[92px] w-[92px] shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#E2E8F0] bg-white p-1">
+                    {repairUrl ? (
+                      <QrMatrixSvg
+                        value={repairUrl}
+                        size={84}
+                        eccLevel="M"
+                        quietZone={4}
+                        title={`${a.productName} 扫码报修二维码`}
+                      />
+                    ) : qrGenerating ? (
+                      <Loader2 className="h-5 w-5 animate-spin text-[#2356D8]" />
+                    ) : (
+                      <QrCode className="h-8 w-8 text-slate-300" />
+                    )}
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col justify-between gap-1.5">
+                    <div className="space-y-0.5">
+                      <div className="truncate font-bold text-slate-900" title={a.customerName}>
+                        {a.customerName}
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-600">
+                        <VendorLogo brand={a.brand} size="xs" />
+                        <span className="truncate">{a.productName}</span>
+                      </div>
+                      <div className="truncate font-mono text-[10.5px] font-semibold text-[#1D46B8] tabular-nums">
+                        SN {a.snCode}
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[10.5px] tabular-nums">
+                        <span
+                          className={`font-medium ${
+                            track.status === '已过保'
+                              ? 'text-[#DC2626]'
+                              : track.status === '即将过保'
+                              ? 'text-[#B45309]'
+                              : 'text-[#0F8A5F]'
+                          }`}
+                        >
+                          止 {a.serviceEnd}
+                        </span>
+                        <span className="text-slate-300">·</span>
+                        <span className="text-slate-400">{track.remainLabel}</span>
+                      </div>
+                    </div>
+                    {repairUrl && (
+                      <div className="flex items-center gap-1.5 pt-0.5 print:hidden">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyRepairUrl(a.id, repairUrl)}
+                          className="inline-flex h-6 items-center gap-1 rounded-md border border-[#DCE4F0] bg-[#FAFBFD] px-2 text-[10.5px] font-medium text-slate-600 transition hover:border-[#93B4FD] hover:text-[#1D46B8]"
+                        >
+                          {copiedQrId === a.id ? (
+                            <>
+                              <Check className="h-3 w-3 text-[#0F8A5F]" />
+                              <span className="text-[#0F8A5F]">已复制</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              复制链接
+                            </>
+                          )}
+                        </button>
+                        <a
+                          href={repairUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[10.5px] font-medium text-[#2356D8] hover:bg-[#EEF3FF]"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          预览
+                        </a>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="font-mono text-[10.5px] font-semibold text-[#1D46B8]">
-                  SN: {a.snCode}
-                </div>
-                <div className="text-[10px] tabular-nums text-slate-400">
-                  维保截止 {a.serviceEnd}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </Modal>
 
       {/* 移交资产负责人弹窗 */}

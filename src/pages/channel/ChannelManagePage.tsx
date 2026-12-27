@@ -21,23 +21,22 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import { Drawer, DrawerKvGrid, DrawerSection } from '@/components/common/Drawer';
+import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import { maskPhone } from '@/components/common/PermissionGuard';
 import { VENDOR_REGISTRY, VendorLogo } from '@/components/common/VendorLogo';
-import { DuoExportDocIcon, DuoPaperJetIcon, DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
+import { DuoPaperJetIcon } from '@/components/common/ArtisanIcons';
 import { RingGauge } from '@/components/ui/DataVizKit';
 import {
-  ActionPill,
   AvatarChip,
   DataTableCard,
   FilterToolbar,
   MetricBand,
   MetricTile,
   PageShell,
-  ProgressBar,
   SearchPillInput,
   SegmentedTabs,
+  TableSkeletonRows,
 } from '@/components/ui/StripeKit';
 import { CodeChip, TableEmptyState, TableFooter } from '@/components/ui/TableKit';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
@@ -501,7 +500,11 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [remoteChannels, setRemoteChannels] = useState<NormalizedChannelRecord[] | null>(null);
   const [allRemoteChannels, setAllRemoteChannels] = useState<NormalizedChannelRecord[] | null>(null);
+  const [loadingChannels, setLoadingChannels] = useState(API_MODE === 'remote');
   const [reloadSeq, setReloadSeq] = useState(0);
+  const [submittingFollow, setSubmittingFollow] = useState(false);
+  const [submittingHandover, setSubmittingHandover] = useState(false);
+  const [submittingCreate, setSubmittingCreate] = useState(false);
 
   const [detailId, setDetailId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<
@@ -590,9 +593,11 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
     if (API_MODE !== 'remote') {
       setRemoteChannels(null);
       setAllRemoteChannels(null);
+      setLoadingChannels(false);
       return;
     }
     const controller = new AbortController();
+    setLoadingChannels(true);
     const isUnfiltered =
       tierTab === '全部' &&
       regionFilter === '全部大区' &&
@@ -630,6 +635,9 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
         if (controller.signal.aborted) return;
         setRemoteChannels(null);
         setAllRemoteChannels(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingChannels(false);
       });
     return () => controller.abort();
   }, [currentUserId, activeMode, tierTab, regionFilter, onlyOverdue, debouncedKw, reloadSeq, crmPolicy, ownerNameLookup]);
@@ -763,86 +771,102 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
   };
 
   const handleSubmitFollowUp = async () => {
-    if (!activeChannel || !followText.trim()) return;
-    const content = followText.trim();
-    const res = await assetChannelApi.addChannelFollowUp(activeChannel.id, {
-      content,
-      operator: user?.name || '当前用户',
-    });
-    addChannelFollowUp(activeChannel.id, content);
-    if (API_MODE === 'remote') {
-      const applyFollow = (list: NormalizedChannelRecord[] | null) =>
-        list
-          ? list.map((item) =>
-              item.id === activeChannel.id
-                ? {
-                    ...item,
-                    overdueFollowDays: 0,
-                    lastFollowAt: res.lastFollowAt || getTodayStr(),
-                    status: item.status === '预警跟进' ? ('合作中' as const) : item.status,
-                    followLogs: [res.log, ...(item.followLogs || [])],
-                  }
-                : item
-            )
-          : list;
-      setRemoteChannels(applyFollow);
-      setAllRemoteChannels(applyFollow);
-      setReloadSeq((n) => n + 1);
+    if (!activeChannel || !followText.trim() || submittingFollow) return;
+    setSubmittingFollow(true);
+    try {
+      const content = followText.trim();
+      const res = await assetChannelApi.addChannelFollowUp(activeChannel.id, {
+        content,
+        operator: user?.name || '当前用户',
+      });
+      addChannelFollowUp(activeChannel.id, content);
+      if (API_MODE === 'remote') {
+        const applyFollow = (list: NormalizedChannelRecord[] | null) =>
+          list
+            ? list.map((item) =>
+                item.id === activeChannel.id
+                  ? {
+                      ...item,
+                      overdueFollowDays: 0,
+                      lastFollowAt: res.lastFollowAt || getTodayStr(),
+                      status: item.status === '预警跟进' ? ('合作中' as const) : item.status,
+                      followLogs: [res.log, ...(item.followLogs || [])],
+                    }
+                  : item
+              )
+            : list;
+        setRemoteChannels(applyFollow);
+        setAllRemoteChannels(applyFollow);
+        setReloadSeq((n) => n + 1);
+      }
+      setFollowText('');
+    } finally {
+      setSubmittingFollow(false);
     }
-    setFollowText('');
   };
 
   const handleConfirmHandover = async () => {
-    if (!selectedIds.length || !targetOwner) return;
-    await assetChannelApi.handoverChannels({
-      channelIds: selectedIds,
-      targetOwner,
-      reason: handoverReason,
-      operator: user?.name || '当前用户',
-    });
-    handoverChannels(selectedIds, targetOwner);
-    if (API_MODE === 'remote') {
-      setReloadSeq((n) => n + 1);
+    if (!selectedIds.length || !targetOwner || submittingHandover) return;
+    setSubmittingHandover(true);
+    try {
+      await assetChannelApi.handoverChannels({
+        channelIds: selectedIds,
+        targetOwner,
+        reason: handoverReason,
+        operator: user?.name || '当前用户',
+      });
+      handoverChannels(selectedIds, targetOwner);
+      if (API_MODE === 'remote') {
+        setReloadSeq((n) => n + 1);
+      }
+      setSelectedIds([]);
+      setHandoverOpen(false);
+    } finally {
+      setSubmittingHandover(false);
     }
-    setSelectedIds([]);
-    setHandoverOpen(false);
   };
 
   const handleCreateChannel = async () => {
+    if (submittingCreate) return;
     if (!draftName.trim()) {
       pushToast('请填写渠道企业名称', 'warning');
       return;
     }
-    const tierPolicy = crmPolicy.byTier[draftTier];
-    const rebateRate = formatRebatePct(tierPolicy.rebatePct);
-    const brandsToUse = draftBrands.length ? draftBrands : ['华为', '深信服'];
-    const payload = {
-      name: draftName.trim(),
-      tier: draftTier,
-      region: draftRegion,
-      status: '准入审核' as const,
-      owner: draftOwner || activeEmployees[0]?.name || '陈志远',
-      annualTarget: Math.max(100, Number(draftTarget) || tierPolicy.defaultTargetWan),
-      actualAmount: 0,
-      rebateRate,
-      activeCustomers: 0,
-      contractCount: 0,
-      overdueFollowDays: 0,
-      lastFollowAt: '',
-      brands: brandsToUse,
-      contactName: draftContact.trim() || '待补充',
-      contactPhone: draftPhone.trim() || '13800000000',
-      creditLevel: draftCreditLevel,
-    };
-    await assetChannelApi.createChannel(payload);
-    addChannel(payload);
-    if (API_MODE === 'remote') {
-      setReloadSeq((n) => n + 1);
+    setSubmittingCreate(true);
+    try {
+      const tierPolicy = crmPolicy.byTier[draftTier];
+      const rebateRate = formatRebatePct(tierPolicy.rebatePct);
+      const brandsToUse = draftBrands.length ? draftBrands : ['华为', '深信服'];
+      const payload = {
+        name: draftName.trim(),
+        tier: draftTier,
+        region: draftRegion,
+        status: '准入审核' as const,
+        owner: draftOwner || activeEmployees[0]?.name || '陈志远',
+        annualTarget: Math.max(100, Number(draftTarget) || tierPolicy.defaultTargetWan),
+        actualAmount: 0,
+        rebateRate,
+        activeCustomers: 0,
+        contractCount: 0,
+        overdueFollowDays: 0,
+        lastFollowAt: '',
+        brands: brandsToUse,
+        contactName: draftContact.trim() || '待补充',
+        contactPhone: draftPhone.trim() || '13800000000',
+        creditLevel: draftCreditLevel,
+      };
+      await assetChannelApi.createChannel(payload);
+      addChannel(payload);
+      if (API_MODE === 'remote') {
+        setReloadSeq((n) => n + 1);
+      }
+      setDraftName('');
+      setDraftContact('');
+      setDraftPhone('');
+      setCreateOpen(false);
+    } finally {
+      setSubmittingCreate(false);
     }
-    setDraftName('');
-    setDraftContact('');
-    setDraftPhone('');
-    setCreateOpen(false);
   };
 
   return (
@@ -1039,6 +1063,22 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
               placeholder="搜渠道 / 负责人"
               widthClass="w-36 lg:w-32 xl:w-44"
             />
+            {(metrics.overdueCount > 0 || onlyOverdue) && (
+              <button
+                type="button"
+                onClick={() => setOnlyOverdue((v) => !v)}
+                className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[11px] font-semibold tabular-nums transition active:scale-[0.98] ${
+                  onlyOverdue
+                    ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                    : 'border-rose-200 bg-rose-50/75 text-[#BE123C] hover:bg-rose-100/75'
+                }`}
+                title={`仅查看超 ${inactiveWarnDays} 天未回访的沉睡预警渠道`}
+              >
+                <AlertTriangle className="h-3 w-3 shrink-0" />
+                <span className="hidden xl:inline">超{inactiveWarnDays}天未访</span>
+                <span>({metrics.overdueCount})</span>
+              </button>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
@@ -1202,21 +1242,38 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             {/* 手机端（<768px）：单层白卡商业列表 */}
             <div className="divide-y divide-[#EDF2F7] md:hidden">
               {filtered.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-2.5 px-4 py-12 text-center text-xs text-slate-400">
-                  <span>当前条件下暂无渠道伙伴记录</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTierTab('全部');
-                      setRegionFilter('全部大区');
-                      setOnlyOverdue(false);
-                      setKeyword('');
-                    }}
-                    className="oa-btn-subtle h-8 px-3 text-xs"
-                  >
-                    重置筛选条件
-                  </button>
-                </div>
+                API_MODE === 'remote' && remoteChannels === null && loadingChannels ? (
+                  <div className="divide-y divide-[#EDF2F7]" aria-busy="true">
+                    {[0, 1, 2].map((i) => (
+                      <div key={i} className="space-y-2.5 px-3.5 py-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex-1 space-y-1.5">
+                            <span className="oa-skeleton block h-4 w-3/5 rounded" />
+                            <span className="oa-skeleton block h-3 w-2/5 rounded" />
+                          </div>
+                          <span className="oa-skeleton h-5 w-14 rounded-full" />
+                        </div>
+                        <span className="oa-skeleton block h-14 w-full rounded-lg" />
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center justify-center gap-2.5 px-4 py-12 text-center text-xs text-slate-400">
+                    <span>当前条件下暂无渠道伙伴记录</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTierTab('全部');
+                        setRegionFilter('全部大区');
+                        setOnlyOverdue(false);
+                        setKeyword('');
+                      }}
+                      className="oa-btn-subtle h-8 px-3 text-xs active:scale-[0.98]"
+                    >
+                      重置筛选条件
+                    </button>
+                  </div>
+                )
               ) : (
                 filtered.map((ch) => {
                   const rawPct = Math.round(
@@ -1485,16 +1542,20 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                 </thead>
                 <tbody>
                   {filtered.length === 0 ? (
-                    <TableEmptyState
-                      colSpan={11}
-                      title="当前条件下暂无渠道伙伴记录"
-                      onReset={() => {
-                        setTierTab('全部');
-                        setRegionFilter('全部大区');
-                        setOnlyOverdue(false);
-                        setKeyword('');
-                      }}
-                    />
+                    API_MODE === 'remote' && remoteChannels === null && loadingChannels ? (
+                      <TableSkeletonRows cols={11} rows={6} />
+                    ) : (
+                      <TableEmptyState
+                        colSpan={11}
+                        title="当前条件下暂无渠道伙伴记录"
+                        onReset={() => {
+                          setTierTab('全部');
+                          setRegionFilter('全部大区');
+                          setOnlyOverdue(false);
+                          setKeyword('');
+                        }}
+                      />
+                    )
                   ) : (
                     filtered.map((ch) => {
                       const rawPct = Math.round(
@@ -1683,7 +1744,13 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                               {(overdueHigh || overdueMed) && (
                                 <AlertTriangle className="h-3 w-3 shrink-0" />
                               )}
-                              <span>{ch.overdueFollowDays} 天</span>
+                              <span>
+                                {overdueHigh
+                                  ? `沉睡 ${ch.overdueFollowDays} 天`
+                                  : overdueMed
+                                  ? `待访 ${ch.overdueFollowDays} 天`
+                                  : `${ch.overdueFollowDays} 天`}
+                              </span>
                             </span>
                             <div className="mt-0.5 text-[10.5px] text-slate-400">
                               {ch.lastFollowAt || '-'}
@@ -1890,6 +1957,14 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                   />
                 </div>
 
+                <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={detailTab}
+                  initial={{ opacity: 0, y: 5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                >
                 {detailTab === 'overview' && (
                   <DrawerSection
                     title="渠道基础档案"
@@ -1935,7 +2010,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                           </span>
                           {!canUnmaskPhone && activeChannel.contactPhone && (
                             <span className="rounded bg-slate-100 px-1.5 py-0.5 font-sans text-[10px] font-medium text-slate-500">
-                              已脱敏
+                              已隐藏
                             </span>
                           )}
                         </div>
@@ -2002,6 +2077,60 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                           />
                         </div>
                       </div>
+
+                      {/* 渠道等级阶梯返点与账期政策对照 */}
+                      <div className="border-t border-[#EDF2F7] pt-3">
+                        <div className="mb-2 flex items-center justify-between text-[11px]">
+                          <span className="font-semibold text-slate-700">阶梯返点政策对照</span>
+                          <span className="tabular-nums text-slate-400">
+                            当前执行 {activeChannel.tier} · {activeChannel.rebateRate}
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="oa-table w-full text-[11.5px] tabular-nums">
+                            <thead>
+                              <tr>
+                                <th className="px-2.5 py-1.5">伙伴等级</th>
+                                <th className="px-2.5 py-1.5 text-right">返点比例</th>
+                                <th className="px-2.5 py-1.5 text-right">基准年目标</th>
+                                <th className="px-2.5 py-1.5 text-right">标准账期</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {(['金牌总代', '核心银牌', '认证伙伴'] as const).map((tierKey) => {
+                                const pol = crmPolicy.byTier[tierKey];
+                                const isCurrent = activeChannel.tier === tierKey;
+                                return (
+                                  <tr
+                                    key={tierKey}
+                                    className={`oa-row ${isCurrent ? 'bg-[#EEF3FF]/65' : ''}`}
+                                  >
+                                    <td className="px-2.5 py-2">
+                                      <div className="flex items-center gap-1.5">
+                                        <ChannelTierBadge tier={tierKey} />
+                                        {isCurrent && (
+                                          <span className="rounded bg-[#2356D8] px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
+                                            当前
+                                          </span>
+                                        )}
+                                      </div>
+                                    </td>
+                                    <td className="px-2.5 py-2 text-right font-bold text-[#0F8A5F]">
+                                      {formatRebatePct(pol.rebatePct)}
+                                    </td>
+                                    <td className="px-2.5 py-2 text-right font-medium text-slate-700">
+                                      ¥{pol.defaultTargetWan.toLocaleString('zh-CN')}万
+                                    </td>
+                                    <td className="px-2.5 py-2 text-right text-slate-600">
+                                      {pol.creditDays} 天
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
                     </div>
                   </DrawerSection>
                 )}
@@ -2060,11 +2189,12 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                         />
                         <button
                           type="button"
+                          disabled={submittingFollow || !followText.trim()}
                           onClick={() => void handleSubmitFollowUp()}
-                          className="oa-btn-brand h-9 shrink-0 text-xs sm:h-auto"
+                          className="oa-btn-brand h-9 shrink-0 text-xs active:scale-[0.98] disabled:opacity-50 sm:h-auto"
                         >
                           <MessageSquarePlus className="h-3.5 w-3.5" />
-                          记录跟进
+                          {submittingFollow ? '保存中...' : '记录跟进'}
                         </button>
                       </div>
                       {safeLogs.length === 0 ? (
@@ -2250,6 +2380,8 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                     </div>
                   </DrawerSection>
                 )}
+                </motion.div>
+                </AnimatePresence>
               </div>
             );
           })()}
@@ -2277,11 +2409,11 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             </button>
             <button
               type="button"
-              disabled={!selectedIds.length || !targetOwner}
+              disabled={!selectedIds.length || !targetOwner || submittingHandover}
               onClick={() => void handleConfirmHandover()}
-              className="oa-btn-primary text-xs"
+              className="oa-btn-primary text-xs active:scale-[0.98] disabled:opacity-50"
             >
-              确认交接
+              {submittingHandover ? '交接中...' : '确认交接'}
             </button>
           </>
         }
@@ -2361,10 +2493,11 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             </button>
             <button
               type="button"
+              disabled={submittingCreate || !draftName.trim()}
               onClick={() => void handleCreateChannel()}
-              className="oa-btn-primary text-xs"
+              className="oa-btn-primary text-xs active:scale-[0.98] disabled:opacity-50"
             >
-              提交建档
+              {submittingCreate ? '提交中...' : '提交建档'}
             </button>
           </>
         }

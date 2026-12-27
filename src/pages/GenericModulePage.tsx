@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { ArrowRightLeft } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { ArrowLeft, ArrowRightLeft, FileSearch } from 'lucide-react';
 import { EDITION_PACKAGES, FEATURE_META_LIST, type FeatureKey } from '@/config/editions';
 import { FeatureLockedPage, ForbiddenPage } from '@/components/common/ErrorBoundary';
+import { EmptyState, PageShell } from '@/components/ui/StripeKit';
 import { MODULE_SCHEMAS, type ModuleSchema } from '@/mock/schemas';
 import { useOAStore } from '@/store/OAStoreContext';
 import { API_MODE } from '@/services/http';
@@ -34,7 +36,7 @@ import { ExternalConfigPage } from '@/pages/admin/ExternalConfigPage';
 const CUSTOMER_SCHEMA: ModuleSchema = {
   code: 'lx_client_info',
   title: '客户档案',
-  subtitle: '全量 77 家核心企业客户 17 维度档案，支持多角色责任人、启信工商查验与转客户运营',
+  subtitle: '',
   apiEndpoint: '/api/v1/customers',
   statusTabs: ['全部', '明星客户', '金牛客户', '潜力客户', '常规客户'],
   statusKey: 'tier',
@@ -69,7 +71,7 @@ const CUSTOMER_SCHEMA: ModuleSchema = {
 const PROJECT_SCHEMA: ModuleSchema = {
   code: 'lx_project_list',
   title: '项目列表',
-  subtitle: '全量 254 个商机与签约项目 17 维度台账，新建支持产品设备清单自动汇总预签金额',
+  subtitle: '',
   apiEndpoint: '/api/v1/sales/projects',
   statusTabs: ['全部', '必签', '可控', '参与'],
   statusKey: 'winStatus',
@@ -703,12 +705,21 @@ function FinanceContracts({ code, onBackToWorkspace }: { code: string; onBackToW
     onSwitchInvoice: invoice && sales && purchase ? () => setInputInvoice(current => !current) : undefined,
   };
   return (
-    <div>
+    <div className="min-h-full bg-[#F7F9FC]">
       {onBackToWorkspace && (
-        <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F3F6FA] px-4 py-1.5 text-xs lg:px-6">
-          <span className="text-slate-500">当前视图：{usePurchase ? '采购合同付款/进项看板' : '销售合同回款/销项看板'}</span>
-          <button type="button" onClick={onBackToWorkspace} className="oa-btn-subtle h-7 px-2.5 text-[11px]">
-            <ArrowRightLeft className="h-3 w-3 text-[#2356D8]" />
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] bg-[#F3F6FA] px-3 py-2 text-xs sm:px-4 lg:px-6">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[#2356D8]" aria-hidden="true" />
+            <span className="truncate font-medium text-slate-700">
+              {usePurchase ? '采购合同付款 / 进项看板' : '销售合同回款 / 销项看板'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onBackToWorkspace}
+            className="oa-btn-subtle h-8 shrink-0 px-3 text-xs active:scale-[0.98]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5 text-[#2356D8]" />
             <span>返回财务工作台</span>
           </button>
         </div>
@@ -736,20 +747,38 @@ function FinanceWorkspaceHost({ code }: { code: string }) {
     );
   }
 
-  if (showContracts) {
-    return <FinanceContracts code={code} onBackToWorkspace={() => setShowContracts(false)} />;
-  }
-
   const defaultTab = FINANCE_WORKSPACE_TAB_MAP[code] || 'bank-pool';
   const contractBoardLabel = code === 'lx_pay_orders' ? '采购合同看板' : '销售合同看板';
   const canOpenContracts = code === 'lx_pay_orders' ? purchase : sales || purchase;
 
   return (
-    <FinanceWorkspacePage
-      defaultTab={defaultTab}
-      contractBoardLabel={contractBoardLabel}
-      onSwitchToContracts={canOpenContracts ? () => setShowContracts(true) : undefined}
-    />
+    <AnimatePresence mode="wait" initial={false}>
+      {showContracts ? (
+        <motion.div
+          key="finance-contracts"
+          initial={{ opacity: 0, x: 10 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: -10 }}
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <FinanceContracts code={code} onBackToWorkspace={() => setShowContracts(false)} />
+        </motion.div>
+      ) : (
+        <motion.div
+          key="finance-workspace"
+          initial={{ opacity: 0, x: -10 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: 10 }}
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <FinanceWorkspacePage
+            defaultTab={defaultTab}
+            contractBoardLabel={contractBoardLabel}
+            onSwitchToContracts={canOpenContracts ? () => setShowContracts(true) : undefined}
+          />
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 
@@ -851,9 +880,15 @@ export const GenericModulePage: React.FC = () => {
   const schema = MODULE_SCHEMAS[code];
   if (!schema) {
     return (
-      <div className="m-4 rounded-xl border border-[#E2E8F0] bg-white p-8 text-center text-sm text-slate-500 shadow-card sm:m-6 sm:p-12">
-        未找到业务模型编码：<code className="rounded bg-[#EEF3FF] px-2 py-0.5 font-mono text-[#1D46B8] ring-1 ring-[#C7D8FE]">{code}</code>
-      </div>
+      <PageShell className="p-4 sm:p-6">
+        <div className="rounded-xl border border-[#DCE4F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <EmptyState
+            icon={<FileSearch className="h-5 w-5 text-[#2356D8]" />}
+            title="未找到对应业务台账"
+            description={`编码 ${code || '—'} 尚未配置，请从左侧菜单重新进入。`}
+          />
+        </div>
+      </PageShell>
     );
   }
 

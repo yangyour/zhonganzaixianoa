@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertTriangle,
   ArrowUpRight,
   Building2,
   Check,
@@ -31,6 +32,7 @@ import {
   PageShell,
   SearchPillInput,
   SegmentedTabs,
+  TableSkeletonRows,
 } from '@/components/ui/StripeKit';
 import {
   CodeChip,
@@ -53,6 +55,7 @@ import {
   type NormalizedLeadItem,
 } from '@/services/api/salesProject.api';
 import { useOAStore } from '@/store/OAStoreContext';
+import { checkLeadCollision } from '@/services/api/salesUpgrade.api';
 import { getTodayStr } from '@/utils/date';
 import type { EquipmentLineItem, LeadItem, ProjectRecord } from '@/types/oa';
 
@@ -229,6 +232,7 @@ export const SalesLeadsPage: React.FC = () => {
   const {
     user,
     visibleLeads,
+    visibleProjects,
     customers,
     methodologyConfig,
     addLead: addLeadInStore,
@@ -247,6 +251,7 @@ export const SalesLeadsPage: React.FC = () => {
 
   // Remote 模式拉取真实 DB 线索（mock 模式直接响应 OAStoreContext 实时状态）
   const [remoteLeads, setRemoteLeads] = useState<NormalizedLeadItem[] | null>(null);
+  const [loadingLeads, setLoadingLeads] = useState(API_MODE === 'remote');
   const [mockReturnedIds, setMockReturnedIds] = useState<Record<string, boolean>>({});
   const leads: NormalizedLeadItem[] = useMemo(() => {
     if (API_MODE === 'remote') return remoteLeads ?? [];
@@ -258,7 +263,7 @@ export const SalesLeadsPage: React.FC = () => {
   }, [remoteLeads, visibleLeads, mockReturnedIds]);
 
   const [tab, setTab] = useState<'pool' | 'mine'>('pool');
-  const [mineStatusFilter, setMineStatusFilter] = useState<'全部' | '跟进中' | '已转项目'>('全部');
+  const [mineStatusFilter, setMineStatusFilter] = useState<'全部' | '跟进中' | '跟进超期' | '已转项目'>('全部');
   const [keyword, setKeyword] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
@@ -281,6 +286,37 @@ export const SalesLeadsPage: React.FC = () => {
   const [newEstimatedWan, setNewEstimatedWan] = useState('');
   const [newNote, setNewNote] = useState('');
   const [creatingLead, setCreatingLead] = useState(false);
+  const [remoteCollisionMatches, setRemoteCollisionMatches] = useState<
+    { id: string; type: string; companyName: string; ownerName: string; matchBy: string }[]
+  >([]);
+  const [checkingCollision, setCheckingCollision] = useState(false);
+
+  useEffect(() => {
+    const q = newCustomer.trim();
+    if (!createOpen || API_MODE !== 'remote' || q.length < 2) {
+      setRemoteCollisionMatches([]);
+      setCheckingCollision(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setCheckingCollision(true);
+      void checkLeadCollision(q, '', controller.signal)
+        .then((matches) => {
+          if (!controller.signal.aborted) setRemoteCollisionMatches(Array.isArray(matches) ? matches : []);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setRemoteCollisionMatches([]);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setCheckingCollision(false);
+        });
+    }, 280);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [createOpen, newCustomer]);
 
   // 跟进评论弹窗
   const [commentTargetId, setCommentTargetId] = useState<string | null>(null);
@@ -300,6 +336,7 @@ export const SalesLeadsPage: React.FC = () => {
   const refreshRemoteLeads = useCallback(
     async (signal?: AbortSignal) => {
       if (API_MODE !== 'remote') return;
+      setLoadingLeads(true);
       try {
         const res = await listLeadsApi(
           { tab: 'all', currentUser, currentUserId },
@@ -310,7 +347,9 @@ export const SalesLeadsPage: React.FC = () => {
           setRemoteLeads(res.data);
         }
       } catch {
-        // AbortError 或网络异常静默降级至本地状态
+        // AbortError 或网络异常时保持当前列表状态
+      } finally {
+        if (!signal?.aborted) setLoadingLeads(false);
       }
     },
     [currentUser, currentUserId]
@@ -359,11 +398,49 @@ export const SalesLeadsPage: React.FC = () => {
     () => myLeads.filter((l) => l.status === '跟进中' && !l.isClosed).length,
     [myLeads]
   );
+  const myOverdueCount = useMemo(
+    () => myLeads.filter((l) => l.status === '跟进中' && !l.isClosed && l.recycleOverdue).length,
+    [myLeads]
+  );
   const convertedCount = useMemo(
     () => leads.filter((l) => l.status === '已转项目' && !l.isClosed).length,
     [leads]
   );
   const convRate = useMemo(() => Math.round(safeRate(convertedCount, leads.length, 0)), [convertedCount, leads.length]);
+
+  // 新增线索实时撞单检索（检索线索池 + 在跟项目 + 已有客户）
+  const createCollisionMatches = useMemo(() => {
+    const q = newCustomer.trim().toLowerCase();
+    if (q.length < 2) return null;
+    const matchedLeads = leads
+      .filter((l) => !l.isClosed && l.customer.toLowerCase().includes(q))
+      .slice(0, 3);
+    const matchedProjects = visibleProjects
+      .filter(
+        (p) =>
+          p.projectStatus !== '丢单' &&
+          p.stageSwitchOpen !== false &&
+          p.customerName.toLowerCase().includes(q)
+      )
+      .slice(0, 3);
+    const matchedCustomers = customers
+      .filter((c) => c.name.toLowerCase().includes(q))
+      .slice(0, 2);
+    return { matchedLeads, matchedProjects, matchedCustomers };
+  }, [newCustomer, leads, visibleProjects, customers]);
+
+  const convertCollisionProjects = useMemo(() => {
+    if (!convertTarget) return [];
+    const targetCus = convertTarget.customer.trim().toLowerCase();
+    return visibleProjects
+      .filter(
+        (p) =>
+          p.projectStatus !== '丢单' &&
+          p.stageSwitchOpen !== false &&
+          p.customerName.trim().toLowerCase() === targetCus
+      )
+      .slice(0, 3);
+  }, [convertTarget, visibleProjects]);
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
@@ -373,6 +450,7 @@ export const SalesLeadsPage: React.FC = () => {
       } else {
         if (!isMyLead(l)) return false;
         if (mineStatusFilter === '跟进中' && (l.status !== '跟进中' || l.isClosed)) return false;
+        if (mineStatusFilter === '跟进超期' && (l.status !== '跟进中' || l.isClosed || !l.recycleOverdue)) return false;
         if (mineStatusFilter === '已转项目' && (l.status !== '已转项目' || l.isClosed)) return false;
       }
       if (
@@ -694,13 +772,14 @@ export const SalesLeadsPage: React.FC = () => {
           label="我的跟进中"
           value={myFollowingCount}
           unit="条"
-          subLabel={`我的线索共 ${myLeads.length} 条`}
+          subLabel={myOverdueCount > 0 ? `超期提醒 ${myOverdueCount} 条` : `我的线索共 ${myLeads.length} 条`}
+          meta={myOverdueCount > 0 ? `${myOverdueCount} 条待跟进` : undefined}
           icon={<CheckCircle2 className="h-3.5 w-3.5" />}
-          tone="emerald"
-          active={tab === 'mine' && mineStatusFilter === '跟进中'}
+          tone={myOverdueCount > 0 ? 'amber' : 'emerald'}
+          active={tab === 'mine' && (mineStatusFilter === '跟进中' || mineStatusFilter === '跟进超期')}
           onClick={() => {
             setTab('mine');
-            setMineStatusFilter('跟进中');
+            setMineStatusFilter(myOverdueCount > 0 && mineStatusFilter !== '跟进超期' ? '跟进超期' : '跟进中');
           }}
         />
         <MetricTile
@@ -799,6 +878,7 @@ export const SalesLeadsPage: React.FC = () => {
                         options={[
                           { value: '全部', label: '全部状态' },
                           { value: '跟进中', label: '跟进中' },
+                          { value: '跟进超期', label: myOverdueCount > 0 ? `跟进超期 (${myOverdueCount})` : '跟进超期' },
                           { value: '已转项目', label: '已转项目' },
                         ]}
                       />
@@ -847,6 +927,7 @@ export const SalesLeadsPage: React.FC = () => {
                 options={[
                   { value: '全部', label: '全部状态' },
                   { value: '跟进中', label: '跟进中' },
+                  { value: '跟进超期', label: myOverdueCount > 0 ? `跟进超期 (${myOverdueCount})` : '跟进超期' },
                   { value: '已转项目', label: '已转项目' },
                 ]}
               />
@@ -879,24 +960,45 @@ export const SalesLeadsPage: React.FC = () => {
       {/* 手机端精工商业卡片流（单层纯白卡 + 浅铂核心微条 + 一键认领/转项目/评论） */}
       <div className="space-y-2.5 px-4 pb-5 pt-3 md:hidden">
         {filtered.length === 0 ? (
-          <div className="rounded-xl border border-[#DCE4F0] bg-white px-4 py-10 text-center">
-            <div className="text-sm font-semibold text-slate-700">
-              {tab === 'pool' ? '公海暂无待认领线索' : '暂无匹配线索'}
+          API_MODE === 'remote' && remoteLeads === null && loadingLeads ? (
+            <div className="space-y-2.5" aria-busy="true">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="space-y-2.5 rounded-xl border border-[#DCE4F0] bg-white p-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex-1 space-y-1.5">
+                      <span className="oa-skeleton block h-4 w-3/5 rounded" />
+                      <span className="oa-skeleton block h-3 w-2/5 rounded" />
+                    </div>
+                    <span className="oa-skeleton h-5 w-14 rounded-full" />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 border-t border-[#EDF2F7] pt-2.5">
+                    <span className="oa-skeleton h-7 rounded" />
+                    <span className="oa-skeleton h-7 rounded" />
+                    <span className="oa-skeleton h-7 rounded" />
+                  </div>
+                </div>
+              ))}
             </div>
-            {(keyword || sourceFilter || mineStatusFilter !== '全部') && (
-              <button
-                type="button"
-                onClick={() => {
-                  setKeyword('');
-                  setSourceFilter('');
-                  setMineStatusFilter('全部');
-                }}
-                className="oa-btn-ghost mt-3 h-9 px-3.5 text-xs"
-              >
-                重置筛选条件
-              </button>
-            )}
-          </div>
+          ) : (
+            <div className="rounded-xl border border-[#DCE4F0] bg-white px-4 py-10 text-center">
+              <div className="text-sm font-semibold text-slate-700">
+                {tab === 'pool' ? '公海暂无待认领线索' : '暂无匹配线索'}
+              </div>
+              {(keyword || sourceFilter || mineStatusFilter !== '全部') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setKeyword('');
+                    setSourceFilter('');
+                    setMineStatusFilter('全部');
+                  }}
+                  className="oa-btn-ghost mt-3 h-9 px-3.5 text-xs active:scale-[0.98]"
+                >
+                  重置筛选条件
+                </button>
+              )}
+            </div>
+          )
         ) : (
           filtered.map((item) => {
             const latestNote = item.comments[item.comments.length - 1];
@@ -917,7 +1019,11 @@ export const SalesLeadsPage: React.FC = () => {
             return (
               <article
                 key={item.id}
-                className="rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                className={`rounded-xl border bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${
+                  item.status === '跟进中' && item.recycleOverdue
+                    ? 'border-amber-200/90 shadow-[inset_3px_0_0_#D97706]'
+                    : 'border-[#DCE4F0]'
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -1112,19 +1218,23 @@ export const SalesLeadsPage: React.FC = () => {
             </thead>
             <tbody>
               {filtered.length === 0 ? (
-                <TableEmptyState
-                  colSpan={7}
-                  title={tab === 'pool' ? '公海暂无待认领线索' : '暂无匹配线索'}
-                  onReset={
-                    keyword || sourceFilter || mineStatusFilter !== '全部'
-                      ? () => {
-                          setKeyword('');
-                          setSourceFilter('');
-                          setMineStatusFilter('全部');
-                        }
-                      : undefined
-                  }
-                />
+                API_MODE === 'remote' && remoteLeads === null && loadingLeads ? (
+                  <TableSkeletonRows cols={7} rows={6} />
+                ) : (
+                  <TableEmptyState
+                    colSpan={7}
+                    title={tab === 'pool' ? '公海暂无待认领线索' : '暂无匹配线索'}
+                    onReset={
+                      keyword || sourceFilter || mineStatusFilter !== '全部'
+                        ? () => {
+                            setKeyword('');
+                            setSourceFilter('');
+                            setMineStatusFilter('全部');
+                          }
+                        : undefined
+                    }
+                  />
+                )
               ) : (
                 filtered.map((item) => {
                   const latestNote = item.comments[item.comments.length - 1];
@@ -1135,8 +1245,12 @@ export const SalesLeadsPage: React.FC = () => {
                       ? formatIsoDateOnly(item.claimedAt, item.claimedAt)
                       : formatIsoDateOnly(item.createdAt, item.createdAt);
 
+                  const isOverdue = !item.isClosed && item.status === '跟进中' && Boolean(item.recycleOverdue);
                   return (
-                    <tr key={item.id} className="oa-row group">
+                    <tr
+                      key={item.id}
+                      className={`oa-row group ${isOverdue ? 'bg-amber-50/25 shadow-[inset_3px_0_0_#D97706]' : ''}`}
+                    >
                       <td className="whitespace-nowrap pl-5 pr-3 py-3">
                         <CodeChip value={item.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
                       </td>
@@ -1324,6 +1438,76 @@ export const SalesLeadsPage: React.FC = () => {
               />
             </div>
           </div>
+
+          <AnimatePresence initial={false}>
+            {createCollisionMatches && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden"
+              >
+                {checkingCollision ? (
+                  <div className="flex items-center gap-1.5 rounded-lg bg-[#F7F9FC] px-3 py-1.5 text-[11px] text-slate-500">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2356D8]" />
+                    <span>正在检索撞单记录…</span>
+                  </div>
+                ) : createCollisionMatches.matchedLeads.length > 0 ||
+                createCollisionMatches.matchedProjects.length > 0 ||
+                createCollisionMatches.matchedCustomers.length > 0 ||
+                remoteCollisionMatches.length > 0 ? (
+                  <div className="space-y-1.5 rounded-lg border border-amber-200/90 bg-amber-50/65 px-3 py-2 text-[11px] text-amber-950">
+                    <div className="flex items-center gap-1.5 font-semibold text-[#B45309]">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                      <span>撞单检索提醒：发现同名或相似客户记录</span>
+                    </div>
+                    {remoteCollisionMatches.slice(0, 3).map((m) => (
+                      <div key={`remote-${m.id}`} className="flex items-center justify-between gap-2 text-slate-700">
+                        <span className="truncate">
+                          {m.type} · <strong>{m.companyName}</strong>
+                        </span>
+                        <span className="shrink-0 text-slate-500">{m.ownerName || '已有归属'}</span>
+                      </div>
+                    ))}
+                    {createCollisionMatches.matchedLeads.map((l) => (
+                      <div key={l.id} className="flex items-center justify-between gap-2 text-slate-700">
+                        <span className="truncate">
+                          线索 · <strong>{l.customer}</strong>（{l.status}）
+                        </span>
+                        <span className="shrink-0 text-slate-500">
+                          {l.owner !== '-' ? l.owner : '公海待认领'}
+                        </span>
+                      </div>
+                    ))}
+                    {createCollisionMatches.matchedProjects.map((p) => (
+                      <div key={p.id} className="flex items-center justify-between gap-2 text-slate-700">
+                        <span className="truncate">
+                          在跟项目 · <strong>{p.name}</strong>（{p.stage}）
+                        </span>
+                        <span className="shrink-0 tabular-nums text-slate-500">
+                          {p.salesOwner} · ¥{(p.expectedAmount / 10000).toFixed(1)}万
+                        </span>
+                      </div>
+                    ))}
+                    {createCollisionMatches.matchedCustomers.map((c) => (
+                      <div key={c.id} className="flex items-center justify-between gap-2 text-slate-600">
+                        <span className="truncate">
+                          已有客户档案 · {c.name}（{c.tier}）
+                        </span>
+                        <span className="shrink-0 text-slate-500">归属 {c.salesOwner}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 rounded-lg bg-emerald-50/70 px-3 py-1.5 text-[11px] font-medium text-[#0F8A5F]">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>撞单检索通过：未发现重名线索或在跟项目</span>
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1.5 block font-medium text-slate-600">线索来源</label>
@@ -1476,7 +1660,7 @@ export const SalesLeadsPage: React.FC = () => {
               <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900">
                 <span className="break-words">{convertTarget?.customer}</span>
                 <span className="shrink-0 rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-600">
-                  {matchedConvertCustomer ? `${matchedConvertCustomer.tier} · 已有档案` : '新客户 · 自动建档'}
+                  {matchedConvertCustomer ? `${matchedConvertCustomer.tier} · 已有档案` : '新客户'}
                 </span>
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
@@ -1488,6 +1672,23 @@ export const SalesLeadsPage: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {convertCollisionProjects.length > 0 && (
+            <div className="space-y-1 rounded-lg border border-amber-200/90 bg-amber-50/65 px-3 py-2 text-[11px] text-amber-950">
+              <div className="flex items-center gap-1.5 font-semibold text-[#B45309]">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                <span>该客户已有 {convertCollisionProjects.length} 个在跟项目，请核对避免重复立项</span>
+              </div>
+              {convertCollisionProjects.map((p) => (
+                <div key={p.id} className="flex items-center justify-between gap-2 text-slate-700">
+                  <span className="truncate font-medium">{p.name}</span>
+                  <span className="shrink-0 tabular-nums text-slate-500">
+                    {p.salesOwner} · {p.stage} · ¥{(p.expectedAmount / 10000).toFixed(1)}万
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="sm:col-span-2">
