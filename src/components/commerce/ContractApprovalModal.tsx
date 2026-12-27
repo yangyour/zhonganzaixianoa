@@ -292,7 +292,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
       onSubmitted();
     } catch (err) {
       setError(
-        purchase && err instanceof Error && err.message.includes('403')
+        purchase && err instanceof Error && (('status' in err && err.status === 403) || err.message.includes('403'))
           ? '请由有采购权限的销售合同负责人提交'
           : '未确认提交结果，请核对合同后重试'
       );

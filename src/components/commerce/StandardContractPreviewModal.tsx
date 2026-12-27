@@ -552,7 +552,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
       }
     } catch (err) {
       pushToast(
-        err instanceof Error && /\(5\d\d\)/.test(err.message)
+        err instanceof Error && (('status' in err && Number(err.status) >= 500) || /\(5\d\d\)/.test(err.message))
           ? '签章失败，请检查文件服务后重试'
           : '未确认签章结果，请刷新核对',
         'error'

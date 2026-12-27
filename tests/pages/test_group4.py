@@ -335,7 +335,7 @@ def test_group4_pmp(page, login, base_url, delivery):
         return found[0]
 
     reopen()
-    button(drawer, "推进至「执行」").click()
+    button(drawer, "先通过 KCP1 后推进" if delivery else "推进至「执行」").click()
     expect(page.get_by_text(re.compile("请先完成「启动」"))).to_be_visible()
     button(drawer, "验收与评价").click()
     expect(button(drawer, "提交满意度评价")).to_be_disabled()
