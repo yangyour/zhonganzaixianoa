@@ -311,14 +311,26 @@ func postgresTx(t *testing.T) *gorm.DB {
 
 func TestPostgresRoutes(t *testing.T) {
 	tx := postgresTx(t)
-	migration, err := os.ReadFile("../../../migrations/011_consign_pmp_delivery.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		if err := tx.Exec(string(migration)).Error; err != nil {
+	for _, name := range []string{"011_consign_pmp_delivery", "061_delivery_risk_details"} {
+		migration, err := os.ReadFile("../../../migrations/" + name + ".sql")
+		if err != nil {
 			t.Fatal(err)
 		}
+		for i := 0; i < 2; i++ {
+			if err := tx.Exec(string(migration)).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if name == "011_consign_pmp_delivery" {
+			if err := tx.Exec(`INSERT INTO del_pmp_risk_logs(id,order_id,risk_level,description,reported_by)
+                SELECT 'legacy',id,'中风险','历史风险','reporter' FROM del_pmp_orders WHERE order_type='DELIVERY'`).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var legacy risk
+	if err := tx.Where("id=?", "legacy").Take(&legacy).Error; err != nil || legacy.Description != "历史风险" || legacy.Owner != "" || legacy.ImpactDays != nil {
+		t.Fatal("迁移不应填充历史风险的责任人或工期", err)
 	}
 	if err := tx.Exec(`
  CREATE TEMP TABLE crm_customers(id text,name text,owner_id text,pre_sales_owner_id text,delivery_owner_id text,collaborators jsonb,is_iron_triangle boolean);
@@ -387,7 +399,7 @@ func TestPostgresRoutes(t *testing.T) {
 		t.Fatal("审批前不应派单")
 	}
 	rollback := fmt.Errorf("rollback test")
-	err = tx.Transaction(func(inner *gorm.DB) error {
+	err := tx.Transaction(func(inner *gorm.DB) error {
 		if err := inner.Exec("UPDATE com_sales_contracts SET status='履约中',fulfillment_node='待采购' WHERE id='auto'").Error; err != nil {
 			return err
 		}
@@ -498,12 +510,17 @@ func TestPostgresRoutes(t *testing.T) {
 				post("/checklist", `{"key":"kickoffMeeting","checked":false}`, 400)
 				post("/kcp", `{"key":"kcp1","passed":false}`, 400)
 				var r risk
-				result := post("/risks", `{"riskLevel":"阻塞风险","description":"割接窗口尚未确认"}`, 200)
+				post("/risks", `{"riskLevel":"中风险","description":"无效工期","impactDays":0}`, 400)
+				result := post("/risks", `{"riskLevel":"阻塞风险","description":"割接窗口尚未确认","impactDays":7,"owner":"指定负责人"}`, 200)
 				if err := json.Unmarshal([]byte(result), &r); err != nil || r.ID == "" {
 					t.Fatal(result)
 				}
 				post("/advance", "", 400)
 				post("/risks", fmt.Sprintf(`{"riskId":%q,"mitigationPlan":"保留原链路"}`, r.ID), 200)
+				var saved risk
+				if err := tx.Where("id=?", r.ID).Take(&saved).Error; err != nil || saved.Description != "割接窗口尚未确认" || saved.ImpactDays == nil || *saved.ImpactDays != 7 || saved.Owner != "指定负责人" {
+					t.Fatal("风险工期、责任人或说明未保留", err)
+				}
 			}
 			if typ == "DELIVERY" && stage == "复核" {
 				for _, status := range []string{"RUNNING", "REJECTED", "APPROVED"} {

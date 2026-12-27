@@ -50,7 +50,7 @@ func (*chainAccess) RequireAction(_, _ string) gin.HandlerFunc {
 // 在同一回滚事务内，使用实际审批任务、采购、库存、交付和服务路由串联一份新合同。
 func TestContractToService(t *testing.T) {
 	tx := postgresTx(t)
-	for _, name := range []string{"001_auth_sessions", "004_workflow_engine", "006_crm_customers_360", "007_assets_channels_master", "008_sales_leads_projects", "010_commerce_contracts_finance", "011_consign_pmp_delivery", "012_consign_tickets_wecom_msp", "020_asset_details", "025_commerce_fulfillment", "027_delivery_approval", "029_serviceticket_records", "036_commerce_finance_replay", "055_delivery_sla_crm_rules"} {
+	for _, name := range []string{"001_auth_sessions", "004_workflow_engine", "006_crm_customers_360", "007_assets_channels_master", "008_sales_leads_projects", "010_commerce_contracts_finance", "011_consign_pmp_delivery", "061_delivery_risk_details", "012_consign_tickets_wecom_msp", "020_asset_details", "025_commerce_fulfillment", "027_delivery_approval", "029_serviceticket_records", "036_commerce_finance_replay", "055_delivery_sla_crm_rules"} {
 		raw, err := os.ReadFile("../../../migrations/" + name + ".sql")
 		if err != nil {
 			t.Fatal(err)

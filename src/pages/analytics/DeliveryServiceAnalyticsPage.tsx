@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { EChartsOption } from 'echarts';
+import type { EChartsOption, SeriesOption } from 'echarts';
 import {
   BarChart3,
   CheckCircle2,
@@ -67,10 +67,14 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
   const [serviceMode, setServiceMode] = useState<AnalyticsServiceScope>('全部');
   const [matrixDisplay, setMatrixDisplay] = useState<'summary' | 'table'>('summary');
   const [data, setData] = useState<DeliveryServiceAnalyticsData | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
     let alive = true;
+    setFailed(false);
+    setData(null);
 
     getDeliveryServiceAnalytics(
       { range, serviceMode },
@@ -85,14 +89,14 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
         if (alive) setData(res);
       })
       .catch(() => {
-        // 请求取消时静默忽略
+        if (alive) setFailed(true);
       });
 
     return () => {
       alive = false;
       controller.abort();
     };
-  }, [range, serviceMode, deliveryRows.length, testRows.length, serviceRows.length]);
+  }, [range, serviceMode, retry, deliveryRows.length, testRows.length, serviceRows.length]);
 
   const monthlyTotals = useMemo(() => {
     if (!data) return [];
@@ -147,7 +151,7 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
         axisLabel: { color: OA_CHART_COLORS.muted, fontSize: isMobile ? 10 : 11 },
         splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
       },
-      series: [
+      series: ([
         {
           name: '项目交付',
           type: 'bar',
@@ -215,7 +219,7 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
           areaStyle: { color: areaFade('217, 119, 6', 0.14, 0.01) },
           emphasis: { focus: 'series' },
         },
-      ],
+      ] satisfies SeriesOption[]).filter(series => series.data.length > 0),
     };
   }, [data, isMobile]);
 
@@ -330,7 +334,12 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
   if (!data) {
     return (
       <PageShell>
-        <div className="p-6 text-xs text-slate-400">正在加载服务效能数据...</div>
+        {failed ? (
+          <div role="alert" className="flex items-center gap-3 p-6 text-sm text-slate-600">
+            交付服务分析加载失败
+            <button className="oa-btn-subtle" onClick={() => setRetry(n => n + 1)}>重试</button>
+          </div>
+        ) : <div className="p-6 text-xs text-slate-500">正在加载服务效能数据...</div>}
       </PageShell>
     );
   }
@@ -340,7 +349,7 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
       {/* 顶部 4 栏核心服务效能指标带（手机/平板竖屏 2×2 紧凑矩阵，桌面 4 栏） */}
       <MetricBand cols={4} className="[&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4">
         <MetricTile
-          label="服务总量"
+          label={data.orderStats ? '交付与测试总量' : '服务总量'}
           value={data.summary.totalServices}
           unit="项"
           trend={`${data.summary.momGrowthPct >= 0 ? '+' : ''}${data.summary.momGrowthPct}%`}
@@ -353,8 +362,8 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
           className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
         />
         <MetricTile
-          label="交付一次终验率"
-          value={`${data.summary.firstPassAcceptanceRate}%`}
+          label={data.orderStats ? '交付完成率' : '交付一次终验率'}
+          value={data.summary.deliveryTotalCount ? `${data.summary.firstPassAcceptanceRate}%` : '—'}
           subLabel={`累计交付 ${data.summary.deliveryTotalCount} 单`}
           progress={data.summary.firstPassAcceptanceRate}
           icon={<CheckCircle2 className="h-3.5 w-3.5" />}
@@ -362,10 +371,10 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
           className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
         />
         <MetricTile
-          label="工单平均闭环时长"
-          value={data.summary.avgClosureHours}
-          unit="h"
-          subLabel={`SLA 达标 ${data.summary.slaComplianceRate}%`}
+          label={data.orderStats ? '未解决风险' : '工单平均闭环时长'}
+          value={data.orderStats?.activeRisks ?? data.summary.avgClosureHours}
+          unit={data.orderStats ? '项' : 'h'}
+          subLabel={data.orderStats ? undefined : `SLA 达标 ${data.summary.slaComplianceRate}%`}
           icon={<Clock3 className="h-3.5 w-3.5" />}
           tone="teal"
           className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
@@ -373,12 +382,12 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
         <MetricTile
           label="客户满意度"
           value={
-            Number.isFinite(data.summary.avgSatisfaction)
+            data.orderStats?.reviewCount === 0 ? '—' : Number.isFinite(data.summary.avgSatisfaction)
               ? data.summary.avgSatisfaction.toFixed(2)
               : '0.00'
           }
           unit="/ 5.0"
-          subLabel="交付与服务评分"
+          subLabel={data.orderStats ? `${data.orderStats.reviewCount} 条评价` : '交付与服务评分'}
           icon={<Star className="h-3.5 w-3.5" />}
           tone="amber"
           className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
@@ -416,12 +425,12 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
             title="月度服务趋势"
             icon={<BarChart3 className="h-3.5 w-3.5" />}
             tone="brand"
-            className="lg:col-span-7 [&>div:last-child]:p-3.5 sm:[&>div:last-child]:p-5"
+            className={`${data.issueTypes.length ? 'lg:col-span-7' : 'lg:col-span-12'} [&>div:last-child]:p-3.5 sm:[&>div:last-child]:p-5`}
           >
             <EChart option={trendChartOption} height={isMobile ? 255 : isTablet ? 270 : 312} />
           </SurfaceCard>
 
-          <SurfaceCard
+          {data.issueTypes.length > 0 && <SurfaceCard
             title="问题类型分布"
             icon={<PieChartIcon className="h-3.5 w-3.5" />}
             tone="teal"
@@ -469,11 +478,11 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
                 </div>
               </div>
             </div>
-          </SurfaceCard>
+          </SurfaceCard>}
         </div>
 
         {/* 第二排：产品线服务效能分析（官方品牌 Logo + 双轴图表） */}
-        <SurfaceCard
+        {data.productLines.length > 0 && <SurfaceCard
           title="产品线服务效能"
           icon={<ShieldCheck className="h-3.5 w-3.5" />}
           tone="violet"
@@ -521,7 +530,7 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
               </div>
             </div>
           </div>
-        </SurfaceCard>
+        </SurfaceCard>}
 
         {/* 第三排：月度交付量矩阵（手机支持摘要卡 / 冻结首列矩阵一键切换；平板与桌面保持完整矩阵） */}
         <SurfaceCard

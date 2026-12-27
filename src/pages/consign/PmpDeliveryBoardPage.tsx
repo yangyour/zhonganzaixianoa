@@ -796,7 +796,11 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
     setSubmittingKey('risk');
     try {
       const ownerName = riskOwner.trim() || activeRow.pmpTechOwner || activeRow.owner;
-      const days = Math.max(1, Number(riskDays) || 1);
+      if (!Number.isInteger(riskDays) || riskDays < 1 || riskDays > 2147483647) {
+        pushToast('预计影响工期须为正整数', 'warning');
+        return;
+      }
+      const days = riskDays;
       const res = await reportPmpRisk(activeRow.id, {
         hub,
         level: riskLevel,
@@ -2238,7 +2242,8 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                                     </span>
                                   </div>
                                   <div className="mt-1 text-[11px] tabular-nums text-slate-500">
-                                    影响 {rk.impactDays} 天 · 责任人 {rk.owner} · {rk.createdAt}
+                                    {rk.impactDays > 0 && `影响 ${rk.impactDays} 天 · `}
+                                    {rk.owner && `责任人 ${rk.owner} · `}{rk.createdAt}
                                   </div>
                                 </div>
                                 {rk.status === '跟进中' ? (

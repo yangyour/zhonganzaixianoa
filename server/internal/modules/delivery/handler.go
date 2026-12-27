@@ -491,6 +491,8 @@ func (h handler) assign(c *gin.Context) {
 func (h handler) risks(c *gin.Context) {
 	var in struct {
 		RiskID         string  `json:"riskId"`
+		ImpactDays     *int    `json:"impactDays" binding:"omitempty,min=1,max=2147483647"`
+		Owner          string  `json:"owner"`
 		RiskLevel      string  `json:"riskLevel"`
 		Level          string  `json:"level"`
 		Description    string  `json:"description"`
@@ -541,7 +543,11 @@ func (h handler) risks(c *gin.Context) {
 			if strings.TrimSpace(in.Description) == "" {
 				return inputError("请填写风险等级和说明")
 			}
-			r = risk{ID: uuid.NewString(), OrderID: o.ID, RiskLevel: in.RiskLevel, Description: strings.TrimSpace(in.Description), ReportedBy: shared.CurrentUser(c).ID}
+			r = risk{
+				ID: uuid.NewString(), OrderID: o.ID, RiskLevel: in.RiskLevel,
+				Description: strings.TrimSpace(in.Description), ReportedBy: shared.CurrentUser(c).ID,
+				ImpactDays: in.ImpactDays, Owner: strings.TrimSpace(in.Owner),
+			}
 		}
 		if in.MitigationPlan != nil {
 			r.MitigationPlan = strings.TrimSpace(*in.MitigationPlan)

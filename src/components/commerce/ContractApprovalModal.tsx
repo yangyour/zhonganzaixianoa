@@ -175,21 +175,17 @@ export const ContractApprovalModal: React.FC<Props> = ({
     [suppliers, supplierId]
   );
 
-  const linesTotal = useMemo(() => {
-    const sumCents = lines.reduce((acc, ln) => {
-      const q = Math.max(0, Number(ln.qty) || 0);
-      const p = Math.max(0, Number(ln.unitPrice) || 0);
-      return acc + Math.round(q * p * 100);
-    }, 0);
-    return sumCents / 100;
-  }, [lines]);
-
-  const usingDirectAmount = purchase || linesTotal === 0;
-  const amountDecimalInvalid =
-    (usingDirectAmount && amount.trim() !== '' && !hasValidMoneyDecimals(amount)) ||
-    (!purchase && lines.some((ln) => ln.unitPrice.trim() !== '' && !hasValidMoneyDecimals(ln.unitPrice)));
-
-  const effectiveAmount = !purchase && linesTotal > 0 ? linesTotal : Number(amount);
+  const items = lines.filter(line => line.productName.trim() || line.unitPrice.trim());
+  const usingDirectAmount = purchase || items.length === 0;
+  const quantityInvalid = items.some(line =>
+    !/^\d+$/.test(line.qty) || Number(line.qty) < 1 || Number(line.qty) > 2147483647
+  );
+  const amountDecimalInvalid = usingDirectAmount
+    ? !hasValidMoneyDecimals(amount)
+    : items.some(line => !hasValidMoneyDecimals(line.unitPrice));
+  const linesTotal = items.reduce((cents, line) =>
+    cents + Number(line.qty) * Math.round(Number(line.unitPrice) * 100), 0) / 100;
+  const effectiveAmount = usingDirectAmount ? Number(amount) : linesTotal;
   const resolvedSupplierName = selectedSupplier?.name || customSupplier.trim();
   const estimatedTaxRate =
     !purchase && (fulfillmentMode === 'pure_service' || clausePreset === 'service') ? 0.06 : 0.13;
@@ -201,7 +197,9 @@ export const ContractApprovalModal: React.FC<Props> = ({
     Boolean(party) &&
     (!purchase || Boolean(resolvedSupplierName)) &&
     !amountDecimalInvalid &&
-    Number.isFinite(effectiveAmount) &&
+    !quantityInvalid &&
+    (usingDirectAmount || items.every(line => line.unitPrice.trim() !== '')) &&
+    Number.isSafeInteger(Math.round(effectiveAmount * 100)) &&
     effectiveAmount > 0 &&
     /^[0-9]{1,5}$/.test(term);
 
@@ -230,16 +228,15 @@ export const ContractApprovalModal: React.FC<Props> = ({
     const primaryBrand = purchase
       ? brand.trim()
       : lines.find((l) => l.brand.trim())?.brand.trim() || brand.trim();
-    const normalizedItems: SalesContractLineItem[] = lines
-      .filter((l) => l.productName.trim() || Number(l.unitPrice) > 0)
+    const normalizedItems: SalesContractLineItem[] = items
       .map((l, idx) => ({
         id: `item-${idx + 1}`,
         brand: l.brand.trim() || primaryBrand || '深信服',
         productName: l.productName.trim() || `${l.brand} 设备/服务明细 ${idx + 1}`,
         model: l.model.trim() || undefined,
         unit: fulfillmentMode === 'software_license' ? '套' : '台',
-        qty: Math.max(1, Math.round(Number(l.qty) || 1)),
-        unitPrice: Math.max(0, Number(l.unitPrice) || 0),
+        qty: Number(l.qty),
+        unitPrice: Number(l.unitPrice),
         purchasedQty: 0,
         deliveredQty: 0,
       }));
@@ -295,7 +292,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
       onSubmitted();
     } catch (err) {
       setError(
-        purchase && err instanceof Error && err.message.includes('403')
+        purchase && err instanceof Error && (('status' in err && err.status === 403) || err.message.includes('403'))
           ? '请由有采购权限的销售合同负责人提交'
           : '未确认提交结果，请核对合同后重试'
       );
@@ -707,7 +704,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
                 </AnimatePresence>
               </div>
 
-              {linesTotal === 0 && (
+              {usingDirectAmount && (
                 <label className="block min-w-0 pt-1">
                   <span className="font-medium text-slate-700">
                     合同金额（元） <span className="text-[#DC2626]">*</span>
@@ -727,6 +724,9 @@ export const ContractApprovalModal: React.FC<Props> = ({
           </>
         )}
 
+        {quantityInvalid && (
+          <div role="alert" className="text-xs text-[#B45309] sm:col-span-2">数量须为正整数</div>
+        )}
         {amountDecimalInvalid && (
           <div className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-[11.5px] font-medium text-[#B45309] ring-1 ring-amber-200 sm:col-span-2">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />

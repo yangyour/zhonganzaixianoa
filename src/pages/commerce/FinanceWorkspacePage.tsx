@@ -190,6 +190,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
   const [allocTarget, setAllocTarget] = useState<BankReceiptRecord | null>(null);
   const [allocRows, setAllocRows] = useState<AllocationDraftRow[]>([]);
   const [allocSubmitting, setAllocSubmitting] = useState(false);
+  const allocationAttempt = useRef({ body: '', key: '' });
 
   // 水单核销历史抽屉
   const [historyReceipt, setHistoryReceipt] = useState<BankReceiptRecord | null>(null);
@@ -452,7 +453,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
     [allocRows]
   );
 
-  const allocExceeds = Boolean(allocTarget && allocSum > allocTarget.remainingAmount + 0.01);
+  const allocExceeds = Boolean(allocTarget && allocSum > allocTarget.remainingAmount);
   const allocRemainingAfter = useMemo(
     () =>
       allocTarget
@@ -508,24 +509,28 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
       return;
     }
     const validLines = allocRows.filter((r) => r.contractId && Number(r.amount) > 0);
-    if (validLines.length === 0) {
-      pushToast('请至少填写一条有效合同核销金额', 'warning');
+    if (!validLines.length || validLines.length !== allocRows.length) {
+      pushToast('请逐行选择合同并填写核销金额', 'warning');
       return;
+    }
+    const allocations = validLines.map(row => ({
+      contractId: row.contractId,
+      amount: Number(row.amount),
+      remark: row.remark.trim(),
+    }));
+    // 回执中断后重试同一份拆分单，沿用原提交编号。
+    const body = JSON.stringify([allocTarget.id, allocations]);
+    if (allocationAttempt.current.body !== body) {
+      allocationAttempt.current = { body, key: generateIdempotencyKey('bank-alloc') };
     }
     setAllocSubmitting(true);
     try {
       await allocateBankReceipt(
         allocTarget.id,
-        {
-          allocations: validLines.map((r) => ({
-            contractId: r.contractId,
-            amount: Number(r.amount),
-            remark: r.remark,
-          })),
-          idempotencyKey: generateIdempotencyKey('bank-alloc'),
-        },
+        { allocations, idempotencyKey: allocationAttempt.current.key },
         contracts
       );
+      allocationAttempt.current = { body: '', key: '' };
       pushToast(`水单 ${allocTarget.bankFlowNo} 已拆单核销 ${fmtMoney(allocSum)}`, 'success');
       setAllocTarget(null);
       await loadBankPool();

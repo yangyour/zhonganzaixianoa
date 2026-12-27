@@ -43,6 +43,8 @@ type risk struct {
 	OrderID        string    `json:"orderId"`
 	RiskLevel      string    `json:"riskLevel"`
 	Description    string    `json:"description"`
+	ImpactDays     *int      `json:"impactDays,omitempty"`
+	Owner          string    `json:"owner,omitempty" gorm:"column:owner_name"`
 	MitigationPlan string    `json:"mitigationPlan"`
 	Resolved       bool      `json:"resolved"`
 	ReportedBy     string    `json:"reportedBy"`
