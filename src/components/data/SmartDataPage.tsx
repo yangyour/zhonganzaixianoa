@@ -5,7 +5,6 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
-  ChevronDown,
   Columns3,
   Download,
   Edit3,
@@ -1683,22 +1682,19 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                   {field.label} {field.required && <span className="text-rose-500">*</span>}
                 </label>
                 {field.type === 'select' ? (
-                  <div className="relative">
-                    <select
-                      required={field.required}
-                      value={formValues[field.key] || ''}
-                      onChange={(e) => setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                      className="oa-input appearance-none pr-9"
-                    >
-                      <option value="">请选择</option>
-                      {(field.options || []).map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
+                  <select
+                    required={field.required}
+                    value={formValues[field.key] || ''}
+                    onChange={(e) => setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                    className="oa-input"
+                  >
+                    <option value="">请选择</option>
+                    {(field.options || []).map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
                 ) : field.type === 'textarea' ? (
                   <textarea
                     rows={3}

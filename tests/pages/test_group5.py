@@ -398,23 +398,30 @@ def test_m15_offboard_cancel_and_commit(page, login, base_url):
     employee_id, name = new_archive(page, base_url)
     offboard = button(page, "离职留底")
     offboard.click()
-    confirm = button(page, "一键移交并离职归档")
+    confirm = button(page, "确认移交并离职归档")
     note = page.get_by_role("dialog").filter(has=confirm).locator("textarea")
+    acknowledge = page.get_by_role("checkbox", name=re.compile("我已核对"))
+    expect(confirm).to_be_disabled()
+    acknowledge.check()
     note.fill("   ")
     expect(confirm).to_be_disabled()
     button(page, "取消").click()
     expect(confirm).to_be_hidden()
     offboard.click()
     note.fill("交接完成-" + name)
+    expect(acknowledge).not_to_be_checked()
+    acknowledge.check()
     with page.expect_response("**/offboard-atomic") as event:
         confirm.dblclick()
     assert data(event.value)["employeeId"] == employee_id
+    button(page, "完成并关闭").click()
     expect(confirm).to_be_hidden()
     expect(offboard).to_have_count(0)
     expect(button(page, "办理转正")).to_have_count(0)
     snapshot = open_hr(page, base_url, "employeeArchive")
     employee, = [e for e in snapshot["employees"] if e["id"] == employee_id]
     assert employee["status"] == "resigned" and employee["leaveReason"] == "交接完成-" + name
+    page.get_by_placeholder("搜索姓名、工号", exact=True).fill(name)
     expect(page.locator("tbody tr").filter(has_text=name)).to_contain_text("已离职")
 
 

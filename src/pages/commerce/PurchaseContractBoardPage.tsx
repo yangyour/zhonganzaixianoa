@@ -10,13 +10,12 @@ import {
   ArrowRight,
   Banknote,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   FileSpreadsheet,
+  Loader2,
   Lock,
   PackageCheck,
   PackageMinus,
-  Plus,
   RefreshCw,
   RotateCcw,
   ShoppingCart,
@@ -41,7 +40,9 @@ import {
   PageShell,
   ProgressBar,
   SearchPillInput,
+  TableSkeletonRows,
 } from '@/components/ui/StripeKit';
+import { SavedViewBar } from '@/components/ui/SavedViewBar';
 import {
   AmountCell,
   CodeChip,
@@ -61,16 +62,17 @@ import {
   getSalesContractFulfillment,
   listPurchaseOrders,
   maskMoneyText,
-  parseSnCodes,
   validateInvoiceAmount,
   validatePaymentAmount,
   type NormalizedPurchaseOrderRow,
 } from '@/services/api/commerce.api';
+import { diffDaysFromToday } from '@/services/api/commerceUpgrade.api';
 import { API_MODE } from '@/services/http';
-import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
+import { useOAStore } from '@/store/OAStoreContext';
 import type { ContractExecRecord, HubRow } from '@/types/oa';
 import { getTodayStr } from '@/utils/date';
 
+const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 const PURCHASE_STAGES = ['草稿', '审批中', '待入库', '待出库', '已出库', '已完成'] as const;
 const WAREHOUSE_OPTIONS = ['深圳总部主仓', '华东分仓', '项目直发仓'] as const;
 const WARRANTY_YEAR_OPTIONS = [1, 2, 3, 5] as const;
@@ -202,7 +204,6 @@ export const PurchaseContractBoardPage: React.FC<{
   const {
     user,
     getVisibleHubRows,
-    openStartWorkflow,
     updateHubRow,
     recordPurchasePayment,
     addContractExecRecord,
@@ -678,12 +679,49 @@ export const PurchaseContractBoardPage: React.FC<{
     [inboundWarrantyYears]
   );
 
+  const returnExceedsTotal = useMemo(() => {
+    if (!activeRow || returnAmount.trim() === '') return false;
+    return Number(returnAmount) > (activeRow.amount || 0);
+  }, [activeRow, returnAmount]);
+
+  const getExpiryHint = (expiryDate?: string, unpaid?: boolean) => {
+    if (!expiryDate) return { text: '未填到期日', tone: 'text-slate-400' };
+    const diff = diffDaysFromToday(expiryDate);
+    if (unpaid && diff !== null) {
+      if (diff < 0) {
+        return { text: `超期 ${Math.abs(diff)} 天`, tone: 'font-semibold text-[#DC2626]' };
+      }
+      if (diff <= 7) {
+        return {
+          text: diff === 0 ? '今日到期' : `剩 ${diff} 天到期`,
+          tone: 'font-semibold text-[#B45309]',
+        };
+      }
+    }
+    return { text: `${expiryDate} 到期`, tone: 'text-slate-500' };
+  };
+
   if (loadError) {
     return (
       <PageShell>
-        <div role="alert" className="flex items-center gap-3 p-5 text-sm text-slate-600">
-          {loadError}
-          <button onClick={() => setReloadSeq(n => n + 1)} className="oa-btn-ghost text-xs">重试</button>
+        <div className="p-4 sm:p-6">
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#DCE4F0] bg-white px-5 py-4 text-sm text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+          >
+            <span className="inline-flex items-center gap-2.5 font-medium">
+              <AlertCircle className="h-4 w-4 shrink-0 text-[#DC2626]" />
+              <span>{loadError}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setReloadSeq((n) => n + 1)}
+              className="oa-btn-subtle h-8 px-3 text-xs active:scale-[0.98]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              重试
+            </button>
+          </div>
         </div>
       </PageShell>
     );
@@ -889,14 +927,14 @@ export const PurchaseContractBoardPage: React.FC<{
           {!canUnmaskAmount && (
             <div className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-amber-200/80">
               <Lock className="h-3 w-3" />
-              供应商底价已脱敏
+              供应商底价已隐藏
             </div>
           )}
         </div>
 
         {/* 平板（满宽均衡双行）与桌面端（>=1280px 单行） */}
         <div className="hidden flex-col gap-2 md:flex xl:flex-row xl:items-center xl:justify-between xl:gap-2.5">
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <FilterPillGroup
               layoutId="pc-status-filter"
               value={statusFilter}
@@ -909,36 +947,38 @@ export const PurchaseContractBoardPage: React.FC<{
             {!canUnmaskAmount && (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-[#B45309] ring-1 ring-amber-200/80">
                 <Lock className="h-3 w-3" />
-                供应商底价已脱敏
+                供应商底价已隐藏
               </span>
             )}
           </div>
 
-          <div className="flex w-full flex-wrap items-center gap-2 xl:w-auto xl:justify-end">
-            <div className="relative">
-              <select
-                value={brandFilter}
-                onChange={(e) => setBrandFilter(e.target.value)}
-                className="h-8 appearance-none rounded-lg border border-[#CBD5E1] bg-white pl-3 pr-8 text-xs font-medium text-slate-700 outline-none transition hover:border-[#94A3B8] focus:border-[#2356D8] focus:ring-2 focus:ring-[#2356D8]/15"
-              >
-                <option value="全部">全部品牌</option>
-                {brandOptions.map((b) => (
-                  <option key={b} value={b}>
-                    {b}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            </div>
+          <div className="flex w-full flex-wrap items-center gap-2 xl:w-auto xl:flex-nowrap xl:justify-end">
+            <select
+              aria-label="按品牌筛选"
+              value={brandFilter}
+              onChange={(e) => setBrandFilter(e.target.value)}
+              className="h-8 rounded-lg border border-[#CBD5E1] bg-white pl-3 pr-7 text-xs font-medium text-slate-700 outline-none transition hover:border-[#94A3B8] focus:border-[#2356D8] focus:ring-2 focus:ring-[#2356D8]/15"
+            >
+              <option value="全部">全部品牌</option>
+              {brandOptions.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
             <SearchPillInput
               value={keyword}
               onChange={setKeyword}
               placeholder="搜采购单 / 供应商 / 销单"
-              widthClass="w-52 xl:w-60"
+              widthClass="w-52 xl:w-56"
             />
             {financeTab ? (
               onSwitchInvoice && (
-                <button type="button" onClick={onSwitchInvoice} className="oa-btn-ghost ml-auto h-8 text-xs xl:ml-0">
+                <button
+                  type="button"
+                  onClick={onSwitchInvoice}
+                  className="oa-btn-ghost ml-auto h-8 whitespace-nowrap text-xs active:scale-[0.98] xl:ml-0"
+                >
                   切换至销项开票
                 </button>
               )
@@ -947,7 +987,7 @@ export const PurchaseContractBoardPage: React.FC<{
                 type="button"
                 disabled={!canUnmaskAmount}
                 onClick={launchPurchaseWorkflow}
-                className="oa-btn-create ml-auto h-8 text-xs xl:ml-0"
+                className="oa-btn-create ml-auto h-8 whitespace-nowrap text-xs active:scale-[0.98] xl:ml-0"
               >
                 <span className="oa-btn-orb">
                   <DuoPlusStarIcon className="h-3 w-3" />
@@ -957,29 +997,61 @@ export const PurchaseContractBoardPage: React.FC<{
             )}
           </div>
         </div>
+
+        {/* 个人常用筛选视图条 */}
+        <div className="mt-2 border-t border-[#EDF2F7] pt-1.5">
+          <SavedViewBar
+            pageCode={financeTab ? `purchase_contracts_${financeTab}` : 'purchase_contracts'}
+            currentFilters={{
+              statusFilter,
+              brandFilter,
+              keyword,
+            }}
+            onApplyView={(f) => {
+              if (typeof f.statusFilter === 'string') setStatusFilter(f.statusFilter);
+              if (typeof f.brandFilter === 'string') setBrandFilter(f.brandFilter);
+              if (typeof f.keyword === 'string') setKeyword(f.keyword);
+            }}
+          />
+        </div>
       </FilterToolbar>
 
-      {/* 手机端（<768px）：精工采购合同卡片流（单层白卡、原厂 Logo、到货/付款双进度、>=40px 操作热区） */}
+      {/* 手机端（<768px）：精工采购合同卡片流 */}
       <div className="space-y-2.5 px-3 py-3 pb-[calc(1rem+env(safe-area-inset-bottom))] md:hidden">
         {filtered.length === 0 ? (
-          <div className="rounded-xl border border-[#DCE4F0] bg-white px-4 py-10 text-center text-xs text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-            <div className="font-semibold text-slate-700">
-              {API_MODE === 'remote' && remotePurchases === null
-                ? '加载中…'
-                : '暂无符合条件的采购合同'}
+          API_MODE === 'remote' && remotePurchases === null ? (
+            <div className="space-y-2.5" aria-busy="true" aria-label="采购合同加载中">
+              {[0, 1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className="space-y-3 rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="oa-skeleton h-5 w-20 rounded-full" />
+                    <span className="oa-skeleton h-5 w-16 rounded-full" />
+                  </div>
+                  <span className="oa-skeleton block h-4 w-3/4 rounded" />
+                  <span className="oa-skeleton block h-3.5 w-5/6 rounded" />
+                  <span className="oa-skeleton block h-14 w-full rounded-lg" />
+                </div>
+              ))}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setStatusFilter('全部');
-                setBrandFilter('全部');
-                setKeyword('');
-              }}
-              className="oa-btn-subtle mt-3 min-h-[40px] text-xs"
-            >
-              重置筛选条件
-            </button>
-          </div>
+          ) : (
+            <div className="rounded-xl border border-[#DCE4F0] bg-white px-4 py-10 text-center text-xs text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+              <div className="font-semibold text-slate-700">暂无符合条件的采购合同</div>
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('全部');
+                  setBrandFilter('全部');
+                  setKeyword('');
+                }}
+                className="oa-btn-subtle mt-3 min-h-[40px] text-xs active:scale-[0.98]"
+              >
+                重置筛选条件
+              </button>
+            </div>
+          )
         ) : (
           filtered.map((row) => {
             const paid = row.receivedAmount ?? 0;
@@ -988,6 +1060,7 @@ export const PurchaseContractBoardPage: React.FC<{
               : 0;
             const inbound = getInboundSummary(row);
             const ownerDisplay = safePurchaseOwner(row.owner);
+            const expiryHint = getExpiryHint(row.expiryDate, (row.amount || 0) > paid && row.status !== '已完成');
 
             return (
               <article
@@ -1045,8 +1118,8 @@ export const PurchaseContractBoardPage: React.FC<{
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 truncate text-[10px] tabular-nums text-slate-400">
-                      {row.expiryDate ? `${row.expiryDate} 到期` : '未填到期日'}
+                    <div className={`mt-0.5 truncate text-[10px] tabular-nums ${expiryHint.tone}`}>
+                      {expiryHint.text}
                     </div>
                   </div>
 
@@ -1191,15 +1264,19 @@ export const PurchaseContractBoardPage: React.FC<{
             </thead>
             <tbody>
               {filtered.length === 0 ? (
-                <TableEmptyState
-                  colSpan={7}
-                  title={API_MODE === 'remote' && remotePurchases === null ? '加载中…' : '暂无符合条件的采购合同'}
-                  onReset={() => {
-                    setStatusFilter('全部');
-                    setBrandFilter('全部');
-                    setKeyword('');
-                  }}
-                />
+                API_MODE === 'remote' && remotePurchases === null ? (
+                  <TableSkeletonRows cols={7} rows={6} />
+                ) : (
+                  <TableEmptyState
+                    colSpan={7}
+                    title="暂无符合条件的采购合同"
+                    onReset={() => {
+                      setStatusFilter('全部');
+                      setBrandFilter('全部');
+                      setKeyword('');
+                    }}
+                  />
+                )
               ) : (
                 filtered.map((row) => {
                   const paid = row.receivedAmount ?? 0;
@@ -1208,6 +1285,7 @@ export const PurchaseContractBoardPage: React.FC<{
                     : 0;
                   const inbound = getInboundSummary(row);
                   const ownerDisplay = safePurchaseOwner(row.owner);
+                  const expiryHint = getExpiryHint(row.expiryDate, (row.amount || 0) > paid && row.status !== '已完成');
 
                   return (
                     <tr
@@ -1324,8 +1402,8 @@ export const PurchaseContractBoardPage: React.FC<{
                               />
                             </div>
                           )}
-                          <div className="mt-1 truncate text-[10.5px] tabular-nums text-slate-500 xl:text-[11px]">
-                            {row.expiryDate ? `${row.expiryDate} 到期` : '未填到期日'}
+                          <div className={`mt-1 truncate text-[10.5px] tabular-nums xl:text-[11px] ${expiryHint.tone}`}>
+                            {expiryHint.text}
                           </div>
                         </div>
                       </td>
@@ -1612,13 +1690,18 @@ export const PurchaseContractBoardPage: React.FC<{
                           }}
                           type="button"
                           onClick={() => setDetailTab(t.id)}
-                          className={`min-h-[34px] shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition sm:min-h-0 sm:px-3 ${
-                            active
-                              ? 'bg-[#2356D8] text-white shadow-sm'
-                              : 'text-slate-600 hover:bg-white hover:text-[#1D46B8]'
+                          className={`relative min-h-[34px] shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] sm:min-h-0 sm:px-3 ${
+                            active ? 'text-white' : 'text-slate-600 hover:bg-white hover:text-[#1D46B8]'
                           }`}
                         >
-                          {t.label}
+                          {active && (
+                            <motion.span
+                              layoutId="pc-drawer-tab"
+                              transition={{ duration: 0.2, ease: EASE_OUT }}
+                              className="absolute inset-0 rounded-lg bg-[#2356D8] shadow-sm"
+                            />
+                          )}
+                          <span className="relative z-10">{t.label}</span>
                         </button>
                       );
                     })}
@@ -1633,10 +1716,10 @@ export const PurchaseContractBoardPage: React.FC<{
                   <AnimatePresence mode="wait">
                     <motion.div
                       key={detailTab}
-                      initial={{ opacity: 0, y: 4 }}
+                      initial={{ opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -4 }}
-                      transition={{ duration: 0.14 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.2, ease: EASE_OUT }}
                     >
                       {detailTab === 'main' && (
                         <div className="grid grid-cols-2 gap-x-5 gap-y-3.5 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-4">
@@ -1734,7 +1817,7 @@ export const PurchaseContractBoardPage: React.FC<{
                             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-400">
                               <Lock className="h-4 w-4" />
                             </span>
-                            <div className="font-semibold text-slate-700">供应商付款底价已脱敏</div>
+                            <div className="font-semibold text-slate-700">供应商付款底价已隐藏</div>
                           </div>
                         ) : (
                           <div className="space-y-3.5">
@@ -1822,9 +1905,10 @@ export const PurchaseContractBoardPage: React.FC<{
                                       Boolean(payValidation && !payValidation.ok)
                                     }
                                     onClick={handleSubmitPayment}
-                                    className="oa-btn-brand h-9 justify-center sm:col-span-2 sm:h-8"
+                                    className="oa-btn-brand h-9 justify-center active:scale-[0.98] sm:col-span-2 sm:h-8"
                                   >
-                                    {submittingPay ? '提交中...' : '确认付款'}
+                                    {submittingPay && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                                    <span>{submittingPay ? '提交中...' : '确认付款'}</span>
                                   </button>
                                 </div>
 
@@ -1865,7 +1949,7 @@ export const PurchaseContractBoardPage: React.FC<{
                             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-400">
                               <Lock className="h-4 w-4" />
                             </span>
-                            <div className="font-semibold text-slate-700">进项发票金额已脱敏</div>
+                            <div className="font-semibold text-slate-700">进项发票金额已隐藏</div>
                           </div>
                         ) : (
                           <div className="space-y-3.5">
@@ -1920,9 +2004,10 @@ export const PurchaseContractBoardPage: React.FC<{
                                       Boolean(invValidation && !invValidation.ok)
                                     }
                                     onClick={handleSubmitInputInvoice}
-                                    className="oa-btn-brand h-10 justify-center sm:col-span-2 sm:h-8"
+                                    className="oa-btn-brand h-10 justify-center active:scale-[0.98] sm:col-span-2 sm:h-8"
                                   >
-                                    登记进项票
+                                    {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                                    <span>登记进项票</span>
                                   </button>
                                   <input
                                     value={invRemark}
@@ -2010,11 +2095,12 @@ export const PurchaseContractBoardPage: React.FC<{
                             compact
                           />
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                            <div className="relative sm:col-span-3">
+                            <div className="sm:col-span-3">
                               <select
+                                aria-label="入库仓库"
                                 value={warehouse}
                                 onChange={(e) => setWarehouse(e.target.value)}
-                                className="oa-input h-10 appearance-none py-1 pr-8 text-[13px] sm:h-8 sm:text-xs"
+                                className="oa-input h-10 py-1 text-[13px] sm:h-8 sm:text-xs"
                               >
                                 {WAREHOUSE_OPTIONS.map((wh) => (
                                   <option key={wh} value={wh}>
@@ -2022,13 +2108,13 @@ export const PurchaseContractBoardPage: React.FC<{
                                   </option>
                                 ))}
                               </select>
-                              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                             </div>
-                            <div className="relative sm:col-span-3">
+                            <div className="sm:col-span-3">
                               <select
+                                aria-label="质保年限"
                                 value={inboundWarrantyYears}
                                 onChange={(e) => setInboundWarrantyYears(Number(e.target.value))}
-                                className="oa-input h-10 appearance-none py-1 pr-7 text-[13px] tabular-nums sm:h-8 sm:text-xs"
+                                className="oa-input h-10 py-1 text-[13px] tabular-nums sm:h-8 sm:text-xs"
                               >
                                 {WARRANTY_YEAR_OPTIONS.map((yr) => (
                                   <option key={yr} value={yr}>
@@ -2036,7 +2122,6 @@ export const PurchaseContractBoardPage: React.FC<{
                                   </option>
                                 ))}
                               </select>
-                              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                             </div>
                             <input
                               value={inboundRemark}
@@ -2048,9 +2133,10 @@ export const PurchaseContractBoardPage: React.FC<{
                               type="button"
                               disabled={saving || inboundSns.length === 0 || (API_MODE === 'remote' && activeRow.status !== '待入库')}
                               onClick={handleSubmitInbound}
-                              className="oa-btn-brand h-10 justify-center sm:col-span-2 sm:h-8"
+                              className="oa-btn-brand h-10 justify-center active:scale-[0.98] sm:col-span-2 sm:h-8"
                             >
-                              登记入库
+                              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                              <span>登记入库</span>
                             </button>
                           </div>
 
@@ -2099,14 +2185,15 @@ export const PurchaseContractBoardPage: React.FC<{
                             onChange={setOutboundSns}
                             disabled={saving || (API_MODE === 'remote' && activeRow.status !== '待出库')}
                             compact
-                            placeholder="扫码枪连续扫码或粘贴出库设备 SN 码"
+                            placeholder="出库设备 SN 码（扫码枪连扫或粘贴）"
                           />
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                            <div className="relative sm:col-span-3">
+                            <div className="sm:col-span-3">
                               <select
+                                aria-label="维保年限"
                                 value={outWarrantyYears}
                                 onChange={(e) => setOutWarrantyYears(Number(e.target.value))}
-                                className="oa-input h-10 appearance-none py-1 pr-7 text-[13px] tabular-nums sm:h-8 sm:text-xs"
+                                className="oa-input h-10 py-1 text-[13px] tabular-nums sm:h-8 sm:text-xs"
                               >
                                 {WARRANTY_YEAR_OPTIONS.map((yr) => (
                                   <option key={yr} value={yr}>
@@ -2114,7 +2201,6 @@ export const PurchaseContractBoardPage: React.FC<{
                                   </option>
                                 ))}
                               </select>
-                              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                             </div>
                             <input
                               value={outRemark}
@@ -2126,10 +2212,14 @@ export const PurchaseContractBoardPage: React.FC<{
                               type="button"
                               disabled={saving || outboundSns.length === 0 || (API_MODE === 'remote' && activeRow.status !== '待出库')}
                               onClick={handleSubmitOutbound}
-                              className="oa-btn-brand h-10 justify-center sm:col-span-2 sm:h-8"
+                              className="oa-btn-brand h-10 justify-center active:scale-[0.98] sm:col-span-2 sm:h-8"
                             >
-                              <PackageMinus className="h-3.5 w-3.5" />
-                              登记出库
+                              {saving ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <PackageMinus className="h-3.5 w-3.5" />
+                              )}
+                              <span>登记出库</span>
                             </button>
                           </div>
 
@@ -2180,7 +2270,11 @@ export const PurchaseContractBoardPage: React.FC<{
                               value={returnAmount}
                               onChange={(e) => setReturnAmount(e.target.value)}
                               placeholder={canUnmaskAmount ? '退货冲红金额' : '底价权限受限'}
-                              className="oa-input h-10 py-1 text-[13px] tabular-nums disabled:bg-slate-100 sm:col-span-4 sm:h-8 sm:text-xs"
+                              className={`oa-input h-10 py-1 text-[13px] tabular-nums disabled:bg-slate-100 sm:col-span-4 sm:h-8 sm:text-xs ${
+                                returnExceedsTotal
+                                  ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-[#DC2626]/15'
+                                  : ''
+                              }`}
                             />
                             <input
                               value={returnRemark}
@@ -2193,7 +2287,7 @@ export const PurchaseContractBoardPage: React.FC<{
                               disabled={
                                 !canUnmaskAmount ||
                                 !approved || saving || Number(returnAmount) <= 0 ||
-                                Number(returnAmount) > (activeRow.amount || 0)
+                                returnExceedsTotal
                               }
                               onClick={async () => {
                                 const amt = Number(returnAmount);
@@ -2220,12 +2314,23 @@ export const PurchaseContractBoardPage: React.FC<{
                                 setReturnAmount('');
                                 setReturnRemark('');
                               }}
-                              className="oa-btn-ghost h-10 justify-center border-rose-200 text-[#BE123C] hover:bg-rose-50/50 sm:col-span-3 sm:h-8"
+                              className="oa-btn-ghost h-10 justify-center border-rose-200 text-[#BE123C] hover:bg-rose-50/50 active:scale-[0.98] sm:col-span-3 sm:h-8"
                             >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                              登记采购退还
+                              {saving ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              )}
+                              <span>登记采购退还</span>
                             </button>
                           </div>
+
+                          {returnExceedsTotal && (
+                            <div className="flex items-center gap-1.5 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
+                              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                              退还金额不能超过采购总额 ¥{(activeRow.amount || 0).toLocaleString('zh-CN')}
+                            </div>
+                          )}
 
                           <div className="space-y-2 border-t border-[#EDF2F7] pt-3 sm:space-y-0 sm:divide-y sm:divide-[#EDF2F7] sm:pt-0">
                             {returnRecs.length === 0 ? (

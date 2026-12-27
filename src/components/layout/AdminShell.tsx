@@ -101,7 +101,7 @@ const AdminShellInner: React.FC = () => {
   }, []);
 
   const visibleTopNav = useMemo(() => {
-    const itemWidth = 88;
+    const itemWidth = 92;
     const neededAll = ADMIN_TOP_NAV.length * itemWidth + 12;
     if (navSlotWidth >= neededAll) return ADMIN_TOP_NAV;
     const moreReserve = 112;
@@ -142,6 +142,17 @@ const AdminShellInner: React.FC = () => {
       setMobileDrawerOpen(false);
     }
   }, [isMobile, mobileDrawerOpen]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (moreMenuOpen) setMoreMenuOpen(false);
+      if (userMenuOpen) setUserMenuOpen(false);
+      if (mobileDrawerOpen) setMobileDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileDrawerOpen, moreMenuOpen, userMenuOpen]);
 
   return (
     <div className="flex oa-dvh-screen w-full flex-col overflow-hidden bg-[#F7F9FC] text-slate-900">
@@ -361,12 +372,11 @@ const AdminShellInner: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate('/admin/system/log')}
-            title="系统日志"
-            aria-label="系统日志"
-            className="relative hidden h-8 w-8 items-center justify-center rounded-[9px] border border-transparent text-slate-500 transition hover:border-[#D5DFEE] hover:bg-white hover:text-[#1D4ED8] hover:shadow-[0_1px_2px_rgba(15,23,42,0.06)] md:flex"
+            title="审计日志"
+            aria-label="审计日志"
+            className="relative hidden h-8 w-8 items-center justify-center rounded-[9px] border border-transparent text-slate-500 transition hover:border-[#D5DFEE] hover:bg-white hover:text-[#1D4ED8] hover:shadow-[0_1px_2px_rgba(15,23,42,0.06)] active:scale-[0.97] md:flex"
           >
             <Bell className="h-4 w-4" strokeWidth={1.9} />
-            <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-gradient-to-br from-[#F43F5E] to-[#BE123C] ring-2 ring-[#F3F6FA]" />
           </button>
 
           <div className="relative">
@@ -424,9 +434,9 @@ const AdminShellInner: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={async () => {
                           setUserMenuOpen(false);
-                          logout();
+                          await logout();
                           navigate('/login');
                         }}
                         className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-[#DC2626] transition hover:bg-rose-50 sm:min-h-0"
@@ -443,7 +453,7 @@ const AdminShellInner: React.FC = () => {
         </div>
       </header>
 
-      {/* 手机端管理后台滑出抽屉（同时包含当前模块子菜单 + 全 8 个管理域切换） */}
+      {/* 手机端管理后台滑出抽屉（同时包含当前模块子菜单 + 全 9 个管理域切换） */}
       <AnimatePresence>
         {isMobile && mobileDrawerOpen && (
           <div className="fixed inset-0 z-50 flex md:hidden">

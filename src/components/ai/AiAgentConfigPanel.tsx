@@ -1,15 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertTriangle,
   BookOpen,
   Bot,
   BriefcaseBusiness,
+  Building2,
   Check,
+  CheckCircle2,
   ChevronDown,
   Compass,
   Cpu,
   Database,
+  Globe,
   KeyRound,
+  Loader2,
   Lock,
   PackageCheck,
   Plus,
@@ -79,10 +84,25 @@ function normalizeLlmModelName(modelName?: string): string {
   return trimmed;
 }
 
-const VISIBILITY_META: Record<AiKnowledgeVisibility, { label: string; cls: string }> = {
-  public: { label: '全司公开', cls: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80' },
-  department: { label: '部门可见', cls: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]' },
-  private: { label: '仅本人', cls: 'bg-slate-100 text-slate-600 ring-slate-200' },
+const VISIBILITY_META: Record<
+  AiKnowledgeVisibility,
+  { label: string; cls: string; icon: React.ReactNode }
+> = {
+  public: {
+    label: '全司公开',
+    cls: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80',
+    icon: <Globe className="h-2.5 w-2.5 shrink-0" />,
+  },
+  department: {
+    label: '部门可见',
+    cls: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]',
+    icon: <Building2 className="h-2.5 w-2.5 shrink-0" />,
+  },
+  private: {
+    label: '仅本人',
+    cls: 'bg-slate-100 text-slate-600 ring-slate-200',
+    icon: <Lock className="h-2.5 w-2.5 shrink-0" />,
+  },
 };
 
 function sanitizeDraftConfig(cfg: AiPlatformConfig): AiPlatformConfigExt {
@@ -127,6 +147,16 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   );
   const [saved, setSaved] = useState<AiPlatformConfigExt>(draft);
   const [reindexing, setReindexing] = useState(false);
+  const [reindexFeedback, setReindexFeedback] = useState<{
+    status: 'running' | 'done' | 'error';
+    progress: number;
+    processed: number;
+    failed: number;
+    remaining: number;
+    total: number;
+    message: string;
+  } | null>(null);
+  const [visibilityFilter, setVisibilityFilter] = useState<'all' | AiKnowledgeVisibility>('all');
   const [loadStatus, setLoadStatus] = useState(isRemoteApiMode() ? 'loading' : 'ready');
   const [reload, setReload] = useState(0);
   const [selectedAgentId, setSelectedAgentId] = useState<string>(
@@ -283,22 +313,60 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
 
   const handleReindexKnowledge = async () => {
     if (reindexing) return;
+    const totalCount = draft.agents.reduce(
+      (s, a) => s + (Array.isArray(a.knowledgeItems) ? a.knowledgeItems.length : 0),
+      0
+    );
     setReindexing(true);
-    try {
-      const totalCount = draft.agents.reduce(
-        (s, a) => s + (Array.isArray(a.knowledgeItems) ? a.knowledgeItems.length : 0),
-        0
+    setReindexFeedback({
+      status: 'running',
+      progress: 18,
+      processed: 0,
+      failed: 0,
+      remaining: totalCount,
+      total: totalCount,
+      message: `正在为全部 ${totalCount} 条知识生成向量索引...`,
+    });
+    const timer = window.setInterval(() => {
+      setReindexFeedback((prev) =>
+        prev && prev.status === 'running'
+          ? { ...prev, progress: Math.min(90, prev.progress + 12) }
+          : prev
       );
+    }, 280);
+    try {
       const res = await aiAssistantApi.reindexAiKnowledge(totalCount);
+      window.clearInterval(timer);
       if (res.source === 'fallback') {
-        pushToast(res.fallbackReason || '重建向量索引失败，请重试', 'error');
+        const msg = res.fallbackReason || '重建向量索引失败，请重试';
+        setReindexFeedback({
+          status: 'error',
+          progress: 100,
+          processed: 0,
+          failed: totalCount,
+          remaining: totalCount,
+          total: totalCount,
+          message: msg,
+        });
+        pushToast(msg, 'error');
         return;
       }
       const { processed, failed, remaining } = res.data;
       const suffix =
         failed > 0 || remaining > 0 ? `（失败 ${failed} 条，剩余 ${remaining} 条）` : '';
-      pushToast(`向量索引重建完成，已处理 ${processed} 条${suffix}`, failed > 0 ? 'warning' : 'success');
+      const msg = `向量索引重建完成，已处理 ${processed} 条${suffix}`;
+      setReindexFeedback({
+        status: failed > 0 ? 'error' : 'done',
+        progress: 100,
+        processed,
+        failed,
+        remaining,
+        total: totalCount,
+        message: msg,
+      });
+      pushToast(msg, failed > 0 ? 'warning' : 'success');
     } finally {
+      window.clearInterval(timer);
       setReindexing(false);
     }
   };
@@ -427,14 +495,52 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   };
 
   if (loadStatus !== 'ready') {
+    if (loadStatus === 'error') {
+      return (
+        <div
+          role="status"
+          className="m-4 rounded-xl border border-[#E2E8F0] bg-white px-5 py-10 text-center text-xs"
+        >
+          <div className="text-sm font-semibold text-slate-800">AI 智能体配置加载失败</div>
+          <div className="mt-1 text-slate-400">请稍后重试刷新配置</div>
+          <button
+            type="button"
+            className="oa-btn-brand mt-4 h-8 text-xs active:scale-[0.98]"
+            onClick={() => setReload((v) => v + 1)}
+          >
+            重新加载
+          </button>
+        </div>
+      );
+    }
     return (
-      <div role="status" className="flex items-center justify-center gap-3 p-8 text-sm text-slate-600">
-        {loadStatus === 'loading' ? '正在加载配置…' : <>
-          配置加载失败<button type="button" className="oa-btn-ghost" onClick={() => setReload((v) => v + 1)}>重新加载</button>
-        </>}
+      <div className={compact ? 'space-y-3.5' : 'space-y-4 p-3.5 sm:p-5 lg:p-6'} role="status" aria-busy="true">
+        <div className="h-12 animate-pulse rounded-xl border border-[#E2E8F0] bg-white" />
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+          {[0, 1, 2, 3, 4, 5].map((idx) => (
+            <div key={idx} className="h-16 animate-pulse rounded-xl border border-[#E2E8F0] bg-white" />
+          ))}
+        </div>
+        <div className="space-y-3 rounded-xl border border-[#E2E8F0] bg-white p-4">
+          {[0, 1, 2].map((idx) => (
+            <div key={idx} className="h-10 animate-pulse rounded-lg bg-slate-100" />
+          ))}
+        </div>
       </div>
     );
   }
+
+  const visibilityCounts = {
+    all: activeKnowledgeItems.length,
+    public: activeKnowledgeItems.filter((k) => (k.visibility || 'public') === 'public').length,
+    department: activeKnowledgeItems.filter((k) => k.visibility === 'department').length,
+    private: activeKnowledgeItems.filter((k) => k.visibility === 'private').length,
+  };
+
+  const filteredKnowledgeItems =
+    visibilityFilter === 'all'
+      ? activeKnowledgeItems
+      : activeKnowledgeItems.filter((k) => (k.visibility || 'public') === visibilityFilter);
 
   return (
     <div className={compact ? 'space-y-3.5 text-xs' : 'space-y-4 p-3.5 text-xs sm:p-5 lg:p-6'}>
@@ -594,19 +700,19 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 type="button"
                 disabled={reindexing}
                 onClick={() => void handleReindexKnowledge()}
-                className="oa-btn-ghost h-7 px-2.5 text-[11px] disabled:opacity-60"
+                className="oa-btn-ghost h-7 px-2.5 text-[11px] active:scale-[0.98] disabled:opacity-60"
               >
                 {reindexing ? (
-                  <RefreshCw className="h-3 w-3 animate-spin" />
+                  <RefreshCw className="h-3 w-3 animate-spin text-[#2356D8]" />
                 ) : (
                   <Database className="h-3 w-3 text-[#2356D8]" />
                 )}
-                {reindexing ? '重建中...' : '重建向量索引'}
+                {reindexing ? '重建索引中...' : '全量重建向量'}
               </button>
               <button
                 type="button"
                 onClick={addKnowledgeEntry}
-                className="oa-btn-brand h-7 px-2.5 text-[11px]"
+                className="oa-btn-brand h-7 px-2.5 text-[11px] active:scale-[0.98]"
               >
                 <Plus className="h-3 w-3" />
                 新增知识问答
@@ -614,16 +720,126 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             </div>
           }
         >
-          {activeKnowledgeItems.length === 0 ? (
+          {/* 全量向量重建实时进度反馈条 */}
+          <AnimatePresence initial={false}>
+            {reindexFeedback && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden border-b border-[#EDF2F7]"
+              >
+                <div
+                  className={`px-3.5 py-2.5 sm:px-5 ${
+                    reindexFeedback.status === 'done'
+                      ? 'bg-emerald-50/55'
+                      : reindexFeedback.status === 'error'
+                      ? 'bg-amber-50/60'
+                      : 'bg-[#F4F7FF]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                    <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-slate-800">
+                      {reindexFeedback.status === 'running' ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#2356D8]" />
+                      ) : reindexFeedback.status === 'done' ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
+                      ) : (
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                      )}
+                      <span className="truncate">{reindexFeedback.message}</span>
+                    </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-500">
+                        {reindexFeedback.progress}%
+                      </span>
+                      {reindexFeedback.status !== 'running' && (
+                        <button
+                          type="button"
+                          onClick={() => setReindexFeedback(null)}
+                          className="rounded p-0.5 text-slate-400 hover:bg-white/80 hover:text-slate-700"
+                          aria-label="关闭重建提示"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/90">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${reindexFeedback.progress}%` }}
+                      transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                      className={`h-full rounded-full ${
+                        reindexFeedback.status === 'done'
+                          ? 'bg-[#0F8A5F]'
+                          : reindexFeedback.status === 'error'
+                          ? 'bg-[#D97706]'
+                          : 'bg-[#2356D8]'
+                      }`}
+                    />
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* 可见范围快速筛选条 */}
+          {activeKnowledgeItems.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD]/70 px-3.5 py-2 sm:px-5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-slate-400">可见范围</span>
+                {(
+                  [
+                    { key: 'all', label: '全部', count: visibilityCounts.all },
+                    { key: 'public', label: '全司公开', count: visibilityCounts.public },
+                    { key: 'department', label: '部门可见', count: visibilityCounts.department },
+                    { key: 'private', label: '仅本人', count: visibilityCounts.private },
+                  ] as const
+                ).map((item) => {
+                  const active = visibilityFilter === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setVisibilityFilter(item.key)}
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition active:scale-[0.97] ${
+                        active
+                          ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
+                          : 'bg-white text-slate-600 ring-1 ring-inset ring-[#E2E8F0] hover:text-slate-900'
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                      <span className="font-mono text-[10px] opacity-75 tabular-nums">{item.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {visibilityFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setVisibilityFilter('all')}
+                  className="text-[11px] font-medium text-[#2356D8] hover:underline"
+                >
+                  显示全部
+                </button>
+              )}
+            </div>
+          )}
+
+          {filteredKnowledgeItems.length === 0 ? (
             <div className="px-5 py-8 text-center text-slate-400">
-              {activeAgent.kind === 'personal'
+              {activeKnowledgeItems.length > 0
+                ? '当前可见范围下暂无知识条目'
+                : activeAgent.kind === 'personal'
                 ? '个人助理默认实时联动个人待办、客户与商机，可按需补充常用话术知识。'
                 : '暂无知识条目，点击右上角「新增知识问答」补充本部门制度。'}
             </div>
           ) : (
             <div className="divide-y divide-[#EDF2F7]">
-              {activeKnowledgeItems.map((entry) => {
-                const expanded = editingEntryId === entry.id || activeKnowledgeItems.length <= 2;
+              {filteredKnowledgeItems.map((entry) => {
+                const expanded = editingEntryId === entry.id || filteredKnowledgeItems.length <= 2;
                 const entryKeywords = Array.isArray(entry.keywords) ? entry.keywords : [];
                 return (
                   <div
@@ -657,9 +873,10 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                           const meta = VISIBILITY_META[vis];
                           return (
                             <span
-                              className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${meta.cls}`}
+                              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${meta.cls}`}
                             >
-                              {meta.label}
+                              {meta.icon}
+                              <span>{meta.label}</span>
                             </span>
                           );
                         })()}
@@ -866,8 +1083,9 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 <button
                   type="submit"
                   disabled={!ragQuery.trim() || ragLoading}
-                  className="oa-btn-brand min-h-[36px] shrink-0 whitespace-nowrap px-3 text-xs disabled:border-transparent disabled:bg-slate-200 disabled:bg-none disabled:text-slate-500 disabled:shadow-none disabled:opacity-100 sm:h-8 sm:min-h-0"
+                  className="oa-btn-brand min-h-[36px] shrink-0 whitespace-nowrap px-3 text-xs active:scale-[0.98] disabled:border-transparent disabled:bg-slate-200 disabled:bg-none disabled:text-slate-500 disabled:shadow-none disabled:opacity-100 sm:h-8 sm:min-h-0"
                 >
+                  {ragLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   {ragLoading ? '检索中...' : '测试检索'}
                 </button>
               </form>
@@ -1059,7 +1277,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 <label className="font-medium text-slate-600">角色人设提示词</label>
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
                   <Check className="h-2.5 w-2.5" />
-                  已实时注入对话链路
+                  对话实时生效
                 </span>
               </div>
               <textarea
@@ -1151,7 +1369,15 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                   transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                   className="overflow-hidden"
                 >
-                  {modelError && <div role="status" className="mb-2 text-xs text-amber-700">{modelError}</div>}
+                  {modelError && (
+                    <div
+                      role="status"
+                      className="mb-2.5 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-[#B45309]"
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      <span>{modelError}</span>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 gap-3.5 pt-1 sm:grid-cols-3">
                     <div>
                       <label className="mb-1 block font-medium text-slate-600">接口地址</label>

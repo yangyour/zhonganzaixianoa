@@ -3,16 +3,15 @@ import { useSearchParams } from 'react-router-dom';
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   CalendarClock,
-  Check,
   ChevronDown,
   ChevronRight,
   ClipboardList,
   Download,
   Edit3,
-  Filter,
   Maximize2,
-  Plus,
   RotateCcw,
   Settings2,
   Sparkles,
@@ -36,11 +35,12 @@ import {
   FilterToolbar,
   FormattedMetricValue,
   PageShell,
-  ProgressBar,
+  PageSkeleton,
   SearchPillInput,
   SegmentedTabs,
   SurfaceCard,
 } from '@/components/ui/StripeKit';
+import { SavedViewBar } from '@/components/ui/SavedViewBar';
 import { AmountCell, TableEmptyState } from '@/components/ui/TableKit';
 import { CategoryBar } from '@/components/ui/DataVizKit';
 import { ACTIVE_PROJECT_STAGES, SALES_SEVEN_STEPS } from '@/config/salesSevenSteps';
@@ -190,6 +190,7 @@ export const SalesProjectBoardPage: React.FC = () => {
 
   // Remote 模式真实项目池与年度目标（与后端 /api/v1/sales/projects/board 完整适配）
   const [remoteProjects, setRemoteProjects] = useState<NormalizedProjectRecord[] | null>(null);
+  const [remoteLoading, setRemoteLoading] = useState(API_MODE === 'remote');
   const [remoteTargetWan, setRemoteTargetWan] = useState<number | undefined>(undefined);
   const fallbackProjectsRef = useRef(visibleProjects);
   fallbackProjectsRef.current = visibleProjects;
@@ -227,6 +228,7 @@ export const SalesProjectBoardPage: React.FC = () => {
   const reloadRemoteBoard = useCallback(
     async (signal?: AbortSignal) => {
       if (API_MODE !== 'remote') return;
+      setRemoteLoading(true);
       try {
         const res = await queryProjectsBoard(
           { statusTab: '全部', includePaused: true },
@@ -246,6 +248,8 @@ export const SalesProjectBoardPage: React.FC = () => {
         }
       } catch {
         if (!signal?.aborted) pushToast('项目看板读取失败，请刷新重试', 'warning');
+      } finally {
+        if (!signal?.aborted) setRemoteLoading(false);
       }
     },
     [baseEmpDeptMap, pushToast]
@@ -466,6 +470,77 @@ export const SalesProjectBoardPage: React.FC = () => {
   const isQuarterPresetActive =
     dateStart === rhythmDates.quarterStart && dateEnd === rhythmDates.quarterEnd;
 
+  const hasAnyFilter =
+    activeFilterCount > 0 ||
+    Boolean(keyword.trim()) ||
+    onlyKeyProject ||
+    onlyStagnantEscalation ||
+    statusTab !== '跟单中';
+
+  const savedViewFilters = useMemo(
+    () => ({
+      statusTab,
+      keyword,
+      deptFilter,
+      ownerFilter,
+      customerFilter,
+      brandFilter,
+      stageFilter,
+      riskFilter,
+      followModeFilter,
+      projectTypeFilter,
+      driverFilter,
+      sourceFilter,
+      loanStatusFilter,
+      rhythmBucket,
+      dateStart,
+      dateEnd,
+      onlyKeyProject,
+      onlyStagnantEscalation,
+    }),
+    [
+      statusTab,
+      keyword,
+      deptFilter,
+      ownerFilter,
+      customerFilter,
+      brandFilter,
+      stageFilter,
+      riskFilter,
+      followModeFilter,
+      projectTypeFilter,
+      driverFilter,
+      sourceFilter,
+      loanStatusFilter,
+      rhythmBucket,
+      dateStart,
+      dateEnd,
+      onlyKeyProject,
+      onlyStagnantEscalation,
+    ]
+  );
+
+  const handleApplySavedView = useCallback((filters: Partial<typeof savedViewFilters>) => {
+    setStatusTab((filters.statusTab as ProjectStatusTab) || '跟单中');
+    setKeyword(typeof filters.keyword === 'string' ? filters.keyword : '');
+    setDeptFilter(typeof filters.deptFilter === 'string' ? filters.deptFilter : '全部');
+    setOwnerFilter(typeof filters.ownerFilter === 'string' ? filters.ownerFilter : '全部');
+    setCustomerFilter(typeof filters.customerFilter === 'string' ? filters.customerFilter : '全部');
+    setBrandFilter(typeof filters.brandFilter === 'string' ? filters.brandFilter : '全部');
+    setStageFilter(typeof filters.stageFilter === 'string' ? filters.stageFilter : '全部');
+    setRiskFilter(typeof filters.riskFilter === 'string' ? filters.riskFilter : '全部');
+    setFollowModeFilter(typeof filters.followModeFilter === 'string' ? filters.followModeFilter : '全部');
+    setProjectTypeFilter(typeof filters.projectTypeFilter === 'string' ? filters.projectTypeFilter : '全部');
+    setDriverFilter(typeof filters.driverFilter === 'string' ? filters.driverFilter : '全部');
+    setSourceFilter(typeof filters.sourceFilter === 'string' ? filters.sourceFilter : '全部');
+    setLoanStatusFilter(typeof filters.loanStatusFilter === 'string' ? filters.loanStatusFilter : '全部');
+    setRhythmBucket((filters.rhythmBucket as RhythmBucket) || 'all');
+    setDateStart(typeof filters.dateStart === 'string' ? filters.dateStart : '');
+    setDateEnd(typeof filters.dateEnd === 'string' ? filters.dateEnd : '');
+    setOnlyKeyProject(Boolean(filters.onlyKeyProject));
+    setOnlyStagnantEscalation(Boolean(filters.onlyStagnantEscalation));
+  }, []);
+
   const resetFilters = () => {
     setKeyword('');
     setDeptFilter('全部');
@@ -674,7 +749,16 @@ export const SalesProjectBoardPage: React.FC = () => {
     if (rows.length === 0) {
       return (
         <div className="rounded-xl border border-[#DCE4F0] bg-white px-4 py-10 text-center text-xs text-slate-400">
-          暂无匹配项目
+          <div>暂无匹配项目</div>
+          {hasAnyFilter && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="oa-btn-ghost mt-3 h-8 px-3 text-xs active:scale-[0.98]"
+            >
+              重置筛选条件
+            </button>
+          )}
         </div>
       );
     }
@@ -983,17 +1067,27 @@ export const SalesProjectBoardPage: React.FC = () => {
           <tr>
             <th className="pl-3.5 pr-2 py-2">项目与客户</th>
             <th className="whitespace-nowrap px-2 py-2 text-right">
-              <button
-                type="button"
-                onClick={() => setPoolSortBy((s) => (s === 'amount' ? 'date' : 'amount'))}
-                className="inline-flex items-center gap-1 hover:text-[#2356D8]"
-                title="切换按预签金额 / 预签日期排序"
-              >
-                预签额 / 日期
-                <span className="rounded bg-[#EEF3FF] px-1 py-0.5 text-[9.5px] font-bold text-[#1D46B8]">
-                  {poolSortBy === 'amount' ? '金额↓' : '日期↑'}
-                </span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setPoolSortBy((s) => (s === 'amount' ? 'date' : 'amount'))}
+                  className="inline-flex items-center gap-1 hover:text-[#2356D8]"
+                  title="切换按预签金额 / 预签日期排序"
+                >
+                  预签额 / 日期
+                  <span className="inline-flex items-center gap-0.5 rounded bg-[#EEF3FF] px-1 py-0.5 text-[9.5px] font-bold text-[#1D46B8]">
+                    {poolSortBy === 'amount' ? (
+                      <>
+                        金额
+                        <ArrowDown className="h-2.5 w-2.5" />
+                      </>
+                    ) : (
+                      <>
+                        日期
+                        <ArrowUp className="h-2.5 w-2.5" />
+                      </>
+                    )}
+                  </span>
+                </button>
             </th>
             <th className="whitespace-nowrap px-2 py-2">阶段</th>
             <th className="hidden whitespace-nowrap px-2 py-2 lg:table-cell">风险</th>
@@ -1003,7 +1097,11 @@ export const SalesProjectBoardPage: React.FC = () => {
         </thead>
         <tbody>
           {rows.length === 0 ? (
-            <TableEmptyState colSpan={isFullscreen ? 6 : 5} title="暂无匹配项目" />
+            <TableEmptyState
+              colSpan={isFullscreen ? 6 : 5}
+              title="暂无匹配项目"
+              onReset={hasAnyFilter ? resetFilters : undefined}
+            />
           ) : (
             rows.map((p) => {
               const stay = getProjectStageStayDays(p);
@@ -1170,6 +1268,12 @@ export const SalesProjectBoardPage: React.FC = () => {
                                 rows={2}
                                 value={strategyDraft}
                                 onChange={(e) => setStrategyDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    setInlineEditId(null);
+                                  }
+                                }}
                                 placeholder="填写打单关键突破点、商务策略或风险化解方案..."
                                 className="oa-input py-1.5 text-xs"
                               />
@@ -1186,6 +1290,9 @@ export const SalesProjectBoardPage: React.FC = () => {
                                   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                                     e.preventDefault();
                                     void saveInlineEdit(p);
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    setInlineEditId(null);
                                   }
                                 }}
                                 placeholder="填写本周具体跟进动作与预计达成节点..."
@@ -1248,6 +1355,10 @@ export const SalesProjectBoardPage: React.FC = () => {
 
   const mobileFilterBadgeCount =
     activeFilterCount + (onlyKeyProject ? 1 : 0) + (onlyStagnantEscalation ? 1 : 0);
+
+  if (API_MODE === 'remote' && remoteProjects === null && remoteLoading) {
+    return <PageSkeleton variant="dashboard" />;
+  }
 
   return (
     <PageShell>
@@ -1414,7 +1525,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setOnlyKeyProject((v) => !v)}
-              className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition ${
+              className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
                 onlyKeyProject
                   ? 'bg-[#2356D8] text-white shadow-sm'
                   : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#E0E9FF]'
@@ -1426,7 +1537,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setOnlyStagnantEscalation((v) => !v)}
-              className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition ${
+              className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/30 ${
                 onlyStagnantEscalation
                   ? 'bg-[#DC2626] text-white shadow-sm'
                   : escalationStats.totalEscalated > 0
@@ -1448,7 +1559,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                   setDateEnd(rhythmDates.quarterEnd);
                 }
               }}
-              className={`inline-flex h-7 items-center rounded-full px-2.5 text-[11px] font-medium transition ${
+              className={`inline-flex h-8 items-center rounded-full px-2.5 text-[11px] font-medium transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F8A5F]/30 ${
                 isQuarterPresetActive
                   ? 'bg-[#0F8A5F] text-white'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -1459,7 +1570,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setWeeklyReviewMode((v) => !v)}
-              className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition ${
+              className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
                 weeklyReviewMode
                   ? 'bg-[#2356D8] text-white shadow-sm'
                   : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#E0E9FF]'
@@ -1471,21 +1582,18 @@ export const SalesProjectBoardPage: React.FC = () => {
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 xl:flex-nowrap">
-            <div className="relative">
-              <select
-                aria-label="按负责人快捷筛选"
-                value={ownerFilter}
-                onChange={(e) => setOwnerFilter(e.target.value)}
-                className="oa-input h-8 w-auto appearance-none py-1 pl-2.5 pr-7 text-xs"
-              >
-                {owners.map((o) => (
-                  <option key={o} value={o}>
-                    {o === '全部' ? '全部负责人' : o}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            </div>
+            <select
+              aria-label="按负责人快捷筛选"
+              value={ownerFilter}
+              onChange={(e) => setOwnerFilter(e.target.value)}
+              className="oa-input h-8 w-auto py-1 pl-2.5 pr-8 text-xs"
+            >
+              {owners.map((o) => (
+                <option key={o} value={o}>
+                  {o === '全部' ? '全部负责人' : o}
+                </option>
+              ))}
+            </select>
             <SearchPillInput
               value={keyword}
               onChange={setKeyword}
@@ -1526,7 +1634,7 @@ export const SalesProjectBoardPage: React.FC = () => {
               <ClipboardList className="h-3.5 w-3.5 text-[#2356D8]" />
               月报
             </button>
-            <button type="button" onClick={() => setCreateOpen(true)} className="oa-btn-create h-8 text-xs">
+            <button type="button" onClick={() => setCreateOpen(true)} className="oa-btn-create h-8 text-xs active:scale-[0.98]">
               <span className="oa-btn-orb">
                 <DuoPlusStarIcon className="h-3 w-3" />
               </span>
@@ -1534,6 +1642,16 @@ export const SalesProjectBoardPage: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {/* 个人常用视图保存与一键切换条 */}
+        {!weeklyReviewMode && (
+          <SavedViewBar
+            pageCode="sales-projects"
+            currentFilters={savedViewFilters}
+            onApplyView={(filters) => handleApplySavedView(filters)}
+            className="mt-1.5 border-t border-[#EDF2F7] pt-1.5"
+          />
+        )}
       </FilterToolbar>
 
       {/* 可展开 12 维组合穿透筛选面板 */}
@@ -1702,12 +1820,14 @@ export const SalesProjectBoardPage: React.FC = () => {
       </AnimatePresence>
 
       <div className="space-y-3 p-3.5 pt-3 sm:space-y-4 sm:p-4 sm:pt-4 lg:p-6 lg:pt-4">
+        <AnimatePresence mode="wait" initial={false}>
         {weeklyReviewMode ? (
           <motion.div
             key="weekly-delta-view"
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
           >
             <WeeklyPipelineDeltaView
               projects={sourceProjects}
@@ -1715,7 +1835,14 @@ export const SalesProjectBoardPage: React.FC = () => {
             />
           </motion.div>
         ) : (
-        <>
+        <motion.div
+          key="sales-board-view"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+          className="space-y-3 sm:space-y-4"
+        >
         {/* 手机端首屏紧凑经营概览条（默认折叠，首屏直见 7 阶漏斗 + 必签/可控/参与项目卡片） */}
         <div className="md:hidden">
           <div className="overflow-hidden rounded-xl border border-[#DCE4F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
@@ -2088,9 +2215,19 @@ export const SalesProjectBoardPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setPoolSortBy((s) => (s === 'amount' ? 'date' : 'amount'))}
-                    className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-[11px] font-semibold text-[#1D46B8]"
+                    className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-[11px] font-semibold text-[#1D46B8] active:scale-[0.98]"
                   >
-                    {poolSortBy === 'amount' ? '按金额 ↓' : '按预签日 ↑'}
+                    {poolSortBy === 'amount' ? (
+                      <>
+                        按金额
+                        <ArrowDown className="h-3 w-3" />
+                      </>
+                    ) : (
+                      <>
+                        按预签日
+                        <ArrowUp className="h-3 w-3" />
+                      </>
+                    )}
                   </button>
                 </div>
                 <AnimatePresence mode="wait" initial={false}>
@@ -2377,8 +2514,9 @@ export const SalesProjectBoardPage: React.FC = () => {
           </div>
         </LayoutGroup>
         </div>
-        </>
+        </motion.div>
         )}
+        </AnimatePresence>
       </div>
 
       {/* 重点项目月报弹窗 */}

@@ -637,7 +637,7 @@ export const SegmentedTabs: React.FC<SegmentedTabsProps> = ({
           key={opt.value}
           type="button"
           onClick={() => onChange(opt.value)}
-          className={`relative shrink-0 whitespace-nowrap rounded-[7px] px-2.5 py-1.5 text-xs transition md:py-1 ${
+          className={`relative shrink-0 whitespace-nowrap rounded-[7px] px-2.5 py-1.5 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/45 md:py-1 ${
             active ? 'font-semibold text-slate-900' : 'font-medium text-slate-500 hover:text-slate-800'
           }`}
         >
@@ -694,7 +694,7 @@ export const FilterPillGroup: React.FC<FilterPillGroupProps> = ({
           key={opt.value}
           type="button"
           onClick={() => onChange(opt.value)}
-          className={`relative inline-flex h-[34px] shrink-0 items-center whitespace-nowrap rounded-[8.5px] px-2.5 text-xs transition md:h-[30px] ${
+          className={`relative inline-flex h-[34px] shrink-0 items-center whitespace-nowrap rounded-[8.5px] px-2.5 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/45 md:h-[30px] ${
             active
               ? 'font-semibold text-[#1D4ED8]'
               : 'border border-[#D8E1EE] bg-gradient-to-b from-white to-[#F4F7FB] font-medium text-slate-600 shadow-[inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(15,23,42,0.04)] hover:border-[#B6C8E2] hover:text-slate-900'
