@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
   Building2,
   Check,
+  ChevronDown,
   Eye,
   EyeOff,
   FileSignature,
@@ -25,6 +26,7 @@ import { Modal } from '@/components/common/Modal';
 import { DuoStatusErrIcon } from '@/components/common/ArtisanIcons';
 import { FormattedMetricValue } from '@/components/ui/StripeKit';
 import { authApi, isRemoteApiMode } from '@/services/api/auth.api';
+import { tenantApi } from '@/services/api/tenant.api';
 import type { RolePersonaId } from '@/types/oa';
 
 type AuthTab = 'password' | 'sms' | 'sso';
@@ -111,7 +113,15 @@ const BrandCrestSvg: React.FC<{ className?: string }> = ({ className = 'h-[18px]
 export const LoginPage: React.FC = () => {
   const { login, loginWithSSO, pushToast } = useOAStore();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
+  const initialUrlTenant = (searchParams.get('tenant') || '').trim().toLowerCase();
+  const [tenantCode, setTenantCode] = useState(
+    initialUrlTenant && initialUrlTenant !== 'default' ? initialUrlTenant : ''
+  );
+  const [tenantPanelOpen, setTenantPanelOpen] = useState(
+    Boolean(initialUrlTenant && initialUrlTenant !== 'default')
+  );
   const [authTab, setAuthTab] = useState<AuthTab>('password');
   const [tabDirection, setTabDirection] = useState<1 | -1>(1);
   const [username, setUsername] = useState(() => {
@@ -236,7 +246,12 @@ export const LoginPage: React.FC = () => {
 
     setSubmitting(true);
     try {
-      const res = await authApi.login(trimmedUser, password);
+      const normalizedTenant = tenantCode.trim().toLowerCase();
+      const res = await tenantApi.loginWithTenantCode(
+        trimmedUser,
+        password,
+        normalizedTenant || undefined
+      );
       try {
         if (remember) localStorage.setItem(REMEMBER_ACCOUNT_KEY, trimmedUser);
         else localStorage.removeItem(REMEMBER_ACCOUNT_KEY);
@@ -244,7 +259,7 @@ export const LoginPage: React.FC = () => {
         // ignore storage error
       }
 
-      if (res.data.source === 'remote') {
+      if (res.data.source === 'remote' || (normalizedTenant && normalizedTenant !== 'default')) {
         loginWithSSO('账号密码', res.data.user);
       } else {
         login(trimmedUser, password);
@@ -1050,14 +1065,72 @@ export const LoginPage: React.FC = () => {
                         </span>
                         <span>记住登录账号</span>
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => setForgotOpen(true)}
-                        className="font-medium text-slate-500 transition hover:text-[#2356D8]"
-                      >
-                        忘记密码
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setTenantPanelOpen((v) => !v)}
+                          className={`inline-flex items-center gap-1 font-medium transition ${
+                            tenantCode.trim()
+                              ? 'text-[#2356D8]'
+                              : 'text-slate-500 hover:text-[#2356D8]'
+                          }`}
+                        >
+                          <span>{tenantCode.trim() ? `空间 · ${tenantCode.trim()}` : '切换企业空间'}</span>
+                          <ChevronDown
+                            className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                              tenantPanelOpen ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setForgotOpen(true)}
+                          className="font-medium text-slate-500 transition hover:text-[#2356D8]"
+                        >
+                          忘记密码
+                        </button>
+                      </div>
                     </div>
+
+                    <AnimatePresence initial={false}>
+                      {tenantPanelOpen && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.2, ease: LOGIN_EASE }}
+                          className="overflow-hidden"
+                        >
+                          <div className="pt-0.5">
+                            <label className="mb-1.5 block text-xs font-medium text-slate-600">
+                              企业空间编码
+                            </label>
+                            <div className="group relative">
+                              <Building2 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 transition-colors group-focus-within:text-[#2356D8]" />
+                              <input
+                                value={tenantCode}
+                                onChange={(e) => {
+                                  setTenantCode(e.target.value.replace(/\s+/g, ''));
+                                  setErrorMsg('');
+                                }}
+                                placeholder="留空进入默认空间，如 huadong-sec"
+                                className="oa-input h-[40px] pl-9 pr-9 font-mono text-xs"
+                              />
+                              {tenantCode && (
+                                <button
+                                  type="button"
+                                  onClick={() => setTenantCode('')}
+                                  aria-label="清空企业空间编码"
+                                  className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
 
                     <button
                       type="submit"

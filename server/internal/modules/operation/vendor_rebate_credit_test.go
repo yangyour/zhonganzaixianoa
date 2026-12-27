@@ -24,7 +24,7 @@ func TestRebateTiersAndMask(t *testing.T) {
 		}
 	}
 	d := p.overview("深信服", 762000000, 999, false)
-	for _, k := range []string{"tiers", "signedAmount", "estimatedRebateAmount", "nextTierThreshold", "nextTierGapAmount", "nextTierExtraGain", "availableVoucherBalance"} {
+	for _, k := range []string{"tiers", "currentTierPct", "nextTierPct", "signedAmount", "estimatedRebateAmount", "nextTierThreshold", "nextTierGapAmount", "nextTierExtraGain", "availableVoucherBalance"} {
 		if d[k] != nil {
 			t.Fatal(k, d)
 		}

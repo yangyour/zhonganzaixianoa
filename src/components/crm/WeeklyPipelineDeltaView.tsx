@@ -5,17 +5,22 @@ import {
   ArrowRight,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
   PlusCircle,
   RefreshCw,
+  ShieldAlert,
   TrendingDown,
   TrendingUp,
   XCircle,
 } from 'lucide-react';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { DealTruthCoachPanel, DealTruthRiskBadges } from '@/components/crm/DealTruthCoachPanel';
 import {
   getCurrentIsoWeekLabel,
+  getProjectsTruthfulnessAudit,
   getWeeklyPipelineDelta,
+  type DealTruthAuditItem,
   type WeeklyDeltaItem,
   type WeeklyPipelineDeltaResponse,
 } from '@/services/api/salesUpgrade.api';
@@ -24,6 +29,7 @@ import type { ProjectRecord } from '@/types/oa';
 export interface WeeklyPipelineDeltaViewProps {
   projects: ProjectRecord[];
   onOpenProject: (projectId: string) => void;
+  onNotify?: (message: string, tone?: 'success' | 'warning' | 'info') => void;
 }
 
 type DeltaSectionKey =
@@ -132,26 +138,58 @@ function fmtWan(amount: number): string {
 export const WeeklyPipelineDeltaView: React.FC<WeeklyPipelineDeltaViewProps> = ({
   projects,
   onOpenProject,
+  onNotify,
 }) => {
   const weekOptions = useMemo(() => buildRecentWeeks(), []);
   const [compareWeek, setCompareWeek] = useState(weekOptions[0].value);
   const [activeFilter, setActiveFilter] = useState<DeltaSectionKey>('all');
   const [delta, setDelta] = useState<WeeklyPipelineDeltaResponse | null>(null);
+  const [truthMap, setTruthMap] = useState<Record<string, DealTruthAuditItem>>({});
+  const [expandedCoachKey, setExpandedCoachKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshNonce, setRefreshNonce] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
-    void getWeeklyPipelineDelta(compareWeek, projects, controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted) setDelta(res);
+    void Promise.all([
+      getWeeklyPipelineDelta(compareWeek, projects, controller.signal),
+      getProjectsTruthfulnessAudit({ projects }, controller.signal),
+    ])
+      .then(([deltaRes, auditRes]) => {
+        if (!controller.signal.aborted) {
+          setDelta(deltaRes);
+          setTruthMap(auditRes);
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
   }, [compareWeek, projects, refreshNonce]);
+
+  const riskyAuditCount = useMemo(
+    () => Object.values(truthMap).filter((a) => a.signals.length > 0).length,
+    [truthMap]
+  );
+
+  const handleCoachReviewed = (result: { projectId: string; dismissedSignalCode?: string }) => {
+    if (!result.dismissedSignalCode) return;
+    setTruthMap((prev) => {
+      const cur = prev[result.projectId];
+      if (!cur) return prev;
+      const nextSignals = cur.signals.filter((s) => s.code !== result.dismissedSignalCode);
+      const deduction = nextSignals.reduce((sum, s) => sum + (s.severity === 'high' ? 22 : 12), 0);
+      return {
+        ...prev,
+        [result.projectId]: {
+          ...cur,
+          signals: nextSignals,
+          truthScore: Math.max(28, Math.min(96, 94 - deduction)),
+        },
+      };
+    });
+  };
 
   const totalChangedCount = useMemo(() => {
     if (!delta) return 0;
@@ -265,6 +303,12 @@ export const WeeklyPipelineDeltaView: React.FC<WeeklyPipelineDeltaViewProps> = (
           {!isInitialLoading && (
             <span className="hidden text-[11px] tabular-nums text-slate-400 sm:inline">
               共 {totalChangedCount} 项变动
+            </span>
+          )}
+          {!isInitialLoading && riskyAuditCount > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#BE123C] ring-1 ring-rose-200/80">
+              <ShieldAlert className="h-3 w-3" />
+              待核实 {riskyAuditCount} 笔
             </span>
           )}
           {activeFilter !== 'all' && (
@@ -450,48 +494,104 @@ export const WeeklyPipelineDeltaView: React.FC<WeeklyPipelineDeltaViewProps> = (
                     </div>
                   ) : (
                     <div className="divide-y divide-[#EDF2F7]">
-                      {rows.map((item) => (
-                        <div
-                          key={`${meta.key}-${item.projectId}`}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => onOpenProject(item.projectId)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              onOpenProject(item.projectId);
-                            }
-                          }}
-                          className="group flex cursor-pointer flex-col gap-2 px-4 py-3 text-xs transition hover:bg-[#F7F9FC] focus-visible:bg-[#EEF3FF]/45 focus-visible:outline-none sm:flex-row sm:items-center sm:justify-between"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <VendorLogo brand={item.brand} size="xs" />
-                              <span className="truncate font-semibold text-slate-900 transition-colors group-hover:text-[#2356D8]">
-                                {item.projectName}
-                              </span>
-                              {item.winStatus && <StatusBadge value={item.winStatus} />}
-                            </div>
-                            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500">
-                              <span className="truncate">{item.customerName}</span>
-                              <span className="font-mono text-[10.5px] tabular-nums text-slate-400">
-                                {item.projectCode}
-                              </span>
-                              <span className="shrink-0">{item.salesOwner}</span>
-                              <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
-                                {item.currentStage}
-                              </span>
-                            </div>
-                          </div>
+                      {rows.map((item) => {
+                        const rowKey = `${meta.key}-${item.projectId}`;
+                        const audit = truthMap[item.projectId];
+                        const isCoachOpen = expandedCoachKey === rowKey;
+                        const hasRisk = Boolean(audit && audit.signals.length > 0);
+                        return (
+                          <div key={rowKey}>
+                            <div
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => onOpenProject(item.projectId)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  onOpenProject(item.projectId);
+                                }
+                              }}
+                              className="group flex cursor-pointer flex-col gap-2 px-4 py-3 text-xs transition hover:bg-[#F7F9FC] focus-visible:bg-[#EEF3FF]/45 focus-visible:outline-none sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <VendorLogo brand={item.brand} size="xs" />
+                                  <span className="truncate font-semibold text-slate-900 transition-colors group-hover:text-[#2356D8]">
+                                    {item.projectName}
+                                  </span>
+                                  {item.winStatus && <StatusBadge value={item.winStatus} />}
+                                  <DealTruthRiskBadges audit={audit} maxBadges={2} />
+                                </div>
+                                <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500">
+                                  <span className="truncate">{item.customerName}</span>
+                                  <span className="font-mono text-[10.5px] tabular-nums text-slate-400">
+                                    {item.projectCode}
+                                  </span>
+                                  <span className="shrink-0">{item.salesOwner}</span>
+                                  <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                    {item.currentStage}
+                                  </span>
+                                </div>
+                              </div>
 
-                          <div className="flex shrink-0 flex-row items-center justify-between gap-3 sm:flex-col sm:items-end sm:gap-1">
-                            <div className="font-bold tabular-nums text-slate-900">
-                              {fmtWan(item.expectedAmount)}
+                              <div className="flex shrink-0 flex-row items-center justify-between gap-2.5 sm:flex-col sm:items-end sm:gap-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-bold tabular-nums text-slate-900">
+                                    {fmtWan(item.expectedAmount)}
+                                  </span>
+                                  {audit && (
+                                    <button
+                                      type="button"
+                                      aria-expanded={isCoachOpen}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setExpandedCoachKey((cur) => (cur === rowKey ? null : rowKey));
+                                      }}
+                                      className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[10.5px] font-semibold tabular-nums transition active:scale-[0.98] ${
+                                        isCoachOpen
+                                          ? 'bg-[#2356D8] text-white'
+                                          : hasRisk
+                                          ? 'bg-rose-50 text-[#BE123C] ring-1 ring-rose-200/80 hover:bg-rose-100'
+                                          : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
+                                      }`}
+                                    >
+                                      <span>验真 {audit.truthScore}</span>
+                                      <ChevronDown
+                                        className={`h-3 w-3 transition-transform duration-150 ${
+                                          isCoachOpen ? 'rotate-180' : ''
+                                        }`}
+                                      />
+                                    </button>
+                                  )}
+                                </div>
+                                {renderDeltaBadge(meta.key, item)}
+                              </div>
                             </div>
-                            {renderDeltaBadge(meta.key, item)}
+
+                            <AnimatePresence initial={false}>
+                              {isCoachOpen && (
+                                <motion.div
+                                  initial={{ height: 0, opacity: 0 }}
+                                  animate={{ height: 'auto', opacity: 1 }}
+                                  exit={{ height: 0, opacity: 0 }}
+                                  transition={{ duration: 0.18, ease: EASE_OUT }}
+                                  className="overflow-hidden border-t border-[#DBEAFE]"
+                                >
+                                  <DealTruthCoachPanel
+                                    projectId={item.projectId}
+                                    projectName={item.projectName}
+                                    salesOwner={item.salesOwner}
+                                    audit={audit ?? null}
+                                    compact
+                                    onReviewed={handleCoachReviewed}
+                                    onNotify={onNotify}
+                                  />
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>

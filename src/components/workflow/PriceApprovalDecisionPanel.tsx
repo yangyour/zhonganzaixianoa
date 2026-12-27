@@ -20,6 +20,7 @@ import { useViewport } from '@/hooks/useViewport';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { isKnownVendor, VendorLogo } from '@/components/common/VendorLogo';
 import { PriceVoucherCell } from '@/components/crm/PriceVoucher';
+import { TrueMarginWaterfallCard } from '@/components/commerce/TrueMarginWaterfallCard';
 import { Modal } from '@/components/common/Modal';
 import {
   DEFAULT_MARGIN_REDLINE,
@@ -43,6 +44,8 @@ export { calculatePriceFinancials, summarizePriceApprovals, DEFAULT_MARGIN_REDLI
 
 export interface PriceApprovalDecisionPanelProps {
   docNo: string;
+  contractId?: string;
+  projectId?: string;
   customerName: string;
   projectName: string;
   brand?: string;
@@ -59,6 +62,7 @@ export interface PriceApprovalDecisionPanelProps {
   backendExcl?: BackendCalculatedBasis;
   masked?: boolean;
   compact?: boolean;
+  hideTrueMargin?: boolean;
   onTaxModeChange?: (mode: PriceTaxMode) => void;
 }
 
@@ -696,6 +700,22 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
             </div>
           )}
         </>
+      )}
+
+      {!props.hideTrueMargin && (
+        <TrueMarginWaterfallCard
+          targetType={props.contractId ? 'contract' : 'project'}
+          targetId={props.contractId || props.projectId || props.docNo}
+          redlinePct={calc.companyMarginRedline}
+          hints={{
+            salesAmount: props.salesAmount,
+            purchaseAmount: props.purchaseAmount,
+            marginRate: props.marginRate,
+            expenseEstimate: props.expenseEstimate,
+            masked,
+          }}
+          compact={props.compact}
+        />
       )}
 
       {meta.applyReason && (

@@ -3,7 +3,6 @@ package commerce
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -14,15 +13,11 @@ import (
 	"zhonganoa-server/internal/shared"
 )
 
-// TenantID 只读取服务端认证主体，兼容尚未加入 TenantID 的单租户版本。
 func TenantID(u *shared.AuthUser) string {
-	if u != nil {
-		f := reflect.ValueOf(u).Elem().FieldByName("TenantID")
-		if f.Kind() == reflect.String && f.String() != "" {
-			return f.String()
-		}
+	if u == nil {
+		return "default"
 	}
-	return "default"
+	return shared.TenantID(u.TenantID)
 }
 
 type redlineRule struct {

@@ -1,47 +1,36 @@
-import { Link } from 'react-router-dom';
-import { QuoteTerms, initialQuoteTerms } from '@/components/crm/QuoteTerms';
+import { DealTruthCoachPanel } from '@/components/crm/DealTruthCoachPanel';
+import { initialQuoteTerms } from '@/components/crm/QuoteTerms';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowRight,
   Bot,
-  Calculator,
   CalendarCheck2,
   Check,
   CheckCircle2,
   ChevronDown,
   Circle,
   FileCheck2,
-  History,
   Lock,
   Plus,
   Power,
-  RefreshCw,
   Send,
   Settings2,
   ShieldCheck,
   Sparkles,
-  Trash2,
   TrendingUp,
   Users,
   Zap,
 } from 'lucide-react';
-import { Drawer, DrawerSection } from '@/components/common/Drawer';
-import { Modal } from '@/components/common/Modal';
+import { Drawer } from '@/components/common/Drawer';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { KeyProjectBadge } from '@/components/common/VisualBadges';
-import { BulletBar, RingGauge } from '@/components/ui/DataVizKit';
-import { AvatarChip, FormattedMetricValue, SearchPillInput, SegmentedTabs, TableSkeletonRows } from '@/components/ui/StripeKit';
+import { RingGauge } from '@/components/ui/DataVizKit';
+import { AvatarChip, FormattedMetricValue, SegmentedTabs } from '@/components/ui/StripeKit';
 import { AmountCell, CodeChip } from '@/components/ui/TableKit';
 import { ProjectAnalysisView } from '@/components/crm/ProjectAnalysisView';
-import { QuoteBomImporterAndDiff } from '@/components/crm/QuoteBomImporterAndDiff';
-import { ProjectBiddingDepositCard } from '@/components/crm/ProjectBiddingDepositCard';
-import {
-  InlineCaseRecommendCard,
-  WinCaseIngestCheckbox,
-} from '@/components/ai/InlineCaseRecommendCard';
 import {
   getProjectExpenseBudgetSummary,
   ingestWinCase,
@@ -57,7 +46,6 @@ import {
   classifyProjectRisk,
   computeAnalysisWinScore,
   formatStageLabel,
-  type CustomAnalysisItem,
   type SalesMethodologyConfig,
 } from '@/config/salesMethodology';
 import {
@@ -72,15 +60,11 @@ import { API_MODE } from '@/services/http';
 import {
   advanceProjectStage as advanceProjectStageApi,
   buildProjectDiagnosisSuggestions,
-  saveProjectAnalysis,
   submitClosingSummary,
   syncNextPlanToDailyReport,
   syncPriceFromQuotation,
   toggleCheckpoint,
   toggleStageSwitch,
-  uploadProjectAttachment,
-  listAnalysisAttachments,
-  downloadAnalysisAttachment,
   listProjectReports,
   projectContracts,
   startProjectContract,
@@ -106,11 +90,17 @@ import { useViewport } from '@/hooks/useViewport';
 import type {
   EquipmentLineItem,
   HubRow,
-  ProjectAnalysisEntry,
   ProjectClosingSummary,
   ProjectProductLine,
   ProjectRecord,
 } from '@/types/oa';
+import { RemoteProjectAnalysisPanel } from './project-drawer/RemoteProjectAnalysisPanel';
+import { ProjectHistoryTab, ProjectReportsTab } from './project-drawer/ProjectReportsAndHistoryTabs';
+import { ProjectLinkageTab, type LinkageSubTab } from './project-drawer/ProjectLinkageTab';
+import { ProjectProductsSection, ProjectTrackingSection } from './project-drawer/ProjectProductsAndTrackingSection';
+import { ProjectQuotesAndClosingSection } from './project-drawer/ProjectQuotesAndClosingSection';
+import { ProjectActionModals } from './project-drawer/ProjectActionModals';
+import { ProjectPriceApprovalModal } from './project-drawer/ProjectPriceApprovalModal';
 
 interface ProjectLifecycleDrawerProps {
   projectId: string | null;
@@ -123,663 +113,6 @@ interface ProjectLifecycleDrawerProps {
 }
 
 type TopDetailTab = 'info' | 'analysis' | 'reports' | 'history' | 'linkage';
-type LinkageSubTab = 'contract' | 'test' | 'delivery' | 'expense' | 'service';
-
-function polarPoint(cx: number, cy: number, r: number, angleDeg: number) {
-  const rad = ((angleDeg - 90) * Math.PI) / 180;
-  return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
-}
-
-function buildRingArc(cx: number, cy: number, innerR: number, outerR: number, startDeg: number, endDeg: number) {
-  const outerStart = polarPoint(cx, cy, outerR, startDeg);
-  const outerEnd = polarPoint(cx, cy, outerR, endDeg);
-  const innerEnd = polarPoint(cx, cy, innerR, endDeg);
-  const innerStart = polarPoint(cx, cy, innerR, startDeg);
-  const largeArc = endDeg - startDeg > 180 ? 1 : 0;
-  return [
-    `M ${outerStart.x.toFixed(2)} ${outerStart.y.toFixed(2)}`,
-    `A ${outerR} ${outerR} 0 ${largeArc} 1 ${outerEnd.x.toFixed(2)} ${outerEnd.y.toFixed(2)}`,
-    `L ${innerEnd.x.toFixed(2)} ${innerEnd.y.toFixed(2)}`,
-    `A ${innerR} ${innerR} 0 ${largeArc} 0 ${innerStart.x.toFixed(2)} ${innerStart.y.toFixed(2)}`,
-    'Z',
-  ].join(' ');
-}
-
-const RemoteThreeRingDiagram: React.FC<{
-  title: string;
-  doneCount: number;
-  totalCount: number;
-  centerCode: string;
-  centerLabel: string;
-  centerAchieved: boolean;
-  centerId?: string;
-  segments: { id: string; label: string; achieved: boolean }[];
-  activeColor: string;
-  focusedId: string | null;
-  onSelectId: (id: string) => void;
-}> = ({
-  title,
-  doneCount,
-  totalCount,
-  centerCode,
-  centerLabel,
-  centerAchieved,
-  centerId,
-  segments,
-  activeColor,
-  focusedId,
-  onSelectId,
-}) => {
-  const size = 204;
-  const cx = size / 2;
-  const cy = size / 2;
-  const innerR = 42;
-  const outerR = 90;
-  const labelR = 66;
-  const gapDeg = segments.length > 1 ? 3.2 : 0;
-  const sliceSpan = segments.length > 0 ? 360 / segments.length : 360;
-  const startOffset = segments.length >= 6 ? -30 : 0;
-
-  return (
-    <div className="flex w-full max-w-[228px] flex-col items-center gap-2 lg:w-auto lg:max-w-none lg:gap-1.5">
-      <svg
-        viewBox={`0 0 ${size} ${size}`}
-        className="aspect-square w-full max-w-[172px] shrink-0 select-none sm:max-w-[180px] lg:h-[184px] lg:w-[184px] lg:max-w-none"
-      >
-        {segments.map((seg, idx) => {
-          const start = startOffset + idx * sliceSpan + gapDeg / 2;
-          const end = startOffset + (idx + 1) * sliceSpan - gapDeg / 2;
-          const pos = polarPoint(cx, cy, labelR, (start + end) / 2);
-          const isFocused = focusedId === seg.id;
-          return (
-            <g key={seg.id} onClick={() => onSelectId(seg.id)} className="cursor-pointer hover:opacity-90">
-              <path
-                d={buildRingArc(cx, cy, innerR, outerR, start, end)}
-                fill={seg.achieved ? activeColor : '#E8EEF5'}
-                stroke={isFocused ? '#0F172A' : '#FFFFFF'}
-                strokeWidth={isFocused ? 2.2 : 1.5}
-              />
-              <text
-                x={pos.x}
-                y={pos.y}
-                textAnchor="middle"
-                dominantBaseline="central"
-                fontSize={segments.length >= 6 ? 10 : 11}
-                fontWeight={600}
-                fill={seg.achieved ? '#FFFFFF' : '#475569'}
-              >
-                {seg.label.slice(0, 4)}
-              </text>
-            </g>
-          );
-        })}
-        <g onClick={() => centerId && onSelectId(centerId)} className={centerId ? 'cursor-pointer' : ''}>
-          <circle
-            cx={cx}
-            cy={cy}
-            r={35}
-            fill={centerAchieved ? activeColor : '#F1F5F9'}
-            stroke={centerId && focusedId === centerId ? '#0F172A' : '#FFFFFF'}
-            strokeWidth={2.5}
-          />
-          <text
-            x={cx}
-            y={cy - 6}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fontSize={centerCode.length > 2 ? 11.5 : 13.5}
-            fontWeight={700}
-            fill={centerAchieved ? '#FFFFFF' : '#334155'}
-          >
-            {centerCode}
-          </text>
-          <text
-            x={cx}
-            y={cy + 10}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fontSize={10}
-            fontWeight={500}
-            fill={centerAchieved ? 'rgba(255,255,255,0.92)' : '#64748B'}
-          >
-            {centerLabel}
-          </text>
-        </g>
-      </svg>
-      <div className="flex items-center gap-1.5 text-[11px] text-slate-600">
-        <span className="max-w-[152px] truncate font-medium">{title}</span>
-        <span className="font-mono font-semibold tabular-nums text-slate-800">
-          {doneCount}/{totalCount}
-        </span>
-      </div>
-    </div>
-  );
-};
-
-/**
- * 远程项目专用三环赢单分析工作板（确保 PostgreSQL 实机项目实时更新 xWyF 并直写 PUT /analysis）
- */
-const RemoteProjectAnalysisPanel: React.FC<{
-  project: ProjectRecord;
-  methodologyConfig: SalesMethodologyConfig;
-  isClosed: boolean;
-  onUpdateEntries: (
-    nextEntries: Record<string, ProjectAnalysisEntry>,
-    extraPatch?: Partial<ProjectRecord>
-  ) => void;
-  onSaved: (patch: Partial<ProjectRecord>) => void;
-  onSyncPlanToDaily: (planText: string) => void;
-  onOpenCustomize: (section?: 'elements' | 'winForce' | 'strategy') => void;
-}> = ({
-  project,
-  methodologyConfig,
-  isClosed,
-  onUpdateEntries,
-  onSaved,
-  onSyncPlanToDaily,
-  onOpenCustomize,
-}) => {
-  const [highlightId, setHighlightId] = useState<string | null>(null);
-  const [mobileOpenIds, setMobileOpenIds] = useState<Record<string, boolean>>(() => {
-    const init: Record<string, boolean> = {};
-    const seen = new Set<string>();
-    methodologyConfig.analysisItems.forEach((it) => {
-      if (it.enabled && !seen.has(it.section)) {
-        seen.add(it.section);
-        init[it.id] = true;
-      }
-    });
-    return init;
-  });
-  const [saving, setSaving] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
-  const pending = useRef(Promise.resolve());
-  const changedFields = useRef<Partial<ProjectRecord>>({});
-  const { pushToast, user, isFeatureEnabled } = useOAStore();
-  const [attachments, setAttachments] = useState<Awaited<ReturnType<typeof listAnalysisAttachments>>>([]);
-  const [attachmentRefresh, setAttachmentRefresh] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    void listAnalysisAttachments(project.id, controller.signal).then((rows) => {
-      if (!controller.signal.aborted) setAttachments(rows);
-    }).catch(() => {
-      if (!controller.signal.aborted) pushToast('附件列表读取失败', 'warning');
-    });
-    return () => controller.abort();
-  }, [project.id, attachmentRefresh, pushToast]);
-  const [uploading, setUploading] = useState(false);
-
-  const upload = async (file: File) => {
-    setUploading(true);
-    try {
-      const result = await uploadProjectAttachment(project.id, file, user?.name);
-      if (result.source !== 'remote') {
-        pushToast('附件未上传，请检查文件或存储设置', 'warning');
-        return;
-      }
-      setAttachmentRefresh((n) => n + 1);
-      pushToast(`已上传「${result.data.name}」`, 'success');
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const enabledItems = useMemo(
-    () => methodologyConfig.analysisItems.filter((it) => it.enabled),
-    [methodologyConfig.analysisItems]
-  );
-  const validItemIds = useMemo(
-    () => new Set(methodologyConfig.analysisItems.map((it) => it.id)),
-    [methodologyConfig.analysisItems]
-  );
-
-  const elementsItems = useMemo(() => enabledItems.filter((it) => it.section === 'elements'), [enabledItems]);
-  const winForceItems = useMemo(() => enabledItems.filter((it) => it.section === 'winForce'), [enabledItems]);
-  const strategyItems = useMemo(() => enabledItems.filter((it) => it.section === 'strategy'), [enabledItems]);
-
-  const entries = project.analysisEntries || {};
-  const isAchieved = (id: string) => Boolean(entries[id]?.achieved);
-
-  const scoreStats = useMemo(() => {
-    const score = computeAnalysisWinScore(methodologyConfig, entries);
-    const riskClass = classifyProjectRisk(project.riskType, project.projectStatus, {
-      winStatus: project.winStatus,
-      wScore: score.wScore,
-      fScore: score.fScore,
-    });
-    return { ...score, riskClass };
-  }, [methodologyConfig, entries, project.riskType, project.projectStatus, project.winStatus]);
-
-  const persistToBackend = async (nextEntries: Record<string, ProjectAnalysisEntry>) => {
-    const sanitized: Record<string, ProjectAnalysisEntry> = {};
-    Object.entries(nextEntries).forEach(([k, v]) => {
-      if (validItemIds.has(k)) sanitized[k] = v;
-    });
-    const fields = { ...changedFields.current };
-    // 失焦和勾选会连续提交整张分析表，按编辑顺序写入。
-    setSaving(true);
-    const task = pending.current.then(async () => {
-      const result = await saveProjectAnalysis(project.id, {
-        entries: sanitized,
-        methodologyConfig,
-        riskType: project.riskType,
-        projectStatus: project.projectStatus,
-      });
-      setSaveFailed(result.source !== 'remote');
-      if (result.source !== 'remote') {
-        pushToast('分析未保存，请重试', 'warning');
-      } else {
-        onSaved({ analysisEntries: result.data.entries, ...fields });
-        for (const key of Object.keys(fields) as (keyof ProjectRecord)[]) {
-          if (changedFields.current[key] === fields[key]) delete changedFields.current[key];
-        }
-      }
-    });
-    pending.current = task;
-    await task;
-    if (pending.current === task) setSaving(false);
-  };
-
-  const scrollToRow = (id: string) => {
-    setHighlightId(id);
-    setMobileOpenIds((prev) => ({ ...prev, [id]: true }));
-    window.setTimeout(() => {
-      const mobileEl = document.getElementById(`remote-analysis-card-${project.id}-${id}`);
-      const desktopEl = document.getElementById(`remote-analysis-row-${project.id}-${id}`);
-      const el = mobileEl && mobileEl.offsetParent !== null ? mobileEl : desktopEl;
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 60);
-    window.setTimeout(() => setHighlightId((cur) => (cur === id ? null : cur)), 1800);
-  };
-
-  const leftCore = elementsItems.find((it) => it.isCenterCore);
-  const leftOuter = elementsItems.filter((it) => !it.isCenterCore);
-  const midCore = winForceItems.find((it) => it.isCenterCore);
-  const midOuter = winForceItems.filter((it) => !it.isCenterCore);
-  const rightAllDone = strategyItems.length > 0 && strategyItems.every((it) => isAchieved(it.id));
-
-  const renderSection = (
-    title: string,
-    sectionKey: 'elements' | 'winForce' | 'strategy',
-    items: CustomAnalysisItem[],
-    tone: 'blue' | 'amber' | 'emerald'
-  ) => {
-    const headerCls =
-      tone === 'blue'
-        ? 'bg-[#EEF3FF]/80 text-[#1D46B8]'
-        : tone === 'amber'
-        ? 'bg-amber-50/90 text-[#92400E]'
-        : 'bg-emerald-50/85 text-[#0F8A5F]';
-    const barCls =
-      tone === 'blue' ? 'bg-[#2356D8]' : tone === 'amber' ? 'bg-[#D97706]' : 'bg-[#0F8A5F]';
-
-    return (
-      <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-        <div className={`flex items-center justify-between gap-2 px-4 py-2.5 ${headerCls}`}>
-          <div className="flex items-center gap-2">
-            <span className={`h-3.5 w-1 rounded-full ${barCls}`} />
-            <span className="text-[13px] font-bold">{title}</span>
-          </div>
-          {sectionKey === 'strategy' && (
-            <label className="ml-auto inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium">
-              <FileCheck2 className="h-3 w-3" />
-              {uploading ? '上传中...' : '上传分析附件'}
-              <input type="file" className="sr-only" disabled={isClosed || uploading}
-                onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = '';
-                  if (file) void upload(file);
-                }} />
-            </label>
-          )}
-          <button
-            type="button"
-            onClick={() => onOpenCustomize(sectionKey)}
-            className="inline-flex items-center gap-1 rounded-md bg-white/85 px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-[#DCE3EE] transition hover:text-[#1D46B8]"
-          >
-            <Settings2 className="h-3 w-3" />
-            编辑话术
-          </button>
-        </div>
-
-        {/* 手机端折叠问答编辑卡 */}
-        <div className="divide-y divide-[#EDF2F7] md:hidden">
-          {items.map((item) => {
-            const rec = entries[item.id] || { content: '', achieved: false };
-            const isOpen = Boolean(mobileOpenIds[item.id]);
-            const isPlanRow = item.id === 'an-s-plan' || item.factorName.includes('计划');
-            return (
-              <div
-                key={item.id}
-                id={`remote-analysis-card-${project.id}-${item.id}`}
-                className={highlightId === item.id ? 'bg-[#EEF3FF]/60' : 'bg-white'}
-              >
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setMobileOpenIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setMobileOpenIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }));
-                    }
-                  }}
-                  className="flex min-h-[50px] cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-[#1D46B8]">
-                        {item.dimensionCode}
-                      </span>
-                      <span className="truncate text-[12.5px] font-bold text-slate-900">{item.factorName}</span>
-                    </div>
-                    {!isOpen && (
-                      <div className="mt-0.5 truncate text-[11px] text-slate-400">
-                        {rec.content?.trim() || item.guideQuestions[0] || item.placeholder || '点击展开录入'}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      disabled={isClosed}
-                      aria-label={`${item.factorName}是否达成`}
-                      onClick={() => {
-                        const nextEntries: Record<string, ProjectAnalysisEntry> = {
-                          ...entries,
-                          [item.id]: { ...rec, achieved: !rec.achieved, updatedAt: getTodayStr() },
-                        };
-                        onUpdateEntries(nextEntries);
-                        void persistToBackend(nextEntries);
-                      }}
-                      className={`inline-flex min-h-[28px] items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold transition disabled:opacity-40 ${
-                        rec.achieved
-                          ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
-                          : 'bg-slate-100 text-slate-500'
-                      }`}
-                    >
-                      {rec.achieved && <Check className="h-3 w-3" />}
-                      {rec.achieved ? '已达成' : '未达成'}
-                    </button>
-                    <ChevronDown
-                      className={`h-4 w-4 text-slate-400 transition-transform ${
-                        isOpen ? 'rotate-180 text-[#2356D8]' : ''
-                      }`}
-                    />
-                  </div>
-                </div>
-                <AnimatePresence initial={false}>
-                  {isOpen && (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                      className="overflow-hidden"
-                    >
-                      <div className="space-y-2 border-t border-[#F1F5F9] bg-[#FAFBFD]/65 px-3.5 py-3">
-                        <div className="space-y-0.5 text-[11px] leading-relaxed text-slate-500">
-                          {item.guideQuestions.filter(Boolean).map((q, qi) => (
-                            <div key={qi}>{q}</div>
-                          ))}
-                        </div>
-                        {isPlanRow && isFeatureEnabled('synergy.dailyReport') && (
-                          <div className="flex justify-end">
-                            <button
-                              type="button"
-                              disabled={isClosed}
-                              onClick={() => onSyncPlanToDaily(rec.content || project.nextPlan || '')}
-                              className="inline-flex min-h-[30px] items-center gap-1 rounded-md bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D46B8]"
-                            >
-                              <CalendarCheck2 className="h-3 w-3" />
-                              同步至日报
-                            </button>
-                          </div>
-                        )}
-                        <textarea
-                          rows={3}
-                          disabled={isClosed}
-                          value={rec.content}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            const nextEntries: Record<string, ProjectAnalysisEntry> = {
-                              ...entries,
-                              [item.id]: { ...rec, content: val, updatedAt: getTodayStr() },
-                            };
-                            const extra: Partial<ProjectRecord> = {};
-                            if (item.id === 'an-s-strategy') extra.strategyPlan = val;
-                            if (item.id === 'an-s-plan') extra.nextPlan = val;
-                            if (item.id === 'an-s-risk') extra.riskDetail = val;
-                            Object.assign(changedFields.current, extra);
-                            onUpdateEntries(nextEntries, extra);
-                          }}
-                          onBlur={() => void persistToBackend(entries)}
-                          placeholder={item.placeholder || '请录入分析依据...'}
-                          className="oa-input min-h-[76px] resize-y bg-white py-1.5 text-xs"
-                        />
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="hidden overflow-x-auto md:block">
-          <table className="w-full min-w-[680px] border-collapse text-xs lg:min-w-[740px]">
-            <thead>
-              <tr className="border-b border-[#E2E8F0] bg-[#FAFBFD] text-left text-[11px] font-semibold text-slate-500">
-                <th className="w-[96px] border-r border-[#EDF2F7] px-3 py-2 text-center">维度</th>
-                <th className="w-[40%] border-r border-[#EDF2F7] px-3.5 py-2">分析要素</th>
-                <th className="border-r border-[#EDF2F7] px-3.5 py-2">信息录入</th>
-                <th className="w-[96px] px-3 py-2 text-center">是否达成</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#EDF2F7]">
-              {items.map((item) => {
-                const rec = entries[item.id] || { content: '', achieved: false };
-                const isPlanRow = item.id === 'an-s-plan' || item.factorName.includes('计划');
-                return (
-                  <tr
-                    key={item.id}
-                    id={`remote-analysis-row-${project.id}-${item.id}`}
-                    className={`align-top transition-colors ${
-                      highlightId === item.id ? 'bg-[#EEF3FF]/70' : 'bg-white hover:bg-[#FAFBFD]'
-                    }`}
-                  >
-                    <td className="border-r border-[#EDF2F7] bg-[#FAFBFD]/60 px-2.5 py-3 text-center align-middle">
-                      <div className="text-sm font-bold text-[#2356D8]">{item.dimensionCode}</div>
-                      <div className="mt-0.5 text-[10.5px] text-slate-500">{item.dimensionLabel}</div>
-                    </td>
-                    <td className="border-r border-[#EDF2F7] px-3.5 py-3">
-                      <div className="font-bold text-slate-900">{item.factorName}</div>
-                      <div className="mt-1 space-y-0.5 text-[11px] leading-relaxed text-slate-500">
-                        {item.guideQuestions.filter(Boolean).map((q, qi) => (
-                          <div key={qi}>{q}</div>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="border-r border-[#EDF2F7] px-3 py-3">
-                      {isPlanRow && isFeatureEnabled('synergy.dailyReport') && (
-                        <div className="mb-1.5 flex justify-end">
-                          <button
-                            type="button"
-                            disabled={isClosed}
-                            onClick={() => onSyncPlanToDaily(rec.content || project.nextPlan || '')}
-                            className="inline-flex items-center gap-1 rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] transition hover:bg-[#2356D8] hover:text-white disabled:opacity-40"
-                          >
-                            <CalendarCheck2 className="h-3 w-3" />
-                            同步至日报
-                          </button>
-                        </div>
-                      )}
-                      <textarea
-                        rows={3}
-                        disabled={isClosed}
-                        value={rec.content}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          const nextEntries: Record<string, ProjectAnalysisEntry> = {
-                            ...entries,
-                            [item.id]: { ...rec, content: val, updatedAt: getTodayStr() },
-                          };
-                          const extra: Partial<ProjectRecord> = {};
-                          if (item.id === 'an-s-strategy') extra.strategyPlan = val;
-                          if (item.id === 'an-s-plan') extra.nextPlan = val;
-                          if (item.id === 'an-s-risk') extra.riskDetail = val;
-                          Object.assign(changedFields.current, extra);
-                          onUpdateEntries(nextEntries, extra);
-                        }}
-                        onBlur={() => void persistToBackend(entries)}
-                        placeholder={item.placeholder || '请录入分析依据...'}
-                        className="oa-input min-h-[76px] resize-y bg-[#FAFBFD] py-1.5 text-xs focus:bg-white"
-                      />
-                    </td>
-                    <td className="px-3 py-3 text-center align-middle">
-                      <button
-                        type="button"
-                        disabled={isClosed}
-                        aria-label={`${item.factorName}是否达成`}
-                        onClick={() => {
-                          const nextEntries: Record<string, ProjectAnalysisEntry> = {
-                            ...entries,
-                            [item.id]: { ...rec, achieved: !rec.achieved, updatedAt: getTodayStr() },
-                          };
-                          onUpdateEntries(nextEntries);
-                          void persistToBackend(nextEntries);
-                        }}
-                        className={`relative h-5 w-9 rounded-full transition-colors duration-200 disabled:opacity-40 ${
-                          rec.achieved ? 'bg-[#2356D8]' : 'bg-slate-300'
-                        }`}
-                      >
-                        <span
-                          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-200 ${
-                            rec.achieved ? 'left-[18px]' : 'left-0.5'
-                          }`}
-                        />
-                      </button>
-                      <div
-                        className={`mt-1 text-[10.5px] font-semibold ${
-                          rec.achieved ? 'text-[#0F8A5F]' : 'text-slate-400'
-                        }`}
-                      >
-                        {rec.achieved ? '已达成' : '未达成'}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    );
-  };
-
-  return (
-    <div className="space-y-4 text-xs">
-      <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="h-4 w-1 rounded-full bg-[#2356D8]" />
-            <span className="text-sm font-bold text-slate-900">{methodologyConfig.methodologyName}</span>
-            <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${scoreStats.winLevel.cls}`}>
-              {scoreStats.winLevel.label}
-            </span>
-            <span className="font-mono text-xs font-bold tabular-nums text-[#2356D8]">
-              {scoreStats.scoreLabel}
-            </span>
-            <span className="text-[11px] tabular-nums text-slate-400">
-              已达成 {scoreStats.totalDone}/{scoreStats.totalCount}
-            </span>
-            {saveFailed && !saving && (
-              <button type="button" className="text-xs text-red-600" onClick={() => void persistToBackend(entries)}>
-                重新保存分析
-              </button>
-            )}
-            {saving && <span className="text-[11px] text-[#2356D8]">保存中...</span>}
-          </div>
-          <div className="flex items-center gap-2">
-            <span className={`inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${scoreStats.riskClass.badgeClass}`}>
-              {scoreStats.riskClass.tagLabel}
-            </span>
-            <button
-              type="button"
-              onClick={() => onOpenCustomize('elements')}
-              className="oa-btn-ghost h-7 px-2.5 text-[11px]"
-            >
-              <Settings2 className="h-3.5 w-3.5 text-[#2356D8]" />
-              自定义方法论
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 place-items-center gap-4 py-4 sm:grid-cols-3 lg:flex lg:flex-row lg:items-center lg:justify-around lg:gap-3">
-          <RemoteThreeRingDiagram
-            title={methodologyConfig.elementsSectionTitle}
-            doneCount={scoreStats.sectionProgress.elements.done}
-            totalCount={scoreStats.sectionProgress.elements.total}
-            centerCode={methodologyConfig.leftRingCenter.code}
-            centerLabel={methodologyConfig.leftRingCenter.label}
-            centerAchieved={leftCore ? isAchieved(leftCore.id) : false}
-            centerId={leftCore?.id}
-            segments={leftOuter.map((it) => ({ id: it.id, label: it.ringLabel, achieved: isAchieved(it.id) }))}
-            activeColor="#2356D8"
-            focusedId={highlightId}
-            onSelectId={scrollToRow}
-          />
-          <ArrowRight className="hidden h-5 w-5 shrink-0 text-[#93B4FD] lg:block" />
-          <RemoteThreeRingDiagram
-            title={methodologyConfig.winForceSectionTitle}
-            doneCount={scoreStats.sectionProgress.winForce.done}
-            totalCount={scoreStats.sectionProgress.winForce.total}
-            centerCode={methodologyConfig.midRingCenter.code}
-            centerLabel={methodologyConfig.midRingCenter.label}
-            centerAchieved={midCore ? isAchieved(midCore.id) : false}
-            centerId={midCore?.id}
-            segments={midOuter.map((it) => ({ id: it.id, label: it.ringLabel, achieved: isAchieved(it.id) }))}
-            activeColor="#D97706"
-            focusedId={highlightId}
-            onSelectId={scrollToRow}
-          />
-          <ArrowRight className="hidden h-5 w-5 shrink-0 text-[#93B4FD] lg:block" />
-          <RemoteThreeRingDiagram
-            title={methodologyConfig.strategySectionTitle}
-            doneCount={scoreStats.sectionProgress.strategy.done}
-            totalCount={scoreStats.sectionProgress.strategy.total}
-            centerCode={methodologyConfig.rightRingCenter.code}
-            centerLabel={methodologyConfig.rightRingCenter.label}
-            centerAchieved={rightAllDone}
-            centerId={strategyItems[0]?.id}
-            segments={strategyItems.map((it) => ({ id: it.id, label: it.ringLabel, achieved: isAchieved(it.id) }))}
-            activeColor="#0F8A5F"
-            focusedId={highlightId}
-            onSelectId={scrollToRow}
-          />
-        </div>
-      </div>
-
-      {renderSection(methodologyConfig.elementsSectionTitle, 'elements', elementsItems, 'blue')}
-      {renderSection(methodologyConfig.winForceSectionTitle, 'winForce', winForceItems, 'amber')}
-      {renderSection(methodologyConfig.strategySectionTitle, 'strategy', strategyItems, 'emerald')}
-      {attachments.length > 0 && (
-        <div className="divide-y divide-[#EDF2F7] rounded-xl border border-[#E2E8F0] bg-white px-4">
-          {attachments.map((file) => (
-            <button type="button" key={file.id}
-              onClick={() => void downloadAnalysisAttachment(project.id, file).catch(() => pushToast('附件下载失败，请重试', 'warning'))}
-              className="flex w-full items-center gap-2 py-3 text-left text-[#2356D8] hover:text-[#1B44B0]">
-              <FileCheck2 className="h-4 w-4 shrink-0" />
-              <span className="flex-1 truncate">{file.name}</span>
-              <span className="text-slate-500">{Math.ceil(file.sizeBytes / 1024)} KB</span>
-              下载
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-};
 
 export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   projectId,
@@ -2292,6 +1625,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
           {/* ==================== TAB 1: 项目信息（图 4、图 5、图 6） ==================== */}
           {topTab === 'info' && (
             <div className="space-y-4">
+              {!isClosed && <DealTruthCoachPanel projectId={project.id} salesOwner={project.salesOwner} onNotify={pushToast} />}
               {/* 1. 核心摘要条（单层白卡 + 细分割线，去嵌套盒子） */}
               <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                 <div className="p-4">
@@ -3578,860 +2912,98 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 </div>
               </div>
 
-              {/* 4. 产品信息（多产品线拆分与预签汇总，对齐图 6 区块 1） */}
-              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
-                    <span className="text-[13px] font-bold text-slate-900">产品信息</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {priceGateEnabled && (<button
-                      type="button"
-                      disabled={isClosed || project.stage === '合同签约' || syncingQuote || savingLines}
-                      onClick={() => void syncFromQuoteSystem()}
-                      className="oa-btn-subtle h-7 px-2.5 text-[11px] disabled:opacity-40"
-                    >
-                      <RefreshCw className={`h-3 w-3 ${syncingQuote ? 'animate-spin' : ''}`} />
-                      {syncingQuote ? '同步中...' : '同步报价单价格'}
-                    </button>)}
-                    <button
-                      type="button"
-                      disabled={isClosed}
-                      onClick={() => {
-                        setEditingLineId(null);
-                        setLineDraft({
-                          ownerGroup: methodologyConfig.options.productLineGroups[0] || '网络安全',
-                          productLine: '',
-                          brand: project.brand,
-                          amountWan: 0,
-                          salesScene: methodologyConfig.options.salesScenes[0] || '等保合规建设',
-                        });
-                        setAddingProductLine(true);
-                      }}
-                      className="oa-btn-brand h-7 px-2.5 text-[11px] disabled:opacity-40"
-                    >
-                      <Plus className="h-3 w-3" />
-                      新增
-                    </button>
-                  </div>
-                </div>
+              <ProjectProductsSection
+                project={project}
+                methodologyConfig={methodologyConfig}
+                isClosed={isClosed}
+                priceGateEnabled={priceGateEnabled}
+                syncingQuote={syncingQuote}
+                savingLines={savingLines}
+                productLines={productLines}
+                productLinesTotalWan={productLinesTotalWan}
+                addingProductLine={addingProductLine}
+                lineDraft={lineDraft}
+                onChangeLineDraft={setLineDraft}
+                onSyncFromQuoteSystem={() => void syncFromQuoteSystem()}
+                onStartAddLine={() => {
+                  setEditingLineId(null);
+                  setLineDraft({
+                    ownerGroup: methodologyConfig.options.productLineGroups[0] || '网络安全',
+                    productLine: '',
+                    brand: project.brand,
+                    amountWan: 0,
+                    salesScene: methodologyConfig.options.salesScenes[0] || '等保合规建设',
+                  });
+                  setAddingProductLine(true);
+                }}
+                onStartEditLine={(line) => {
+                  setEditingLineId(line.id);
+                  setLineDraft({
+                    ownerGroup: line.ownerGroup,
+                    productLine: line.productLine,
+                    brand: line.brand,
+                    amountWan: line.amountWan,
+                    salesScene: line.salesScene,
+                  });
+                  setAddingProductLine(true);
+                }}
+                onSaveProductLine={() => void saveProductLine()}
+                onCancelProductLine={() => {
+                  setAddingProductLine(false);
+                  setEditingLineId(null);
+                }}
+                onDeleteProductLine={deleteProductLine}
+              />
 
-                {addingProductLine && (
-                  <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-[#C7D8FE] bg-[#F8FAFF] p-3 sm:grid-cols-2 lg:grid-cols-6">
-                    <input className="oa-input h-9 text-xs sm:h-8" placeholder="产品品牌" aria-label="产品品牌" value={lineDraft.brand || ''}
-                      onChange={(e) => setLineDraft((p) => ({ ...p, brand: e.target.value }))} />
-                    <select
-                      value={lineDraft.ownerGroup}
-                      onChange={(e) => setLineDraft((p) => ({ ...p, ownerGroup: e.target.value }))}
-                      className="oa-input h-9 py-1 text-xs sm:h-8"
-                    >
-                      {methodologyConfig.options.productLineGroups.map((g) => (
-                        <option key={g} value={g}>
-                          {g}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      value={lineDraft.productLine}
-                      onChange={(e) => setLineDraft((p) => ({ ...p, productLine: e.target.value }))}
-                      placeholder="产品线名称 *"
-                      className="oa-input h-9 py-1 text-xs sm:h-8"
-                    />
-                    <input
-                      type="number"
-                      step="0.1"
-                      min={0}
-                      value={lineDraft.amountWan}
-                      onChange={(e) => setLineDraft((p) => ({ ...p, amountWan: Number(e.target.value) }))}
-                      placeholder="预签金额(万)"
-                      className="oa-input h-9 py-1 text-xs tabular-nums sm:h-8"
-                    />
-                    <select
-                      value={lineDraft.salesScene}
-                      onChange={(e) => setLineDraft((p) => ({ ...p, salesScene: e.target.value }))}
-                      className="oa-input h-9 py-1 text-xs sm:h-8"
-                    >
-                      {methodologyConfig.options.salesScenes.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="flex items-center gap-1.5">
-                      <button type="button" disabled={savingLines} onClick={() => void saveProductLine()} className="oa-btn-brand h-9 flex-1 text-xs sm:h-8">
-                        保存
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddingProductLine(false);
-                          setEditingLineId(null);
-                        }}
-                        className="oa-btn-ghost h-9 px-2.5 text-xs sm:h-8 sm:px-2"
-                      >
-                        取消
-                      </button>
-                    </div>
-                  </div>
-                )}
+              <ProjectTrackingSection
+                methodologyConfig={methodologyConfig}
+                isClosed={isClosed}
+                unupdatedDays={unupdatedDays}
+                trackerFilter={trackerFilter}
+                trackers={trackers}
+                visibleFollowLogs={visibleFollowLogs}
+                onChangeTrackerFilter={setTrackerFilter}
+                onOpenNewFollow={() => {
+                  setFollowStrategy(project.strategyPlan || '');
+                  setFollowPlan(project.nextPlan || '');
+                  setFollowText('');
+                  openFollow();
+                }}
+              />
 
-                {/* 手机端产品线卡片列表 */}
-                <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#EDF2F7] md:hidden">
-                  {productLines.map((line) => (
-                    <div key={line.id} className="space-y-1.5 px-3 py-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <span className="font-semibold text-slate-900">{line.productLine}</span>
-                          {line.ownerGroup && (
-                            <span className="ml-1.5 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] text-slate-500">
-                              {line.ownerGroup}
-                            </span>
-                          )}
-                        </div>
-                        <span className="shrink-0 font-bold tabular-nums text-[#2356D8]">
-                          ¥{Number(line.amountWan).toFixed(2)}万
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="truncate text-slate-500">{line.salesScene || '—'}</span>
-                        <div className="flex shrink-0 items-center gap-3">
-                          <button
-                            type="button"
-                            disabled={isClosed}
-                            onClick={() => {
-                              setEditingLineId(line.id);
-                              setLineDraft({
-                                ownerGroup: line.ownerGroup,
-                                productLine: line.productLine,
-                                brand: line.brand,
-                                amountWan: line.amountWan,
-                                salesScene: line.salesScene,
-                              });
-                              setAddingProductLine(true);
-                            }}
-                            className="font-medium text-[#2356D8] disabled:opacity-40"
-                          >
-                            编辑
-                          </button>
-                          <button
-                            type="button"
-                            disabled={savingLines || isClosed || productLines.length <= 1}
-                            onClick={() => deleteProductLine(line.id)}
-                            className="font-medium text-[#DC2626] disabled:opacity-30"
-                          >
-                            删除
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="hidden overflow-x-auto rounded-lg border border-[#EDF2F7] md:block">
-                  <table className="oa-table w-full text-xs">
-                    <thead>
-                      <tr>
-                        <th className="px-3 py-2">产品线归属</th>
-                        <th className="px-3 py-2">产品线</th>
-                        <th className="px-3 py-2 text-right">预签（合同）金额（万）</th>
-                        <th className="px-3 py-2">销售场景</th>
-                        <th className="px-3 py-2 text-right">操作</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {productLines.map((line) => (
-                        <tr key={line.id} className="oa-row">
-                          <td className="px-3 py-2.5 text-slate-600">{line.ownerGroup}</td>
-                          <td className="px-3 py-2.5 font-semibold text-slate-900">{line.productLine}</td>
-                          <td className="px-3 py-2.5 text-right font-bold tabular-nums text-slate-900">
-                            {Number(line.amountWan).toFixed(2)}
-                          </td>
-                          <td className="px-3 py-2.5 text-slate-500">{line.salesScene || '—'}</td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                            <div className="inline-flex items-center gap-2">
-                              <button
-                                type="button"
-                                disabled={isClosed}
-                                onClick={() => {
-                                  setEditingLineId(line.id);
-                                  setLineDraft({
-                                    ownerGroup: line.ownerGroup,
-                                    productLine: line.productLine,
-                                    brand: line.brand,
-                                    amountWan: line.amountWan,
-                                    salesScene: line.salesScene,
-                                  });
-                                  setAddingProductLine(true);
-                                }}
-                                className="text-[#2356D8] hover:underline disabled:opacity-40"
-                              >
-                                编辑
-                              </button>
-                              <button
-                                type="button"
-                                disabled={savingLines || isClosed || productLines.length <= 1}
-                                onClick={() => deleteProductLine(line.id)}
-                                className="text-[#DC2626] hover:underline disabled:opacity-30"
-                              >
-                                删除
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="mt-2.5 flex flex-wrap items-center gap-6 px-1 text-xs text-slate-600">
-                  <span>
-                    预签（合同）金额汇总（万）：
-                    <strong className="ml-1 font-bold tabular-nums text-slate-900">
-                      {productLinesTotalWan.toFixed(2)}
-                    </strong>
-                  </span>
-                  <span>
-                    当前项目预签总额（万）：
-                    <strong className="ml-1 font-bold tabular-nums text-[#2356D8]">
-                      {(project.expectedAmount / 10000).toFixed(2)}
-                    </strong>
-                  </span>
-                </div>
-              </div>
-
-              {/* 5. 项目跟踪记录（带未更新天数与跟踪人筛选，对齐图 6 区块 2） */}
-              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
-                    <span className="text-[13px] font-bold text-slate-900">项目跟踪记录</span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
-                        unupdatedDays >= 14
-                          ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
-                          : 'bg-slate-100 text-slate-500'
-                      }`}
-                    >
-                      未更新天数：{unupdatedDays}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <select
-                      value={trackerFilter}
-                      onChange={(e) => setTrackerFilter(e.target.value)}
-                      className="oa-input h-7 w-auto py-0.5 text-[11.5px]"
-                    >
-                      {trackers.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      disabled={isClosed}
-                      onClick={() => {
-                        setFollowStrategy(project.strategyPlan || '');
-                        setFollowPlan(project.nextPlan || '');
-                        setFollowText('');
-                        openFollow();
-                      }}
-                      className="oa-btn-brand h-7 px-2.5 text-[11px] disabled:opacity-40"
-                    >
-                      <Plus className="h-3 w-3" />
-                      新增跟踪
-                    </button>
-                  </div>
-                </div>
-
-                {/* 手机端项目跟踪记录时间轴卡片 */}
-                <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#EDF2F7] md:hidden">
-                  {visibleFollowLogs.length === 0 ? (
-                    <div className="px-3 py-6 text-center text-slate-400">
-                      暂无跟踪记录 · 点击「新增跟踪」记录进展
-                    </div>
-                  ) : (
-                    visibleFollowLogs.map((log) => (
-                      <div key={log.id} className="space-y-1.5 px-3 py-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
-                            {formatStageLabel(methodologyConfig, log.stage)}
-                          </span>
-                          <span className="text-[11px] tabular-nums text-slate-400">{log.date}</span>
-                        </div>
-                        {log.strategy && (
-                          <div className="text-slate-700">
-                            <span className="font-medium text-slate-400">策略：</span>
-                            {log.strategy}
-                          </div>
-                        )}
-                        <div className="text-slate-600">{log.plan || log.content}</div>
-                        {log.plan && log.content && log.plan !== log.content && (
-                          <div className="text-[11px] text-slate-400">{log.content}</div>
-                        )}
-                        <div className="pt-0.5">
-                          <AvatarChip name={log.operator} showName size="sm" />
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-
-                <div className="hidden overflow-x-auto rounded-lg border border-[#EDF2F7] md:block">
-                  <table className="oa-table w-full text-xs">
-                    <thead>
-                      <tr>
-                        <th className="whitespace-nowrap px-3 py-2">所属推进阶段</th>
-                        <th className="px-3 py-2">策略</th>
-                        <th className="px-3 py-2">计划与进展</th>
-                        <th className="whitespace-nowrap px-3 py-2">跟踪人</th>
-                        <th className="whitespace-nowrap px-3 py-2 text-right">跟踪时间</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visibleFollowLogs.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="py-6 text-center text-slate-400">
-                            暂无跟踪记录 · 点击「新增跟踪」记录阶段策略与推进计划
-                          </td>
-                        </tr>
-                      ) : (
-                        visibleFollowLogs.map((log) => (
-                          <tr key={log.id} className="oa-row">
-                            <td className="whitespace-nowrap px-3 py-2.5">
-                              <span className="inline-flex items-center rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
-                                {formatStageLabel(methodologyConfig, log.stage)}
-                              </span>
-                            </td>
-                            <td className="max-w-[220px] px-3 py-2.5 text-slate-700">
-                              {log.strategy || '—'}
-                            </td>
-                            <td className="max-w-[260px] px-3 py-2.5 text-slate-600">
-                              <div>{log.plan || log.content}</div>
-                              {log.plan && log.content && log.plan !== log.content && (
-                                <div className="mt-0.5 text-[11px] text-slate-400">{log.content}</div>
-                              )}
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5">
-                              <AvatarChip name={log.operator} showName size="sm" />
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-slate-400">
-                              {log.date}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* 6. 报价单（按现有报价体系与价格毛利审批体系进行，严格对齐图 6 红字批注） */}
-              {priceGateEnabled && (<div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
-                    <span className="text-[13px] font-bold text-slate-900">报价单</span>
-                    {priceGateEnabled && (
-                      <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
-                        价格毛利审批
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <SearchPillInput
-                      value={quoteSearch}
-                      onChange={setQuoteSearch}
-                      placeholder="请输入报价单号"
-                      widthClass="w-36 sm:w-44"
-                    />
-                    {(project.items || []).length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setShowQuoteItems((v) => !v)}
-                        className="oa-btn-ghost h-8 px-2.5 text-[11px] sm:h-7"
-                      >
-                        设备明细（{(project.items || []).length}）
-                      </button>
-                    )}
-                    {priceGateEnabled && (
-                      <button
-                        type="button"
-                        onClick={launchPriceApproval}
-                        disabled={isClosed || project.stage === '合同签约'}
-                        className="oa-btn-brand h-8 px-2.5 text-[11px] sm:h-7"
-                      >
-                        <Plus className="h-3 w-3" />
-                        发起报价 / 价审
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {expenseMarginSummary && (() => {
-                  const marginDrop =
-                    Math.round(
-                      (expenseMarginSummary.approvedGrossMarginPct -
-                        expenseMarginSummary.realizedNetMarginPct) *
-                        10
-                    ) / 10;
-                  const isOverBudget = expenseMarginSummary.budgetUsagePct > 100;
-                  const isHealthyNet =
-                    expenseMarginSummary.realizedNetMarginPct >=
-                    expenseMarginSummary.approvedGrossMarginPct - 3;
-                  return (
-                    <div className="-mx-4 mb-3 border-y border-[#EDF2F7] bg-[#FAFBFD] px-4 py-2.5 text-[11.5px] tabular-nums">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-                          <div>
-                            <div className="text-[10px] text-slate-400">核准预估毛利</div>
-                            <div className="mt-0.5 font-bold text-[#2356D8]">
-                              {expenseMarginSummary.approvedGrossMarginPct.toFixed(1)}%
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-400">实报费用 / 预算</div>
-                            <div className="mt-0.5 flex items-center gap-1.5 font-semibold text-slate-800">
-                              <span>
-                                ¥{expenseMarginSummary.actualReimbursedTotal.toLocaleString('zh-CN')}
-                              </span>
-                              <span className="font-normal text-slate-400">
-                                / ¥{expenseMarginSummary.approvedExpenseBudget.toLocaleString('zh-CN')}
-                              </span>
-                              <span
-                                className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold ${
-                                  isOverBudget
-                                    ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
-                                    : expenseMarginSummary.budgetUsagePct >= 80
-                                    ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
-                                    : 'bg-slate-100 text-slate-600'
-                                }`}
-                              >
-                                费耗 {expenseMarginSummary.budgetUsagePct.toFixed(0)}%
-                              </span>
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-400">费用冲减后净毛利</div>
-                            <div className="mt-0.5 flex items-center gap-1.5">
-                              <strong className={isHealthyNet ? 'text-[#0F8A5F]' : 'text-[#DC2626]'}>
-                                {expenseMarginSummary.realizedNetMarginPct.toFixed(1)}%
-                              </strong>
-                              {marginDrop > 0 && (
-                                <span className="text-[10.5px] font-medium text-slate-500">
-                                  (-{marginDrop.toFixed(1)}pt)
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex min-w-[140px] flex-1 items-center gap-2 sm:max-w-[200px]">
-                          <div className="relative h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
-                            <div
-                              className="absolute inset-y-0 left-0 rounded-full bg-[#C7D8FE]"
-                              style={{
-                                width: `${Math.min(100, Math.max(0, (expenseMarginSummary.approvedGrossMarginPct / 40) * 100))}%`,
-                              }}
-                            />
-                            <div
-                              className={`absolute inset-y-0 left-0 rounded-full transition-all duration-300 ${
-                                isHealthyNet ? 'bg-[#0F8A5F]' : 'bg-[#DC2626]'
-                              }`}
-                              style={{
-                                width: `${Math.min(100, Math.max(0, (expenseMarginSummary.realizedNetMarginPct / 40) * 100))}%`,
-                              }}
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* 手机端报价单卡片列表 */}
-                <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7] md:hidden">
-                  {filteredQuotes.length === 0 ? (
-                    <div className="px-3 py-6 text-center text-slate-400">
-                      暂无关联报价审批单 · 点击「发起报价 / 价审」提交
-                    </div>
-                  ) : (
-                    filteredQuotes.map((r) => (
-                      <div key={r.id} className="space-y-1.5 px-3 py-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="font-semibold text-slate-900">{r.title}</div>
-                            <div className="mt-1 flex items-center gap-2">
-                              <CodeChip value={r.code} copyable={false} />
-                              <span className="text-[11px] tabular-nums text-slate-400">{r.date}</span>
-                            </div>
-                          </div>
-                          <StatusBadge value={r.status} />
-                        </div>
-                        <div className="flex items-center justify-between rounded-lg bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] tabular-nums">
-                          <span>
-                            报价 <strong className="text-slate-900">¥{(r.amount || 0).toLocaleString('zh-CN')}</strong>
-                          </span>
-                          <span className="font-semibold text-[#0F8A5F]">
-                            毛利率 {r.marginRate === undefined ? '已隐藏' : `${r.marginRate}%`}
-                          </span>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-
-                <div className="hidden overflow-x-auto border-t border-[#EDF2F7] md:block">
-                  <table className="oa-table w-full text-xs">
-                    <thead>
-                      <tr>
-                        <th className="px-3 py-2">报价 / 审批单号</th>
-                        <th className="px-3 py-2">报价名称</th>
-                        <th className="px-3 py-2 text-right">报价金额</th>
-                        <th className="px-3 py-2 text-right">毛利率</th>
-                        <th className="px-3 py-2">提交日期</th>
-                        <th className="px-3 py-2 text-right">状态</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredQuotes.length === 0 ? (
-                        <tr>
-                          <td colSpan={6} className="py-6 text-center text-slate-400">
-                            暂无关联报价审批单，点击右上角「发起报价 / 价审」提交
-                          </td>
-                        </tr>
-                      ) : (
-                        filteredQuotes.map((r) => (
-                          <tr key={r.id} className="oa-row">
-                            <td className="px-3 py-2.5">
-                              <CodeChip value={r.code} copyable={false} />
-                            </td>
-                            <td className="px-3 py-2.5 font-medium text-slate-800">{r.title}</td>
-                            <td className="px-3 py-2.5 text-right">
-                              <AmountCell value={r.amount || 0} />
-                            </td>
-                            <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-[#0F8A5F]">
-                              {r.marginRate === undefined ? '已隐藏' : `${r.marginRate}%`}
-                            </td>
-                            <td className="px-3 py-2.5 tabular-nums text-slate-400">{r.date}</td>
-                            <td className="px-3 py-2.5 text-right">
-                              <StatusBadge value={r.status} />
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-
-                <AnimatePresence initial={false}>
-                  {showQuoteItems && (project.items || []).length > 0 && (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                      className="mt-3 overflow-hidden border-t border-[#EDF2F7] pt-2"
-                    >
-                      <div className="overflow-x-auto">
-                        <table className="oa-table w-full text-xs">
-                          <thead>
-                            <tr>
-                              <th className="px-3 py-2">产品与规格</th>
-                              <th className="px-3 py-2">品牌</th>
-                              <th className="px-3 py-2 text-right">数量</th>
-                              <th className="px-3 py-2 text-right">含税单价</th>
-                              <th className="px-3 py-2 text-right">小计</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {(project.items || []).map((it) => (
-                              <tr key={it.id} className="oa-row">
-                                <td className="px-3 py-2">
-                                  <div className="font-semibold text-slate-900">{it.productName}</div>
-                                  <div className="font-mono text-[10.5px] text-slate-400">{it.model}</div>
-                                </td>
-                                <td className="px-3 py-2">
-                                  <VendorLogo brand={it.brand} size="xs" showName />
-                                </td>
-                                <td className="px-3 py-2 text-right tabular-nums">{it.qty}</td>
-                                <td className="px-3 py-2 text-right">
-                                  <AmountCell value={it.unitPrice} />
-                                </td>
-                                <td className="px-3 py-2 text-right font-semibold">
-                                  <AmountCell value={it.qty * it.unitPrice} />
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-
-                <QuoteBomImporterAndDiff
-                  projectId={project.id}
-                  brand={project.brand}
-                  currentItems={project.items || []}
-                  allProjects={remoteProjects || projects}
-                  currentUserName={user?.name}
-                  disabled={isClosed}
-                  onApplyBom={handleApplyBomItems}
-                  onNotify={(msg, tone) => pushToast(msg, tone || 'info')}
-                />
-              </div>)}
-
-              {/* 招投标保证金与同类赢单参考统一单层白卡（按需展开，零多层嵌套） */}
-              <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] [&>*:first-child]:border-t-0">
-                <ProjectBiddingDepositCard
-                  projectId={project.id}
-                  projectCode={project.code}
-                  projectName={project.name}
-                  customerName={project.customerName}
-                  brand={project.brand}
-                  expectedAmount={project.expectedAmount}
-                  items={project.items}
-                  onNotify={(msg, tone) => pushToast(msg, tone || 'info')}
-                />
-
-                <InlineCaseRecommendCard
-                  projectId={project.id}
-                  brand={project.brand}
-                  industry={matchedCustomer?.industry1}
-                  projectName={project.name}
-                  onApplyBom={
-                    isClosed
-                      ? undefined
-                      : (bomItems, caseTitle) => handleApplyBomItems(bomItems, 'replace', caseTitle)
-                  }
-                />
-              </div>
-
-              {/* 7. 赢单 / 丢单总结（对齐图 6 区块 4） */}
-              <fieldset disabled={savingClosing || Boolean(project.closingSummary)} className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
-                    <span className="text-[13px] font-bold text-slate-900">赢单/丢单总结</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleSubmitClosing()}
-                    className="oa-btn-brand h-7 px-3 text-[11px]"
-                  >
-                    {project.closingSummary ? '已归档' : savingClosing ? '保存中...' : '保存结项总结'}
-                  </button>
-                </div>
-
-                <div className="mb-3 flex flex-wrap items-center gap-6">
-                  <span className="font-medium text-slate-600">
-                    <span className="mr-0.5 text-[#DC2626]">*</span>项目结果：
-                  </span>
-                  <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-800">
-                    <input
-                      type="radio"
-                      name={`close-result-${project.id}`}
-                      checked={closingDraft.result === 'win'}
-                      onChange={() =>
-                        setClosingDraft((p) => ({ ...p, result: 'win', statusDesc: '已签约' }))
-                      }
-                      className="text-[#2356D8]"
-                    />
-                    <span>作为赢单结束</span>
-                  </label>
-                  <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-800">
-                    <input
-                      type="radio"
-                      name={`close-result-${project.id}`}
-                      checked={closingDraft.result === 'loss'}
-                      onChange={() =>
-                        setClosingDraft((p) => ({
-                          ...p,
-                          result: 'loss',
-                          statusDesc: '已丢单',
-                          lossReason:
-                            p.lossReason || methodologyConfig.options.lossReasons[0] || '',
-                        }))
-                      }
-                      className="text-[#DC2626]"
-                    />
-                    <span>作为丢单结束</span>
-                  </label>
-                </div>
-
-                <div className="space-y-3 border-t border-[#EDF2F7] pt-3">
-                  {closingDraft.result === 'win' ? (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <div>
-                        <label className="mb-1 block font-medium text-slate-600">
-                          <span className="mr-0.5 text-[#DC2626]">*</span>状态描述
-                        </label>
-                        <select
-                          value={closingDraft.statusDesc}
-                          onChange={(e) =>
-                            setClosingDraft((p) => ({ ...p, statusDesc: e.target.value }))
-                          }
-                          className="oa-input bg-white"
-                        >
-                          <option value="已签约">已签约</option>
-                          <option value="已中标待签">已中标待签</option>
-                          <option value="已回款结项">已回款结项</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="mb-1 block font-medium text-slate-600">
-                          <span className="mr-0.5 text-[#DC2626]">*</span>实际签约金额(w)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={closingDraft.actualSignAmountWan ?? ''}
-                          onChange={(e) =>
-                            setClosingDraft((p) => ({
-                              ...p,
-                              actualSignAmountWan: e.target.value ? Number(e.target.value) : undefined,
-                            }))
-                          }
-                          placeholder="请输入万元数"
-                          className="oa-input bg-white tabular-nums"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block font-medium text-slate-600">
-                          <span className="mr-0.5 text-[#DC2626]">*</span>实际签约日期
-                        </label>
-                        <input
-                          type="date"
-                          value={closingDraft.actualSignDate || ''}
-                          onChange={(e) =>
-                            setClosingDraft((p) => ({ ...p, actualSignDate: e.target.value }))
-                          }
-                          className="oa-input bg-white"
-                        />
-                      </div>
-                    </div>
-                  ) : (
-                    <div>
-                      <label className="mb-1 block font-medium text-slate-600">
-                        <span className="mr-0.5 text-[#DC2626]">*</span>丢单原因
-                      </label>
-                      <select
-                        value={closingDraft.lossReason || ''}
-                        onChange={(e) =>
-                          setClosingDraft((p) => ({ ...p, lossReason: e.target.value }))
-                        }
-                        className="oa-input bg-white"
-                      >
-                        {methodologyConfig.options.lossReasons.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <div>
-                    <div className="mb-1 flex items-center justify-between">
-                      <label className="font-medium text-slate-600">说明</label>
-                      <span className="text-[11px] tabular-nums text-slate-400">
-                        {(closingDraft.remark || '').length} / 1000
-                      </span>
-                    </div>
-                    <textarea
-                      rows={3}
-                      maxLength={1000}
-                      value={closingDraft.remark || ''}
-                      onChange={(e) => setClosingDraft((p) => ({ ...p, remark: e.target.value }))}
-                      placeholder="请输入赢单关键经验或丢单复盘说明..."
-                      className="oa-input bg-white"
-                    />
-                  </div>
-                  {closingDraft.result === 'win' && (
-                    <div className="pt-1">
-                      <WinCaseIngestCheckbox
-                        checked={ingestWinToKb}
-                        disabled={savingClosing || Boolean(project.closingSummary)}
-                        onChange={setIngestWinToKb}
-                      />
-                    </div>
-                  )}
-                </div>
-              </fieldset>
-
-              {/* 铁三角产出概要（仅铁三角项目保留） */}
-              {isIronActive && (
-                <DrawerSection
-                  title="铁三角产出"
-                  icon={<Users className="h-3.5 w-3.5" />}
-                  tone="indigo"
-                  badge={
-                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#3730A3] ring-1 ring-indigo-200/80">
-                      {project.ironTriangleCode || project.code}
-                    </span>
-                  }
-                >
-                  <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-12">
-                    <div className={`grid grid-cols-2 divide-y divide-[#E8EEF5] sm:grid-cols-4 sm:divide-x sm:divide-y-0 ${kaTargetWan > 0 ? 'lg:col-span-8' : 'lg:col-span-12'}`}>
-                      <div className="px-3 py-1 first:pl-0">
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#4338CA]" aria-hidden="true" />
-                          内部教练
-                        </div>
-                        <div className="mt-1.5 inline-flex items-baseline gap-1 text-[17px] font-semibold leading-none tabular-nums text-[#3730A3]">
-                          <FormattedMetricValue value={liveCoachCount} />
-                          <span className="text-[11px] font-medium text-slate-400">位</span>
-                        </div>
-                      </div>
-                      <div className="px-3 py-1">
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" aria-hidden="true" />
-                          品牌线
-                        </div>
-                        <div className="mt-1.5 inline-flex items-baseline gap-1 text-[17px] font-semibold leading-none tabular-nums text-[#1D46B8]">
-                          <FormattedMetricValue value={liveBrandLines} />
-                          <span className="text-[11px] font-medium text-slate-400">条</span>
-                        </div>
-                      </div>
-                      <div className="px-3 py-1">
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#0F8A5F]" aria-hidden="true" />
-                          归档凭证
-                        </div>
-                        <div className="mt-1.5 inline-flex items-baseline text-[17px] font-semibold leading-none tabular-nums text-[#0F8A5F]">
-                          <FormattedMetricValue value={`${archivedEvidencesCount}/${allEvidences.length}`} />
-                        </div>
-                      </div>
-                      <div className="px-3 py-1">
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-                          <span className="h-1.5 w-1.5 rounded-full bg-slate-400" aria-hidden="true" />
-                          POC 会议
-                        </div>
-                        <div className="mt-1.5 inline-flex items-baseline gap-1 text-[17px] font-semibold leading-none tabular-nums text-slate-900">
-                          <FormattedMetricValue value={`${pocDoneCount}/3`} />
-                          <span className="text-[11px] font-medium text-slate-400">场</span>
-                        </div>
-                      </div>
-                    </div>
-                    {kaTargetWan > 0 && <div className="border-t border-[#EDF2F7] pt-3 lg:col-span-4 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
-                      <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                        <span className="text-slate-500">客户年度达成</span>
-                        <span className="font-bold tabular-nums text-slate-900">
-                          ¥{liveAnnualOutputWan.toFixed(1)}万 / ¥{kaTargetWan}万 ({kaTargetPct}%)
-                        </span>
-                      </div>
-                      <BulletBar
-                        value={kaTargetPct}
-                        target={100}
-                        color={kaTargetPct >= 100 ? '#0F8A5F' : '#2356D8'}
-                        height={7}
-                      />
-                    </div>}
-                  </div>
-                </DrawerSection>
-              )}
+              <ProjectQuotesAndClosingSection
+                project={project}
+                methodologyConfig={methodologyConfig}
+                isClosed={isClosed}
+                priceGateEnabled={priceGateEnabled}
+                quoteSearch={quoteSearch}
+                onChangeQuoteSearch={setQuoteSearch}
+                showQuoteItems={showQuoteItems}
+                onToggleQuoteItems={() => setShowQuoteItems((v) => !v)}
+                onLaunchPriceApproval={launchPriceApproval}
+                expenseMarginSummary={expenseMarginSummary}
+                filteredQuotes={filteredQuotes}
+                allProjects={remoteProjects || projects}
+                currentUserName={user?.name}
+                matchedIndustry={matchedCustomer?.industry1}
+                onApplyBomItems={handleApplyBomItems}
+                onNotify={(msg, tone) => pushToast(msg, tone || 'info')}
+                closingDraft={closingDraft}
+                onChangeClosingDraft={setClosingDraft}
+                savingClosing={savingClosing}
+                ingestWinToKb={ingestWinToKb}
+                onChangeIngestWinToKb={setIngestWinToKb}
+                onSubmitClosing={() => void handleSubmitClosing()}
+                isIronActive={isIronActive}
+                liveCoachCount={liveCoachCount}
+                liveBrandLines={liveBrandLines}
+                archivedEvidencesCount={archivedEvidencesCount}
+                allEvidencesCount={allEvidences.length}
+                pocDoneCount={pocDoneCount}
+                kaTargetWan={kaTargetWan}
+                liveAnnualOutputWan={liveAnnualOutputWan}
+                kaTargetPct={kaTargetPct}
+              />
             </div>
           )}
 
@@ -4465,1233 +3037,191 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               />
             ))}
 
-          {/* ==================== TAB 3: 日报记录 ==================== */}
           {dailyEnabled && topTab === 'reports' && (
-            <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
-                  <span className="text-[13px] font-bold text-slate-900">
-                    关联日报记录（{relatedReports.length} 条）
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  disabled={isClosed}
-                  onClick={() =>
-                    void handleSyncPlanToDaily(
-                      project.nextPlan || ''
-                    )
-                  }
-                  className="oa-btn-brand h-7 px-2.5 text-[11px]"
-                >
-                  <CalendarCheck2 className="h-3 w-3" />
-                  同步当前计划到今日日报
-                </button>
-              </div>
-              <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
-                {relatedReports.length === 0 ? (
-                  <div className="py-10 text-center text-slate-400">暂无关联日报记录</div>
-                ) : (
-                  relatedReports.map((r) => (
-                    <div key={r.id} className="py-3">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <div className="flex items-center gap-2">
-                          <AvatarChip name={r.owner} showName size="sm" />
-                          <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
-                            {r.workType}
-                          </span>
-                        </div>
-                        <span className="tabular-nums text-slate-400">{r.date}</span>
-                      </div>
-                      <div className="mt-1.5 font-medium text-slate-800">{r.plan}</div>
-                      <div className="mt-1 text-slate-600">{r.result}</div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+            <ProjectReportsTab
+              relatedReports={relatedReports}
+              nextPlan={project.nextPlan || ''}
+              isClosed={isClosed}
+              onSyncPlanToDaily={(text) => void handleSyncPlanToDaily(text)}
+            />
           )}
 
-          {/* ==================== TAB 4: 历史项目（同客户全量项目切换） ==================== */}
           {topTab === 'history' && (
-            <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
-              <div className="mb-3 flex items-center gap-2">
-                <History className="h-4 w-4 text-[#2356D8]" />
-                <span className="text-[13px] font-bold text-slate-900">
-                  {project.customerName} · 历史及关联项目（{historicalProjects.length} 个）
-                </span>
-              </div>
-              {historicalProjects.length === 0 ? (
-                <div className="py-10 text-center text-slate-400">该客户暂无其他历史项目</div>
-              ) : (
-                <>
-                  <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#EDF2F7] md:hidden">
-                    {historicalProjects.map((hp) => (
-                      <button
-                        key={hp.id}
-                        type="button"
-                        onClick={() => {
-                          setViewingId(hp.id);
-                          setTopTab('info');
-                        }}
-                        className="flex w-full flex-col gap-1.5 px-3 py-3 text-left transition active:bg-[#F5F8FF]"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="font-semibold text-slate-900">{hp.name}</span>
-                          <StatusBadge value={hp.projectStatus} />
-                        </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
-                          <div className="flex items-center gap-1.5">
-                            <CodeChip value={hp.code} copyable={false} />
-                            <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
-                              {formatStageLabel(methodologyConfig, hp.stage)}
-                            </span>
-                          </div>
-                          <span className="font-bold text-slate-900">
-                            ¥{(hp.expectedAmount / 10000).toFixed(1)}万 · {hp.salesOwner}
-                          </span>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="hidden overflow-x-auto rounded-lg border border-[#EDF2F7] md:block">
-                    <table className="oa-table w-full text-xs">
-                      <thead>
-                        <tr>
-                          <th className="px-3 py-2">项目编号</th>
-                        <th className="px-3 py-2">项目名称</th>
-                        <th className="px-3 py-2">阶段</th>
-                        <th className="px-3 py-2 text-right">金额(万)</th>
-                        <th className="px-3 py-2">负责人</th>
-                        <th className="px-3 py-2 text-right">状态</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {historicalProjects.map((hp) => (
-                        <tr
-                          key={hp.id}
-                          onClick={() => {
-                            setViewingId(hp.id);
-                            setTopTab('info');
-                          }}
-                          className="oa-row cursor-pointer"
-                        >
-                          <td className="px-3 py-2.5">
-                            <CodeChip value={hp.code} copyable={false} />
-                          </td>
-                          <td className="px-3 py-2.5 font-semibold text-slate-900 hover:text-[#2356D8]">
-                            {hp.name}
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <span className="inline-flex items-center rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
-                              {formatStageLabel(methodologyConfig, hp.stage)}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2.5 text-right font-bold tabular-nums">
-                            {(hp.expectedAmount / 10000).toFixed(1)}
-                          </td>
-                          <td className="px-3 py-2.5 text-slate-600">{hp.salesOwner}</td>
-                          <td className="px-3 py-2.5 text-right">
-                            <StatusBadge value={hp.projectStatus} />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  </div>
-                </>
-              )}
-            </div>
+            <ProjectHistoryTab
+              customerName={project.customerName}
+              historicalProjects={historicalProjects}
+              methodologyConfig={methodologyConfig}
+              onSelectProject={(hpId) => {
+                setViewingId(hpId);
+                setTopTab('info');
+              }}
+            />
           )}
 
-          {/* ==================== TAB 5: 合同与交付联动 ==================== */}
           {topTab === 'linkage' && (API_MODE !== 'remote' || contractEnabled) && (
-            <div className="space-y-3 rounded-xl border border-[#E2E8F0] bg-white p-4">
-              {API_MODE === 'remote' ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Link className="oa-btn-ghost h-8 text-xs" to="/application/commerce/contractsOverview">合同台账</Link>
-                  {isFeatureEnabled('consign.pmpDelivery') && <>
-                    <Link className="oa-btn-ghost h-8 text-xs" to="/application/consign/projectTestOverview">项目测试</Link>
-                    <Link className="oa-btn-ghost h-8 text-xs" to="/application/consign/projectDeliveryOverview">项目交付</Link>
-                  </>}
-                  {isFeatureEnabled('synergy.expense') && <Link className="oa-btn-ghost h-8 text-xs" to="/application/synergy/application-list/lx_expense_account">费用报销</Link>}
-                  {isFeatureEnabled('consign.ticket400') && <Link className="oa-btn-ghost h-8 text-xs" to="/application/consign/serviceManagementOverview">服务工单</Link>}
-                  <button type="button" className="oa-btn-ghost ml-auto h-8 text-xs"
-                    onClick={() => setContractRefresh((n) => n + 1)}>刷新</button>
-                  {project.stage === '项目中标' && !isClosed && contractState === 'ready' && !relatedContracts.length && (
-                    <button type="button" className="oa-btn-brand h-8 text-xs" onClick={() => {
-                      setContractTitle(project.name + '销售合同');
-                      setPaymentDays('');
-                      setContractOpen(true);
-                    }}>发起合同审批</button>
-                  )}
-                </div>
-              ) : (
-                <div className="no-scrollbar -mx-1 overflow-x-auto px-1">
-                  <SegmentedTabs
-                    layoutId="prj-linkage-subtab"
-                    value={linkageSubTab}
-                    onChange={(v) => setLinkageSubTab(v as LinkageSubTab)}
-                    className="!flex-nowrap w-max"
-                    options={[
-                      { value: 'contract', label: '销售合同', count: relatedContracts.length },
-                      { value: 'test', label: '项目测试', count: relatedTests.length },
-                      { value: 'delivery', label: '项目交付', count: relatedDeliveries.length },
-                      { value: 'expense', label: '费用报销', count: relatedExpenses.length },
-                      { value: 'service', label: '服务工单', count: relatedServices.length },
-                    ]}
-                  />
-                </div>
-              )}
-
-              {linkageSubTab === 'contract' && (
-                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
-                <table className="oa-table min-w-[460px] text-xs">
-                  <thead>
-                    <tr>
-                      <th className="px-3 py-2">合同号</th>
-                      <th className="px-3 py-2">标题</th>
-                      <th className="px-3 py-2 text-right">金额</th>
-                      <th className="px-3 py-2 text-right">状态</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {API_MODE === 'remote' && contractState === 'loading' ? (
-                      <TableSkeletonRows cols={4} rows={3} />
-                    ) : API_MODE === 'remote' && contractState !== 'ready' ? (
-                      <tr><td colSpan={4} className="py-6 text-center text-slate-500">
-                        合同读取失败，请点击右上角刷新重试
-                      </td></tr>
-                    ) : relatedContracts.length === 0 ? (
-                      <tr><td colSpan={4} className="py-6 text-center text-slate-400">暂无关联销售合同</td></tr>
-                    ) : (
-                      relatedContracts.map((c) => (
-                        <tr key={c.id} className="oa-row">
-                          <td className="px-3 py-2"><CodeChip value={c.code} copyable={false} /></td>
-                          <td className="px-3 py-2 font-medium">{c.title}</td>
-                          <td className="px-3 py-2 text-right"><AmountCell value={c.amount || 0} /></td>
-                          <td className="px-3 py-2 text-right"><StatusBadge value={c.status} /></td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-                </div>
-              )}
-
-              {linkageSubTab === 'test' && (
-                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
-                <table className="oa-table min-w-[460px] text-xs">
-                  <thead>
-                    <tr>
-                      <th className="px-3 py-2">测试单号</th>
-                      <th className="px-3 py-2">POC / 测试名称</th>
-                      <th className="px-3 py-2 text-right">进度</th>
-                      <th className="px-3 py-2 text-right">状态</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {relatedTests.length === 0 ? (
-                      <tr><td colSpan={4} className="py-6 text-center text-slate-400">暂无关联项目测试记录</td></tr>
-                    ) : (
-                      relatedTests.map((t) => (
-                        <tr key={t.id} className="oa-row">
-                          <td className="px-3 py-2"><CodeChip value={t.code} copyable={false} /></td>
-                          <td className="px-3 py-2 font-medium">{t.title}</td>
-                          <td className="px-3 py-2 text-right font-semibold tabular-nums">{t.progress || 0}%</td>
-                          <td className="px-3 py-2 text-right"><StatusBadge value={t.status} /></td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-                </div>
-              )}
-
-              {linkageSubTab === 'delivery' && (
-                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
-                <table className="oa-table min-w-[460px] text-xs">
-                  <thead>
-                    <tr>
-                      <th className="px-3 py-2">交付单号</th>
-                      <th className="px-3 py-2">名称</th>
-                      <th className="px-3 py-2 text-right">完成度</th>
-                      <th className="px-3 py-2 text-right">状态</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {relatedDeliveries.length === 0 ? (
-                      <tr><td colSpan={4} className="py-6 text-center text-slate-400">暂无关联 PMP 交付任务</td></tr>
-                    ) : (
-                      relatedDeliveries.map((d) => (
-                        <tr key={d.id} className="oa-row">
-                          <td className="px-3 py-2"><CodeChip value={d.code} copyable={false} /></td>
-                          <td className="px-3 py-2 font-medium">{d.title}</td>
-                          <td className="px-3 py-2 text-right font-semibold tabular-nums">{d.progress || 0}%</td>
-                          <td className="px-3 py-2 text-right"><StatusBadge value={d.status} /></td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-                </div>
-              )}
-
-              {linkageSubTab === 'expense' && (
-                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
-                <table className="oa-table min-w-[460px] text-xs">
-                  <thead>
-                    <tr>
-                      <th className="px-3 py-2">报销单号</th>
-                      <th className="px-3 py-2">费用事由</th>
-                      <th className="px-3 py-2 text-right">金额</th>
-                      <th className="px-3 py-2 text-right">状态</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {relatedExpenses.length === 0 ? (
-                      <tr><td colSpan={4} className="py-6 text-center text-slate-400">暂无关联项目费用报销</td></tr>
-                    ) : (
-                      relatedExpenses.map((ex) => (
-                        <tr key={ex.id} className="oa-row">
-                          <td className="px-3 py-2 font-mono text-[11px] text-[#1D46B8]">{String(ex.code || ex.id)}</td>
-                          <td className="px-3 py-2 font-medium text-slate-800">{String(ex.title || ex.type || '项目差旅与招待')}</td>
-                          <td className="px-3 py-2 text-right"><AmountCell value={Number(ex.amount || 0)} /></td>
-                          <td className="px-3 py-2 text-right"><StatusBadge value={String(ex.status || '审批完成')} /></td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-                </div>
-              )}
-
-              {linkageSubTab === 'service' && (
-                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
-                <table className="oa-table min-w-[460px] text-xs">
-                  <thead>
-                    <tr>
-                      <th className="px-3 py-2">工单号</th>
-                      <th className="px-3 py-2">问题标题</th>
-                      <th className="px-3 py-2">来源</th>
-                      <th className="px-3 py-2 text-right">状态</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {relatedServices.length === 0 ? (
-                      <tr><td colSpan={4} className="py-6 text-center text-slate-400">暂无关联服务工单</td></tr>
-                    ) : (
-                      relatedServices.map((sv) => (
-                        <tr key={sv.id} className="oa-row">
-                          <td className="px-3 py-2"><CodeChip value={sv.code} copyable={false} /></td>
-                          <td className="px-3 py-2 font-medium">{sv.title}</td>
-                          <td className="px-3 py-2 text-slate-500">{sv.ticketSource || '400热线'}</td>
-                          <td className="px-3 py-2 text-right"><StatusBadge value={sv.status} /></td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-                </div>
-              )}
-            </div>
+            <ProjectLinkageTab
+              project={project}
+              isClosed={isClosed}
+              linkageSubTab={linkageSubTab}
+              onChangeSubTab={setLinkageSubTab}
+              contractState={contractState}
+              relatedContracts={relatedContracts}
+              relatedTests={relatedTests}
+              relatedDeliveries={relatedDeliveries}
+              relatedExpenses={relatedExpenses}
+              relatedServices={relatedServices}
+              isFeatureEnabled={isFeatureEnabled}
+              onRefreshContracts={() => setContractRefresh((n) => n + 1)}
+              onOpenStartContract={() => {
+                setContractTitle(project.name + '销售合同');
+                setPaymentDays('');
+                setContractOpen(true);
+              }}
+            />
           )}
           </motion.div>
           </AnimatePresence>
         </div>
       </Drawer>
 
-      {contractEnabled && <Modal open={contractOpen} title="发起合同审批"
-        onClose={() => { if (!startingContract) setContractOpen(false); }}
-        footer={<button className="oa-btn-brand text-xs" type="button"
-          disabled={startingContract || !contractTitle.trim() || !/^\d+$/.test(paymentDays)}
-          onClick={async () => {
-            setStartingContract(true);
-            try {
-              await startProjectContract(project, contractTitle, Number(paymentDays));
-              setContractOpen(false);
-              setContractRefresh((n) => n + 1);
-              pushToast('已发起合同审批', 'success');
-            } catch {
-              pushToast('合同未提交，请核对客户、金额和审批状态', 'warning');
-            } finally {
-              setStartingContract(false);
-            }
-          }}>{startingContract ? '提交中...' : '提交审批'}</button>}>
-        <div className="space-y-3 text-xs">
-          <div className="flex justify-between"><span>{project.customerName}</span><AmountCell value={project.expectedAmount} /></div>
-          <label className="block">合同名称<input className="oa-input mt-1" value={contractTitle}
-            onChange={(e) => setContractTitle(e.currentTarget.value)} /></label>
-          <label className="block">账期（天）<input className="oa-input mt-1" type="number" min={0}
-            value={paymentDays} onChange={(e) => setPaymentDays(e.currentTarget.value)} /></label>
-        </div>
-      </Modal>}
-
-      {/* 项目诊断助手弹窗 */}
-      <Modal
-        open={diagAssistantOpen}
-        onClose={() => setDiagAssistantOpen(false)}
-        title={`项目诊断助手 · ${project.name}`}
-        maxWidthClass="max-w-xl"
-        footer={
-          <>
-            <button type="button" onClick={() => setDiagAssistantOpen(false)} className="oa-btn-ghost text-xs">
-              关闭
-            </button>
-            <button
-              type="button"
-              disabled={isClosed}
-              onClick={async () => {
-                if (!await persistFields(
-                  {
-                    riskDetail: diagSuggestions.riskTxt,
-                    strategyPlan: diagSuggestions.stratTxt,
-                    nextPlan: diagSuggestions.planTxt,
-                  }
-                )) return;
-
-                pushToast('已应用诊断建议至项目风险、策略与下一步计划', 'success');
-                setDiagAssistantOpen(false);
-              }}
-              className="oa-btn-brand text-xs"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              一键填入诊断区
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-3 text-xs">
-          <div className="rounded-xl border border-amber-200 bg-amber-50/45 p-3">
-            <div className="font-bold text-[#92400E]">项目风险识别</div>
-            <p className="mt-1 leading-relaxed text-slate-700">{diagSuggestions.riskTxt}</p>
-          </div>
-          <div className="rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/50 p-3">
-            <div className="font-bold text-[#1D46B8]">赢单策略建议</div>
-            <p className="mt-1 leading-relaxed text-slate-700">{diagSuggestions.stratTxt}</p>
-          </div>
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/45 p-3">
-            <div className="font-bold text-[#0F8A5F]">下一步行动计划</div>
-            <p className="mt-1 leading-relaxed text-slate-700">{diagSuggestions.planTxt}</p>
-          </div>
-        </div>
-      </Modal>
-
-      {/* 新增项目跟踪记录弹窗（策略 + 计划 + 说明 + 同步日报） */}
-      <Modal
-        open={followOpen}
-        onClose={() => setFollowOpen(false)}
-        title={`新增项目跟踪记录（${formatStageLabel(methodologyConfig, customStageCfg.stageKey)}）`}
-        footer={
-          <>
-            <button type="button" onClick={() => setFollowOpen(false)} className="oa-btn-ghost text-xs">
-              取消
-            </button>
-            <button
-              type="button"
-              disabled={savingFollow}
-              onClick={async () => {
-                if (!followText.trim() && !followPlan.trim() && !followStrategy.trim()) {
-                  pushToast('请填写跟踪内容', 'warning');
-                  return;
-                }
-                const newLog = {
-                  id: followId.current,
-                  strategy: followStrategy.trim(),
-                  plan: followPlan.trim(),
-                  content: followText.trim() || followPlan.trim() || followStrategy.trim(),
-                  syncDailyReport: dailyEnabled && syncDaily,
-                };
-                if (API_MODE === 'remote') {
-                  if (savingFollow) return;
-                  setSavingFollow(true);
-                  try {
-                    const log = await saveProjectFollow(project.id, newLog);
-                    applyProjectPatch({
-                      strategyPlan: log.strategy || project.strategyPlan,
-                      nextPlan: log.plan || project.nextPlan,
-                      lastFollowAt: log.date, stagnantDays: 0,
-                      followCount: project.followCount + 1,
-                      followLogs: [log, ...(project.followLogs || [])],
-                    });
-                    if (log.syncDailyReport) setReportRefresh((n) => n + 1);
-                    pushToast(log.syncDailyReport ? '已保存跟踪记录并同步日报' : '已保存跟踪记录', 'success');
-                    setFollowOpen(false);
-                  } catch {
-                    pushToast('跟踪记录未保存，请重试', 'warning');
-                  } finally {
-                    setSavingFollow(false);
-                  }
-                  return;
-                }
-                addProjectFollowLog(project.id, followText, dailyEnabled && syncDaily, {
-                  strategy: followStrategy,
-                  plan: followPlan,
-                });
-                setFollowText('');
-                setFollowOpen(false);
-              }}
-              className="oa-btn-brand text-xs"
-            >
-              保存跟踪记录
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-3 text-xs">
-          <div>
-            <label className="mb-1 block font-medium text-slate-600">当前策略</label>
-            <input
-              value={followStrategy}
-              onChange={(e) => setFollowStrategy(e.target.value)}
-              placeholder="本阶段的核心打法或策略调整..."
-              className="oa-input"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block font-medium text-slate-600">下一步计划</label>
-            <input
-              value={followPlan}
-              onChange={(e) => setFollowPlan(e.target.value)}
-              placeholder="明确的时间节点、责任人与预期成果..."
-              className="oa-input"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block font-medium text-slate-600">本次进展说明</label>
-            <textarea
-              rows={3}
-              value={followText}
-              onChange={(e) => setFollowText(e.target.value)}
-              placeholder="记录本次客户沟通结论与关键反馈..."
-              className="oa-input"
-            />
-          </div>
-          {dailyEnabled && (<label className="inline-flex cursor-pointer items-center gap-2 text-slate-600">
-            <input
-              type="checkbox"
-              checked={syncDaily}
-              onChange={(e) => setSyncDaily(e.target.checked)}
-              className="rounded border-[#CBD5E1] text-[#2356D8]"
-            />
-            <span>同步记入今日工作日报</span>
-          </label>)}
-        </div>
-      </Modal>
-
-      {/* 标记丢单确认弹窗 */}
-      <Modal
-        open={lossOpen}
-        onClose={() => setLossOpen(false)}
-        title={API_MODE === 'remote' ? '暂停跟进' : '标记丢单'}
-        footer={
-          <>
-            <button type="button" onClick={() => setLossOpen(false)} className="oa-btn-ghost text-xs">
-              取消
-            </button>
-            <button
-              type="button"
-              disabled={switching}
-              onClick={() => void handleToggleStageSwitch(false, API_MODE === 'remote' ? undefined : lossReason, lossRemark)}
-              className="rounded-lg bg-[#DC2626] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
-            >
-              {API_MODE === 'remote' ? '确认暂停' : '确认丢单'}
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-3 text-xs">
-          {API_MODE !== 'remote' && <div>
-            <label className="mb-1.5 block font-medium text-slate-600">丢单原因 *</label>
-            <select value={lossReason} onChange={(e) => setLossReason(e.target.value)} className="oa-input">
-              {methodologyConfig.options.lossReasons.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </div>}
-          <div>
-            <label className="mb-1.5 block font-medium text-slate-600">{API_MODE === 'remote' ? '暂停原因' : '复盘说明'}</label>
-            <textarea
-              rows={3}
-              value={lossRemark}
-              onChange={(e) => setLossRemark(e.target.value)}
-              placeholder={API_MODE === 'remote' ? '选填' : '简述丢单原因或竞品情况...'}
-              className="oa-input"
-            />
-          </div>
-        </div>
-      </Modal>
-
-      {/* 销售预测弹窗 */}
-      <Modal
-        open={forecastOpen}
-        onClose={() => setForecastOpen(false)}
-        title="更新销售预测"
-        footer={
-          <>
-            <button type="button" onClick={() => setForecastOpen(false)} className="oa-btn-ghost text-xs">
-              取消
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                if (!await persistFields({
-                  forecastMonth: forecastMonthDraft,
-                  forecastBucket: forecastBucketDraft,
-                  forecastAmountWan: forecastAmtDraft
-                    ? Number(forecastAmtDraft)
-                    : Number((project.expectedAmount / 10000).toFixed(1)),
-                })) return;
-                pushToast(`已更新销售预测：${forecastBucketDraft}（${forecastMonthDraft}）`, 'success');
-                setForecastOpen(false);
-              }}
-              className="oa-btn-brand text-xs"
-            >
-              保存预测
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-3 text-xs">
-          <div className="grid grid-cols-3 gap-2">
-            {(['本月冲刺', '本季必保', '下季储备'] as const).map((b) => (
-              <button
-                key={b}
-                type="button"
-                onClick={() => setForecastBucketDraft(b)}
-                className={`rounded-lg border py-2 font-semibold transition ${
-                  forecastBucketDraft === b
-                    ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
-                    : 'border-[#E2E8F0] bg-white text-slate-600'
-                }`}
-              >
-                {b}
-              </button>
-            ))}
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1.5 block font-medium text-slate-600">预计签约月份</label>
-              <input
-                type="month"
-                value={forecastMonthDraft}
-                onChange={(e) => setForecastMonthDraft(e.target.value)}
-                className="oa-input"
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 block font-medium text-slate-600">预测签约额（万元）</label>
-              <input
-                type="number"
-                value={forecastAmtDraft}
-                onChange={(e) => setForecastAmtDraft(e.target.value)}
-                placeholder={String(Number((project.expectedAmount / 10000).toFixed(1)))}
-                className="oa-input tabular-nums"
-              />
-            </div>
-          </div>
-        </div>
-      </Modal>
-
-      {/* 项目直连发起价格审批弹窗（POST /api/v1/sales/price-approvals） */}
-      <Modal
-        open={priceModalOpen}
-        onClose={() => {
-          if (!priceSubmitting) setPriceModalOpen(false);
+      <ProjectActionModals
+        project={project}
+        isClosed={isClosed}
+        contractEnabled={contractEnabled}
+        dailyEnabled={dailyEnabled}
+        stageLabel={formatStageLabel(methodologyConfig, customStageCfg.stageKey)}
+        lossReasons={methodologyConfig.options.lossReasons}
+        contractOpen={contractOpen}
+        startingContract={startingContract}
+        contractTitle={contractTitle}
+        paymentDays={paymentDays}
+        onChangeContractTitle={setContractTitle}
+        onChangePaymentDays={setPaymentDays}
+        onCloseContract={() => setContractOpen(false)}
+        onSubmitContract={async () => {
+          setStartingContract(true);
+          try {
+            await startProjectContract(project, contractTitle, Number(paymentDays));
+            setContractOpen(false);
+            setContractRefresh((n) => n + 1);
+            pushToast('已发起合同审批', 'success');
+          } catch {
+            pushToast('合同未提交，请核对客户、金额和审批状态', 'warning');
+          } finally {
+            setStartingContract(false);
+          }
         }}
-        title="发起价格审批"
-        subtitle={`${project.name} · ${project.customerName}`}
-        icon={<Calculator className="h-4 w-4" />}
-        tone="brand"
-        maxWidthClass="max-w-4xl"
-        footerLeft={
-          !priceDraftPreview ? (
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#B45309]">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
-              请填写每项含税采购单价以核算毛利
-            </span>
-          ) : (
-            <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums sm:w-auto">
-              <span className="text-slate-500">
-                含税总额 <strong className="text-slate-900">¥{priceDraftPreview.salesAmount.toLocaleString('zh-CN')}</strong>
-              </span>
-              <span className="text-slate-500">
-                净毛利{' '}
-                <strong
-                  className={
-                    priceDraftPreview.grossProfitAmount < 0 ? 'text-[#DC2626]' : 'text-[#0F8A5F]'
-                  }
-                >
-                  ¥{priceDraftPreview.grossProfitAmount.toLocaleString('zh-CN')}
-                </strong>
-              </span>
-              <span
-                className={`rounded-full px-2 py-0.5 font-bold ${
-                  priceDraftPreview.isHealthy
-                    ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
-                    : 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
-                }`}
-              >
-                毛利率 {priceDraftPreview.grossMarginRate.toFixed(1)}%
-                {!priceDraftPreview.isHealthy ? `（低于 ${DEFAULT_MARGIN_REDLINE}% 红线）` : ''}
-              </span>
-            </div>
-          )
-        }
-        footer={
-          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
-            <button
-              type="button"
-              disabled={priceSubmitting}
-              onClick={() => setPriceModalOpen(false)}
-              className="oa-btn-ghost min-h-[36px] justify-center text-xs sm:min-h-[32px]"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              disabled={priceSubmitting || costMissing}
-              onClick={() => void handleSubmitProjectPriceApproval()}
-              className="oa-btn-brand min-h-[36px] justify-center text-xs disabled:opacity-50 sm:min-h-[32px]"
-            >
-              <Check className="h-3.5 w-3.5" />
-              {priceSubmitting ? '提交中...' : '提交价格审批'}
-            </button>
-          </div>
-        }
-      >
-        <div className="space-y-4 text-xs">
-          {priceSubmitError && (
-            <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[#BE123C]">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>{priceSubmitError}</span>
-            </div>
-          )}
+        diagAssistantOpen={diagAssistantOpen}
+        diagSuggestions={diagSuggestions}
+        onCloseDiagAssistant={() => setDiagAssistantOpen(false)}
+        onApplyDiagSuggestions={async () => {
+          if (!(await persistFields({
+            riskDetail: diagSuggestions.riskTxt,
+            strategyPlan: diagSuggestions.stratTxt,
+            nextPlan: diagSuggestions.planTxt,
+          }))) return;
+          pushToast('已应用诊断建议至项目风险、策略与下一步计划', 'success');
+          setDiagAssistantOpen(false);
+        }}
+        followOpen={followOpen}
+        savingFollow={savingFollow}
+        followStrategy={followStrategy}
+        followPlan={followPlan}
+        followText={followText}
+        syncDaily={syncDaily}
+        onChangeFollowStrategy={setFollowStrategy}
+        onChangeFollowPlan={setFollowPlan}
+        onChangeFollowText={setFollowText}
+        onChangeSyncDaily={setSyncDaily}
+        onCloseFollow={() => setFollowOpen(false)}
+        onSubmitFollow={async () => {
+          if (!followText.trim() && !followPlan.trim() && !followStrategy.trim()) {
+            pushToast('请填写跟踪内容', 'warning');
+            return;
+          }
+          const newLog = {
+            id: followId.current,
+            strategy: followStrategy.trim(),
+            plan: followPlan.trim(),
+            content: followText.trim() || followPlan.trim() || followStrategy.trim(),
+            syncDailyReport: dailyEnabled && syncDaily,
+          };
+          if (API_MODE === 'remote') {
+            if (savingFollow) return;
+            setSavingFollow(true);
+            try {
+              const log = await saveProjectFollow(project.id, newLog);
+              applyProjectPatch({
+                strategyPlan: log.strategy || project.strategyPlan,
+                nextPlan: log.plan || project.nextPlan,
+                lastFollowAt: log.date, stagnantDays: 0,
+                followCount: project.followCount + 1,
+                followLogs: [log, ...(project.followLogs || [])],
+              });
+              if (log.syncDailyReport) setReportRefresh((n) => n + 1);
+              pushToast(log.syncDailyReport ? '已保存跟踪记录并同步日报' : '已保存跟踪记录', 'success');
+              setFollowOpen(false);
+            } catch {
+              pushToast('跟踪记录未保存，请重试', 'warning');
+            } finally {
+              setSavingFollow(false);
+            }
+            return;
+          }
+          addProjectFollowLog(project.id, followText, dailyEnabled && syncDaily, {
+            strategy: followStrategy,
+            plan: followPlan,
+          });
+          setFollowText('');
+          setFollowOpen(false);
+        }}
+        lossOpen={lossOpen}
+        switching={switching}
+        lossReason={lossReason}
+        lossRemark={lossRemark}
+        onChangeLossReason={setLossReason}
+        onChangeLossRemark={setLossRemark}
+        onCloseLoss={() => setLossOpen(false)}
+        onConfirmLoss={() => void handleToggleStageSwitch(false, API_MODE === 'remote' ? undefined : lossReason, lossRemark)}
+        forecastOpen={forecastOpen}
+        forecastBucketDraft={forecastBucketDraft}
+        forecastMonthDraft={forecastMonthDraft}
+        forecastAmtDraft={forecastAmtDraft}
+        onChangeForecastBucket={setForecastBucketDraft}
+        onChangeForecastMonth={setForecastMonthDraft}
+        onChangeForecastAmt={setForecastAmtDraft}
+        onCloseForecast={() => setForecastOpen(false)}
+        onSubmitForecast={async () => {
+          if (!(await persistFields({
+            forecastMonth: forecastMonthDraft,
+            forecastBucket: forecastBucketDraft,
+            forecastAmountWan: forecastAmtDraft
+              ? Number(forecastAmtDraft)
+              : Number((project.expectedAmount / 10000).toFixed(1)),
+          }))) return;
+          pushToast(`已更新销售预测：${forecastBucketDraft}（${forecastMonthDraft}）`, "success");
+          setForecastOpen(false);
+        }}
+      />
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-            <div className="sm:col-span-8">
-              <div className="space-y-1 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-[11.5px] text-slate-600">
-                <div className="truncate">
-                  项目：<strong className="text-slate-900">{project.name}</strong>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-                  <span>
-                    负责人：<strong className="text-slate-900">{project.salesOwner}</strong>
-                  </span>
-                  <span>
-                    单据类型：
-                    <strong className={priceDraftPreview?.isSpecialPrice === '特价单' ? 'text-[#B45309]' : 'text-[#0F8A5F]'}>
-                      {priceDraftPreview?.isSpecialPrice || '待核算'}
-                    </strong>
-                  </span>
-                </div>
-              </div>
-            </div>
-            <div className="sm:col-span-4">
-              <label className="mb-1 block font-semibold text-slate-700">预估项目费用（元）</label>
-              <input
-                type="number"
-                min={0}
-                step="100"
-                value={priceExpenseDraft}
-                onChange={(e) => setPriceExpenseDraft(e.target.value)}
-                className="oa-input h-8 text-right text-xs tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-              />
-            </div>
-          </div>
-
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <span className="font-semibold text-slate-800">
-                产品报价明细（{priceDraftItems.length} 项）
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  setPriceDraftItems((prev) => [
-                    ...prev,
-                    {
-                      id: `prj-pa-${Date.now()}-${prev.length}`,
-                      brand: project.brand || '深信服',
-                      productName: '',
-                      invoiceName: '信息安全设备',
-                      model: '',
-                      spec: '标准配置',
-                      unit: '台',
-                      qty: 1,
-                      listPrice: 0,
-                      unitPrice: 0,
-                      taxRate: 13,
-                      isStrategic: false,
-                      isGift: false,
-                    },
-                  ])
-                }
-                className="oa-btn-ghost h-7 px-2.5 text-[11px]"
-              >
-                <Plus className="h-3 w-3" />
-                新增明细行
-              </button>
-            </div>
-            {/* 手机与平板竖屏（<1024px）：堆叠式报价行项编辑卡 */}
-            <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white lg:hidden">
-              {priceDraftItems.map((it, idx) => {
-                const lineTotal = it.isGift ? 0 : (Number(it.qty) || 0) * (Number(it.unitPrice) || 0);
-                return (
-                  <div key={it.id} className="space-y-2.5 p-3.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#EEF3FF] font-mono text-[10.5px] font-bold text-[#1D46B8]">
-                          {idx + 1}
-                        </span>
-                        <span className="font-semibold tabular-nums text-slate-800">
-                          ¥{lineTotal.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id ? { ...row, isStrategic: !row.isStrategic } : row
-                              )
-                            )
-                          }
-                          className={`rounded-md px-2 py-1 text-[10.5px] font-semibold transition ${
-                            it.isStrategic
-                              ? 'bg-[#EEF3FF] text-[#2356D8] ring-1 ring-[#C7D8FE]'
-                              : 'bg-slate-100 text-slate-400'
-                          }`}
-                        >
-                          战略
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id ? { ...row, isGift: !row.isGift } : row
-                              )
-                            )
-                          }
-                          className={`rounded-md px-2 py-1 text-[10.5px] font-semibold transition ${
-                            it.isGift
-                              ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
-                              : 'bg-slate-100 text-slate-400'
-                          }`}
-                        >
-                          赠送
-                        </button>
-                        {priceDraftItems.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPriceDraftItems((prev) => prev.filter((row) => row.id !== it.id))
-                            }
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
-                            title="移除该行"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                      <div>
-                        <label className="mb-0.5 block text-[10.5px] text-slate-500">原厂品牌</label>
-                        <select
-                          value={it.brand}
-                          onChange={(e) =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) => (row.id === it.id ? { ...row, brand: e.target.value } : row))
-                            )
-                          }
-                          className="oa-input h-8 py-0 px-2 text-xs leading-normal"
-                        >
-                          {Array.from(
-                            new Set([
-                              it.brand,
-                              '深信服',
-                              '华为',
-                              'IP-guard',
-                              '腾讯云',
-                              '阿里云',
-                              '长亭',
-                              '天融信',
-                              '安恒',
-                              '华三',
-                              '思科',
-                              '文亭',
-                            ].filter(Boolean))
-                          ).map((b) => (
-                            <option key={b} value={b}>
-                              {b}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="mb-0.5 block text-[10.5px] text-slate-500">税率</label>
-                        <select
-                          value={it.taxRate ?? 13}
-                          onChange={(e) =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id ? { ...row, taxRate: Number(e.target.value) } : row
-                              )
-                            )
-                          }
-                          className="oa-input h-8 py-0 px-2 text-left text-xs leading-normal tabular-nums"
-                        >
-                          <option value={13}>13%</option>
-                          <option value={9}>9%</option>
-                          <option value={6}>6%</option>
-                          <option value={0}>0%</option>
-                        </select>
-                      </div>
-                      <div className="col-span-2">
-                        <label className="mb-0.5 block text-[10.5px] text-slate-500">产品名称</label>
-                        <input
-                          value={it.productName}
-                          onChange={(e) =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id ? { ...row, productName: e.target.value } : row
-                              )
-                            )
-                          }
-                          placeholder="产品名称"
-                          className="oa-input h-8 px-2.5 py-0 text-xs"
-                        />
-                      </div>
-                      <div className="col-span-2">
-                        <label className="mb-0.5 block text-[10.5px] text-slate-500">规格型号</label>
-                        <input
-                          value={it.model}
-                          onChange={(e) =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id ? { ...row, model: e.target.value } : row
-                              )
-                            )
-                          }
-                          placeholder="规格型号"
-                          className="oa-input h-8 px-2.5 py-0 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-0.5 block text-[10.5px] text-slate-500">数量</label>
-                        <input
-                          type="number"
-                          min={1}
-                          value={it.qty}
-                          onChange={(e) =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id
-                                  ? { ...row, qty: Math.max(1, Math.round(Number(e.target.value) || 1)) }
-                                  : row
-                              )
-                            )
-                          }
-                          className="oa-input h-8 px-2 py-0 text-right text-xs tabular-nums"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-0.5 block text-[10.5px] text-slate-500">目录单价 (元)</label>
-                        <input
-                          type="number"
-                          min={0}
-                          value={it.listPrice ?? 0}
-                          onChange={(e) =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id
-                                  ? { ...row, listPrice: Math.max(0, Number(e.target.value) || 0) }
-                                  : row
-                              )
-                            )
-                          }
-                          className="oa-input h-8 px-2 py-0 text-right text-xs tabular-nums"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="mb-0.5 block text-[10.5px] text-slate-500">含税售单价 (元)</label>
-                        <input
-                          type="number"
-                          min={0}
-                          disabled={Boolean(it.isGift)}
-                          value={it.isGift ? 0 : it.unitPrice}
-                          onChange={(e) =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id
-                                  ? { ...row, unitPrice: Math.max(0, Number(e.target.value) || 0) }
-                                  : row
-                              )
-                            )
-                          }
-                          className="oa-input h-8 px-2 py-0 text-right text-xs tabular-nums disabled:bg-slate-100"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="mb-0.5 block text-[10.5px] font-medium text-[#B45309]">
-                          含税采单价 (元) *
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          aria-label="采购成本"
-                          placeholder="请填写"
-                          step="0.01"
-                          value={it.costPrice ?? ''}
-                          onChange={(e) =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id
-                                  ? { ...row, costPrice: e.target.value === '' ? undefined : Number(e.target.value) }
-                                  : row
-                              )
-                            )
-                          }
-                          className={`oa-input h-8 px-2 py-0 text-right text-xs tabular-nums ${
-                            it.costPrice == null ? 'border-amber-300 bg-amber-50/40' : ''
-                          }`}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="hidden overflow-x-auto rounded-xl border border-[#E2E8F0] lg:block">
-              <table className="oa-table w-full min-w-[700px] text-[11.5px]">
-                <thead>
-                  <tr>
-                    <th className="w-[100px] px-2.5 py-2">原厂品牌</th>
-                    <th className="px-2.5 py-2">产品线 / 型号</th>
-                    <th className="w-[64px] px-2 py-2 text-right">数量</th>
-                    <th className="w-[92px] px-2 py-2 text-right">目录单价</th>
-                    <th className="w-[92px] px-2 py-2 text-right">含税售单价</th>
-                    <th className="w-[92px] px-2 py-2 text-right">含税采单价</th>
-                    <th className="w-[66px] px-2 py-2 text-right">税率</th>
-                    <th className="w-[90px] px-2 py-2 text-center">标记</th>
-                    <th className="w-[40px] px-2 py-2 text-center" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {priceDraftItems.map((it) => (
-                    <tr key={it.id} className="border-t border-[#EDF2F7]">
-                      <td className="px-2 py-2">
-                        <input
-                          value={it.brand}
-                          onChange={(e) =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id ? { ...row, brand: e.target.value } : row
-                              )
-                            )
-                          }
-                          className="oa-input h-7 px-2 py-0 text-[11px]"
-                        />
-                      </td>
-                      <td className="px-2 py-2">
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <input
-                            value={it.productName}
-                            onChange={(e) =>
-                              setPriceDraftItems((prev) =>
-                                prev.map((row) =>
-                                  row.id === it.id ? { ...row, productName: e.target.value } : row
-                                )
-                              )
-                            }
-                            placeholder="产品名称"
-                            className="oa-input h-7 px-2 py-0 text-[11px]"
-                          />
-                          <input
-                            value={it.model}
-                            onChange={(e) =>
-                              setPriceDraftItems((prev) =>
-                                prev.map((row) =>
-                                  row.id === it.id ? { ...row, model: e.target.value } : row
-                                )
-                              )
-                            }
-                            placeholder="型号"
-                            className="oa-input h-7 px-2 py-0 text-[11px]"
-                          />
-                        </div>
-                      </td>
-                      <td className="px-1.5 py-2">
-                        <input
-                          type="number"
-                          min={1}
-                          value={it.qty}
-                          onChange={(e) =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id
-                                  ? { ...row, qty: Math.max(1, Math.round(Number(e.target.value) || 1)) }
-                                  : row
-                              )
-                            )
-                          }
-                          className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums"
-                        />
-                      </td>
-                      <td className="px-1.5 py-2">
-                        <input
-                          type="number"
-                          min={0}
-                          value={it.listPrice ?? 0}
-                          onChange={(e) =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id
-                                  ? { ...row, listPrice: Math.max(0, Number(e.target.value) || 0) }
-                                  : row
-                              )
-                            )
-                          }
-                          className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums"
-                        />
-                      </td>
-                      <td className="px-1.5 py-2">
-                        <input
-                          type="number"
-                          min={0}
-                          disabled={Boolean(it.isGift)}
-                          value={it.isGift ? 0 : it.unitPrice}
-                          onChange={(e) =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id
-                                  ? { ...row, unitPrice: Math.max(0, Number(e.target.value) || 0) }
-                                  : row
-                              )
-                            )
-                          }
-                          className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums disabled:bg-slate-100"
-                        />
-                      </td>
-                      <td className="px-1.5 py-2">
-                        <input
-                          type="number"
-                          min={0}
-                          aria-label="采购成本"
-                          placeholder="请填写"
-                          step="0.01"
-                          value={it.costPrice ?? ''}
-                          onChange={(e) =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id
-                                  ? { ...row, costPrice: e.target.value === '' ? undefined : Number(e.target.value) }
-                                  : row
-                              )
-                            )
-                          }
-                          className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums"
-                        />
-                      </td>
-                      <td className="px-1.5 py-2">
-                        <select
-                          value={it.taxRate ?? 13}
-                          onChange={(e) =>
-                            setPriceDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.id === it.id ? { ...row, taxRate: Number(e.target.value) } : row
-                              )
-                            )
-                          }
-                          className="oa-input h-7 px-1 py-0 text-right text-[11px] tabular-nums"
-                        >
-                          <option value={13}>13%</option>
-                          <option value={9}>9%</option>
-                          <option value={6}>6%</option>
-                          <option value={0}>0%</option>
-                        </select>
-                      </td>
-                      <td className="px-1.5 py-2 text-center">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPriceDraftItems((prev) =>
-                                prev.map((row) =>
-                                  row.id === it.id
-                                    ? { ...row, isStrategic: !row.isStrategic }
-                                    : row
-                                )
-                              )
-                            }
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
-                              it.isStrategic
-                                ? 'bg-[#EEF3FF] text-[#2356D8] ring-1 ring-[#C7D8FE]'
-                                : 'bg-slate-100 text-slate-400'
-                            }`}
-                          >
-                            战略
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPriceDraftItems((prev) =>
-                                prev.map((row) =>
-                                  row.id === it.id ? { ...row, isGift: !row.isGift } : row
-                                )
-                              )
-                            }
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
-                              it.isGift
-                                ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
-                                : 'bg-slate-100 text-slate-400'
-                            }`}
-                          >
-                            赠送
-                          </button>
-                        </div>
-                      </td>
-                      <td className="px-1.5 py-2 text-center">
-                        {priceDraftItems.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPriceDraftItems((prev) => prev.filter((row) => row.id !== it.id))
-                            }
-                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
-                            title="移除该行"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <QuoteTerms value={terms} onChange={setTerms} />
-          <div>
-            <label className="mb-1 block font-semibold text-slate-700">申请说明</label>
-            <textarea
-              rows={2}
-              value={priceReasonDraft}
-              onChange={(e) => setPriceReasonDraft(e.target.value)}
-              placeholder="填写特价背景或商务条款说明（选填）"
-              className="oa-input text-xs"
-            />
-          </div>
-        </div>
-      </Modal>
+      <ProjectPriceApprovalModal
+        open={priceModalOpen}
+        project={project}
+        priceSubmitting={priceSubmitting}
+        costMissing={costMissing}
+        priceDraftPreview={priceDraftPreview}
+        priceSubmitError={priceSubmitError}
+        priceExpenseDraft={priceExpenseDraft}
+        onChangePriceExpense={setPriceExpenseDraft}
+        priceDraftItems={priceDraftItems}
+        setPriceDraftItems={setPriceDraftItems}
+        terms={terms}
+        onChangeTerms={setTerms}
+        priceReasonDraft={priceReasonDraft}
+        onChangePriceReason={setPriceReasonDraft}
+        onClose={() => setPriceModalOpen(false)}
+        onSubmit={() => void handleSubmitProjectPriceApproval()}
+      />
 
       {/* 就地打开方法论与阶段要点自定义抽屉 */}
       <MethodologyConfigDrawer

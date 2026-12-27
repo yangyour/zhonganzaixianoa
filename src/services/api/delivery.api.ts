@@ -88,6 +88,7 @@ export const DELIVERY_API_ENDPOINTS = {
   risks: (id: string) => `/delivery/orders/${encodeURIComponent(id)}/risks`,
   techLead: (id: string) => `/delivery/orders/${encodeURIComponent(id)}/tech-lead`,
   review: (id: string) => `/delivery/orders/${encodeURIComponent(id)}/review`,
+  manDays: (id: string) => `/delivery/orders/${encodeURIComponent(id)}/man-days`,
   reviewApproval: (id: string) =>
     `/workflows/delivery-orders/${encodeURIComponent(id)}/approval`,
   workflowInstances: '/workflows/instances',
@@ -600,6 +601,8 @@ interface BackendDeliveryOrderDto {
   brand?: string;
   checklist?: Record<string, boolean>;
   kcpGates?: Record<string, boolean>;
+  actualManDays?: number;
+  budgetManDays?: number;
   createdAt?: string;
   updatedAt?: string;
   risks?: BackendDeliveryRiskDto[];
@@ -740,6 +743,13 @@ export function mapBackendOrderToHubRow(
     dto.gradeLevel && VALID_GRADES.has(dto.gradeLevel as DeliveryGradeLevel)
       ? (dto.gradeLevel as DeliveryGradeLevel)
       : computeDeliveryGrade(amount || 0, Boolean(dto.isIronTriangle));
+
+  if (dto.budgetManDays !== undefined || dto.actualManDays !== undefined) {
+    deliveryManDaysCache.set(dto.id, {
+      budgetManDays: Math.max(0, safeNum(dto.budgetManDays, getDefaultBudgetManDays(gradeLevel))),
+      actualManDays: Math.max(0, safeNum(dto.actualManDays, 0)),
+    });
+  }
 
   const pmpChecks: Record<string, boolean> = { ...(dto.checklist || {}) };
   const kcpGates: DeliveryKcpGates = {
@@ -1974,4 +1984,108 @@ export async function savePmpSchedule(row: HubRow) {
     method: 'PUT', body: JSON.stringify({ handoverSummary }),
   });
   if (data?.id !== row.id) throw new Error('排期未保存');
+}
+
+/* ============================================================================
+ * 交付单预算人天与实投人天校准（N05 双模 mock | remote）
+ * ========================================================================== */
+
+export interface DeliveryManDaysState {
+  budgetManDays: number;
+  actualManDays: number;
+}
+
+export interface UpdateDeliveryManDaysResult extends DeliveryManDaysState {
+  id: string;
+  overrunWarning: boolean;
+  source: DataSourceMode;
+}
+
+const MAN_DAYS_STORAGE_KEY = 'zhonganoa_delivery_man_days_v1';
+const deliveryManDaysCache = new Map<string, DeliveryManDaysState>();
+
+export function getDefaultBudgetManDays(gradeLevel?: DeliveryGradeLevel | string): number {
+  switch (gradeLevel) {
+    case 'SS':
+      return 30;
+    case 'S':
+      return 15;
+    case 'A':
+      return 8;
+    default:
+      return 3;
+  }
+}
+
+function readMockManDaysMap(): Record<string, DeliveryManDaysState> {
+  try {
+    const raw = localStorage.getItem(MAN_DAYS_STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, DeliveryManDaysState>;
+  } catch {
+    return {};
+  }
+}
+
+function writeMockManDaysMap(map: Record<string, DeliveryManDaysState>) {
+  try {
+    localStorage.setItem(MAN_DAYS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function getDeliveryManDays(
+  orderId: string,
+  gradeLevel?: DeliveryGradeLevel | string,
+  progressPct = 0
+): DeliveryManDaysState {
+  const cached = deliveryManDaysCache.get(orderId);
+  if (cached) return cached;
+  const mockMap = readMockManDaysMap();
+  if (mockMap[orderId]) return mockMap[orderId];
+  const budgetManDays = getDefaultBudgetManDays(gradeLevel);
+  const estimatedActual = Number(((budgetManDays * Math.min(100, Math.max(0, progressPct))) / 100).toFixed(1));
+  return {
+    budgetManDays,
+    actualManDays: estimatedActual,
+  };
+}
+
+export async function updateDeliveryManDays(
+  orderId: string,
+  payload: DeliveryManDaysState
+): Promise<UpdateDeliveryManDaysResult> {
+  const budgetManDays = Math.max(0, Number(Number(payload.budgetManDays).toFixed(2)) || 0);
+  const actualManDays = Math.max(0, Number(Number(payload.actualManDays).toFixed(2)) || 0);
+
+  if (API_MODE === 'remote') {
+    const res = await request<Record<string, unknown>>(DELIVERY_API_ENDPOINTS.manDays(orderId), {
+      method: 'PUT',
+      body: JSON.stringify({ budgetManDays, actualManDays }),
+    });
+    const d = res.data || {};
+    const savedBudget = Math.max(0, safeNum(d.budgetManDays, budgetManDays));
+    const savedActual = Math.max(0, safeNum(d.actualManDays, actualManDays));
+    deliveryManDaysCache.set(orderId, { budgetManDays: savedBudget, actualManDays: savedActual });
+    return {
+      id: orderId,
+      budgetManDays: savedBudget,
+      actualManDays: savedActual,
+      overrunWarning: savedBudget > 0 && savedActual > savedBudget,
+      source: 'remote',
+    };
+  }
+
+  const map = readMockManDaysMap();
+  map[orderId] = { budgetManDays, actualManDays };
+  writeMockManDaysMap(map);
+  deliveryManDaysCache.set(orderId, { budgetManDays, actualManDays });
+  return {
+    id: orderId,
+    budgetManDays,
+    actualManDays,
+    overrunWarning: budgetManDays > 0 && actualManDays > budgetManDays,
+    source: 'mock',
+  };
 }

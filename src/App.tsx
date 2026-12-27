@@ -20,6 +20,7 @@ const AppShell = lazyNamed(() => import('@/components/layout/AppShell'), 'AppShe
 const AdminShell = lazyNamed(() => import('@/components/layout/AdminShell'), 'AdminShell');
 const WorkflowCenterPage = lazyNamed(() => import('@/pages/workflow/WorkflowCenterPage'), 'WorkflowCenterPage');
 const StartWorkflowPage = lazyNamed(() => import('@/pages/workflow/StartWorkflowPage'), 'StartWorkflowPage');
+const ClientServiceSpacePage = lazyNamed(() => import('@/pages/public/ClientServiceSpacePage'), 'ClientServiceSpacePage');
 const EnterprisePortalPage = lazyNamed(() => import('@/pages/synergy/EnterprisePortalPage'), 'EnterprisePortalPage');
 const AiAssistantPage = lazyNamed(() => import('@/pages/synergy/AiAssistantPage'), 'AiAssistantPage');
 const WorkReportDashboardPage = lazyNamed(() => import('@/pages/synergy/WorkReportDashboardPage'), 'WorkReportDashboardPage');
@@ -124,6 +125,7 @@ export const App: React.FC = () => {
       <BrowserRouter>
           <Suspense fallback={<RouteFallback />}>
             <Routes>
+              <Route path="/client-space/:spaceToken" element={<ClientServiceSpacePage />} />
               <Route path="/p/:token" element={<CustomerCollaborationPage />} />
               <Route element={<OAStoreProvider><Outlet /></OAStoreProvider>}>
               <Route path="/login" element={<LoginPage />} />

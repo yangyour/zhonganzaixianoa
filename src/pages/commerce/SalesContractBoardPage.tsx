@@ -4,6 +4,7 @@ import { ContractApprovalModal } from '@/components/commerce/ContractApprovalMod
 import { ContractFulfillmentModePanel } from '@/components/commerce/ContractFulfillmentModePanel';
 import { SplitPurchaseOrdersModal } from '@/components/commerce/SplitPurchaseOrdersModal';
 import { NonStandardContractPanel } from '@/components/commerce/NonStandardContractPanel';
+import { TrueMarginWaterfallCard } from '@/components/commerce/TrueMarginWaterfallCard';
 import { ContractMilestoneRail } from '@/components/commerce/ContractMilestoneRail';
 import { SnBarcodeScannerInput } from '@/components/commerce/SnBarcodeScannerInput';
 import {
@@ -2643,37 +2644,53 @@ export const SalesContractBoardPage: React.FC<{
                         </div>
                       )}
 
-                      {detailTab === 'price' &&
-                        (API_MODE === 'remote' ? (
-                          remoteFulfillment?.priceApprovals?.length ? remoteFulfillment.priceApprovals.map(item => (
-                            <div key={item.code} className="flex items-center justify-between gap-2 py-2">
-                              <span className="min-w-0 truncate tabular-nums">{item.code} · ¥{item.amount.toLocaleString('zh-CN')}</span>
-                              <StatusBadge value={({approved: '已通过', rejected: '已驳回', cancelled: '已撤销'} as Record<string,string>)[item.status] || '审批中'} />
+                      {detailTab === 'price' && (
+                        <div className="space-y-3.5">
+                          <TrueMarginWaterfallCard
+                            targetType="contract"
+                            targetId={activeContract.id}
+                            hints={{
+                              salesAmount: activeContract.amount,
+                              purchaseAmount: activeContract.purchaseAmount,
+                              marginRate: activeContract.marginRate,
+                              masked: !canUnmaskAmount,
+                            }}
+                            compact
+                          />
+                          {API_MODE === 'remote' ? (
+                            remoteFulfillment?.priceApprovals?.length ? remoteFulfillment.priceApprovals.map(item => (
+                              <div key={item.code} className="flex items-center justify-between gap-2 py-2">
+                                <span className="min-w-0 truncate tabular-nums">{item.code} · ¥{item.amount.toLocaleString('zh-CN')}</span>
+                                <StatusBadge value={({approved: '已通过', rejected: '已驳回', cancelled: '已撤销'} as Record<string,string>)[item.status] || '审批中'} />
+                              </div>
+                            )) : <div className="py-6 text-center text-slate-500">暂无价格审批记录</div>
+                          ) : canUnmaskAmount ? (
+                            <div className="min-w-0 overflow-x-auto">
+                              <PriceApprovalDecisionPanel
+                                docNo={`JGSP-${activeContract.code.slice(-6)}`}
+                                contractId={activeContract.id}
+                                customerName={activeContract.customer}
+                                projectName={activeContract.title}
+                                salesAmount={activeContract.amount || 1000000}
+                                purchaseAmount={activeContract.purchaseAmount}
+                                marginRate={activeContract.marginRate ?? 26.5}
+                                compact
+                                hideTrueMargin
+                              />
                             </div>
-                          )) : <div className="py-6 text-center text-slate-500">暂无价格审批记录</div>
-                        ) : canUnmaskAmount ? (
-                          <div className="min-w-0 overflow-x-auto">
-                            <PriceApprovalDecisionPanel
-                              docNo={`JGSP-${activeContract.code.slice(-6)}`}
-                              customerName={activeContract.customer}
-                              projectName={activeContract.title}
-                              salesAmount={activeContract.amount || 1000000}
-                              purchaseAmount={activeContract.purchaseAmount}
-                              marginRate={activeContract.marginRate ?? 26.5}
-                              compact
-                            />
-                          </div>
-                        ) : (
-                          <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
-                            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-400">
-                              <Lock className="h-4 w-4" />
-                            </span>
-                            <div className="font-semibold text-slate-700">采购底价与毛利已隐藏</div>
-                            <div className="text-[11.5px] text-slate-400 tabular-nums">
-                              当前合同含税销售额 ¥{(activeContract.amount || 0).toLocaleString('zh-CN')} · 价格审批已通过
+                          ) : (
+                            <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
+                              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+                                <Lock className="h-4 w-4" />
+                              </span>
+                              <div className="font-semibold text-slate-700">采购底价与毛利已隐藏</div>
+                              <div className="text-[11.5px] text-slate-400 tabular-nums">
+                                当前合同含税销售额 ¥{(activeContract.amount || 0).toLocaleString('zh-CN')} · 价格审批已通过
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          )}
+                        </div>
+                      )}
 
                       {detailTab === 'payment' && (
                         <div className="space-y-3 sm:space-y-4">

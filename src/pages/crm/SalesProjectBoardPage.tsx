@@ -14,6 +14,7 @@ import {
   Maximize2,
   RotateCcw,
   Settings2,
+  ShieldAlert,
   Sparkles,
   Target,
   TrendingUp,
@@ -29,6 +30,7 @@ import { Modal } from '@/components/common/Modal';
 import { ProjectFormDrawer } from '@/components/forms/ProjectFormDrawer';
 import { ProjectLifecycleDrawer } from '@/components/crm/ProjectLifecycleDrawer';
 import { WeeklyPipelineDeltaView } from '@/components/crm/WeeklyPipelineDeltaView';
+import { DealTruthRiskBadges } from '@/components/crm/DealTruthCoachPanel';
 import { Customer360Drawer } from '@/components/crm/Customer360Drawer';
 import { MethodologyConfigDrawer } from '@/components/crm/MethodologyConfigPanel';
 import {
@@ -64,6 +66,10 @@ import {
   type ProjectsBoardQueryParams,
   type RhythmBucket,
 } from '@/services/api/salesProject.api';
+import {
+  getProjectsTruthfulnessAudit,
+  type DealTruthAuditItem,
+} from '@/services/api/salesUpgrade.api';
 import { exportSafeCsv } from '@/utils/exportCsv';
 import type { ProjectRecord } from '@/types/oa';
 
@@ -147,6 +153,8 @@ export const SalesProjectBoardPage: React.FC = () => {
   const [statusTab, setStatusTab] = useState<ProjectStatusTab>('跟单中');
   const [onlyKeyProject, setOnlyKeyProject] = useState(false);
   const [onlyStagnantEscalation, setOnlyStagnantEscalation] = useState(false);
+  const [onlyTruthRisk, setOnlyTruthRisk] = useState(false);
+  const [truthAuditMap, setTruthAuditMap] = useState<Record<string, DealTruthAuditItem>>({});
   const [monthlyReportOpen, setMonthlyReportOpen] = useState(false);
   const [reportTab, setReportTab] = useState<'all' | 'over30' | 'over14' | 'iron'>('all');
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -267,6 +275,32 @@ export const SalesProjectBoardPage: React.FC = () => {
     [remoteProjects, visibleProjects]
   );
 
+  useEffect(() => {
+    const controller = new AbortController();
+    void getProjectsTruthfulnessAudit({ projects: sourceProjects }, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setTruthAuditMap(res);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [sourceProjects]);
+
+  const truthRiskIdSet = useMemo(
+    () =>
+      new Set(
+        Object.values(truthAuditMap)
+          .filter((item) => item.signals.length > 0)
+          .map((item) => item.projectId)
+      ),
+    [truthAuditMap]
+  );
+  const truthRiskCount = truthRiskIdSet.size;
+
+  const effectiveBoardProjects = useMemo(
+    () => (onlyTruthRisk ? sourceProjects.filter((p) => truthRiskIdSet.has(p.id)) : sourceProjects),
+    [onlyTruthRisk, sourceProjects, truthRiskIdSet]
+  );
+
   const empDeptMap = useMemo(() => {
     const map = new Map<string, string>(baseEmpDeptMap);
     sourceProjects.forEach((p) => {
@@ -380,12 +414,12 @@ export const SalesProjectBoardPage: React.FC = () => {
   // 基于真实项目池计算三栏手风琴驾驶舱快照（12 维筛选 + 节奏桶 + 7 阶漏斗 + 停滞升级统计）
   const board = useMemo(
     () =>
-      computeProjectsBoardSnapshot(sourceProjects, API_MODE === 'remote' ? [] : visibleSalesTargets, queryParams, {
+      computeProjectsBoardSnapshot(effectiveBoardProjects, API_MODE === 'remote' ? [] : visibleSalesTargets, queryParams, {
         methodologyConfig,
         empDeptMap,
         overrideTargetWan: remoteTargetWan,
       }),
-    [sourceProjects, visibleSalesTargets, queryParams, methodologyConfig, empDeptMap, remoteTargetWan]
+    [effectiveBoardProjects, visibleSalesTargets, queryParams, methodologyConfig, empDeptMap, remoteTargetWan]
   );
 
   const fallbackRhythm = useMemo(() => resolveRhythmWindows(sourceProjects), [sourceProjects]);
@@ -475,6 +509,7 @@ export const SalesProjectBoardPage: React.FC = () => {
     Boolean(keyword.trim()) ||
     onlyKeyProject ||
     onlyStagnantEscalation ||
+    onlyTruthRisk ||
     statusTab !== '跟单中';
 
   const savedViewFilters = useMemo(
@@ -497,6 +532,7 @@ export const SalesProjectBoardPage: React.FC = () => {
       dateEnd,
       onlyKeyProject,
       onlyStagnantEscalation,
+      onlyTruthRisk,
     }),
     [
       statusTab,
@@ -517,6 +553,7 @@ export const SalesProjectBoardPage: React.FC = () => {
       dateEnd,
       onlyKeyProject,
       onlyStagnantEscalation,
+      onlyTruthRisk,
     ]
   );
 
@@ -539,6 +576,7 @@ export const SalesProjectBoardPage: React.FC = () => {
     setDateEnd(typeof filters.dateEnd === 'string' ? filters.dateEnd : '');
     setOnlyKeyProject(Boolean(filters.onlyKeyProject));
     setOnlyStagnantEscalation(Boolean(filters.onlyStagnantEscalation));
+    setOnlyTruthRisk(Boolean(filters.onlyTruthRisk));
   }, []);
 
   const resetFilters = () => {
@@ -559,6 +597,7 @@ export const SalesProjectBoardPage: React.FC = () => {
     setDateEnd('');
     setOnlyKeyProject(false);
     setOnlyStagnantEscalation(false);
+    setOnlyTruthRisk(false);
     setStatusTab('跟单中');
   };
 
@@ -828,6 +867,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                     <span className="font-mono text-[10px] text-[#3730A3]">{p.ironTriangleCode}</span>
                   )}
                   {escLevel !== 'normal' && <EscalationBadge days={stay} level={escLevel} />}
+                  <DealTruthRiskBadges audit={truthAuditMap[p.id]} maxBadges={2} />
                 </div>
 
                 {/* 七步进度微轨 */}
@@ -1144,6 +1184,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                           <span className="hidden shrink-0 font-mono text-[9.5px] text-[#3730A3] 2xl:inline">{p.ironTriangleCode}</span>
                         )}
                         {escLevel !== 'normal' && <EscalationBadge days={stay} level={escLevel} />}
+                        <DealTruthRiskBadges audit={truthAuditMap[p.id]} maxBadges={2} />
                       </div>
                     </td>
 
@@ -1354,7 +1395,10 @@ export const SalesProjectBoardPage: React.FC = () => {
   );
 
   const mobileFilterBadgeCount =
-    activeFilterCount + (onlyKeyProject ? 1 : 0) + (onlyStagnantEscalation ? 1 : 0);
+    activeFilterCount +
+    (onlyKeyProject ? 1 : 0) +
+    (onlyStagnantEscalation ? 1 : 0) +
+    (onlyTruthRisk ? 1 : 0);
 
   if (API_MODE === 'remote' && remoteProjects === null && remoteLoading) {
     return <PageSkeleton variant="dashboard" />;
@@ -1461,6 +1505,20 @@ export const SalesProjectBoardPage: React.FC = () => {
             </button>
             <button
               type="button"
+              onClick={() => setOnlyTruthRisk((v) => !v)}
+              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition ${
+                onlyTruthRisk
+                  ? 'bg-[#D97706] text-white shadow-sm'
+                  : truthRiskCount > 0
+                  ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              <ShieldAlert className="h-3 w-3" />
+              待核实重点单({truthRiskCount})
+            </button>
+            <button
+              type="button"
               onClick={() => setWeeklyReviewMode((v) => !v)}
               className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition ${
                 weeklyReviewMode
@@ -1547,6 +1605,20 @@ export const SalesProjectBoardPage: React.FC = () => {
             >
               <AlertTriangle className="h-3 w-3" />
               滞留({escalationStats.totalEscalated})
+            </button>
+            <button
+              type="button"
+              onClick={() => setOnlyTruthRisk((v) => !v)}
+              className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706]/30 ${
+                onlyTruthRisk
+                  ? 'bg-[#D97706] text-white shadow-sm'
+                  : truthRiskCount > 0
+                  ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200 hover:bg-amber-100'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              <ShieldAlert className="h-3 w-3" />
+              待核实重点单({truthRiskCount})
             </button>
             <button
               type="button"
@@ -1832,6 +1904,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             <WeeklyPipelineDeltaView
               projects={sourceProjects}
               onOpenProject={(pid) => setActiveProjectId(pid)}
+              onNotify={pushToast}
             />
           </motion.div>
         ) : (
@@ -2497,9 +2570,10 @@ export const SalesProjectBoardPage: React.FC = () => {
                                   ¥{(p.expectedAmount / 10000).toFixed(1)}万
                                 </span>
                               </div>
-                              {escLevel !== 'normal' && (
-                                <div className="pt-0.5">
-                                  <EscalationBadge days={stay} level={escLevel} />
+                              {(escLevel !== 'normal' || truthRiskIdSet.has(p.id)) && (
+                                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                  {escLevel !== 'normal' && <EscalationBadge days={stay} level={escLevel} />}
+                                  <DealTruthRiskBadges audit={truthAuditMap[p.id]} maxBadges={1} compact />
                                 </div>
                               )}
                             </div>

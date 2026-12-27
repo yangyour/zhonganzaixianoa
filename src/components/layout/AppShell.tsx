@@ -1,3 +1,4 @@
+import { OfflineSyncPill } from '@/components/common/OfflineSyncPill';
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -733,6 +734,7 @@ export const AppShell: React.FC = () => {
 
         {/* 右侧工具区 */}
         <div className="flex shrink-0 items-center gap-1 md:gap-1.5">
+          <OfflineSyncPill />
           <button
             type="button"
             onClick={() => {

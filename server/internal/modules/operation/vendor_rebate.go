@@ -64,7 +64,9 @@ func (p policy) overview(brand string, signed, balance commerce.Yuan, show bool)
 	result := gin.H{"vendorCode": p.VendorCode, "brand": brand, "periodLabel": p.PeriodLabel, "currentTierPct": current, "nextTierPct": next.Pct,
 		"progressPct": progress, "masked": !show, "signedAmount": nil, "estimatedRebateAmount": nil, "nextTierThreshold": nil,
 		"nextTierGapAmount": nil, "nextTierExtraGain": nil, "availableVoucherBalance": nil}
-	if show {
+	if !show {
+		result["currentTierPct"], result["nextTierPct"] = nil, nil
+	} else {
 		result["signedAmount"], result["estimatedRebateAmount"], result["nextTierThreshold"] = signed, estimate, next.Threshold
 		result["nextTierGapAmount"], result["nextTierExtraGain"], result["availableVoucherBalance"] = gap, extra, balance
 		result["tiers"], result["strategicBonusPct"] = p.Tiers, p.Bonus

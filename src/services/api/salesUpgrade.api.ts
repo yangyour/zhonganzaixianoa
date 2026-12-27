@@ -26,6 +26,17 @@ export const SALES_UPGRADE_ENDPOINTS = {
   weeklyDelta: '/sales/projects/weekly-delta',
   ingestCase: '/ai/cases/index',
   recommendCases: '/ai/cases/recommend',
+  rfpAnalyze: (projectId: string) =>
+    `/sales/projects/${encodeURIComponent(projectId)}/rfp-analyze`,
+  rfpLatest: (projectId: string) =>
+    `/sales/projects/${encodeURIComponent(projectId)}/rfp-reviews/latest`,
+  rfpReviewById: (projectId: string, reviewId: string) =>
+    `/sales/projects/${encodeURIComponent(projectId)}/rfp-reviews/${encodeURIComponent(reviewId)}`,
+  rfpExport: (projectId: string, reviewId: string) =>
+    `/sales/projects/${encodeURIComponent(projectId)}/rfp-reviews/${encodeURIComponent(reviewId)}/export`,
+  truthfulnessAudit: '/sales/projects/truthfulness-audit',
+  coachReview: (projectId: string) =>
+    `/sales/projects/${encodeURIComponent(projectId)}/coach-review`,
 } as const;
 
 export interface HistoricalPriceAnchorQueryItem {
@@ -1442,4 +1453,748 @@ export async function checkLeadCollision(companyName: string, creditCode: string
     method: 'POST', body: JSON.stringify({ companyName, creditCode }), signal,
   });
   return res.data.matches;
+}
+
+/* ============================================================================
+ * 9. N03 · 招标书 RFP 拆标排雷、资质匹配与点对点技术偏离表（双模：mock | remote）
+ * ========================================================================== */
+
+export type RfpRiskStatus = 'matched' | 'pending' | 'gap';
+export type RfpDeviationType = '无偏离' | '正偏离' | '负偏离';
+
+export interface RfpDisqualifyRiskItem {
+  clauseNo: string;
+  requirement: string;
+  severity: 'critical' | 'high' | 'warn';
+  status: RfpRiskStatus;
+  advice: string;
+  needAuthBrand?: string;
+  needAuthType?: VendorAuthLetterItem['authType'];
+}
+
+export interface RfpCertMatchStaff {
+  id: string;
+  name: string;
+  dept?: string;
+  certName?: string;
+  expireDate?: string;
+}
+
+export interface RfpCertMatchItem {
+  certKeyword: string;
+  inStockCount: number;
+  matchedStaff: RfpCertMatchStaff[];
+}
+
+export interface RfpDeviationRow {
+  seq: number;
+  section: string;
+  tenderSpec: string;
+  ourModel: string;
+  ourSpec: string;
+  deviation: RfpDeviationType;
+  remark: string;
+}
+
+export interface RfpReviewRecord {
+  id: string;
+  projectId: string;
+  fileName: string;
+  analysisMode?: string;
+  tendencyBrand: string;
+  tendencyConfidence: number;
+  tendencyReason: string;
+  disqualifyRisks: RfpDisqualifyRiskItem[];
+  certMatches: RfpCertMatchItem[];
+  deviationRows: RfpDeviationRow[];
+  confirmedBy?: string;
+  confirmedAt?: string;
+  createdAt: string;
+}
+
+export interface AnalyzeProjectRfpPayload {
+  file?: File;
+  rawText?: string;
+  fileName?: string;
+  fallbackBrand?: string;
+}
+
+export interface SaveRfpReviewPayload {
+  deviationRows: RfpDeviationRow[];
+  disqualifyRisks?: RfpDisqualifyRiskItem[];
+  syncToAuthLetters?: boolean;
+  confirm?: boolean;
+}
+
+const mockRfpReviewsStore = new Map<string, RfpReviewRecord>();
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function normalizeRfpReview(raw: RfpReviewRecord): RfpReviewRecord {
+  return {
+    ...raw,
+    tendencyBrand: raw.tendencyBrand || '',
+    tendencyConfidence: Number.isFinite(raw.tendencyConfidence)
+      ? Math.max(0, Math.min(100, Math.round(raw.tendencyConfidence)))
+      : 0,
+    tendencyReason: raw.tendencyReason || '',
+    disqualifyRisks: Array.isArray(raw.disqualifyRisks) ? raw.disqualifyRisks : [],
+    certMatches: Array.isArray(raw.certMatches) ? raw.certMatches : [],
+    deviationRows: Array.isArray(raw.deviationRows) ? raw.deviationRows : [],
+  };
+}
+
+function detectRfpBrand(text: string, fileName: string, fallbackBrand: string): string {
+  const merged = `${fileName} ${text}`.toLowerCase();
+  if (merged.includes('ip-guard') || merged.includes('ipg') || merged.includes('透明加密') || merged.includes('溢信')) {
+    return 'IP-guard';
+  }
+  if (merged.includes('usg') || merged.includes('cloudengine') || merged.includes('hcie') || merged.includes('华为') || merged.includes('huawei')) {
+    return '华为';
+  }
+  if (merged.includes('深信服') || merged.includes('sangfor') || merged.includes('af-') || merged.includes('安全感知') || merged.includes('零信任')) {
+    return '深信服';
+  }
+  if (merged.includes('长亭') || merged.includes('雷池') || merged.includes('waf')) {
+    return '长亭';
+  }
+  return detectBrandFromFilename(fileName, fallbackBrand || '深信服');
+}
+
+function buildMockRfpReview(projectId: string, payload: AnalyzeProjectRfpPayload): RfpReviewRecord {
+  const fileName = payload.file?.name || payload.fileName?.trim() || '招标技术规范书正文.txt';
+  const rawText = (payload.rawText || '').trim();
+  const brand = detectRfpBrand(rawText, fileName, payload.fallbackBrand || '深信服');
+  const bidding = ensureMockBidding(projectId, brand);
+  const existingBrandAuth = bidding.authLetters.find((a) => a.brand === brand);
+  const authIssued = existingBrandAuth?.status === '已签发';
+  const today = getTodayStr();
+  const nowStr = `${today} ${new Date().toTimeString().slice(0, 5)}`;
+
+  const brandProfiles: Record<
+    string,
+    {
+      confidence: number;
+      reason: string;
+      certKeyword: string;
+      certStaff: RfpCertMatchStaff[];
+      deviations: RfpDeviationRow[];
+    }
+  > = {
+    深信服: {
+      confidence: 86,
+      reason: '命中应用识别规则库、东西向微隔离联动及零信任网关特征参数 5 处',
+      certKeyword: '深信服安全认证',
+      certStaff: [
+        { id: 'u12', name: '李嘉豪', dept: '技术服务部', certName: '深信服 SCSA/SCSP', expireDate: '2027-09-30' },
+        { id: 'u15', name: '陈宇轩', dept: '售前方案部', certName: '深信服安全架构师', expireDate: '2027-05-15' },
+      ],
+      deviations: [
+        {
+          seq: 1,
+          section: '4.1.2 边界吞吐性能',
+          tenderSpec: '网络层吞吐量 ≥ 20Gbps，并发连接数 ≥ 400 万，万兆光口 ≥ 4 个',
+          ourModel: 'AF-2000-FH2130B',
+          ourSpec: '网络层吞吐 25Gbps，并发连接 450 万，标配 6 个 10GE SFP+ 光口',
+          deviation: '正偏离',
+          remark: '吞吐与光口规格均高于招标基线',
+        },
+        {
+          seq: 2,
+          section: '4.2.1 威胁检测联动',
+          tenderSpec: '支持与终端安全平台联动一键隔离失陷主机，提供 3 年特征库升级',
+          ourModel: 'AF-2000-FH2130B + EDR-EP-500',
+          ourSpec: '原生网端联动封堵策略，含 3 年 IPS/AV 规则库及原厂质保',
+          deviation: '无偏离',
+          remark: '完全满足原厂网端协同要求',
+        },
+        {
+          seq: 3,
+          section: '4.3.4 双机冗余割接',
+          tenderSpec: '支持双机主备/双主部署，故障切换时间 ≤ 1 秒，具备双冗余电源',
+          ourModel: 'AF-2000-FH2130B（双机）',
+          ourSpec: '标配冗余交流双电源，HA 切换时延 < 0.8 秒',
+          deviation: '正偏离',
+          remark: '支持业务零中断平滑切换',
+        },
+        {
+          seq: 4,
+          section: '4.5.2 现场驻场服务',
+          tenderSpec: '要求提供 7×24 小时应急响应，并包含每季度 1 次现场安全巡检',
+          ourModel: '标准原厂 3 年维保 + 季度巡检包',
+          ourSpec: '原厂硬件先行备机 + 本地工程师季度现场巡检与等保复核支持',
+          deviation: '无偏离',
+          remark: '已计入售后服务承诺条款',
+        },
+      ],
+    },
+    华为: {
+      confidence: 88,
+      reason: '命中双机热备状态检测、国密硬件加速卡及万兆园区核心堆叠参数 6 处',
+      certKeyword: 'HCIE-Security',
+      certStaff: [
+        { id: 'u08', name: '何志伟', dept: '交付中心', certName: 'HCIE-Security', expireDate: '2028-01-20' },
+      ],
+      deviations: [
+        {
+          seq: 1,
+          section: '3.1.1 核心防火墙性能',
+          tenderSpec: '防火墙吞吐量 ≥ 30Gbps，IPSec VPN 吞吐 ≥ 10Gbps，支持 SM2/SM3/SM4 国密算法',
+          ourModel: 'HiSecEngine USG6655F-AC',
+          ourSpec: '整机吞吐 40Gbps，IPSec 15Gbps，内置国密硬件加速引擎',
+          deviation: '正偏离',
+          remark: '实测性能预留充足冗余',
+        },
+        {
+          seq: 2,
+          section: '3.2.3 园区核心交换',
+          tenderSpec: '≥ 48 个万兆光口，≥ 6 个 100G 上行口，支持 CSS2 集群堆叠与双电源',
+          ourModel: 'CloudEngine S6730-H48X6C',
+          ourSpec: '48×10GE SFP+，6×100GE QSFP28，支持双主控冗余电源与集群',
+          deviation: '无偏离',
+          remark: '完全符合核心网端口与堆叠规格',
+        },
+        {
+          seq: 3,
+          section: '3.4.1 硬件原厂质保',
+          tenderSpec: '要求 5 年原厂质保及 4 小时备件到场服务',
+          ourModel: '华为 5 年 7×24×4 备件服务',
+          ourSpec: '目前报价单默认含 3 年维保，需追加 2 年原厂续保报价',
+          deviation: '负偏离',
+          remark: '须在终版报价补齐第 4–5 年原厂维保服务',
+        },
+      ],
+    },
+    'IP-guard': {
+      confidence: 83,
+      reason: '命中 CAD/UG 图纸透明加密、离线审批外发及 USB 外设精细管控条款 4 处',
+      certKeyword: 'IP-guard 实施认证',
+      certStaff: [
+        { id: 'u16', name: '周凯文', dept: '技术服务部', certName: 'IP-guard 高级实施工程师', expireDate: '2027-08-18' },
+      ],
+      deviations: [
+        {
+          seq: 1,
+          section: '5.1.1 文档透明加密',
+          tenderSpec: '支持 AutoCAD、UG、SolidWorks 图纸落地自动加密且不改变研发人员操作习惯',
+          ourModel: 'IP-guard V4 文档加密模块（800点）',
+          ourSpec: '驱动级透明加解密，全面兼容主流二维/三维 CAD 及办公套件',
+          deviation: '无偏离',
+          remark: '支持研发终端无感加密',
+        },
+        {
+          seq: 2,
+          section: '5.2.4 移动与离线审批',
+          tenderSpec: '支持出差离线终端临时解密授权与移动端外发审批留痕',
+          ourModel: 'IP-guard 移动审批与离线网关',
+          ourSpec: '支持企业微信/移动端审批与离线策略时效控制，全过程日志审计',
+          deviation: '正偏离',
+          remark: '支持水印溯源与多级会签',
+        },
+        {
+          seq: 3,
+          section: '5.3.2 国产化终端适配',
+          tenderSpec: '需兼容麒麟、统信 UOS 桌面终端的审计与外设管控',
+          ourModel: 'IP-guard 信创终端客户端',
+          ourSpec: '原生适配麒麟 V10 / UOS，支持外设白名单与打印水印',
+          deviation: '无偏离',
+          remark: '已完成信创互认证',
+        },
+      ],
+    },
+  };
+
+  const profile = brandProfiles[brand] || brandProfiles['深信服'];
+  const needCcie = /ccie/i.test(rawText) || brand === '华为';
+
+  const disqualifyRisks: RfpDisqualifyRiskItem[] = [
+    {
+      clauseNo: '第二章 2.5',
+      requirement: `须提供所投 ${brand} 核心产品针对本项目的原厂唯一授权函及售后服务承诺函原件`,
+      severity: 'critical',
+      status: authIssued ? 'matched' : 'pending',
+      advice: authIssued
+        ? `项目台账中 ${brand} 唯一授权函已签发，开标前核对盖章原件与有效期即可`
+        : `当前项目台账尚未签发 ${brand} 唯一授权函，建议点击一键补入授权函追踪并加急报备`,
+      needAuthBrand: brand,
+      needAuthType: '唯一授权函',
+    },
+    {
+      clauseNo: '第三章 3.2',
+      requirement: '拟派项目经理须持有有效 PMP 及 CISP 认证，并提供近 6 个月本单位社保证明',
+      severity: 'critical',
+      status: 'matched',
+      advice: '在职人员已匹配赵建国（PMP 有效）、李嘉豪（CISP 有效），请确认标书是否强制同一人双证',
+    },
+    {
+      clauseNo: '第四章 4.6',
+      requirement: needCcie
+        ? '项目核心实施团队需配备至少 1 名有效 CCIE 或同等级厂商专家认证工程师'
+        : '要求所投安全设备具备公安部销售许可证及等保三级兼容检测报告',
+      severity: needCcie ? 'high' : 'warn',
+      status: needCcie ? 'gap' : 'pending',
+      advice: needCcie
+        ? '全司在职暂无有效 CCIE 证书，存在废标风险，需立即联系原厂或合作方协调挂证或发起技术澄清'
+        : '请提前向原厂渠道专员申领最新版本检测报告复印件并加盖公章',
+    },
+  ];
+
+  const certMatches: RfpCertMatchItem[] = [
+    {
+      certKeyword: 'PMP',
+      inStockCount: 2,
+      matchedStaff: [
+        { id: 'u10', name: '赵建国', dept: '交付中心', certName: 'PMP 项目管理专家', expireDate: '2027-11-30' },
+        { id: 'u11', name: '林志远', dept: '交付中心', certName: 'PMP 项目管理专家', expireDate: '2027-06-30' },
+      ],
+    },
+    {
+      certKeyword: 'CISP',
+      inStockCount: 1,
+      matchedStaff: [
+        { id: 'u12', name: '李嘉豪', dept: '技术服务部', certName: 'CISP 注册信息安全专业人员', expireDate: '2027-09-15' },
+      ],
+    },
+    {
+      certKeyword: profile.certKeyword,
+      inStockCount: profile.certStaff.length,
+      matchedStaff: profile.certStaff,
+    },
+    ...(needCcie
+      ? [
+          {
+            certKeyword: 'CCIE',
+            inStockCount: 0,
+            matchedStaff: [],
+          },
+        ]
+      : []),
+  ];
+
+  return {
+    id: `rfp-${projectId}-${Date.now()}`,
+    projectId,
+    fileName,
+    analysisMode: 'rule_standard',
+    tendencyBrand: brand,
+    tendencyConfidence: profile.confidence,
+    tendencyReason: profile.reason,
+    disqualifyRisks,
+    certMatches,
+    deviationRows: profile.deviations.map((row) => ({ ...row })),
+    createdAt: nowStr,
+  };
+}
+
+export async function analyzeProjectRfp(
+  projectId: string,
+  payload: AnalyzeProjectRfpPayload
+): Promise<RfpReviewRecord> {
+  if (API_MODE === 'remote') {
+    if (payload.file) {
+      if (payload.file.size > 25 * 1024 * 1024) {
+        throw new Error('招标文件大小不能超过 25 MB');
+      }
+      const formData = new FormData();
+      formData.append('file', payload.file);
+      const res = await request<RfpReviewRecord>(
+        SALES_UPGRADE_ENDPOINTS.rfpAnalyze(projectId),
+        {
+          method: 'POST',
+          body: formData,
+          timeoutMs: 45_000,
+        }
+      );
+      return normalizeRfpReview(res.data);
+    }
+    const rawText = (payload.rawText || '').trim();
+    if (!rawText) {
+      throw new Error('请上传招标文件或粘贴技术要求正文');
+    }
+    const res = await request<RfpReviewRecord>(
+      SALES_UPGRADE_ENDPOINTS.rfpAnalyze(projectId),
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          rawText,
+          fileName: payload.fileName?.trim() || undefined,
+        }),
+        timeoutMs: 45_000,
+      }
+    );
+    return normalizeRfpReview(res.data);
+  }
+
+  if (!payload.file && !(payload.rawText || '').trim()) {
+    throw new Error('请上传招标文件或粘贴技术要求正文');
+  }
+  const created = buildMockRfpReview(projectId, payload);
+  mockRfpReviewsStore.set(projectId, created);
+  return normalizeRfpReview(created);
+}
+
+export async function getLatestRfpReview(
+  projectId: string,
+  signal?: AbortSignal
+): Promise<RfpReviewRecord | null> {
+  if (API_MODE === 'remote') {
+    try {
+      const res = await request<RfpReviewRecord | null>(
+        SALES_UPGRADE_ENDPOINTS.rfpLatest(projectId),
+        { signal }
+      );
+      return res.data ? normalizeRfpReview(res.data) : null;
+    } catch {
+      return null;
+    }
+  }
+  const existing = mockRfpReviewsStore.get(projectId);
+  if (!existing) return null;
+  return normalizeRfpReview({
+    ...existing,
+    disqualifyRisks: existing.disqualifyRisks.map((r) => ({ ...r })),
+    certMatches: existing.certMatches.map((c) => ({
+      ...c,
+      matchedStaff: c.matchedStaff.map((s) => ({ ...s })),
+    })),
+    deviationRows: existing.deviationRows.map((d) => ({ ...d })),
+  });
+}
+
+export async function saveRfpReview(
+  projectId: string,
+  reviewId: string,
+  payload: SaveRfpReviewPayload
+): Promise<RfpReviewRecord> {
+  if (API_MODE === 'remote') {
+    const res = await request<RfpReviewRecord>(
+      SALES_UPGRADE_ENDPOINTS.rfpReviewById(projectId, reviewId),
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    );
+    return normalizeRfpReview(res.data);
+  }
+
+  const existing = mockRfpReviewsStore.get(projectId);
+  if (!existing || existing.id !== reviewId) {
+    throw new Error('未找到对应的拆标记录，请重新拆标');
+  }
+
+  let nextRisks = payload.disqualifyRisks
+    ? payload.disqualifyRisks.map((r) => ({ ...r }))
+    : existing.disqualifyRisks.map((r) => ({ ...r }));
+
+  if (payload.syncToAuthLetters) {
+    const bidding = ensureMockBidding(projectId, existing.tendencyBrand || '深信服');
+    const authBrand = existing.tendencyBrand || '深信服';
+    const hasLetter = bidding.authLetters.some(
+      (a) => a.brand === authBrand && a.authType === '唯一授权函'
+    );
+    if (!hasLetter) {
+      const nextLetters: VendorAuthLetterItem[] = [
+        ...bidding.authLetters,
+        {
+          id: `auth-rfp-${Date.now()}`,
+          brand: authBrand,
+          authType: '唯一授权函',
+          status: '审批中',
+          remark: '由标书排雷自动补齐跟踪',
+        },
+      ];
+      mockBiddingStore.set(projectId, {
+        ...bidding,
+        authLetters: nextLetters,
+        updatedAt: getTodayStr(),
+      });
+    }
+    nextRisks = nextRisks.map((r) =>
+      r.needAuthBrand || r.requirement.includes('授权函')
+        ? {
+            ...r,
+            status: r.status === 'matched' ? 'matched' : 'pending',
+            advice: `已同步至原厂授权函台账（${authBrand} 唯一授权函），请跟进原厂盖章签发`,
+          }
+        : r
+    );
+  }
+
+  const nowStr = `${getTodayStr()} ${new Date().toTimeString().slice(0, 5)}`;
+  const updated: RfpReviewRecord = {
+    ...existing,
+    deviationRows: payload.deviationRows.map((row, idx) => ({ ...row, seq: idx + 1 })),
+    disqualifyRisks: nextRisks,
+    confirmedBy: payload.confirm ? '当前用户' : existing.confirmedBy,
+    confirmedAt: payload.confirm ? nowStr : existing.confirmedAt,
+  };
+  mockRfpReviewsStore.set(projectId, updated);
+  return normalizeRfpReview(updated);
+}
+
+export async function exportRfpDeviationTable(
+  projectId: string,
+  reviewId: string,
+  meta?: { projectName?: string; record?: RfpReviewRecord }
+): Promise<void> {
+  const safeTitle = (meta?.projectName || projectId).replace(/[\\/:*?"<>|]/g, '_');
+  if (API_MODE === 'remote') {
+    await downloadBlob(
+      SALES_UPGRADE_ENDPOINTS.rfpExport(projectId, reviewId),
+      `${safeTitle}_点对点技术偏离表.html`
+    );
+    return;
+  }
+
+  const record = meta?.record || mockRfpReviewsStore.get(projectId);
+  const rows = record?.deviationRows || [];
+  const rowsHtml =
+    rows.length > 0
+      ? rows
+          .map(
+            (r, idx) =>
+              `<tr><td>${idx + 1}</td><td>${escapeHtml(r.section)}</td><td>${escapeHtml(r.tenderSpec)}</td><td>${escapeHtml(r.ourModel)}</td><td>${escapeHtml(r.ourSpec)}</td><td>${escapeHtml(r.deviation)}</td><td>${escapeHtml(r.remark)}</td></tr>`
+          )
+          .join('')
+      : `<tr><td colspan="7">暂无偏离表条目</td></tr>`;
+
+  const htmlDoc = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8" /><title>点对点技术规格响应与偏离表</title><style>body{font-family:"Microsoft YaHei",sans-serif;padding:28px;color:#0f172a;line-height:1.55}h1{font-size:19px;border-bottom:2px solid #2356D8;padding-bottom:8px;margin-bottom:12px}p{font-size:12px;color:#475569;margin:4px 0}table{width:100%;border-collapse:collapse;margin-top:14px;font-size:12px}th,td{border:1px solid #cbd5e1;padding:7px 8px;text-align:left;vertical-align:top}th{background:#f3f6fa;font-weight:700;color:#0f172a}</style></head><body><h1>点对点技术规格响应与偏离表</h1><p><strong>项目名称：</strong>${escapeHtml(meta?.projectName || projectId)}　<strong>招标文件：</strong>${escapeHtml(record?.fileName || '—')}　<strong>生成日期：</strong>${getTodayStr()}</p><p><strong>参数倾向参考：</strong>${escapeHtml(record?.tendencyBrand || '—')}（${record?.tendencyConfidence ?? 0}%）</p><table><thead><tr><th style="width:42px">序号</th><th style="width:120px">招标章节</th><th>招标技术规格要求</th><th style="width:140px">我司应标型号</th><th>应标规格响应</th><th style="width:76px">偏离情况</th><th style="width:160px">说明</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`;
+
+  const blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safeTitle}_点对点技术偏离表.html`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+/* ============================================================================
+ * 10. N07 · 商机客观行为验真与赢单教练（双模：mock | remote）
+ * ========================================================================== */
+
+export type DealTruthSignalCode =
+  | 'SINGLE_THREAD'
+  | 'FAKE_COMMIT'
+  | 'CHRONIC_SLIP'
+  | 'MISSING_AUTH'
+  | string;
+
+export interface DealTruthSignal {
+  code: DealTruthSignalCode;
+  label: string;
+  severity: 'high' | 'warn';
+  evidence: string;
+}
+
+export interface DealTruthAuditItem {
+  projectId: string;
+  truthScore: number;
+  slipCount: number;
+  signals: DealTruthSignal[];
+  coachActions: string[];
+}
+
+export interface SubmitProjectCoachReviewPayload {
+  actionTitle?: string;
+  dueDate?: string;
+  dismissSignalCode?: string;
+  managerNote?: string;
+}
+
+export interface SubmitProjectCoachReviewResult {
+  projectId: string;
+  planId?: string;
+  dismissedSignalCode?: string;
+  reviewedAt: string;
+}
+
+const mockCoachDismissalsStore = new Set<string>();
+
+function buildMockTruthAuditForProject(project: ProjectRecord): DealTruthAuditItem {
+  const seed = hashSeed(`${project.id}|${project.code}|${project.brand}`);
+  const today = getTodayStr();
+  const signals: DealTruthSignal[] = [];
+  const isDismissed = (code: string) => mockCoachDismissalsStore.has(`${project.id}::${code}`);
+
+  const isLargeDeal = (project.expectedAmount || 0) >= 300_000;
+  const isAdvancedStage = !['需求挖掘'].includes(project.stage);
+  const isOverdue = Boolean(project.expectedSignDate && project.expectedSignDate < today);
+  const stagnantDays = project.stagnantDays ?? 0;
+
+  if (isLargeDeal && isAdvancedStage && seed % 3 !== 0 && !isDismissed('SINGLE_THREAD')) {
+    signals.push({
+      code: 'SINGLE_THREAD',
+      label: '单线联系',
+      severity: 'high',
+      evidence: `预签金额 ¥${(project.expectedAmount / 10000).toFixed(1)} 万，当前仅登记 1 位 IT 经办人，缺少分管领导或信息中心主任接触记录`,
+    });
+  }
+
+  if (
+    project.winStatus === '必签' &&
+    (stagnantDays >= 14 || seed % 2 === 0) &&
+    !isDismissed('FAKE_COMMIT')
+  ) {
+    signals.push({
+      code: 'FAKE_COMMIT',
+      label: '21天零推进',
+      severity: 'high',
+      evidence: '已归入必签池，但近 21 天内缺少上门拜访记录、报价版本更新与售前测试推进',
+    });
+  }
+
+  const slipCount = isOverdue ? 2 + (seed % 2) : seed % 4 === 0 ? 2 : 0;
+  if (slipCount >= 2 && !isDismissed('CHRONIC_SLIP')) {
+    signals.push({
+      code: 'CHRONIC_SLIP',
+      label: `滑坡 x${slipCount}`,
+      severity: slipCount >= 3 ? 'high' : 'warn',
+      evidence: `预计签约日期累计向后推迟 ${slipCount} 次，需复核客户立项批复与付款排期`,
+    });
+  }
+
+  if (
+    ['招投标', '方案验证'].includes(project.stage) &&
+    seed % 3 === 1 &&
+    !isDismissed('MISSING_AUTH')
+  ) {
+    signals.push({
+      code: 'MISSING_AUTH',
+      label: '缺原厂授权',
+      severity: 'warn',
+      evidence: `已进入${project.stage}阶段，${project.brand || '核心原厂'}唯一授权函尚未确认签发`,
+    });
+  }
+
+  const deduction = signals.reduce((sum, s) => sum + (s.severity === 'high' ? 22 : 12), 0);
+  const truthScore = Math.max(28, Math.min(96, 94 - deduction));
+
+  const coachActions: string[] = [];
+  if (signals.some((s) => s.code === 'SINGLE_THREAD')) {
+    coachActions.push(
+      `本周安排售前架构师携 ${project.brand || '同行业'} 标杆案例拜访客户信息中心负责人，打破单线对接`
+    );
+  }
+  if (signals.some((s) => s.code === 'FAKE_COMMIT')) {
+    coachActions.push(
+      '48 小时内完成一轮上门需求复盘并提交新版正式报价单，明确下一节点签字人'
+    );
+  }
+  if (signals.some((s) => s.code === 'CHRONIC_SLIP')) {
+    coachActions.push(
+      '核实客户采购审批卡点与预算生效时间，若本月无法挂网则调回可控池避免预测失真'
+    );
+  }
+  if (signals.some((s) => s.code === 'MISSING_AUTH')) {
+    coachActions.push(
+      `立即向 ${project.brand || '原厂'} 渠道接口人提交项目唯一授权函与参数确认函申请`
+    );
+  }
+  const fallbacks = [
+    `梳理 ${project.customerShortName || project.customerName} 关键决策链，确认技术评分与商务评审权重`,
+    `拉齐销售、售前与交付三方核对 ${project.brand || '核心产品'} 交付周期与实施边界`,
+    '更新本阶段证明材料并锁定下周客户高层对齐会议时间',
+  ];
+  for (const fb of fallbacks) {
+    if (coachActions.length >= 3) break;
+    coachActions.push(fb);
+  }
+
+  return {
+    projectId: project.id,
+    truthScore,
+    slipCount,
+    signals,
+    coachActions: coachActions.slice(0, 3),
+  };
+}
+
+export async function getProjectsTruthfulnessAudit(
+  params?: {
+    winStatus?: string;
+    onlyRisky?: boolean;
+    projects?: ProjectRecord[];
+  },
+  signal?: AbortSignal
+): Promise<Record<string, DealTruthAuditItem>> {
+  if (API_MODE === 'remote') {
+    try {
+      const qs = new URLSearchParams();
+      if (params?.winStatus) qs.set('winStatus', params.winStatus);
+      if (params?.onlyRisky) qs.set('onlyRisky', 'true');
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await request<Record<string, DealTruthAuditItem>>(
+        `${SALES_UPGRADE_ENDPOINTS.truthfulnessAudit}${suffix}`,
+        { signal }
+      );
+      const rawMap = res.data || {};
+      const normalized: Record<string, DealTruthAuditItem> = {};
+      Object.entries(rawMap).forEach(([pid, item]) => {
+        if (!item) return;
+        normalized[pid] = {
+          projectId: item.projectId || pid,
+          truthScore: Number.isFinite(item.truthScore) ? Math.round(item.truthScore) : 100,
+          slipCount: Number.isFinite(item.slipCount) ? item.slipCount : 0,
+          signals: Array.isArray(item.signals) ? item.signals : [],
+          coachActions: Array.isArray(item.coachActions) ? item.coachActions : [],
+        };
+      });
+      return normalized;
+    } catch {
+      return {};
+    }
+  }
+
+  const pool =
+    params?.projects && params.projects.length > 0 ? params.projects : INITIAL_PROJECTS;
+  const result: Record<string, DealTruthAuditItem> = {};
+  pool.forEach((p) => {
+    if (p.projectStatus !== '跟单中') return;
+    if (params?.winStatus && p.winStatus !== params.winStatus) return;
+    const item = buildMockTruthAuditForProject(p);
+    if (params?.onlyRisky && item.signals.length === 0) return;
+    result[p.id] = item;
+  });
+  return result;
+}
+
+export async function submitProjectCoachReview(
+  projectId: string,
+  payload: SubmitProjectCoachReviewPayload
+): Promise<SubmitProjectCoachReviewResult> {
+  if (API_MODE === 'remote') {
+    const res = await request<SubmitProjectCoachReviewResult>(
+      SALES_UPGRADE_ENDPOINTS.coachReview(projectId),
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+    return {
+      projectId,
+      planId: res.data?.planId,
+      dismissedSignalCode: res.data?.dismissedSignalCode ?? payload.dismissSignalCode,
+      reviewedAt: res.data?.reviewedAt || getTodayStr(),
+    };
+  }
+
+  if (payload.dismissSignalCode) {
+    mockCoachDismissalsStore.add(`${projectId}::${payload.dismissSignalCode}`);
+  }
+  return {
+    projectId,
+    planId: payload.actionTitle ? `plan-${Date.now()}` : undefined,
+    dismissedSignalCode: payload.dismissSignalCode,
+    reviewedAt: `${getTodayStr()} ${new Date().toTimeString().slice(0, 5)}`,
+  };
 }

@@ -4,10 +4,12 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowUpRight,
+  Award,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   FileBadge2,
+  Flame,
   HardDrive,
   Layers,
   RotateCcw,
@@ -26,6 +28,7 @@ import {
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { Employee360Drawer } from '@/components/hr/Employee360Drawer';
+import { VendorRebateAndCreditDrawer } from '@/components/operation/VendorRebateAndCreditDrawer';
 import { useViewport } from '@/hooks/useViewport';
 import {
   ActionPill,
@@ -53,6 +56,7 @@ import {
   batchConvertBrandCustomers,
   buildUpstreamVendorMatrixSnapshot,
   getUpstreamVendorMatrix,
+  normalizeUpstreamBrand,
   toNullableNumber,
   type BrandBatchActionType,
   type BrandCustomerDetailItem,
@@ -62,6 +66,13 @@ import {
   type VendorMatrixSortKey,
 } from '@/services/api/operation.api';
 import { API_MODE } from '@/services/http';
+import {
+  formatWanAmount,
+  getRebateProgressPct,
+  getVendorRebateOverview,
+  isRebateSprintBrand,
+  type VendorRebateOverviewItem,
+} from '@/services/api/vendorRebate.api';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
 import { diagnoseVendorCertReadiness } from '@/utils/hrAiEngine';
@@ -84,12 +95,17 @@ export const ProductBrandOperationPage: React.FC = () => {
     updateCustomer,
     addLead,
     isFeatureEnabled,
+    hasPermission,
     pushToast,
   } = useOAStore();
   const { employees: hrEmployees, openEmployee360 } = useHRStore();
 
   const hrCoreEnabled = isFeatureEnabled('hr.core');
+  const canUnmaskAmount = hasPermission('field:unmaskAmount');
   const [certRadarOpen, setCertRadarOpen] = useState(false);
+  const [rebateDrawerOpen, setRebateDrawerOpen] = useState(false);
+  const [rebateOverview, setRebateOverview] = useState<VendorRebateOverviewItem[]>([]);
+  const [rebateSeq, setRebateSeq] = useState(0);
   const [activeVendorBrand, setActiveVendorBrand] = useState<string | null>(null);
 
   const salesContracts = useMemo(() => getVisibleHubRows('salesContracts'), [getVisibleHubRows]);
@@ -115,6 +131,32 @@ export const ProductBrandOperationPage: React.FC = () => {
       setCertRadarOpen(false);
     }
   }, [hrCoreEnabled, certRadarOpen]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void getVendorRebateOverview('2026-Annual', {
+      masked: !canUnmaskAmount,
+      signal: controller.signal,
+    })
+      .then((items) => {
+        if (!controller.signal.aborted) setRebateOverview(items);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [canUnmaskAmount, user?.id, rebateSeq]);
+
+  const rebateByBrand = useMemo(() => {
+    const map = new Map<string, VendorRebateOverviewItem>();
+    for (const item of rebateOverview) {
+      map.set(normalizeUpstreamBrand(item.brand), item);
+    }
+    return map;
+  }, [rebateOverview]);
+
+  const sprintBrandCount = useMemo(
+    () => rebateOverview.filter((item) => isRebateSprintBrand(item)).length,
+    [rebateOverview]
+  );
 
   const localMatrix = useMemo(
     () =>
@@ -844,6 +886,10 @@ export const ProductBrandOperationPage: React.FC = () => {
                       ? Math.max(8, Math.min(100, Math.round((contractWan / maxContractWan) * 100)))
                       : 0;
                   const rd = hrCoreEnabled ? readinessMap.get(v.brand) : undefined;
+                  const rebateItem = rebateByBrand.get(normalizeUpstreamBrand(v.brand));
+                  const rebateSprint = rebateItem ? isRebateSprintBrand(rebateItem) : false;
+                  const rebatePct = rebateItem ? getRebateProgressPct(rebateItem) : 0;
+                  const rebateMasked = Boolean(rebateItem?.masked) || !canUnmaskAmount;
                   const certBadge =
                     rd && rd.requiredCertCount > 0
                       ? rd.status === '金牌保级稳健'
@@ -960,6 +1006,40 @@ export const ProductBrandOperationPage: React.FC = () => {
                           </span>
                         </div>
                       ) : null}
+
+                      {rebateItem && (
+                        <div className="mt-1.5 flex items-center justify-between gap-1 border-t border-[#EDF2F7] pt-1.5 text-[10px] tabular-nums">
+                          {rebateMasked ? (
+                            <>
+                              <span className="truncate text-slate-500">返点进度 {rebatePct}%</span>
+                              {rebateSprint && (
+                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-50 px-1.5 py-[2px] font-semibold text-[#B45309]">
+                                  <Flame className="h-2.5 w-2.5" />冲刺
+                                </span>
+                              )}
+                            </>
+                          ) : rebateSprint ? (
+                            <>
+                              <span className="inline-flex min-w-0 items-center gap-0.5 truncate font-semibold text-[#B45309]">
+                                <Flame className="h-2.5 w-2.5 shrink-0" />
+                                差 ¥{formatWanAmount(rebateItem.nextTierGapAmount)}万升档
+                              </span>
+                              <span className="shrink-0 font-semibold text-[#0F8A5F]">
+                                +¥{formatWanAmount(rebateItem.nextTierExtraGain)}万
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="truncate text-slate-500">
+                                返点 {rebateItem.currentTierPct}%
+                              </span>
+                              <span className="shrink-0 font-medium text-[#2356D8]">
+                                估 ¥{formatWanAmount(rebateItem.estimatedRebateAmount)}万
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      )}
                     </button>
                   );
                 })}
@@ -1005,6 +1085,19 @@ export const ProductBrandOperationPage: React.FC = () => {
               widthClass="w-full"
               className="min-w-0 flex-1"
             />
+            <button
+              type="button"
+              onClick={() => setRebateDrawerOpen(true)}
+              className="oa-btn-ghost h-9 shrink-0 px-2.5 text-xs"
+            >
+              <Award className="h-3.5 w-3.5 text-[#D97706]" />
+              <span>返点</span>
+              {sprintBrandCount > 0 && (
+                <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums text-[#B45309] ring-1 ring-inset ring-amber-200/80">
+                  {sprintBrandCount}
+                </span>
+              )}
+            </button>
             {hrCoreEnabled && (
               <button
                 type="button"
@@ -1120,6 +1213,19 @@ export const ProductBrandOperationPage: React.FC = () => {
           </div>
 
           <div className="flex w-full items-center gap-2 xl:w-auto xl:shrink-0">
+            <button
+              type="button"
+              onClick={() => setRebateDrawerOpen(true)}
+              className="oa-btn-ghost h-8 shrink-0 text-xs"
+            >
+              <Award className="h-3.5 w-3.5 text-[#D97706]" />
+              <span>原厂返点与授信</span>
+              {sprintBrandCount > 0 && (
+                <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums text-[#B45309] ring-1 ring-inset ring-amber-200/80">
+                  {sprintBrandCount}
+                </span>
+              )}
+            </button>
             {hrCoreEnabled && (
               <button
                 type="button"
@@ -1896,6 +2002,14 @@ export const ProductBrandOperationPage: React.FC = () => {
           <Employee360Drawer />
         </>
       )}
+
+      <VendorRebateAndCreditDrawer
+        open={rebateDrawerOpen}
+        onClose={() => setRebateDrawerOpen(false)}
+        initialBrand={selectedBrand !== '全部' ? selectedBrand : undefined}
+        canUnmaskAmount={canUnmaskAmount}
+        onDataChanged={() => setRebateSeq((n) => n + 1)}
+      />
     </PageShell>
   );
 };

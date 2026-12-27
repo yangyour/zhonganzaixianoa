@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Download,
   FileCheck2,
+  FileSearch,
   Loader2,
   Plus,
   Save,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { TenderRfpAiAnalyzerModal } from '@/components/crm/TenderRfpAiAnalyzerModal';
 import {
   createBidDeposit,
   diffCalendarDays,
@@ -70,6 +72,7 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
   const [deposits, setDeposits] = useState<BidDepositRecord[]>([]);
   const [savingBid, setSavingBid] = useState(false);
   const [exportingSow, setExportingSow] = useState(false);
+  const [rfpOpen, setRfpOpen] = useState(false);
   const [newAuthBrand, setNewAuthBrand] = useState(brand || '深信服');
   const [newAuthType, setNewAuthType] = useState<VendorAuthLetterItem['authType']>('唯一授权函');
   const [addingDeposit, setAddingDeposit] = useState(false);
@@ -134,6 +137,12 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
   const updateBidding = (updater: (prev: ProjectBiddingInfo) => ProjectBiddingInfo) => {
     setBidding((prev) => (prev ? updater(prev) : prev));
     setBiddingDirty(true);
+  };
+
+  const reloadBiddingAfterSync = async () => {
+    const bidRes = await getProjectBidding(projectId, brand);
+    setBidding(bidRes);
+    setBiddingDirty(false);
   };
 
   const handleExportSow = async (e: React.MouseEvent) => {
@@ -310,7 +319,18 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setRfpOpen(true);
+            }}
+            className="oa-btn-ghost h-7 px-2.5 text-[11px] active:scale-[0.98]"
+          >
+            <FileSearch className="h-3 w-3 text-[#2356D8]" />
+            标书排雷与应标表
+          </button>
           <button
             type="button"
             disabled={exportingSow}
@@ -764,6 +784,16 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
           </motion.div>
         )}
       </AnimatePresence>
+
+      <TenderRfpAiAnalyzerModal
+        open={rfpOpen}
+        onClose={() => setRfpOpen(false)}
+        projectId={projectId}
+        projectName={projectName}
+        brand={brand}
+        onBiddingSynced={() => void reloadBiddingAfterSync()}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

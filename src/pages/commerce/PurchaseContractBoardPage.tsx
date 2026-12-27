@@ -8,7 +8,9 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowRight,
+  Award,
   Banknote,
+  Building2,
   CheckCircle2,
   ChevronRight,
   FileSpreadsheet,
@@ -20,13 +22,15 @@ import {
   RotateCcw,
   ShoppingCart,
   SlidersHorizontal,
+  Ticket,
   Wallet,
   X,
 } from 'lucide-react';
 import { useViewport } from '@/hooks/useViewport';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
-import { VendorLogo } from '@/components/common/VendorLogo';
+import { VendorLogo, normalizeVendorName } from '@/components/common/VendorLogo';
+import { VendorRebateAndCreditDrawer } from '@/components/operation/VendorRebateAndCreditDrawer';
 import { Drawer, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
 import { RingGauge } from '@/components/ui/DataVizKit';
 import {
@@ -67,6 +71,14 @@ import {
   type NormalizedPurchaseOrderRow,
 } from '@/services/api/commerce.api';
 import { diffDaysFromToday } from '@/services/api/commerceUpgrade.api';
+import {
+  applyPurchaseOrderRebate,
+  formatWanAmount,
+  getSupplierCreditWaterline,
+  listVendorRebateVouchers,
+  type SupplierCreditWaterline,
+  type VendorRebateVoucher,
+} from '@/services/api/vendorRebate.api';
 import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 import type { ContractExecRecord, HubRow } from '@/types/oa';
@@ -224,6 +236,12 @@ export const PurchaseContractBoardPage: React.FC<{
   );
   const [remotePurchases, setRemotePurchases] = useState<HubRow[] | null>(null);
   const [supplierMaster, setSupplierMaster] = useState<SupplierMasterRecord[]>([]);
+  const [creditWaterlines, setCreditWaterlines] = useState<SupplierCreditWaterline[]>([]);
+  const [availableVouchers, setAvailableVouchers] = useState<VendorRebateVoucher[]>([]);
+  const [rebateDrawerOpen, setRebateDrawerOpen] = useState(false);
+  const [selectedVoucherId, setSelectedVoucherId] = useState('');
+  const [rebateDeductAmt, setRebateDeductAmt] = useState('');
+  const [applyingRebate, setApplyingRebate] = useState(false);
   const [approval, setApproval] = useState<{ purchase: boolean; sale?: HubRow } | null>(null);
   const [saving, setSaving] = useState(false);
   const [reloadSeq, setReloadSeq] = useState(0);
@@ -233,6 +251,7 @@ export const PurchaseContractBoardPage: React.FC<{
   // 使用 ref 持有非原始类型降级数据，避免 useEffect 触发重复请求
   const storePurchasesRef = useRef(storePurchases);
   storePurchasesRef.current = storePurchases;
+  const canReadVouchers = hasPermission('field:unmaskAmount');
   const currentUserId = user?.id ?? '';
 
   useEffect(() => {
@@ -244,6 +263,22 @@ export const PurchaseContractBoardPage: React.FC<{
       .catch(() => {});
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.all([
+      getSupplierCreditWaterline(controller.signal),
+      canReadVouchers ? listVendorRebateVouchers({ status: 'available' }, controller.signal) : Promise.resolve([]),
+    ])
+      .then(([waterlines, vouchers]) => {
+        if (!controller.signal.aborted) {
+          setCreditWaterlines(waterlines);
+          setAvailableVouchers(vouchers);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [currentUserId, reloadSeq, canReadVouchers]);
 
   useEffect(() => {
     if (API_MODE !== 'remote') return;
@@ -481,6 +516,8 @@ export const PurchaseContractBoardPage: React.FC<{
     setPayAmount('');
     setPayBankNo('');
     setPayRemark('');
+    setSelectedVoucherId('');
+    setRebateDeductAmt('');
     setInvAmount('');
     setInvTaxRate('13');
     setInvCode('');
@@ -491,6 +528,55 @@ export const PurchaseContractBoardPage: React.FC<{
     setOutRemark('');
     setReturnAmount('');
     setReturnRemark('');
+  };
+
+  const matchingVouchers = useMemo(() => {
+    if (!activeRow?.brand) return [];
+    const norm = normalizeVendorName(activeRow.brand) || activeRow.brand.trim();
+    return availableVouchers.filter(
+      (v) =>
+        v.status === 'available' &&
+        v.remainingAmount > 0 &&
+        (normalizeVendorName(v.vendorName) || v.vendorName) === norm
+    );
+  }, [activeRow?.brand, availableVouchers]);
+
+  const handleApplyRebateVoucher = async () => {
+    if (!activeRow || !selectedVoucherId) return;
+    if (!canUnmaskAmount) {
+      pushToast('当前账号无供应商底价明文权限，无法抵扣货款', 'warning');
+      return;
+    }
+    const voucher = matchingVouchers.find((v) => v.id === selectedVoucherId);
+    if (!voucher) {
+      pushToast('请选择有效的同品牌原厂返点券', 'warning');
+      return;
+    }
+    const amt = Number(rebateDeductAmt);
+    const maxAllowed = Math.min(voucher.remainingAmount, activeUnpaid);
+    if (!Number.isFinite(amt) || amt <= 0 || amt > maxAllowed + 0.001) {
+      pushToast(`抵扣金额须在 0 ~ ¥${maxAllowed.toLocaleString('zh-CN')} 之间`, 'warning');
+      return;
+    }
+    setApplyingRebate(true);
+    try {
+      await applyPurchaseOrderRebate(activeRow.id, {
+        voucherId: voucher.id,
+        deductAmount: amt,
+        idempotencyKey: generateIdempotencyKey('rebate'),
+      });
+      if (API_MODE !== 'remote') {
+        recordPurchasePayment(activeRow.id, amt, `原厂返点抵扣 · ${voucher.voucherNo}`);
+      }
+      pushToast(`已使用返点券 ${voucher.voucherNo} 抵扣 ¥${amt.toLocaleString('zh-CN')}`, 'success');
+      setSelectedVoucherId('');
+      setRebateDeductAmt('');
+      setReloadSeq((n) => n + 1);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '返点抵扣失败', 'warning');
+    } finally {
+      setApplyingRebate(false);
+    }
   };
 
   const handleSubmitPayment = async () => {
@@ -793,6 +879,48 @@ export const PurchaseContractBoardPage: React.FC<{
           />
         )}
       </MetricBand>
+
+      {/* 核心总代授信水位摘要条（单层纯白条，零多层嵌套） */}
+      {creditWaterlines.length > 0 && (
+        <div className="border-b border-[#E2E8F0] bg-white px-3 py-2 sm:px-4 lg:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5">
+              <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-slate-700">
+                <Building2 className="h-3.5 w-3.5 text-[#2356D8]" />
+                总代授信水位
+              </span>
+              {creditWaterlines.slice(0, 3).map((w) => {
+                const shortName = w.supplierName.replace(/（.*?）|有限公司|信息技术|贸易|投资/g, '');
+                const high = w.utilizationPct >= 80;
+                return (
+                  <div key={w.supplierId} className="inline-flex items-center gap-1.5 tabular-nums">
+                    <span className="font-medium text-slate-700">{shortName}</span>
+                    <span className={`font-semibold ${high ? 'text-[#DC2626]' : 'text-[#2356D8]'}`}>
+                      {w.utilizationPct}%
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      {canUnmaskAmount ? `余 ¥${formatWanAmount(w.availableCredit)}万` : '已脱敏'}
+                    </span>
+                    {w.expiringIn7DaysAmount > 0 && (
+                      <span className="rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200">
+                        7天临期{canUnmaskAmount ? ` ¥${formatWanAmount(w.expiringIn7DaysAmount)}万` : ''}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => setRebateDrawerOpen(true)}
+              className="oa-btn-ghost h-7 shrink-0 px-2.5 text-[11px]"
+            >
+              <Award className="h-3.5 w-3.5 text-[#D97706]" />
+              授信与返点池 ({availableVouchers.length})
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 黄金双行移动端工具条 + 平板/桌面紧凑单行工具条 */}
       <FilterToolbar className="px-3 py-2.5 sm:px-4 lg:px-6">
@@ -1929,6 +2057,63 @@ export const PurchaseContractBoardPage: React.FC<{
                                     )}
                                   </div>
                                 )}
+
+                                {/* 同品牌原厂返点券直接抵扣货款 */}
+                                {matchingVouchers.length > 0 && (
+                                  <div className="rounded-lg border border-[#C7D8FE] bg-[#F8FAFF] p-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="inline-flex items-center gap-1.5 font-semibold text-[#1D46B8]">
+                                        <Ticket className="h-3.5 w-3.5" />
+                                        使用 {activeRow.brand} 可用返点券抵扣货款
+                                      </span>
+                                      <span className="text-[11px] tabular-nums text-slate-500">
+                                        同品牌可用 {matchingVouchers.length} 张
+                                      </span>
+                                    </div>
+                                    <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-12">
+                                      <select
+                                        value={selectedVoucherId}
+                                        onChange={(e) => {
+                                          const vid = e.target.value;
+                                          setSelectedVoucherId(vid);
+                                          const found = matchingVouchers.find((v) => v.id === vid);
+                                          if (found) {
+                                            setRebateDeductAmt(
+                                              String(Math.min(found.remainingAmount, activeUnpaid))
+                                            );
+                                          } else {
+                                            setRebateDeductAmt('');
+                                          }
+                                        }}
+                                        className="oa-input h-8 text-xs sm:col-span-6"
+                                      >
+                                        <option value="">选择同品牌返点券...</option>
+                                        {matchingVouchers.map((v) => (
+                                          <option key={v.id} value={v.id}>
+                                            {v.voucherNo}（余额 ¥{v.remainingAmount.toLocaleString('zh-CN')}）
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        value={rebateDeductAmt}
+                                        onChange={(e) => setRebateDeductAmt(e.target.value)}
+                                        placeholder="本次抵扣金额（元）"
+                                        className="oa-input h-8 text-xs tabular-nums sm:col-span-3"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={!approved || applyingRebate || !selectedVoucherId || !rebateDeductAmt.trim()}
+                                        onClick={() => void handleApplyRebateVoucher()}
+                                        className="oa-btn-brand h-8 justify-center text-xs sm:col-span-3"
+                                      >
+                                        {applyingRebate && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                                        返点抵扣核销
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
                               </>
                             ) : (
                               <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3.5 py-2.5 font-medium text-[#0F8A5F]">
@@ -2375,6 +2560,13 @@ export const PurchaseContractBoardPage: React.FC<{
       </Drawer>
       {approval && <ContractApprovalModal {...approval} onClose={() => setApproval(null)}
         onSubmitted={() => { setApproval(null); setReloadSeq(n => n + 1); }} />}
+      <VendorRebateAndCreditDrawer
+        open={rebateDrawerOpen}
+        onClose={() => setRebateDrawerOpen(false)}
+        initialTab="credit"
+        canUnmaskAmount={canUnmaskAmount}
+        onDataChanged={() => setReloadSeq((n) => n + 1)}
+      />
     </PageShell>
   );
 };

@@ -115,712 +115,36 @@ import type {
   WorkflowTemplate,
 } from '@/types/oa';
 
-export interface ToastMessage {
-  id: string;
-  type: 'success' | 'info' | 'warning' | 'error';
-  text: string;
-}
+import type { PersistedState, SalesFunnelStageMetric, StageGateResult, TargetRatioState, ToastMessage } from './helpers/storeTypes';
+import {
+  DEFAULT_ROLE_DATA_SCOPES,
+  DEFAULT_ROLE_DENIED_MENUS,
+  EMPTY_HUB_ROWS,
+  PROJECT_STAGE_ORDER,
+  STORAGE_KEY,
+  buildUserFromPersona,
+  getDefaultState,
+  isSameEditionConfig,
+  loadState,
+  normalizeAiPlatformLlm,
+  prependLiveEvent,
+  sanitizeWorkflowTitle,
+} from './helpers/storePersistence';
+import { applyWorkflowWriteBack, checkProjectPriceApproved, mapTemplateToHub } from './helpers/workflowWriteBack';
+import {
+  buildExpiringRenewalRows,
+  canViewRecordForUser,
+  computeSalesFunnelMetrics,
+  computeVisibleHubData,
+} from './helpers/visibilityAndMetrics';
+import { applyProjectStageAdvance, evaluateProjectStageGate } from './helpers/projectStageGate';
+import {
+  applyContractPaymentState,
+  applyCustomerClaimDecision,
+  applyHandoverCustomers,
+} from './helpers/crmAndFinanceHelpers';
 
-export interface TargetRatioState {
-  q1: number;
-  q2: number;
-  q3: number;
-  q4: number;
-}
-
-export interface StageGateResult {
-  ok: boolean;
-  bypassedByEdition?: boolean;
-  reason?:
-    | 'NEED_STRATEGY'
-    | 'NEED_CHECKPOINTS'
-    | 'NEED_PRICE_APPROVAL'
-    | 'STAGE_CLOSED'
-    | 'NEED_POC_REPORT'
-    | 'NEED_HANDOVER';
-  message?: string;
-}
-
-export interface SalesFunnelStageMetric {
-  stage: Exclude<ProjectStageName, '丢单/取消'>;
-  winRate: number;
-  count: number;
-  amountWan: number;
-  weightedAmountWan: number;
-}
-
-interface PersistedState {
-  schemaVersion?: number;
-  user: UserProfile | null;
-  watermarkEnabled: boolean;
-  editionConfig: EditionStateConfig;
-  userActionOverrides: UserActionOverride[];
-  roleDeniedMenus: Record<string, string[]>;
-  roleDataScopes: Record<string, DataScopeMode>;
-  customKpiMetrics: KpiMetricDefinition[];
-  kpiDispatches: KpiDispatchRecord[];
-  wecomBindings: WecomGroupBinding[];
-  tasks: WorkflowTaskItem[];
-  delegations: WorkflowDelegation[];
-  customers: CustomerRecord[];
-  channels: ChannelPartnerRecord[];
-  projects: ProjectRecord[];
-  leads: LeadItem[];
-  hubData: Record<OverviewHubType, HubRow[]>;
-  mspTickets: MspSyncedTicket[];
-  customerAssets: CustomerAssetItem[];
-  salesTargets: SalesTargetRecord[];
-  kpiTemplates: KpiTemplateConfig[];
-  liveEvents: LiveActivityEvent[];
-  articles: InfoArticle[];
-  dailyReports: DailyReportRow[];
-  genericData: Record<string, GenericRow[]>;
-  targetRatios: TargetRatioState;
-  methodologyConfig: SalesMethodologyConfig;
-  aiPlatformConfig: AiPlatformConfig;
-  customerClaimRequests: CustomerClaimRequest[];
-  customerTransfers: CustomerTransferRecord[];
-}
-
-const STORAGE_KEY = 'zhonganoa_refined_state_v13';
-const SCHEMA_VERSION = 13;
-
-const INITIAL_CUSTOMER_CLAIMS: CustomerClaimRequest[] = [
-  {
-    id: 'ccr-1',
-    code: 'KHGS-202612-001',
-    customerId: 'cus-12',
-    customerName: '立讯精密工业股份有限公司',
-    currentOwner: '王海洋',
-    applicant: '刘思远',
-    applicantDept: '销售二部（金融与大客户）',
-    approver: '陈志远',
-    reasonType: '已有关键人关系',
-    relationDesc: '已与客户东莞园区 IT 总监建立直接联系，对方近期计划启动产线隔离安全项目，原跟进已停滞超 30 天。',
-    status: '待审批',
-    createdAt: '2026-12-23 15:20',
-  },
-];
-
-const INITIAL_CUSTOMER_TRANSFERS: CustomerTransferRecord[] = [
-  {
-    id: 'ctr-1',
-    customerId: 'cus-09',
-    customerName: '深圳市元征科技股份有限公司',
-    fromOwner: '张晓明',
-    toOwner: '方明',
-    reasonType: '员工离职交接',
-    syncedProjectCount: 1,
-    remark: '张晓明离职前完成存量维保与在跟项目交接',
-    operator: '陈志远',
-    transferredAt: '2026-12-10 10:30',
-  },
-];
-
-const INITIAL_WECOM_BINDINGS: WecomGroupBinding[] = [
-  {
-    id: 'wb-1',
-    groupName: '【思乐数据】众安 MSP 安全托管群',
-    channelName: '企微群-MSP托管通道',
-    customerName: '深圳市思乐数据技术有限公司',
-    productLine: '深信服 AF/EDR',
-    autoCreate: true,
-  },
-  {
-    id: 'wb-2',
-    groupName: '【迈瑞医疗】零信任网关运维支持群',
-    channelName: '企微群-医疗大客 VIP',
-    customerName: '深圳迈瑞生物医疗电子股份有限公司',
-    productLine: '深信服 aTrust',
-    autoCreate: true,
-  },
-  {
-    id: 'wb-3',
-    groupName: '【比亚迪精密】研发图纸防泄密保障群',
-    channelName: '企微群-新能源制造通道',
-    customerName: '比亚迪精密制造有限公司',
-    productLine: 'IP-guard DLP',
-    autoCreate: true,
-  },
-];
-
-const DEFAULT_ROLE_DATA_SCOPES: Record<string, DataScopeMode> = Object.fromEntries(
-  BRAND_CONFIG.demoPersonas.map((p) => [p.id, p.dataScope])
-);
-
-const DEFAULT_ROLE_DENIED_MENUS: Record<string, string[]> = {
-  admin: [],
-  director: [],
-  sales: ['consign', 'commerce'],
-  sales_peer: ['consign', 'commerce'],
-  presales: ['commerce', 'operation'],
-  finance: ['sales', 'consign'],
-};
-
-const DEFAULT_PERSONA = BRAND_CONFIG.demoPersonas[0];
-
-const PROJECT_STAGE_ORDER: ProjectRecord['stage'][] = [...ACTIVE_PROJECT_STAGES];
-
-function buildUserFromPersona(
-  personaId: RolePersonaId,
-  authMethod: UserProfile['authMethod'] = '账号密码'
-): UserProfile {
-  const persona = BRAND_CONFIG.demoPersonas.find((p) => p.id === personaId) || DEFAULT_PERSONA;
-  return {
-    id: `u-${persona.id}`,
-    username: persona.username,
-    name: persona.name,
-    phone: persona.phone,
-    email: persona.email,
-    department: persona.department,
-    role: persona.role,
-    avatarText: persona.avatarText,
-    isAdmin: persona.isAdmin,
-    personaId: persona.id,
-    dataScope: persona.dataScope,
-    managerName: persona.managerName,
-    authMethod,
-    permissions: [...persona.permissions],
-  };
-}
-
-function buildInitialGenericData(): Record<string, GenericRow[]> {
-  const map: Record<string, GenericRow[]> = {};
-  for (const [key, schema] of Object.entries(MODULE_SCHEMAS)) {
-    map[key] = schema.rows;
-  }
-  return map;
-}
-
-const LEGACY_COMPOSITE_LLM_MODEL = 'deepseek-chat / qwen-max';
-
-function normalizeAiPlatformLlm(cfg: AiPlatformConfig): AiPlatformConfig {
-  const modelName = (cfg.llm?.modelName || '').trim();
-  if (!modelName || modelName === LEGACY_COMPOSITE_LLM_MODEL) {
-    return {
-      ...cfg,
-      llm: {
-        ...cfg.llm,
-        modelName: 'deepseek-chat',
-      },
-    };
-  }
-  return cfg;
-}
-
-function getDefaultState(): PersistedState {
-  return {
-    schemaVersion: SCHEMA_VERSION,
-    user: null,
-    watermarkEnabled: BRAND_CONFIG.defaultWatermarkEnabled,
-    editionConfig: {
-      editionId: 'enterprise',
-      features: { ...EDITION_PACKAGES.enterprise.features },
-    },
-    userActionOverrides: INITIAL_USER_ACTION_OVERRIDES,
-    roleDeniedMenus: { ...DEFAULT_ROLE_DENIED_MENUS },
-    roleDataScopes: { ...DEFAULT_ROLE_DATA_SCOPES },
-    customKpiMetrics: [],
-    kpiDispatches: [
-      {
-        id: 'kd-1',
-        empName: '陈志远',
-        templateId: 'tpl-sales',
-        templateName: '大客户销售季度绩效模板',
-        cycle: '季度',
-        period: '2026 Q4',
-        status: '考核中',
-        autoScore: 93.4,
-        dispatchedAt: '2026-12-01',
-      },
-      {
-        id: 'kd-2',
-        empName: '王海洋',
-        templateId: 'tpl-sales',
-        templateName: '大客户销售季度绩效模板',
-        cycle: '季度',
-        period: '2026 Q4',
-        status: '待确认',
-        autoScore: 86.2,
-        dispatchedAt: '2026-12-01',
-      },
-    ],
-    wecomBindings: INITIAL_WECOM_BINDINGS,
-    tasks: INITIAL_WORKFLOW_TASKS,
-    delegations: INITIAL_DELEGATIONS,
-    customers: INITIAL_CUSTOMERS,
-    channels: INITIAL_CHANNELS,
-    projects: INITIAL_PROJECTS,
-    leads: INITIAL_LEADS,
-    hubData: INITIAL_HUB_DATA,
-    mspTickets: INITIAL_MSP_TICKETS,
-    customerAssets: INITIAL_CUSTOMER_ASSETS,
-    salesTargets: INITIAL_SALES_TARGETS,
-    kpiTemplates: INITIAL_KPI_TEMPLATES,
-    liveEvents: INITIAL_LIVE_EVENTS,
-    articles: INITIAL_INFO_ARTICLES,
-    dailyReports: INITIAL_DAILY_REPORTS,
-    genericData: buildInitialGenericData(),
-    targetRatios: { q1: 15, q2: 15, q3: 30, q4: 40 },
-    methodologyConfig: cloneMethodologyConfig(C631S_PRESET_CONFIG),
-    aiPlatformConfig: normalizeAiPlatformLlm(cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG)),
-    customerClaimRequests: INITIAL_CUSTOMER_CLAIMS,
-    customerTransfers: INITIAL_CUSTOMER_TRANSFERS,
-  };
-}
-
-function loadState(): PersistedState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return getDefaultState();
-    const parsed = JSON.parse(raw) as Partial<PersistedState>;
-    const defaults = getDefaultState();
-    if (API_MODE === 'remote' && (!getAuthToken() || parsed.user?.id === `u-${parsed.user?.personaId}`)) {
-      // 旧会话只缓存了演示身份，重新登录后使用实际员工编号。
-      return defaults;
-    }
-    if (parsed.schemaVersion !== SCHEMA_VERSION) {
-      return { ...defaults, user: parsed.user || null };
-    }
-    return {
-      ...defaults,
-      ...parsed,
-      schemaVersion: SCHEMA_VERSION,
-      editionConfig: parsed.editionConfig
-        ? {
-            editionId: parsed.editionConfig.editionId,
-            features: {
-              ...(EDITION_PACKAGES[parsed.editionConfig.editionId]?.features ||
-                defaults.editionConfig.features),
-              ...(parsed.editionConfig.features || {}),
-            },
-          }
-        : defaults.editionConfig,
-      userActionOverrides: parsed.userActionOverrides || defaults.userActionOverrides,
-      channels: parsed.channels && parsed.channels.length ? parsed.channels : defaults.channels,
-      leads: parsed.leads && parsed.leads.length ? parsed.leads : defaults.leads,
-      mspTickets: parsed.mspTickets && parsed.mspTickets.length ? parsed.mspTickets : defaults.mspTickets,
-      customerAssets: parsed.customerAssets && parsed.customerAssets.length ? parsed.customerAssets : defaults.customerAssets,
-      salesTargets: parsed.salesTargets && parsed.salesTargets.length ? parsed.salesTargets : defaults.salesTargets,
-      kpiTemplates: parsed.kpiTemplates && parsed.kpiTemplates.length ? parsed.kpiTemplates : defaults.kpiTemplates,
-      liveEvents: parsed.liveEvents && parsed.liveEvents.length ? parsed.liveEvents : defaults.liveEvents,
-      hubData: {
-        ...defaults.hubData,
-        ...(parsed.hubData || {}),
-      },
-      genericData: {
-        ...defaults.genericData,
-        ...(parsed.genericData || {}),
-      },
-      methodologyConfig: parsed.methodologyConfig || defaults.methodologyConfig,
-      aiPlatformConfig: normalizeAiPlatformLlm(parsed.aiPlatformConfig || defaults.aiPlatformConfig),
-      customerClaimRequests: parsed.customerClaimRequests || defaults.customerClaimRequests,
-      customerTransfers: parsed.customerTransfers || defaults.customerTransfers,
-    };
-  } catch {
-    return getDefaultState();
-  }
-}
-
-function prependLiveEvent(
-  events: LiveActivityEvent[],
-  tag: LiveActivityEvent['tag'],
-  text: string,
-  tone: LiveActivityEvent['tone'],
-  region: LiveActivityEvent['region'] = '华南大区'
-): LiveActivityEvent[] {
-  const ev: LiveActivityEvent = {
-    id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-    time: getNowDateTimeStr().slice(11),
-    tag,
-    region,
-    text,
-    tone,
-  };
-  return [ev, ...events].slice(0, 30);
-}
-
-function mapTemplateToHub(templateCode: string, templateName: string): OverviewHubType | null {
-  if (templateCode === 'wf_price_approval' || templateName.includes('价格审批')) return 'priceApproval';
-  if (templateCode === 'wf_sales_contract' || templateName.includes('销售合同')) return 'salesContracts';
-  if (templateCode === 'wf_purchase_contract' || templateName.includes('采购合同')) return 'purchaseContracts';
-  if (templateCode === 'wf_sales_loan' || templateName.includes('借测')) return 'loanContracts';
-  if (templateCode === 'wf_test' || templateName.includes('测试')) return 'projectTest';
-  if (templateCode === 'wf_delivery' || templateName.includes('交付')) return 'projectDelivery';
-  if (templateCode === 'wf_400' || templateCode === 'wf_inspection' || templateName.includes('400') || templateName.includes('巡检')) {
-    return 'serviceManage';
-  }
-  if (templateCode === 'wf_renew' || templateName.includes('续费')) return 'renewProject';
-  if (templateCode === 'wf_client_op' || templateName.includes('客户经营')) return 'customerOp';
-  return null;
-}
-
-function checkProjectPriceApproved(
-  project: ProjectRecord,
-  hubData: Record<OverviewHubType, HubRow[]>,
-  tasks: WorkflowTaskItem[]
-): boolean {
-  const hubMatch = (hubData.priceApproval || []).some(
-    (row) =>
-      row.status === '审批完成' &&
-      (row.linkedProjectId === project.id ||
-        row.customer === project.customerName ||
-        (project.customerName && row.customer.includes(project.customerName.slice(0, 4))))
-  );
-  if (hubMatch) return true;
-  return tasks.some(
-    (t) =>
-      t.templateName.includes('价格审批') &&
-      t.workflowStatus === '已完成' &&
-      (t.linkedProjectId === project.id || t.customerName === project.customerName)
-  );
-}
-
-/**
- * 审批流终审通过后，自动回写关联业务台账、项目状态、客户档案与大屏实时播报流
- */
-function applyWorkflowWriteBack(
-  prev: PersistedState,
-  task: WorkflowTaskItem
-): { nextState: PersistedState; notice?: string } {
-  const today = getTodayStr();
-  const targetHub = task.linkedHub?.hub || mapTemplateToHub('', task.templateName);
-  if (!targetHub) {
-    return {
-      nextState: {
-        ...prev,
-        liveEvents: prependLiveEvent(
-          prev.liveEvents,
-          '审批',
-          `「${task.templateName}」${task.title} 终审通过归档`,
-          'sky'
-        ),
-      },
-    };
-  }
-
-  let nextHubData = { ...prev.hubData };
-  let nextProjects = prev.projects;
-  let nextCustomers = prev.customers;
-  let nextEvents = prev.liveEvents;
-  let notice: string | undefined;
-
-  const list = [...(nextHubData[targetHub] || [])];
-  const matchIdx = list.findIndex(
-    (r) =>
-      (task.linkedHub?.rowId && r.id === task.linkedHub.rowId) ||
-      r.code === task.docNo ||
-      (task.customerName && r.customer === task.customerName && r.status !== '审批完成' && r.status !== '已完成')
-  );
-
-  if (targetHub === 'priceApproval') {
-    if (matchIdx >= 0) {
-      list[matchIdx] = {
-        ...list[matchIdx],
-        status: '审批完成',
-        progress: 100,
-        marginRate: task.marginRate ?? list[matchIdx].marginRate,
-        extra: `终审通过${task.marginRate !== undefined ? ` · 毛利率 ${task.marginRate.toFixed(1)}%` : ''} · 已解锁签约门禁`,
-      };
-    } else {
-      list.unshift({
-        id: `pa-${Date.now()}`,
-        code: task.docNo,
-        title: task.title,
-        customer: task.customerName || '关联客户',
-        owner: task.initiator,
-        amount: task.summaryAmount,
-        marginRate: task.marginRate ?? 24.5,
-        status: '审批完成',
-        progress: 100,
-        date: today,
-        linkedProjectId: task.linkedProjectId,
-        extra: `终审通过${task.marginRate !== undefined ? ` · 毛利率 ${task.marginRate.toFixed(1)}%` : ''} · 已解锁签约门禁`,
-      });
-    }
-    nextHubData = { ...nextHubData, priceApproval: list };
-    // ATB 评审与价格毛利审批合并闭环：价格终审通过自动回写关联项目 ATB 状态
-    nextProjects = prev.projects.map((p) => {
-      if (
-        (task.linkedProjectId && p.id === task.linkedProjectId) ||
-        (task.customerName && p.customerName === task.customerName && p.projectStatus === '跟单中')
-      ) {
-        return {
-          ...p,
-          reviewGates: {
-            ati: p.reviewGates?.ati || '未触发',
-            atb: '已通过',
-            handoverSigned: Boolean(p.reviewGates?.handoverSigned),
-            handoverClientGoal: p.reviewGates?.handoverClientGoal,
-            handoverSolutionBoundary: p.reviewGates?.handoverSolutionBoundary,
-            handoverPocConclusion: p.reviewGates?.handoverPocConclusion,
-          },
-          evidenceFiles: { ...(p.evidenceFiles || {}), ev_5_atb_price: true },
-        };
-      }
-      return p;
-    });
-    nextEvents = prependLiveEvent(
-      nextEvents,
-      '审批',
-      `${task.customerName || task.title} 价格毛利审批（含 ATB）终审通过${task.summaryAmount ? ` · ¥${(task.summaryAmount / 10000).toFixed(1)}万` : ''}`,
-      'emerald'
-    );
-    notice = '价格审批单已回写「审批完成」，关联项目 ATB 状态与签约门禁已自动解锁';
-  } else if (targetHub === 'salesContracts') {
-    const amount = task.summaryAmount || (matchIdx >= 0 ? list[matchIdx].amount || 0 : 0);
-    let contractCode = task.docNo;
-    if (matchIdx >= 0) {
-      const existing = list[matchIdx];
-      contractCode = existing.code;
-      const received = existing.receivedAmount ?? Math.round(((existing.amount || 0) * (existing.progress || 0)) / 100);
-      const pct = existing.amount ? Math.min(100, Math.round((received / existing.amount) * 100)) : existing.progress || 15;
-      list[matchIdx] = {
-        ...existing,
-        status: pct >= 100 ? '已完成' : '进行中',
-        progress: Math.max(pct, 15),
-        extra: pct >= 100 ? '已全额核销' : '审批用印生效 · 待履约回款',
-      };
-    } else {
-      list.unshift({
-        id: `sc-${Date.now()}`,
-        code: task.docNo,
-        title: task.title,
-        customer: task.customerName || '签约客户',
-        owner: task.initiator,
-        amount,
-        receivedAmount: 0,
-        invoiceAmount: 0,
-        status: '进行中',
-        subGroup: '总览',
-        progress: 15,
-        date: today,
-        linkedProjectId: task.linkedProjectId,
-        extra: '审批用印生效 · 待首付回款',
-      });
-    }
-
-    // 自动联动生成项目交付任务（仅当套餐开启了交付模块且尚未存在时）
-    const deliveryList = [...(nextHubData.projectDelivery || [])];
-    const deliveryEnabled = prev.editionConfig?.features?.['consign.pmpDelivery'] !== false;
-    const hasDelivery = deliveryList.some(
-      (d) => d.linkedContractCode === contractCode || (task.customerName && d.title.includes(task.title.slice(0, 6)))
-    );
-    if (deliveryEnabled && !hasDelivery) {
-      const linkedPrj = prev.projects.find(
-        (p) =>
-          (task.linkedProjectId && p.id === task.linkedProjectId) ||
-          (task.customerName && p.customerName === task.customerName)
-      );
-      const isIronDelivery = Boolean(
-        linkedPrj?.operationMode === 'ironTriangle' || linkedPrj?.isKeyProject || amount >= 500000
-      );
-      const deliveryGrade = computeDeliveryGrade(amount, isIronDelivery);
-      const deliveryOwner = linkedPrj?.afterSalesOwner || '何志伟';
-      deliveryList.unshift({
-        id: `pd-${Date.now()}`,
-        code: `JF-${today.replace(/-/g, '').slice(0, 6)}-${Math.floor(Math.random() * 700 + 200)}`,
-        title: `${task.title.replace(/销售合同|合同/g, '')}项目交付`,
-        customer: task.customerName || '签约客户',
-        owner: deliveryOwner,
-        pmpTechOwner: deliveryOwner,
-        amount,
-        status: '启动',
-        subGroup: '我司服务',
-        progress: 15,
-        date: today,
-        linkedProjectId: task.linkedProjectId || linkedPrj?.id,
-        linkedContractCode: contractCode,
-        isIronTriangle: isIronDelivery,
-        deliveryGrade,
-        ironTriangleCode: linkedPrj?.ironTriangleCode,
-        kcpGates: { kcp1: false, kcp2: false, kcp3: false, kcp4: false },
-        handoverSummary: linkedPrj
-          ? {
-              clientGoal:
-                linkedPrj.reviewGates?.handoverClientGoal ||
-                linkedPrj.driver ||
-                '按客户建设目标平稳上线并兑现业务价值',
-              solutionBoundary:
-                linkedPrj.reviewGates?.handoverSolutionBoundary ||
-                `按合同配置清单（${linkedPrj.brand}）实施与验收，不含范围外定制改造`,
-              pocConclusion:
-                linkedPrj.reviewGates?.handoverPocConclusion ||
-                (linkedPrj.pocMeetings?.signedReportUploaded
-                  ? 'POC 价值验证报告已获客户签字认可'
-                  : '技术方案与核心参数已通过客户评审确认'),
-              salesOwner: linkedPrj.salesOwner,
-              preSalesOwner: linkedPrj.preSalesOwner,
-              deliveryOwner,
-              signedAt: today,
-            }
-          : undefined,
-        deliveryChecks: [false, false, false, false],
-        pmpChecks: {
-          kickoffMeeting: false,
-          stakeholderNotified: false,
-          hldReviewed: false,
-          hardwareArrived: false,
-          envReady: false,
-          configBaseline: false,
-          cutoverVerified: false,
-          outcomeSelfCheck: false,
-          completionReport: false,
-          acceptanceSigned: false,
-        },
-        extra: `由销售合同 ${contractCode} 终审自动派发交付 · 交付定级 ${deliveryGrade}${deliveryGrade === 'SS' || deliveryGrade === 'S' ? '（纳入客服 PMO）' : ''}`,
-      });
-    }
-    nextHubData = { ...nextHubData, salesContracts: list, projectDelivery: deliveryList };
-
-    // 同步推进关联销售项目进入「合同签约」
-    nextProjects = prev.projects.map((p) => {
-      if (
-        (task.linkedProjectId && p.id === task.linkedProjectId) ||
-        (task.customerName && p.customerName === task.customerName && p.stage !== '合同签约' && p.stage !== '丢单/取消')
-      ) {
-        return {
-          ...p,
-          stage: '合同签约',
-          projectStatus: '签约',
-          winStatus: '必签',
-          lastFollowAt: today,
-          stagnantDays: 0,
-          stageStayDays: 0,
-          stageEnteredAt: today,
-        };
-      }
-      return p;
-    });
-
-    // 同步增加客户累计合作额与合作次数
-    if (task.customerName && matchIdx < 0) {
-      nextCustomers = prev.customers.map((c) =>
-        c.name === task.customerName
-          ? { ...c, coopCount: c.coopCount + 1, totalAmount: (c.totalAmount || 0) + amount }
-          : c
-      );
-    }
-
-    nextEvents = prependLiveEvent(
-      nextEvents,
-      '签约',
-      `${task.customerName || task.title} 销售合同终审生效${deliveryEnabled ? '并自动派发交付' : ''} · ¥${(amount / 10000).toFixed(1)}万`,
-      'emerald'
-    );
-    notice = deliveryEnabled
-      ? '销售合同已生效入账，同步更新项目阶段并自动生成项目交付单'
-      : '销售合同已生效入账，项目签约实绩已同步更新（交付模块未开启，自动旁路）';
-  } else if (targetHub === 'purchaseContracts') {
-    if (matchIdx >= 0) {
-      list[matchIdx] = { ...list[matchIdx], status: '进行中', progress: Math.max(list[matchIdx].progress || 0, 50), extra: '审批通过 · 已下发供应商备货' };
-    } else {
-      list.unshift({
-        id: `pc-${Date.now()}`,
-        code: task.docNo,
-        title: task.title,
-        customer: task.customerName || '上游供应商',
-        owner: task.initiator,
-        amount: task.summaryAmount,
-        status: '进行中',
-        progress: 50,
-        date: today,
-        extra: '审批通过 · 已下发备货',
-      });
-    }
-    nextHubData = { ...nextHubData, purchaseContracts: list };
-    nextEvents = prependLiveEvent(nextEvents, '审批', `采购合同 ${task.docNo} 审批通过并进入备货`, 'sky');
-    notice = '采购合同台账已同步更新为「进行中」';
-  } else if (targetHub === 'loanContracts') {
-    if (matchIdx >= 0) {
-      list[matchIdx] = { ...list[matchIdx], status: '设备准备', progress: Math.max(list[matchIdx].progress || 0, 35), extra: '审批通过 · 仓库备货中' };
-    } else {
-      list.unshift({
-        id: `lc-${Date.now()}`,
-        code: task.docNo,
-        title: task.title,
-        customer: task.customerName || '借测客户',
-        owner: task.initiator,
-        amount: task.summaryAmount,
-        status: '设备准备',
-        progress: 35,
-        date: today,
-        linkedProjectId: task.linkedProjectId,
-        extra: '审批通过 · 仓库备货中',
-      });
-    }
-    nextHubData = { ...nextHubData, loanContracts: list };
-    if (task.linkedProjectId || task.customerName) {
-      nextProjects = prev.projects.map((p) =>
-        (task.linkedProjectId && p.id === task.linkedProjectId) || (task.customerName && p.customerName === task.customerName)
-          ? { ...p, loanStatus: '借测中' }
-          : p
-      );
-    }
-    nextEvents = prependLiveEvent(nextEvents, '审批', `借测申请 ${task.docNo} 过审，项目已标记为借测中`, 'indigo');
-    notice = '销售借测单已进入「设备准备」，关联项目借测状态已联动更新';
-  } else if (targetHub === 'projectDelivery') {
-    if (matchIdx >= 0) {
-      list[matchIdx] = { ...list[matchIdx], status: '执行', progress: Math.max(list[matchIdx].progress || 0, 40), extra: '交付派单已审批，现场实施中' };
-    } else {
-      list.unshift({
-        id: `pd-${Date.now()}`,
-        code: task.docNo,
-        title: task.title,
-        customer: task.customerName || '交付客户',
-        owner: task.initiator,
-        amount: task.summaryAmount,
-        status: '执行',
-        subGroup: '我司服务',
-        progress: 40,
-        date: today,
-        deliveryChecks: [true, false, false, false],
-        extra: '交付派单过审，开工确认已归档',
-      });
-    }
-    nextHubData = { ...nextHubData, projectDelivery: list };
-    nextEvents = prependLiveEvent(nextEvents, '交付', `${task.title} 交付派单审批通过，已转入现场执行`, 'sky');
-    notice = '项目交付总览已同步推进至「执行」';
-  } else if (targetHub === 'renewProject') {
-    if (matchIdx >= 0) {
-      list[matchIdx] = { ...list[matchIdx], status: '必签', progress: Math.max(list[matchIdx].progress || 0, 80), extra: '续费审批通过 · 待终签' };
-    } else {
-      list.unshift({
-        id: `rp-${Date.now()}`,
-        code: task.docNo,
-        title: task.title,
-        customer: task.customerName || '续费客户',
-        owner: task.initiator,
-        amount: task.summaryAmount,
-        status: '必签',
-        progress: 80,
-        date: today,
-        renewalChecks: [true, false],
-        extra: '续费立项审批通过',
-      });
-    }
-    nextHubData = { ...nextHubData, renewProject: list };
-    nextEvents = prependLiveEvent(nextEvents, '续费', `${task.customerName || task.title} 续费审批通过 · ¥${((task.summaryAmount || 0) / 10000).toFixed(1)}万`, 'sky');
-    notice = '续费项目总览已同步更新';
-  } else {
-    if (matchIdx >= 0) {
-      list[matchIdx] = { ...list[matchIdx], status: '执行', progress: Math.max(list[matchIdx].progress || 0, 50) };
-      nextHubData = { ...nextHubData, [targetHub]: list };
-    }
-    nextEvents = prependLiveEvent(nextEvents, '审批', `「${task.templateName}」${task.title} 终审通过`, 'sky');
-  }
-
-  return {
-    nextState: {
-      ...prev,
-      hubData: nextHubData,
-      projects: nextProjects,
-      customers: nextCustomers,
-      liveEvents: nextEvents,
-    },
-    notice,
-  };
-}
+export type { ToastMessage, TargetRatioState, StageGateResult, SalesFunnelStageMetric } from './helpers/storeTypes';
 
 interface OAStoreValue {
   user: UserProfile | null;
@@ -1139,27 +463,6 @@ interface OAStoreValue {
   updateGenericRecord: (moduleCode: string, id: string, patch: Record<string, unknown>) => void;
   deleteGenericRecords: (moduleCode: string, ids: string[]) => void;
   updateTargetRatios: (ratios: TargetRatioState) => void;
-}
-
-const EMPTY_HUB_ROWS: HubRow[] = [];
-
-function sanitizeWorkflowTitle(title: string): string {
-  return title.replace(/POC(?:\s+POC)+/gi, 'POC');
-}
-
-function isSameEditionConfig(
-  a: EditionStateConfig | undefined,
-  b: EditionStateConfig
-): boolean {
-  if (!a || a.editionId !== b.editionId) return false;
-  if (a.deniedMenuKeys?.join('\n') !== b.deniedMenuKeys?.join('\n')) return false;
-  const aKeys = Object.keys(a.features || {}) as FeatureKey[];
-  const bKeys = Object.keys(b.features || {}) as FeatureKey[];
-  if (aKeys.length !== bKeys.length) return false;
-  for (const key of bKeys) {
-    if (Boolean(a.features[key]) !== Boolean(b.features[key])) return false;
-  }
-  return true;
 }
 
 const OAStoreContext = createContext<OAStoreValue | null>(null);
@@ -1632,50 +935,8 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [state.user, state.roleDeniedMenus, state.editionConfig.deniedMenuKeys]);
 
   const canViewRecord = useCallback(
-    (record: {
-      owner?: string;
-      salesOwner?: string;
-      preSalesOwner?: string;
-      afterSalesOwner?: string;
-      dept?: string;
-    }): boolean => {
-      const me = state.user;
-      if (!me) return false;
-      const pid = me.personaId || '';
-      const scope =
-        (API_MODE !== 'remote' && pid && state.roleDataScopes?.[pid]) ||
-        me.dataScope ||
-        (me.isAdmin ? 'ALL' : 'SELF_ONLY');
-      if (scope === 'ALL' || me.isAdmin) return true;
-
-      const primaryOwner = record.salesOwner || record.owner || '';
-      if (scope === 'DEPT_AND_SUB') {
-        if (primaryOwner === me.name) return true;
-        // 严格上下级穿透：仅部门主管/直接上级可看下属，禁止同级平权穿透或越级看上级
-        const isLeader =
-          pid === 'director' ||
-          ORG_EMPLOYEES.some((emp) => emp.manager === me.name);
-        if (!isLeader) return false;
-        const subordinates = ORG_EMPLOYEES.filter(
-          (emp) =>
-            emp.manager === me.name ||
-            (emp.dept === me.department && emp.name !== me.name && emp.manager !== '向望俊')
-        ).map((e) => e.name);
-        return subordinates.includes(primaryOwner);
-      }
-
-      if (scope === 'BUSINESS_RELATED') {
-        // 售前/售后按业务关联度：只看与自己有关的记录，无关的一条都不看
-        return (
-          record.preSalesOwner === me.name ||
-          record.afterSalesOwner === me.name ||
-          primaryOwner === me.name
-        );
-      }
-
-      // SELF_ONLY：同级之间严格互不可见，下属不可看上级
-      return primaryOwner === me.name;
-    },
+    (record: { owner?: string; salesOwner?: string; preSalesOwner?: string; afterSalesOwner?: string; dept?: string }): boolean =>
+      canViewRecordForUser(state.user, state.roleDataScopes, record),
     [state.user, state.roleDataScopes]
   );
 
@@ -1738,23 +999,10 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [state.salesTargets, canViewRecord]
   );
 
-  const visibleHubData = useMemo(() => {
-    if (state.user?.isAdmin) {
-      return state.hubData;
-    }
-    const result = {} as Record<OverviewHubType, HubRow[]>;
-    (Object.keys(state.hubData) as OverviewHubType[]).forEach((hub) => {
-      const list = state.hubData[hub] || [];
-      result[hub] = list.filter(
-        (r) =>
-          canViewRecord({
-            owner: r.owner,
-            afterSalesOwner: r.pmpTechOwner,
-          }) || visibleCustomerNameSet.has(r.customer)
-      );
-    });
-    return result;
-  }, [state.hubData, state.user?.isAdmin, canViewRecord, visibleCustomerNameSet]);
+  const visibleHubData = useMemo(
+    () => computeVisibleHubData(state.hubData, state.user?.isAdmin, canViewRecord, visibleCustomerNameSet),
+    [state.hubData, state.user?.isAdmin, canViewRecord, visibleCustomerNameSet]
+  );
 
   const getVisibleHubRows = useCallback(
     (hub: OverviewHubType): HubRow[] => {
@@ -1764,26 +1012,8 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const getSalesFunnelMetrics = useCallback(
-    (sourceProjects?: ProjectRecord[]): SalesFunnelStageMetric[] => {
-      const list = (sourceProjects || visibleProjects).filter(
-        (p) => p.projectStatus !== '丢单' && p.stage !== '丢单/取消'
-      );
-      return ACTIVE_PROJECT_STAGES.map((stage) => {
-        const matched = list.filter((p) => p.stage === stage);
-        const amountWan = Number(
-          (matched.reduce((s, p) => s + (p.expectedAmount || 0), 0) / 10000).toFixed(2)
-        );
-        const customStage = state.methodologyConfig?.stages.find((s) => s.stageKey === stage);
-        const winRate = customStage ? customStage.winRate : STAGE_WIN_RATE[stage];
-        return {
-          stage,
-          winRate,
-          count: matched.length,
-          amountWan,
-          weightedAmountWan: Number(((amountWan * winRate) / 100).toFixed(2)),
-        };
-      });
-    },
+    (sourceProjects?: ProjectRecord[]): SalesFunnelStageMetric[] =>
+      computeSalesFunnelMetrics(sourceProjects || visibleProjects, state.methodologyConfig),
     [visibleProjects, state.methodologyConfig]
   );
 
@@ -2608,10 +1838,10 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const project = state.projects.find((p) => p.id === projectId);
       if (!project) return { ok: false };
 
-      if (project.stageSwitchOpen === false || project.stage === '丢单/取消') {
-        const msg = '该项目阶段开关已关闭（丢单/取消），请先重新开启阶段开关后再推进！';
-        pushToast(msg, 'warning');
-        return { ok: false, reason: 'STAGE_CLOSED', message: msg };
+      const { result, bypassedByEdition } = evaluateProjectStageGate(state, project, nextStage);
+      if (!result.ok) {
+        if (result.message) pushToast(result.message, 'warning');
+        return result;
       }
 
       if (nextStage === '丢单/取消') {
@@ -2636,194 +1866,21 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
             p.id === projectId ? { ...p, stage: nextStage, lastFollowAt: getTodayStr() } : p
           ),
         }));
-        pushToast(`项目阶段已调整为「${nextStage}」`, 'info');
+        pushToast(`项目阶段已调整为「${nextStage}」`, "info");
         return { ok: true };
       }
 
-      // 门禁 0：主导项目推进前校验当前阶段必检项（动态读取企业自定义方法论配置）
-      if (project.followMode === '主导项目') {
-        const stageCfg = state.methodologyConfig?.stages.find((s) => s.stageKey === project.stage);
-        const missingRequired = (stageCfg?.checkpoints || []).filter(
-          (cp) => cp.required && !project.stageChecks?.[cp.id]?.passed
-        );
-        if (missingRequired.length > 0) {
-          const stageLabel = stageCfg ? `${stageCfg.code} ${stageCfg.title}` : project.stage;
-          const msg = `请先在「${stageLabel}」确认必检要点「${missingRequired[0].title}」后再推进`;
-          pushToast(msg, 'warning');
-          return { ok: false, reason: 'NEED_CHECKPOINTS', message: msg };
-        }
-      }
-
-      // 门禁 1：进入「项目立项」及之后须具备预签金额与推进策略计划
-      if (nextIdx >= 2 && (!project.strategyPlan?.trim() || project.expectedAmount <= 0)) {
-        const msg = '请先完善推进策略与预签金额，再进入立项阶段';
-        pushToast(msg, 'warning');
-        return { ok: false, reason: 'NEED_STRATEGY', message: msg };
-      }
-
-      // 门禁 1B（铁三角重点项目 · 2-1 价值认可留证）：须完成 POC 签字报告或技术认可
-      const ironEnabled = state.editionConfig.features['sales.ironTriangle'] !== false;
-      const isIronProject = ironEnabled && project.operationMode === 'ironTriangle';
-      if (
-        isIronProject &&
-        nextIdx >= 2 &&
-        !project.pocMeetings?.signedReportUploaded &&
-        !project.techApproved
-      ) {
-        const msg = '请先归档 POC 客户签字报告，再推进立项';
-        pushToast(msg, 'warning');
-        return { ok: false, reason: 'NEED_POC_REPORT', message: msg };
-      }
-
-      // 门禁 2（松耦合套餐感知）：进入「合同签约」前校验价格审批（含 ATB）；若套餐关闭价格审批则自动旁路！
-      const priceGateEnabled = state.editionConfig.features['sales.priceApproval'];
-      let bypassedByEdition = false;
-      if (nextStage === '合同签约') {
-        if (priceGateEnabled && !checkProjectPriceApproved(project, state.hubData, state.tasks)) {
-          const msg = '请先完成价格审批，再推进签约';
-          pushToast(msg, 'warning');
-          return { ok: false, reason: 'NEED_PRICE_APPROVAL', message: msg };
-        }
-        if (isIronProject && !project.reviewGates?.handoverSigned) {
-          const msg = '请先完成三方交接确认，再推进签约';
-          pushToast(msg, 'warning');
-          return { ok: false, reason: 'NEED_HANDOVER', message: msg };
-        }
-        if (!priceGateEnabled) {
-          bypassedByEdition = true;
-        }
-      }
-
-      const today = getTodayStr();
       const contractEnabled = state.editionConfig.features['commerce.salesContract'];
-      const deliveryEnabled = state.editionConfig.features['consign.pmpDelivery'];
-
-      setState((prev) => {
-        let nextHubData = { ...prev.hubData };
-        let nextEvents = prev.liveEvents;
-        let nextCustomers = prev.customers;
-
-        const nextProjects = prev.projects.map((p) =>
-          p.id === projectId
-            ? {
-                ...p,
-                stage: nextStage,
-                projectStatus: nextStage === '合同签约' ? ('签约' as const) : p.projectStatus,
-                winStatus: nextStage === '合同签约' ? ('必签' as const) : p.winStatus,
-                lastFollowAt: today,
-                stagnantDays: 0,
-                stageStayDays: 0,
-                stageEnteredAt: today,
-              }
-            : p
-        );
-
-        if (nextStage === '合同签约') {
-          if (contractEnabled) {
-            const contracts = [...(nextHubData.salesContracts || [])];
-            const exists = contracts.some(
-              (c) =>
-                c.linkedProjectId === projectId ||
-                (c.customer === project.customerName && c.title.includes(project.name.slice(0, 6)))
-            );
-            if (!exists) {
-              const cCode = `XSHT-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 700 + 210)}`;
-              contracts.unshift({
-                id: `sc-${Date.now()}`,
-                code: cCode,
-                title: `${project.name}销售合同`,
-                customer: project.customerName,
-                owner: project.salesOwner,
-                amount: project.expectedAmount,
-                purchaseAmount: Math.round(project.expectedAmount * 0.72),
-                receivedAmount: 0,
-                invoiceAmount: 0,
-                status: '进行中',
-                subGroup: '总览',
-                brand: project.brand,
-                contractStageNode: '待审批',
-                progress: 10,
-                date: today,
-                linkedProjectId: projectId,
-                extra: '由项目签约门禁自动生成 · 制式标准合同待审批',
-              });
-              nextHubData = { ...nextHubData, salesContracts: contracts };
-            }
-          }
-          // 无论合同模块是否开启，均同步客户合作产值以保证基础版全链路自洽
-          nextCustomers = prev.customers.map((c) =>
-            c.name === project.customerName
-              ? { ...c, coopCount: c.coopCount + 1, totalAmount: (c.totalAmount || 0) + project.expectedAmount }
-              : c
-          );
-          if (deliveryEnabled && !contractEnabled) {
-            const deliveries = [...(nextHubData.projectDelivery || [])];
-            const deliveryOwner = project.afterSalesOwner || '何志伟';
-            const isIronDel = Boolean(
-              project.operationMode === 'ironTriangle' || project.isKeyProject || project.expectedAmount >= 500000
-            );
-            const deliveryGrade = computeDeliveryGrade(project.expectedAmount, isIronDel);
-            deliveries.unshift({
-              id: `pd-${Date.now()}`,
-              code: `JF-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 700 + 210)}`,
-              title: `${project.name}PMP交付`,
-              customer: project.customerName,
-              owner: deliveryOwner,
-              pmpTechOwner: deliveryOwner,
-              amount: project.expectedAmount,
-              status: '启动',
-              subGroup: '我司服务',
-              progress: 15,
-              date: today,
-              linkedProjectId: projectId,
-              isIronTriangle: isIronDel,
-              deliveryGrade,
-              ironTriangleCode: project.ironTriangleCode,
-              kcpGates: { kcp1: false, kcp2: false, kcp3: false, kcp4: false },
-              handoverSummary: {
-                clientGoal: project.reviewGates?.handoverClientGoal || project.driver,
-                solutionBoundary:
-                  project.reviewGates?.handoverSolutionBoundary || `按 ${project.brand} 配置清单实施与验收`,
-                pocConclusion:
-                  project.reviewGates?.handoverPocConclusion || '技术方案已获客户签字确认',
-                salesOwner: project.salesOwner,
-                preSalesOwner: project.preSalesOwner,
-                deliveryOwner,
-                signedAt: today,
-              },
-              deliveryChecks: [false, false, false, false],
-              extra: `由签约赢单自动派发 PMP 交付单 · 定级 ${deliveryGrade}`,
-            });
-            nextHubData = { ...nextHubData, projectDelivery: deliveries };
-          }
-          nextEvents = prependLiveEvent(
-            nextEvents,
-            '签约',
-            `${project.customerName}「${project.name}」正式签约 · ¥${(project.expectedAmount / 10000).toFixed(1)}万`,
-            'emerald'
-          );
-        }
-
-        return {
-          ...prev,
-          projects: nextProjects,
-          hubData: nextHubData,
-          customers: nextCustomers,
-          liveEvents: nextEvents,
-        };
-      });
-
+      setState((prev) => applyProjectStageAdvance(prev, project, nextStage));
       pushToast(
         nextStage === '合同签约'
-          ? contractEnabled
-            ? '项目已签约，销售合同已生成'
-            : '项目已签约'
+          ? contractEnabled ? '项目已签约，销售合同已生成' : '项目已签约'
           : `已推进至「${nextStage}」`,
         'success'
       );
       return { ok: true, bypassedByEdition };
     },
-    [pushToast, state.projects, state.hubData, state.tasks, state.editionConfig, state.methodologyConfig]
+    [pushToast, state]
   );
 
   const updateProjectCheckpoint = useCallback(
@@ -3318,55 +2375,8 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const handleCustomerClaim = useCallback(
     (requestId: string, decision: '已同意' | '已驳回') => {
-      const now = getNowMinuteStr();
       const operator = state.user?.name || '向望俊';
-      setState((prev) => {
-        const req = (prev.customerClaimRequests || []).find((r) => r.id === requestId);
-        if (!req || req.status !== '待审批') return prev;
-        const nextReqs = prev.customerClaimRequests.map((r) =>
-          r.id === requestId ? { ...r, status: decision, handledAt: now } : r
-        );
-        const nextTasks = req.linkedTaskId
-          ? prev.tasks.map((t) =>
-              t.id === req.linkedTaskId
-                ? {
-                    ...t,
-                    result: decision === '已同意' ? ('同意' as const) : ('驳回' as const),
-                    workflowStatus: decision === '已同意' ? ('已完成' as const) : ('已作废' as const),
-                    taskState: '已完成' as const,
-                    handledAt: now,
-                  }
-                : t
-            )
-          : prev.tasks;
-
-        if (decision === '已驳回') {
-          return { ...prev, customerClaimRequests: nextReqs, tasks: nextTasks };
-        }
-
-        const nextCustomers = prev.customers.map((c) =>
-          c.id === req.customerId ? { ...c, salesOwner: req.applicant, lastVisitAt: getTodayStr() } : c
-        );
-        const transferRec: CustomerTransferRecord = {
-          id: `ctr-${Date.now()}`,
-          customerId: req.customerId,
-          customerName: req.customerName,
-          fromOwner: req.currentOwner,
-          toOwner: req.applicant,
-          reasonType: '归属申请通过',
-          syncedProjectCount: 0,
-          remark: `${req.reasonType}：${req.relationDesc}`,
-          operator,
-          transferredAt: now,
-        };
-        return {
-          ...prev,
-          customers: nextCustomers,
-          customerClaimRequests: nextReqs,
-          customerTransfers: [transferRec, ...(prev.customerTransfers || [])],
-          tasks: nextTasks,
-        };
-      });
+      setState((prev) => applyCustomerClaimDecision(prev, requestId, decision, operator));
       pushToast(
         decision === '已同意' ? '归属申请已通过，客户已划转至申请人名下' : '已驳回该客户归属申请',
         decision === '已同意' ? 'success' : 'info'
@@ -3385,66 +2395,9 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       remark: string;
     }) => {
       if (payload.customerIds.length === 0 || !payload.toOwner.trim()) return;
-      const now = getNowMinuteStr();
       const operator = state.user?.name || '向望俊';
-      const idSet = new Set(payload.customerIds);
-
-      setState((prev) => {
-        const targets = prev.customers.filter((c) => idSet.has(c.id));
-        const targetNameSet = new Set(targets.map((c) => c.name));
-        let syncedProjectsTotal = 0;
-
-        const nextProjects = payload.syncActiveProjects
-          ? prev.projects.map((p) => {
-              if (targetNameSet.has(p.customerName) && p.projectStatus === '跟单中') {
-                syncedProjectsTotal += 1;
-                return { ...p, salesOwner: payload.toOwner };
-              }
-              return p;
-            })
-          : prev.projects;
-
-        const nextCustomers = prev.customers.map((c) =>
-          idSet.has(c.id) ? { ...c, salesOwner: payload.toOwner } : c
-        );
-
-        const newTransfers: CustomerTransferRecord[] = targets.map((c, idx) => ({
-          id: `ctr-${Date.now()}-${idx}`,
-          customerId: c.id,
-          customerName: c.name,
-          fromOwner: c.salesOwner || payload.fromOwner,
-          toOwner: payload.toOwner,
-          reasonType: payload.reasonType,
-          syncedProjectCount: payload.syncActiveProjects
-            ? prev.projects.filter((p) => p.customerName === c.name && p.projectStatus === '跟单中').length
-            : 0,
-          remark: payload.remark.trim() || `${payload.reasonType}移交至 ${payload.toOwner}`,
-          operator,
-          transferredAt: now,
-        }));
-
-        const nextEvents = prependLiveEvent(
-          prev.liveEvents,
-          '立项',
-          `${payload.reasonType}：${targets.length} 家客户已交接给 ${payload.toOwner}${
-            syncedProjectsTotal > 0 ? `（含 ${syncedProjectsTotal} 个在跟项目）` : ''
-          }`,
-          'sky'
-        );
-
-        return {
-          ...prev,
-          customers: nextCustomers,
-          projects: nextProjects,
-          customerTransfers: [...newTransfers, ...(prev.customerTransfers || [])],
-          liveEvents: nextEvents,
-        };
-      });
-
-      pushToast(
-        `已完成 ${payload.customerIds.length} 家客户交接至「${payload.toOwner}」`,
-        'success'
-      );
+      setState((prev) => applyHandoverCustomers(prev, payload, operator));
+      pushToast(`已完成 ${payload.customerIds.length} 家客户交接至「${payload.toOwner}」`, "success");
     },
     [pushToast, state.user]
   );
@@ -3815,67 +2768,10 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const today = getTodayStr();
       const me = state.user?.name || '孙晓梅';
       const checkDocNo = `SKHX-${today.slice(0, 7).replace('-', '')}-${String(Math.floor(Math.random() * 890 + 100))}`;
-
-      setState((prev) => {
-        const nextContracts = prev.hubData.salesContracts.map((c) =>
-          c.id === contractId
-            ? {
-                ...c,
-                receivedAmount: nextReceived,
-                invoiceAmount: Math.max(c.invoiceAmount || 0, nextReceived),
-                progress: nextProgress,
-                status: isFullyPaid ? '已完成' : '进行中',
-                subGroup: isFullyPaid ? '总览' : c.subGroup,
-                extra: isFullyPaid
-                  ? '已全额核销'
-                  : `已回款 ${nextProgress}% · 待收 ¥${(total - nextReceived).toLocaleString('zh-CN')}`,
-              }
-            : c
-        );
-
-        const newReceiptRow: GenericRow = {
-          id: `rcp-${Date.now()}`,
-          accountName: '企业基本户（招行深圳）',
-          counterparty: contract.customer,
-          contractNo: contract.code,
-          tradeDate: today,
-          credit: actualPay,
-          debit: 0,
-          verifier: me,
-          summary: remark?.trim() || `${contract.title} 回款核销入账`,
-        };
-
-        const newCheckRow: GenericRow = {
-          id: `rch-${Date.now()}`,
-          docNo: checkDocNo,
-          title: `${contract.title} 收款核销单`,
-          amount: actualPay,
-          creator: me,
-          createdAt: today,
-          status: '已完成',
-        };
-
-        return {
-          ...prev,
-          hubData: { ...prev.hubData, salesContracts: nextContracts },
-          genericData: {
-            ...prev.genericData,
-            lx_receipt_list: [newReceiptRow, ...(prev.genericData.lx_receipt_list || [])],
-            lx_receipt_check_list: [newCheckRow, ...(prev.genericData.lx_receipt_check_list || [])],
-          },
-          liveEvents: prependLiveEvent(
-            prev.liveEvents,
-            '回款',
-            `${contract.customer} 回款核销入账 ¥${(actualPay / 10000).toFixed(2)}万（累计回款率 ${nextProgress}%）`,
-            'sky'
-          ),
-        };
-      });
-
-      pushToast(
-        `回款核销成功 ¥${actualPay.toLocaleString('zh-CN')}！已自动生成收款流水与核销凭证 ${checkDocNo}`,
-        'success'
+      setState((prev) =>
+        applyContractPaymentState(prev, contractId, actualPay, nextReceived, nextProgress, isFullyPaid, total, checkDocNo, me, remark)
       );
+      pushToast(`回款核销成功 ¥${actualPay.toLocaleString('zh-CN')}！已自动生成收款流水与核销凭证 ${checkDocNo}`, 'success');
       return true;
     },
     [pushToast, state.hubData.salesContracts, state.user]
@@ -5167,44 +4063,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const autoGenerateExpiringRenewals = useCallback((): number => {
-    const today = new Date('2026-12-24');
-    const existing = state.hubData.renewProject || [];
-    const created: HubRow[] = [];
-
-    for (const asset of state.customerAssets) {
-      const end = new Date(asset.serviceEnd);
-      const diffDays = Math.round((end.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-      if (diffDays > 90) continue;
-      const alreadyExists = existing.some(
-        (r) =>
-          (r.snCode && r.snCode === asset.snCode) ||
-          (r.customer === asset.customerName && r.title.includes(asset.productName.slice(0, 6)))
-      );
-      if (alreadyExists) continue;
-      const cus = state.customers.find((c) => c.name === asset.customerName);
-      const linkedSc = state.hubData.salesContracts.find((sc) => sc.code === asset.contractCode);
-      const lastPremium = linkedSc?.amount ? Math.round(linkedSc.amount * 0.18) : 120000;
-      created.push({
-        id: `rn-auto-${Date.now()}-${created.length}`,
-        code: `RPL-202612-${810 + created.length}`,
-        title: `${asset.customerName.slice(0, 4)} ${asset.brand} ${asset.productName} 维保续费`,
-        customer: asset.customerName,
-        owner: cus?.salesOwner || '林小燕',
-        amount: Math.round(lastPremium * 1.05),
-        lastYearPremium: lastPremium,
-        renewCount: 2,
-        brand: asset.brand,
-        status: diffDays <= 30 ? '必签' : diffDays <= 60 ? '可控' : '参与',
-        progress: diffDays <= 30 ? 60 : 30,
-        date: '2026-12-24',
-        expiryDate: asset.serviceEnd,
-        daysToExpiry: diffDays,
-        snCode: asset.snCode,
-        renewalChecks: [false, false],
-        extra: `系统自动扫描临期资产（${asset.serviceEnd} 到期）派生续费商机`,
-      });
-    }
-
+    const created = buildExpiringRenewalRows(state.customerAssets, state.customers, state.hubData);
     if (created.length > 0) {
       setState((prev) => ({
         ...prev,
@@ -5219,7 +4078,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           'amber'
         ),
       }));
-      pushToast(`扫描完成：已自动派生 ${created.length} 条 90 天内临期续费商机！`, 'success');
+      pushToast(`扫描完成：已自动派生 ${created.length} 条 90 天内临期续费商机！`, "success");
     } else {
       pushToast('扫描完成：全部 90 天内到期维保合同均已生成续费商机', 'info');
     }

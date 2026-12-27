@@ -1691,7 +1691,7 @@ export async function extractFieldMemo(
 ): Promise<ApiCallResult<FieldMemoDraft>> {
   const localDraft = extractFieldMemoLocally(rawText, context?.customers, context?.projects);
 
-  if (API_MODE !== 'remote') {
+  if (API_MODE !== 'remote' || !navigator.onLine) {
     return { data: localDraft, source: 'mock', ok: true };
   }
 

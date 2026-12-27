@@ -1,5 +1,5 @@
 import { API_MODE } from '@/services/http';
-import React, { useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   CheckCircle2,
@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   FileCheck2,
+  FileSearch2,
   FileSignature,
   FileText,
   Loader2,
@@ -17,14 +18,17 @@ import {
 } from 'lucide-react';
 import {
   downloadCountersignedPdf,
+  getLatestContractRedline,
   openCountersignedPdfPreview,
   saveContractProfile,
   uploadCountersignedPdf,
   type ClausePreset,
+  type ContractRedlineReview,
   type ContractTemplateMode,
   type ContractUpgradeProfile,
   type LegalChecklistState,
 } from '@/services/api/commerceUpgrade.api';
+import { ContractAiRedlineDrawer } from '@/components/commerce/ContractAiRedlineDrawer';
 import type { ContractSealSnapshot } from '@/services/api/commerce.api';
 
 const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -80,8 +84,25 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
   const [uploading, setUploading] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [redlineOpen, setRedlineOpen] = useState(false);
+  const [latestRedline, setLatestRedline] = useState<ContractRedlineReview | null>(null);
 
   const { contractTemplateMode: templateMode, clausePreset, legalChecklist } = profile;
+
+  useEffect(() => {
+    if (templateMode !== 'party_a_custom' || !contractId) return;
+    let cancelled = false;
+    getLatestContractRedline(contractId)
+      .then((res) => {
+        if (!cancelled) setLatestRedline(res.data);
+      })
+      .catch(() => {
+        if (!cancelled) setLatestRedline(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [contractId, templateMode]);
   const remote = API_MODE === 'remote';
   const [draft, setDraft] = useState(legalChecklist);
   const archived = remote && Boolean(profile.countersignedPdfKey);
@@ -333,18 +354,45 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
           >
             {/* 4 项法务核对清单 + 信任进度条 */}
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-slate-800">
                   <ShieldCheck className="h-3.5 w-3.5 text-[#2356D8]" />
                   <span>法务核对清单</span>
                 </span>
-                <span
-                  className={`text-[11px] font-semibold tabular-nums ${
-                    allLegalChecked ? 'text-[#0F8A5F]' : 'text-[#B45309]'
-                  }`}
-                >
-                  已完成 {checkedCount} / {LEGAL_CHECK_ITEMS.length}
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRedlineOpen(true)}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#DCE7FE] active:scale-[0.98]"
+                  >
+                    <FileSearch2 className="h-3.5 w-3.5" />
+                    <span>合同风险审阅</span>
+                    {latestRedline && (
+                      <span
+                        className={`rounded-full px-1.5 py-px text-[10px] tabular-nums ${
+                          latestRedline.acknowledgedAt
+                            ? 'bg-emerald-100 text-[#0F8A5F]'
+                            : latestRedline.highRiskCount > 0
+                            ? 'bg-rose-100 text-[#DC2626]'
+                            : 'bg-white text-[#1D46B8]'
+                        }`}
+                      >
+                        {latestRedline.acknowledgedAt
+                          ? '已复核'
+                          : latestRedline.highRiskCount > 0
+                          ? `高危 ${latestRedline.highRiskCount}`
+                          : '已审'}
+                      </span>
+                    )}
+                  </button>
+                  <span
+                    className={`text-[11px] font-semibold tabular-nums ${
+                      allLegalChecked ? 'text-[#0F8A5F]' : 'text-[#B45309]'
+                    }`}
+                  >
+                    已完成 {checkedCount} / {LEGAL_CHECK_ITEMS.length}
+                  </span>
+                </div>
               </div>
 
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EDF2F7]">
@@ -521,6 +569,28 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
           </motion.div>
         )}
       </AnimatePresence>
+
+      <ContractAiRedlineDrawer
+        open={redlineOpen}
+        onClose={() => setRedlineOpen(false)}
+        contractId={contractId}
+        contractCode={contractCode}
+        readOnly={archived}
+        onAcknowledged={(rev, syncedChecklist) => {
+          setLatestRedline(rev);
+          if (remote) {
+            setDraft(syncedChecklist);
+          } else {
+            onProfileUpdated(
+              saveContractProfile(contractId, {
+                contractTemplateMode: 'party_a_custom',
+                legalChecklist: syncedChecklist,
+              })
+            );
+          }
+        }}
+        onToast={onToast}
+      />
     </div>
   );
 };

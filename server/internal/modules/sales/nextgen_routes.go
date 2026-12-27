@@ -2,7 +2,6 @@ package sales
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"html/template"
 	"net/http"
@@ -28,14 +27,11 @@ func (s service) registerNextgenRoutes(projects *gin.RouterGroup, access func(st
 	projects.GET("/:id/rfp-reviews/:reviewId/export", view, s.readRFP)
 }
 
-// 061 并行接入前兼容旧登录对象。只读取服务端认证用户，绝不从请求参数取租户。
 func salesTenant(u *shared.AuthUser) string {
-	var identity struct {
-		TenantID string `json:"tenantId"`
+	if u == nil {
+		return "default"
 	}
-	data, _ := json.Marshal(u)
-	_ = json.Unmarshal(data, &identity)
-	return first(identity.TenantID, "default")
+	return shared.TenantID(u.TenantID)
 }
 
 const projectTenant = "COALESCE(to_jsonb(sal_projects)->>'tenant_id','default')=?"

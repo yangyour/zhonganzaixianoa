@@ -22,6 +22,10 @@ import { getTodayStr } from '@/utils/date';
  */
 export const AI_ASSISTANT_API_ENDPOINTS = {
   chat: '/ai/chat',
+  chatStream: '/ai/chat/stream',
+  mcp: '/ai/mcp',
+  usageSummary: '/ai/usage-summary',
+  adoptToolAudit: (id: string) => `/ai/tool-audit/${encodeURIComponent(id)}/adopt`,
   agents: '/ai/agents',
   agentById: (id: string) => `/ai/agents/${encodeURIComponent(id)}`,
   knowledge: '/ai/knowledge',
@@ -30,6 +34,51 @@ export const AI_ASSISTANT_API_ENDPOINTS = {
   ragSearch: '/ai/rag-search',
   llmConfig: '/ai/llm-config',
 } as const;
+
+export interface AiStreamStatusEvent {
+  step: string;
+  label: string;
+}
+
+export interface AiStreamDeltaEvent {
+  text: string;
+}
+
+export interface AiActionConfirmPayload {
+  actionId: string;
+  auditId?: string;
+  title: string;
+  summary: string;
+  endpoint: string;
+  method: string;
+  payload: Record<string, unknown>;
+}
+
+export interface AiStreamDoneEvent {
+  mode?: string;
+  tokensUsed?: number;
+  quotaRemaining?: number;
+  sources?: Array<{ title?: string; type?: string }>;
+}
+
+export interface AiStreamCallbacks {
+  onStatus?: (event: AiStreamStatusEvent) => void;
+  onDelta?: (event: AiStreamDeltaEvent) => void;
+  onWidget?: (widget: AiReplyWidget) => void;
+  onActionConfirm?: (action: AiActionConfirmPayload) => void;
+  onDone?: (event: AiStreamDoneEvent) => void;
+  onForbidden?: (message: AiChatMessage) => void;
+}
+
+export interface AiUsageSummary {
+  todayTokensUsed: number;
+  dailyTokenLimit: number;
+  usagePct: number;
+  toolCallsToday: number;
+  adoptedCount: number;
+  adoptionRatePct: number;
+  mcpEndpointPath: string;
+}
 
 export type AiKnowledgeVisibility = 'public' | 'department' | 'private';
 
@@ -1251,8 +1300,488 @@ export async function searchAiRag(
   }
 }
 
+let mockUsageState: AiUsageSummary = {
+  todayTokensUsed: 386400,
+  dailyTokenLimit: 5000000,
+  usagePct: 8,
+  toolCallsToday: 42,
+  adoptedCount: 31,
+  adoptionRatePct: 74,
+  mcpEndpointPath: '/api/v1/ai/mcp',
+};
+
+function recalcMockUsage(): AiUsageSummary {
+  const usagePct =
+    mockUsageState.dailyTokenLimit > 0
+      ? Math.min(
+          100,
+          Math.round((mockUsageState.todayTokensUsed / mockUsageState.dailyTokenLimit) * 100)
+        )
+      : 0;
+  const adoptionRatePct =
+    mockUsageState.toolCallsToday > 0
+      ? Math.min(
+          100,
+          Math.round((mockUsageState.adoptedCount / mockUsageState.toolCallsToday) * 100)
+        )
+      : 0;
+  mockUsageState = { ...mockUsageState, usagePct, adoptionRatePct };
+  return { ...mockUsageState };
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      resolve(false);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function inferMockStatusLabel(question: string, agent: AiAgentProfile): string {
+  const q = question.trim();
+  if (/(项目|商机|滞留|预警|业绩|目标)/.test(q)) return '正在核对您名下的在跟项目与推进状态…';
+  if (/(合同|回款|应收|逾期|毛利|价格)/.test(q)) return '正在核查可见范围内的合同与回款节点…';
+  if (/(待办|审批|流程|日报|计划)/.test(q)) return '正在汇总您的待办审批与今日工作记录…';
+  if (/(资产|过保|维保|交付|工单)/.test(q)) return '正在核对在保设备台账与在途交付进度…';
+  if (agent.kind === 'department') return `正在检索「${agent.name}」专属制度与知识条目…`;
+  return '正在核对您的权限内实时业务数据…';
+}
+
+function maybeBuildMockActionConfirm(
+  question: string,
+  liveContext: AiLiveContext
+): AiActionConfirmPayload | null {
+  const q = question.trim();
+  const today = getTodayStr();
+  if (/(日报|总结今天|今日总结)/.test(q)) {
+    const firstProject = (liveContext.visibleProjects || []).find(
+      (p) => p.projectStatus === '跟单中'
+    );
+    return {
+      actionId: `act-daily-${Date.now()}`,
+      auditId: `audit-daily-${Date.now()}`,
+      title: '生成并提交今日工作日报',
+      summary: '确认下方事项内容后提交至工作日报台账，可先直接微调细节。',
+      endpoint: '/api/v1/synergy/daily-reports',
+      method: 'POST',
+      payload: {
+        date: today,
+        customerShort: firstProject?.customerShortName || '综合商机',
+        workType: '商务谈判',
+        workMode: '远程会议',
+        plan: '推进重点项目节点与待办审批处理',
+        result: firstProject
+          ? `已跟进【${firstProject.customerShortName || firstProject.customerName}】${firstProject.name}当前阶段进展`
+          : '已完成今日重点客户沟通与审批流转事项',
+      },
+    };
+  }
+  if (/(跟进计划|工作计划|提醒我|催收|安排明天|创建计划)/.test(q)) {
+    const firstProject = (liveContext.visibleProjects || []).find(
+      (p) => p.projectStatus === '跟单中'
+    );
+    return {
+      actionId: `act-plan-${Date.now()}`,
+      auditId: `audit-plan-${Date.now()}`,
+      title: '创建待办跟进工作计划',
+      summary: '核对标题与计划日期后点击确认，将写入您的个人工作计划。',
+      endpoint: '/api/v1/synergy/work-plans',
+      method: 'POST',
+      payload: {
+        title: firstProject
+          ? `跟进「${firstProject.customerShortName || firstProject.customerName}」关键推进节点`
+          : '联系重点客户确认回款与验收节点',
+        date: today,
+        remark: '由数字助理整理建议，请按实际沟通情况微调',
+      },
+    };
+  }
+  return null;
+}
+
+function normalizeActionEndpointPath(endpoint: string): string {
+  const trimmed = (endpoint || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/api/v1/')) return trimmed.slice('/api/v1'.length);
+  if (trimmed.startsWith(API_BASE_URL)) return trimmed.slice(API_BASE_URL.length);
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+/**
+ * 10. SSE 流式对话：POST /api/v1/ai/chat/stream
+ *     解析 status / delta / widget / action_confirm / done 五类事件帧，支持 AbortSignal 随时中断。
+ */
+export async function streamAiChat(
+  params: SendAiChatParams,
+  callbacks: AiStreamCallbacks = {},
+  abortSignal?: AbortSignal
+): Promise<AiApiCallResult<AiChatMessage>> {
+  const { agent, allAgents, question, history = [], liveContext, llm } = params;
+  const signal = abortSignal || params.signal;
+  const q = question.trim();
+  const safeAgent = normalizeAiAgentProfile(agent, allAgents);
+  const safeAllAgents = normalizeAiAgentsList(allAgents, INITIAL_AI_PLATFORM_CONFIG.agents);
+
+  if (!isRemoteApiMode()) {
+    const guarded = buildPermissionRestrictedReply(q, liveContext);
+    if (guarded) {
+      callbacks.onForbidden?.(guarded);
+      return { data: guarded, source: 'mock' };
+    }
+
+    callbacks.onStatus?.({
+      step: 'tool_call',
+      label: inferMockStatusLabel(q, safeAgent),
+    });
+
+    const ok1 = await sleepAbortable(220, signal);
+    const localReply =
+      buildSalesDeliverySummaryReply(q, liveContext) ||
+      buildEnterpriseAiReply(
+        safeAgent,
+        safeAllAgents,
+        q,
+        liveContext,
+        llm.includeCompanyArticles,
+        llm.includeLiveBusinessData
+      );
+
+    if (!ok1) {
+      return { data: { ...localReply, content: '' }, source: 'mock' };
+    }
+
+    if (localReply.widget) {
+      callbacks.onWidget?.(localReply.widget);
+    }
+
+    const fullText = localReply.content || '';
+    let streamedText = '';
+    const chunkSize = Math.max(8, Math.ceil(fullText.length / 26));
+    for (let i = 0; i < fullText.length; i += chunkSize) {
+      if (signal?.aborted) break;
+      const piece = fullText.slice(i, i + chunkSize);
+      streamedText += piece;
+      callbacks.onDelta?.({ text: piece });
+      const keepGoing = await sleepAbortable(20, signal);
+      if (!keepGoing) break;
+    }
+
+    if (!signal?.aborted) {
+      const maybeAction = maybeBuildMockActionConfirm(q, liveContext);
+      if (maybeAction) {
+        callbacks.onActionConfirm?.(maybeAction);
+      }
+      const tokensUsed = Math.max(180, Math.round(fullText.length * 1.8));
+      mockUsageState.todayTokensUsed += tokensUsed;
+      mockUsageState.toolCallsToday += 1;
+      const updated = recalcMockUsage();
+      callbacks.onDone?.({
+        mode: 'tool_rag',
+        tokensUsed,
+        quotaRemaining: Math.max(0, updated.dailyTokenLimit - updated.todayTokensUsed),
+        sources: localReply.sourceTag ? [{ title: localReply.sourceTag }] : [],
+      });
+    }
+
+    return {
+      data: { ...localReply, content: streamedText || fullText },
+      source: 'mock',
+    };
+  }
+
+  // Remote 模式：真实 fetch + ReadableStream 解析 text/event-stream
+  const token = getAuthToken();
+  const headers: HeadersInit = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+
+  const response = await fetch(`${API_BASE_URL}${AI_ASSISTANT_API_ENDPOINTS.chatStream}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      agentId: safeAgent.id,
+      message: q,
+      history: history.slice(-8),
+    }),
+    signal,
+  });
+
+  if (getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
+  if (response.status === 401) {
+    setAuthToken(null);
+    window.dispatchEvent(new CustomEvent('oa:auth-expired'));
+    throw new Error('登录状态已过期，请重新登录');
+  }
+  if (response.status === 403) {
+    let reason = '';
+    try {
+      const errPayload = (await response.json()) as Partial<ApiResponse<unknown>>;
+      reason = errPayload?.message || '';
+    } catch {
+      // ignore non-json 403 body
+    }
+    const guarded = buildForbiddenReply(reason);
+    callbacks.onForbidden?.(guarded);
+    return { data: guarded, source: 'remote' };
+  }
+
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  if (!response.ok || (contentType.includes('application/json') && !contentType.includes('event-stream'))) {
+    let errMsg = `发送失败 (${response.status})`;
+    try {
+      const json = (await response.json()) as Partial<ApiResponse<RemoteAiChatResponse>>;
+      if (json?.code === 403 || json?.code === 40301) {
+        const guarded = buildForbiddenReply(json.message);
+        callbacks.onForbidden?.(guarded);
+        return { data: guarded, source: 'remote' };
+      }
+      if (json?.message) errMsg = json.message;
+    } catch {
+      // ignore parse failure
+    }
+    throw new Error(errMsg);
+  }
+
+  if (!response.body) {
+    throw new Error('流式连接未建立，请重试');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let assembledText = '';
+  let widget: AiReplyWidget | undefined;
+  let sourceTitle = '';
+
+  const dispatchFrame = (rawBlock: string) => {
+    const lines = rawBlock.split(/\r?\n/);
+    let eventName = 'message';
+    const dataLines: string[] = [];
+    for (const rawLine of lines) {
+      if (!rawLine || rawLine.startsWith(':')) continue;
+      if (rawLine.startsWith('event:')) {
+        eventName = rawLine.slice(6).trim();
+      } else if (rawLine.startsWith('data:')) {
+        dataLines.push(rawLine.slice(5).trimStart());
+      }
+    }
+    if (dataLines.length === 0) return;
+    const dataStr = dataLines.join('\n').trim();
+    if (!dataStr || dataStr === '[DONE]') return;
+
+    let parsed: Record<string, unknown> | null = null;
+    try {
+      parsed = JSON.parse(dataStr) as Record<string, unknown>;
+    } catch {
+      if (eventName === 'delta' || eventName === 'message') {
+        assembledText += dataStr;
+        callbacks.onDelta?.({ text: dataStr });
+      }
+      return;
+    }
+
+    if (eventName === 'status') {
+      const label = String(parsed.label || parsed.message || '').trim();
+      if (label) {
+        callbacks.onStatus?.({ step: String(parsed.step || 'status'), label });
+      }
+    } else if (eventName === 'delta' || eventName === 'message') {
+      const text = String(parsed.text ?? parsed.delta ?? parsed.content ?? '');
+      if (text) {
+        assembledText += text;
+        callbacks.onDelta?.({ text });
+      }
+    } else if (eventName === 'widget') {
+      widget = parsed as unknown as AiReplyWidget;
+      callbacks.onWidget?.(widget);
+    } else if (eventName === 'action_confirm') {
+      const action: AiActionConfirmPayload = {
+        actionId: String(parsed.actionId || `act-${Date.now()}`),
+        auditId: parsed.auditId ? String(parsed.auditId) : undefined,
+        title: String(parsed.title || '待确认操作'),
+        summary: String(parsed.summary || ''),
+        endpoint: String(parsed.endpoint || ''),
+        method: String(parsed.method || 'POST').toUpperCase(),
+        payload:
+          parsed.payload && typeof parsed.payload === 'object'
+            ? (parsed.payload as Record<string, unknown>)
+            : {},
+      };
+      callbacks.onActionConfirm?.(action);
+    } else if (eventName === 'done') {
+      const sources = Array.isArray(parsed.sources)
+        ? (parsed.sources as Array<{ title?: string; type?: string }>)
+        : [];
+      if (sources[0]?.title) sourceTitle = String(sources[0].title).trim();
+      callbacks.onDone?.({
+        mode: parsed.mode ? String(parsed.mode) : undefined,
+        tokensUsed: typeof parsed.tokensUsed === 'number' ? parsed.tokensUsed : undefined,
+        quotaRemaining:
+          typeof parsed.quotaRemaining === 'number' ? parsed.quotaRemaining : undefined,
+        sources,
+      });
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() || '';
+      for (const block of blocks) {
+        if (block.trim()) dispatchFrame(block);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) dispatchFrame(buffer);
+  } catch (err) {
+    if (isAbortError(err) || signal?.aborted) {
+      // 用户主动停止生成，保留已输出内容
+    } else {
+      throw err;
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    source: 'remote',
+    data: {
+      id: `ai-stream-${Date.now()}`,
+      role: 'assistant',
+      content: assembledText,
+      widget,
+      sourceTag: sourceTitle ? `来源 · ${sourceTitle}` : '业务数据',
+      timestamp: nowTimeStr(),
+    },
+  };
+}
+
+/**
+ * 11. 查询今日智能体额度与工具采纳统计：GET /api/v1/ai/usage-summary
+ */
+export async function getAiUsageSummary(
+  signal?: AbortSignal
+): Promise<AiApiCallResult<AiUsageSummary>> {
+  if (!isRemoteApiMode()) {
+    return { data: recalcMockUsage(), source: 'mock' };
+  }
+  try {
+    const res = await request<Partial<AiUsageSummary>>(AI_ASSISTANT_API_ENDPOINTS.usageSummary, {
+      method: 'GET',
+      signal,
+    });
+    const d = res.data || {};
+    const todayTokensUsed = Math.max(0, Number(d.todayTokensUsed ?? 0) || 0);
+    const dailyTokenLimit = Math.max(0, Number(d.dailyTokenLimit ?? 0) || 0);
+    const usagePct =
+      typeof d.usagePct === 'number'
+        ? d.usagePct
+        : dailyTokenLimit > 0
+        ? Math.min(100, Math.round((todayTokensUsed / dailyTokenLimit) * 100))
+        : 0;
+    const toolCallsToday = Math.max(0, Number(d.toolCallsToday ?? 0) || 0);
+    const adoptedCount = Math.max(0, Number(d.adoptedCount ?? 0) || 0);
+    const adoptionRatePct =
+      typeof d.adoptionRatePct === 'number'
+        ? d.adoptionRatePct
+        : toolCallsToday > 0
+        ? Math.min(100, Math.round((adoptedCount / toolCallsToday) * 100))
+        : 0;
+    return {
+      source: 'remote',
+      data: {
+        todayTokensUsed,
+        dailyTokenLimit,
+        usagePct,
+        toolCallsToday,
+        adoptedCount,
+        adoptionRatePct,
+        mcpEndpointPath: String(d.mcpEndpointPath || '/api/v1/ai/mcp'),
+      },
+    };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return { data: recalcMockUsage(), source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+/**
+ * 12. 回标人工采纳建议：POST /api/v1/ai/tool-audit/:id/adopt
+ */
+export async function markAiActionAdopted(
+  auditId: string
+): Promise<AiApiCallResult<{ adopted: boolean }>> {
+  const cleanId = (auditId || '').trim();
+  if (!cleanId) return { data: { adopted: true }, source: isRemoteApiMode() ? 'remote' : 'mock' };
+  if (!isRemoteApiMode()) {
+    mockUsageState.adoptedCount += 1;
+    recalcMockUsage();
+    return { data: { adopted: true }, source: 'mock' };
+  }
+  try {
+    await request<unknown>(AI_ASSISTANT_API_ENDPOINTS.adoptToolAudit(cleanId), {
+      method: 'POST',
+    });
+    return { data: { adopted: true }, source: 'remote' };
+  } catch (err) {
+    return { data: { adopted: false }, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+/**
+ * 13. 执行用户确认后的业务动作卡，并回标采纳
+ */
+export async function executeConfirmedAiAction(
+  action: AiActionConfirmPayload,
+  editedPayload: Record<string, unknown>
+): Promise<{ executed: boolean; data?: unknown }> {
+  const path = normalizeActionEndpointPath(action.endpoint);
+  if (!isRemoteApiMode()) {
+    await sleepAbortable(260);
+    if (action.auditId) {
+      await markAiActionAdopted(action.auditId);
+    }
+    return { executed: true, data: editedPayload };
+  }
+  if (!path) {
+    throw new Error('操作目标地址缺失，无法执行');
+  }
+  const method = (action.method || 'POST').toUpperCase();
+  const res = await request<unknown>(path, {
+    method,
+    body: method === 'GET' ? undefined : JSON.stringify(editedPayload),
+  });
+  if (action.auditId) {
+    void markAiActionAdopted(action.auditId);
+  }
+  return { executed: true, data: res.data };
+}
+
 export const aiAssistantApi = {
   sendAiChat,
+  streamAiChat,
+  getAiUsageSummary,
+  markAiActionAdopted,
+  executeConfirmedAiAction,
   listAiAgents,
   saveAiAgent,
   deleteAiAgentApi,

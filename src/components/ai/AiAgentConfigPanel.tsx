@@ -10,10 +10,12 @@ import {
   CheckCircle2,
   ChevronDown,
   Compass,
+  Copy,
   Cpu,
   Database,
   Globe,
   KeyRound,
+  Link2,
   Loader2,
   Lock,
   PackageCheck,
@@ -29,7 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { Drawer } from '@/components/common/Drawer';
-import { SegmentedTabs, SurfaceCard } from '@/components/ui/StripeKit';
+import { ProgressBar, SegmentedTabs, SurfaceCard } from '@/components/ui/StripeKit';
 import {
   INITIAL_AI_PLATFORM_CONFIG,
   cloneAiPlatformConfig,
@@ -46,6 +48,7 @@ import {
   type AiKnowledgeVisibility,
   type AiLlmConfigWithNetwork,
   type AiPlatformConfigExt,
+  type AiUsageSummary,
   type RagSearchHit,
 } from '@/services/api/aiAssistant.api';
 import { isRemoteApiMode } from '@/services/api/auth.api';
@@ -177,6 +180,21 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   const [ragLoading, setRagLoading] = useState(false);
   const [ragHits, setRagHits] = useState<RagSearchHit[] | null>(null);
   const [ragSourceLabel, setRagSourceLabel] = useState<string>('');
+  const [usageSummary, setUsageSummary] = useState<AiUsageSummary | null>(null);
+  const [toolEndpointCopied, setToolEndpointCopied] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void aiAssistantApi
+      .getAiUsageSummary(controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setUsageSummary(res.data);
+      })
+      .catch(() => {
+        // ignore optional summary failure
+      });
+    return () => controller.abort();
+  }, [reload]);
 
   useEffect(() => {
     if (!isRemoteApiMode()) {
@@ -542,6 +560,29 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
       ? activeKnowledgeItems
       : activeKnowledgeItems.filter((k) => (k.visibility || 'public') === visibilityFilter);
 
+  const toolEndpointUrl = useMemo(() => {
+    const path = usageSummary?.mcpEndpointPath || '/api/v1/ai/mcp';
+    if (/^https?:\/\//i.test(path)) return path;
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    return `${origin}${path.startsWith('/') ? path : `/${path}`}`;
+  }, [usageSummary?.mcpEndpointPath]);
+
+  const formatQuotaUnit = (val: number) =>
+    val >= 10000 ? `${(val / 10000).toFixed(val % 10000 === 0 ? 0 : 1)} 万` : val.toLocaleString('zh-CN');
+
+  const handleCopyToolEndpoint = () => {
+    navigator.clipboard
+      ?.writeText(toolEndpointUrl)
+      .then(() => {
+        setToolEndpointCopied(true);
+        pushToast('已复制受控工具接入地址', 'info');
+        window.setTimeout(() => setToolEndpointCopied(false), 1800);
+      })
+      .catch(() => {
+        pushToast('复制失败，请检查剪贴板权限', 'error');
+      });
+  };
+
   return (
     <div className={compact ? 'space-y-3.5 text-xs' : 'space-y-4 p-3.5 text-xs sm:p-5 lg:p-6'}>
       {/* 顶部保存与切换工具条 */}
@@ -611,6 +652,78 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
           </motion.button>
         </div>
       </div>
+
+      {/* 今日智能体额度余量与受控工具接入地址（单层轻量白卡） */}
+      {usageSummary && (
+        <div className="grid grid-cols-1 divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+          <div className="flex flex-col justify-center gap-1.5 px-3.5 py-2.5 sm:px-4 lg:col-span-7">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+                <span className="font-semibold text-slate-900">今日智能体额度余量</span>
+                <span className="font-semibold tabular-nums text-[#2356D8]">
+                  剩余 {formatQuotaUnit(Math.max(0, usageSummary.dailyTokenLimit - usageSummary.todayTokensUsed))}
+                </span>
+              </div>
+              <span className="text-[11px] tabular-nums text-slate-500">
+                已用 {formatQuotaUnit(usageSummary.todayTokensUsed)} / 上限{' '}
+                {formatQuotaUnit(usageSummary.dailyTokenLimit)}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <ProgressBar
+                value={usageSummary.usagePct}
+                widthClass="w-32 sm:w-44"
+                tone={
+                  usageSummary.usagePct >= 90
+                    ? 'rose'
+                    : usageSummary.usagePct >= 75
+                    ? 'amber'
+                    : 'brand'
+                }
+              />
+              <span className="text-[11px] tabular-nums text-slate-500">
+                今日业务核查 {usageSummary.toolCallsToday} 次 · 采纳率 {usageSummary.adoptionRatePct}%
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-col justify-center gap-1.5 px-3.5 py-2.5 sm:px-4 lg:col-span-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                <Link2 className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
+                受控工具接入地址
+              </span>
+              <span className="text-[10.5px] text-slate-400">按账号权限接入授权客户端</span>
+            </div>
+            <div className="flex min-w-0 items-center gap-2">
+              <code
+                title={toolEndpointUrl}
+                className="min-w-0 flex-1 truncate rounded-lg bg-[#F7F9FC] px-2.5 py-1 font-mono text-[11px] text-slate-700"
+              >
+                {toolEndpointUrl}
+              </code>
+              <button
+                type="button"
+                onClick={handleCopyToolEndpoint}
+                className="oa-btn-ghost h-7 shrink-0 px-2.5 text-[11px]"
+              >
+                {toolEndpointCopied ? (
+                  <>
+                    <Check className="h-3 w-3 text-[#0F8A5F]" />
+                    <span className="text-[#0F8A5F]">已复制</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>复制地址</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 智能体横向选择器（与对话工作台完全一致的语义图标与状态指示） */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">

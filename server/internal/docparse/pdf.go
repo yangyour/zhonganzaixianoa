@@ -17,7 +17,7 @@ var (
 	pageRE     = regexp.MustCompile(`/Type\s*/Page\b`)
 	contentsRE = regexp.MustCompile(`/Contents\s*(\[[^]]*\]|\d+\s+\d+\s+R)`)
 	refRE      = regexp.MustCompile(`(\d+)\s+\d+\s+R`)
-	tokenRE    = regexp.MustCompile(`(?s)\((?:\\.|[^\\()])*\)|<[0-9a-fA-F\s]+>|\b(?:BT|ET|T[jJ])\b`)
+	tokenRE    = regexp.MustCompile(`(?s)\((?:\\.|[^\\()])*\)|<[0-9a-fA-F\s]+>|\b(?:BT|ET|T[jJ])\b|T\*`)
 	cmapRE     = regexp.MustCompile(`(?s)beginbf(char|range)(.*?)endbf(?:char|range)`)
 	pairRE     = regexp.MustCompile(`<([a-fA-F0-9]{2,4})>\s*<([a-fA-F0-9]{2,4})>`)
 	rangeRE    = regexp.MustCompile(`<([a-fA-F0-9]{2,4})>\s*<([a-fA-F0-9]{2,4})>\s*<([a-fA-F0-9]{4})>`)
@@ -92,8 +92,10 @@ func (g glyphs) text(data []byte) string {
 		case "ET":
 			active = false
 			b.WriteByte('\n')
-		case "Tj", "TJ":
-			b.WriteByte(' ')
+		case "T*", "Tj", "TJ":
+			if !strings.HasSuffix(b.String(), "\n") {
+				b.WriteByte('\n')
+			}
 		default:
 			if active && len(tok) <= 8*maxChars {
 				b.WriteString(g.decode(tok))

@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
   AlertTriangle,
+  BellRing,
   BookOpen,
   Camera,
   CheckCircle2,
@@ -27,6 +28,12 @@ import {
   X,
 } from 'lucide-react';
 import { Drawer, DrawerKvGrid, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
+import { ServiceEntitlementPanel } from '@/components/consign/ServiceEntitlementPanel';
+import {
+  AlertStormSimulateModal,
+  TicketAlertBadges,
+  TicketRunbookCard,
+} from '@/components/consign/TicketRunbookAndAlertBar';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
@@ -65,7 +72,9 @@ import {
   create400Ticket as apiCreate400Ticket,
   createInspection as apiCreateInspection,
   dispatchMspTicket as apiDispatchMspTicket,
+  enrichMockTicketAlertMeta,
   evaluateAssetWarranty,
+  getMockAlertTickets,
   getPublicServiceTicketRules,
   getPushedRenewalSnSet,
   inferVendorBrandFromText,
@@ -82,10 +91,12 @@ import {
   replyTicketToWecom,
   retryMspTicket,
   resolveStoredWecomChatId,
+  updateMockAlertTicketStatus,
   upsertWecomBinding as apiUpsertWecomBinding,
   makeIdempotencyKey,
   type MspSyncedTicket,
   type ServiceTicketRuleSet,
+  type SimulateMonitorAlertResult,
   type SnWarrantyLookupResult,
   type Ticket400Row,
   type WecomBindingItem,
@@ -100,7 +111,7 @@ import { getTodayStr } from '@/utils/date';
 
 const BRAND_OPTIONS = ['深信服', '华为', '长亭', 'IP-guard', '天融信', '安恒', '华三', '腾讯云', '阿里云'] as const;
 
-type ViewTab = '400' | 'msp' | 'inspection';
+type ViewTab = '400' | 'msp' | 'inspection' | 'entitlements';
 
 function extractInspectMode(row: HubRow): '现场巡检' | '远程巡检' {
   const combined = `${row.title} ${row.extra || ''}`;
@@ -321,6 +332,9 @@ export const ServiceTicketHubPage: React.FC = () => {
 
   // 本地新建巡检同步触发器与品牌/SN 补充映射（确保新工单同样渲染 VendorLogo 与 SN）
   const [inspectionVersion, setInspectionVersion] = useState(0);
+  const [alertSimOpen, setAlertSimOpen] = useState(false);
+  const [alertSimVersion, setAlertSimVersion] = useState(0);
+  const [entitlementCount, setEntitlementCount] = useState<number | undefined>(undefined);
   const [rowEnrichmentMap, setRowEnrichmentMap] = useState<
     Record<string, { brand?: string; snCode?: string }>
   >({});
@@ -554,14 +568,21 @@ export const ServiceTicketHubPage: React.FC = () => {
   );
 
   const tickets400 = useMemo(() => {
+    void alertSimVersion;
     const base =
       remote400Rows !== null
         ? remote400Rows
         : remote
         ? []
-        : storeServiceRows.filter((r) => r.subGroup !== '客户巡检');
-    return base.map(enrichRow);
-  }, [remote400Rows, remoteCoreLoading, storeServiceRows, enrichRow]);
+        : [
+            ...getMockAlertTickets(),
+            ...storeServiceRows.filter((r) => r.subGroup !== '客户巡检'),
+          ];
+    return base.map((row) => {
+      const enriched = enrichRow(row);
+      return remote ? (enriched as Ticket400Row) : enrichMockTicketAlertMeta(enriched);
+    });
+  }, [remote400Rows, remoteCoreLoading, remote, storeServiceRows, enrichRow, alertSimVersion]);
 
   const inspections = useMemo(() => {
     void inspectionVersion;
@@ -1359,6 +1380,10 @@ export const ServiceTicketHubPage: React.FC = () => {
         pushToast(`已推进至「${nextStatus}」`, 'success');
       } else if (existsInStore) {
         advanceHubStage('serviceManage', row.id, stages);
+      } else if (!isInsp && row.id.startsWith('alt-')) {
+        updateMockAlertTicketStatus(row.id, nextStatus, nextProgress);
+        setAlertSimVersion((v) => v + 1);
+        pushToast(`工单已推进至「${nextStatus}」`, 'success');
       } else {
         setInspectionVersion((v) => v + 1);
         pushToast(`巡检单已推进至「${nextStatus}」`, 'success');
@@ -1367,6 +1392,48 @@ export const ServiceTicketHubPage: React.FC = () => {
       pushToast('未能推进，请刷新核对', 'warning');
     } finally {
       setAdvancing(false);
+    }
+  };
+
+  const handleQuickCloseRecovered = async (row: HubRow) => {
+    if (advancing || row.status === '完成') return;
+    setAdvancing(true);
+    try {
+      const res = await advanceLocalOrRemoteTicketStage(row.id, '完成', 100, false, row);
+      if (res.source === 'remote') {
+        setRemote400Rows((prev) =>
+          (prev ?? tickets400).map((r) => (r.id === row.id ? { ...r, ...res.data } : r))
+        );
+      } else if (row.id.startsWith('alt-')) {
+        updateMockAlertTicketStatus(row.id, '完成', 100);
+        setAlertSimVersion((v) => v + 1);
+      } else {
+        const stages = [...TICKET_400_STAGES];
+        const curIdx = Math.max(0, stages.indexOf(row.status as (typeof TICKET_400_STAGES)[number]));
+        for (let i = curIdx; i < stages.length - 1; i += 1) {
+          advanceHubStage('serviceManage', row.id, stages);
+        }
+      }
+      pushToast(`已核验恢复并结单 ${row.code}`, 'success');
+    } catch {
+      pushToast('快捷结单失败，请刷新核对', 'warning');
+    } finally {
+      setAdvancing(false);
+    }
+  };
+
+  const handleAlertSimulated = (result: SimulateMonitorAlertResult) => {
+    if (API_MODE === 'remote') {
+      void list400Tickets({}, storeServiceRowsRef.current)
+        .then((res) => {
+          if (res.source === 'remote') setRemote400Rows(res.data.items);
+        })
+        .catch(() => {});
+    } else {
+      setAlertSimVersion((v) => v + 1);
+    }
+    if (result.ticketId) {
+      setViewTab('400');
     }
   };
 
@@ -1464,8 +1531,9 @@ export const ServiceTicketHubPage: React.FC = () => {
         ? [{ value: 'msp', label: 'MSP 托管', count: mspTickets.length }]
         : []),
       { value: 'inspection', label: '客户巡检', count: inspections.length },
+      { value: 'entitlements', label: '服务包余量', count: entitlementCount },
     ],
-    [tickets400.length, mspEnabled, mspTickets.length, inspections.length]
+    [tickets400.length, mspEnabled, mspTickets.length, inspections.length, entitlementCount]
   );
 
   // 选中客户的资产快捷选项（供手工建单/巡检选择）
@@ -1594,6 +1662,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                     ? [{ value: 'msp', label: 'MSP', count: mspTickets.length }]
                     : []),
                   { value: 'inspection', label: '巡检', count: inspections.length },
+                  { value: 'entitlements', label: '服务包', count: entitlementCount },
                 ]}
                 className="!flex-nowrap w-max"
               />
@@ -1662,6 +1731,8 @@ export const ServiceTicketHubPage: React.FC = () => {
                   ? '搜 MSP 单号 / 客户 / 工程师'
                   : viewTab === 'inspection'
                   ? '搜巡检单号 / 客户 / 原厂'
+                  : viewTab === 'entitlements'
+                  ? '搜客户 / 服务包 / 合同号'
                   : '搜工单号 / 客户 / SN'
               }
               widthClass="w-full"
@@ -1670,6 +1741,15 @@ export const ServiceTicketHubPage: React.FC = () => {
 
             {viewTab === '400' && (
               <>
+                <button
+                  type="button"
+                  onClick={() => setAlertSimOpen(true)}
+                  className="oa-btn-ghost h-8 shrink-0 whitespace-nowrap px-2 text-[11px]"
+                  title="告警收敛演练"
+                >
+                  <BellRing className="h-3.5 w-3.5 text-[#D97706]" />
+                  <span>演练</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -1739,11 +1819,24 @@ export const ServiceTicketHubPage: React.FC = () => {
                   ? '搜索 MSP 单号 / 客户 / 工程师'
                   : viewTab === 'inspection'
                   ? '搜索巡检单号 / 客户 / 原厂'
+                  : viewTab === 'entitlements'
+                  ? '搜索客户 / 服务包 / 合同号'
                   : '搜索工单号 / 客户 / SN 码'
               }
               widthClass="w-full xl:w-56"
               className="min-w-0 flex-1 xl:flex-none"
             />
+
+            {viewTab === '400' && (
+              <button
+                type="button"
+                onClick={() => setAlertSimOpen(true)}
+                className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+              >
+                <BellRing className="h-3.5 w-3.5 text-[#D97706]" />
+                告警演练
+              </button>
+            )}
 
             <button
               type="button"
@@ -2059,6 +2152,10 @@ export const ServiceTicketHubPage: React.FC = () => {
                               已过保
                             </span>
                           )}
+                          <TicketAlertBadges
+                            mergedAlertCount={(row as Ticket400Row).mergedAlertCount}
+                            autoRecovered={(row as Ticket400Row).autoRecovered}
+                          />
                         </div>
 
                         {/* 中区：客户与进度微条 */}
@@ -2194,6 +2291,10 @@ export const ServiceTicketHubPage: React.FC = () => {
                                 <span className="lg:hidden">
                                   <StatusBadge value={row.ticketSource || '400热线'} />
                                 </span>
+                                <TicketAlertBadges
+                                  mergedAlertCount={(row as Ticket400Row).mergedAlertCount}
+                                  autoRecovered={(row as Ticket400Row).autoRecovered}
+                                />
                               </div>
                             </td>
                             <td className="hidden max-w-[155px] px-2 py-2.5 lg:table-cell xl:max-w-[210px]">
@@ -2754,6 +2855,31 @@ export const ServiceTicketHubPage: React.FC = () => {
             </DataTableCard>
           </motion.div>
         )}
+
+        {viewTab === 'entitlements' && (
+          <motion.div
+            key="tab-entitlements"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <ServiceEntitlementPanel
+              customers={customers.map((c) => ({ id: c.id, name: c.name }))}
+              keyword={keyword}
+              onCountChange={setEntitlementCount}
+              onUpsellCreated={(lead) => {
+                if (API_MODE !== 'remote') {
+                  addLead(
+                    lead.customerName,
+                    '服务包余量转增购',
+                    `${lead.packageName} 权益余量预警触发增购线索（${lead.leadNo}）`
+                  );
+                }
+              }}
+            />
+          </motion.div>
+        )}
       </AnimatePresence>
 
       {/* ========================================================================
@@ -2769,9 +2895,15 @@ export const ServiceTicketHubPage: React.FC = () => {
         subtitle={activeRow ? `${activeRow.code} · ${activeRow.customer}` : ''}
         badge={
           activeRow ? (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <StatusBadge value={activeRow.status} />
               {activeRow.brand && <VendorLogo brand={activeRow.brand} size="xs" variant="pill" />}
+              {activeRow.subGroup !== '客户巡检' && (
+                <TicketAlertBadges
+                  mergedAlertCount={(activeRow as Ticket400Row).mergedAlertCount}
+                  autoRecovered={(activeRow as Ticket400Row).autoRecovered}
+                />
+              )}
             </div>
           ) : undefined
         }
@@ -2881,6 +3013,17 @@ export const ServiceTicketHubPage: React.FC = () => {
 
             return (
               <div className="space-y-3.5 text-xs">
+                {!isInsp && (
+                  <TicketRunbookCard
+                    mergedAlertCount={(activeRow as Ticket400Row).mergedAlertCount}
+                    lastAlertAt={(activeRow as Ticket400Row).lastAlertAt}
+                    autoRecovered={(activeRow as Ticket400Row).autoRecovered}
+                    ticketStatus={activeRow.status}
+                    runbooks={(activeRow as Ticket400Row).aiRunbookJson}
+                    closing={advancing}
+                    onQuickClose={() => void handleQuickCloseRecovered(activeRow)}
+                  />
+                )}
                 <DrawerSection>
                   <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center">
                     <div className="flex shrink-0 items-center gap-3.5 sm:border-r sm:border-[#EDF2F7] sm:pr-5">
@@ -4694,6 +4837,13 @@ export const ServiceTicketHubPage: React.FC = () => {
           </Drawer>
         </>
       )}
+
+      {/* 告警风暴收敛演练弹窗 */}
+      <AlertStormSimulateModal
+        open={alertSimOpen}
+        onClose={() => setAlertSimOpen(false)}
+        onSimulated={handleAlertSimulated}
+      />
 
       {/* 故障截图原图放大预览 */}
       <Modal

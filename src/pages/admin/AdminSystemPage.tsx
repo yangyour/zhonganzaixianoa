@@ -108,6 +108,7 @@ import { AiAgentConfigPanel } from '@/components/ai/AiAgentConfigPanel';
 import { WorkflowConfigStudioPage } from '@/pages/admin/WorkflowConfigStudioPage';
 import { BusinessRulesCenterPage } from '@/pages/admin/BusinessRulesCenterPage';
 import { IntegrationMonitorPage } from '@/pages/admin/IntegrationMonitorPage';
+import { TenantQuotaPanel } from '@/components/admin/TenantQuotaPanel';
 
 type RangePickerValue = React.ComponentProps<typeof DatePicker.RangePicker>['value'];
 
@@ -123,6 +124,7 @@ const SYSTEM_SIDEBAR = [
   { id: 'param-config', label: '参数配置', icon: 'SlidersHorizontal' },
   { id: 'business-rules', label: '业务规则', icon: 'ShieldCheck' },
   { id: 'manager-setting', label: '管理员设置', icon: 'UserCog' },
+  { id: 'tenant-quota', label: '企业配额', icon: 'Building2' },
   { id: 'log', label: '审计日志', icon: 'ScrollText' },
   { id: 'license', label: '运行信息', icon: 'Info' },
 ];
@@ -134,6 +136,7 @@ const SYSTEM_PAGE_TITLES: Record<string, string> = {
   'menu-manage': '菜单管理',
   'workflow-studio': '流程配置',
   'manager-setting': '管理员设置',
+  'tenant-quota': '企业空间与配额',
   log: '审计日志',
   license: '系统运行状态',
   dataDictionary: '数据字典',
@@ -1831,6 +1834,9 @@ export const AdminSystemPage: React.FC = () => {
 
         {/* 0.15 业务规则中心 */}
         {sub === 'business-rules' && <BusinessRulesCenterPage />}
+
+        {/* 0.16 企业空间与配额 */}
+        {sub === 'tenant-quota' && <TenantQuotaPanel />}
 
         {/* 0.18 队列与集成监控 */}
         {sub === 'erp-monitor' && <IntegrationMonitorPage />}

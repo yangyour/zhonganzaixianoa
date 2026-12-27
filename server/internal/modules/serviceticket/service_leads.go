@@ -1,7 +1,6 @@
 package serviceticket
 
 import (
-	"encoding/json"
 	"strings"
 
 	"github.com/google/uuid"
@@ -9,19 +8,11 @@ import (
 	"zhonganoa-server/internal/shared"
 )
 
-// ServiceTenant 只取登录态中的 tenantId。旧版 AuthUser 和未指定租户的签名网关均属默认租户。
 func ServiceTenant(u *shared.AuthUser) string {
-	var actor struct {
-		TenantID string `json:"tenantId"`
-	}
-	if u != nil {
-		data, _ := json.Marshal(u)
-		_ = json.Unmarshal(data, &actor)
-	}
-	if actor.TenantID == "" {
+	if u == nil {
 		return "default"
 	}
-	return actor.TenantID
+	return shared.TenantID(u.TenantID)
 }
 
 type ServiceOwner struct{ ID, Name, OwnerID, OwnerName, DeptID string }

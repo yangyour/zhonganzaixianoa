@@ -25,6 +25,7 @@ import {
   Settings2,
   ShieldAlert,
   Sparkles,
+  Square,
   ThumbsDown,
   ThumbsUp,
   TrendingUp,
@@ -40,6 +41,7 @@ import {
 } from '@/config/aiAgents';
 import { AiReplyWidgetRenderer } from '@/components/ai/AiRichWidgets';
 import { AiContextInspector } from '@/components/ai/AiContextInspector';
+import { AiActionConfirmCard } from '@/components/ai/AiActionConfirmCard';
 import { isRemoteApiMode } from '@/services/api/auth.api';
 import {
   AI_AGENTS_CHANGED,
@@ -47,6 +49,7 @@ import {
   filterMyPendingTodos,
   isPermissionRestrictedMessage,
   normalizeAiAgentsList,
+  type AiActionConfirmPayload,
 } from '@/services/api/aiAssistant.api';
 import { dailyReportApi, type CreateDailyReportInput } from '@/services/api/dailyReport.api';
 import { WORKFLOW_MUTATED_EVENT, listTasks } from '@/services/api/workflow.api';
@@ -338,16 +341,29 @@ const StructuredAiContent: React.FC<{
   );
 };
 
+type WorkspaceChatMessage = AiChatMessage & {
+  isLiveStreaming?: boolean;
+  streamStatusLabel?: string;
+  actionConfirms?: AiActionConfirmPayload[];
+  tokensUsed?: number;
+  quotaRemaining?: number;
+};
+
 /**
- * 渐进流式展示的 AI 回复卡片（平滑打字机揭示 + 立即展开 + 重新生成 + 复制/反馈微交互）
+ * 渐进流式展示的 AI 回复卡片（真实 SSE 逐字输出 + 实时工具核查状态 + 待确认操作卡 + 复制/反馈微交互）
  */
 const AssistantReplyCard: React.FC<{
-  msg: AiChatMessage;
+  msg: WorkspaceChatMessage;
   shouldStream: boolean;
   displayAgentTitle: string;
   ActiveIcon: React.ComponentType<{ className?: string }>;
   activeStyle: (typeof AGENT_ACCENT_MAP)['brand'];
   onAction: (act: AiReplyAction) => void;
+  onActionConfirmSuccess?: (
+    action: AiActionConfirmPayload,
+    payload: Record<string, unknown>
+  ) => void;
+  onActionConfirmError?: (message: string) => void;
   busyActionType?: string | null;
   onCopied: () => void;
   onRegenerate?: () => void;
@@ -364,6 +380,8 @@ const AssistantReplyCard: React.FC<{
   ActiveIcon,
   activeStyle,
   onAction,
+  onActionConfirmSuccess,
+  onActionConfirmError,
   busyActionType,
   onCopied,
   onRegenerate,
@@ -375,14 +393,18 @@ const AssistantReplyCard: React.FC<{
   onLaunchConversion,
 }) => {
   const [visibleChars, setVisibleChars] = useState(
-    shouldStream ? Math.min(28, msg.content.length) : msg.content.length
+    msg.isLiveStreaming
+      ? msg.content.length
+      : shouldStream
+      ? Math.min(28, msg.content.length)
+      : msg.content.length
   );
   const [copied, setCopied] = useState(false);
   const [vote, setVote] = useState<'up' | 'down' | null>(null);
   const [voteAck, setVoteAck] = useState(false);
 
   useEffect(() => {
-    if (!shouldStream) {
+    if (msg.isLiveStreaming || !shouldStream) {
       setVisibleChars(msg.content.length);
       return;
     }
@@ -392,10 +414,14 @@ const AssistantReplyCard: React.FC<{
       setVisibleChars((c) => Math.min(msg.content.length, c + step));
     }, 18);
     return () => window.clearTimeout(timer);
-  }, [shouldStream, visibleChars, msg.content.length]);
+  }, [msg.isLiveStreaming, shouldStream, visibleChars, msg.content.length]);
 
-  const isStreaming = visibleChars < msg.content.length;
-  const shownText = isStreaming ? msg.content.slice(0, visibleChars) : msg.content;
+  const isStreaming = Boolean(msg.isLiveStreaming) || visibleChars < msg.content.length;
+  const shownText = msg.isLiveStreaming
+    ? msg.content
+    : isStreaming
+    ? msg.content.slice(0, visibleChars)
+    : msg.content;
   const isRestricted = isPermissionRestrictedMessage(msg);
   const isLiveSource = Boolean(
     msg.sourceTag && /实时|待办|业绩|预警|查重|进度|云端/.test(msg.sourceTag)
@@ -485,7 +511,12 @@ const AssistantReplyCard: React.FC<{
           </div>
 
           <div className="flex items-center gap-1">
-            {isStreaming ? (
+            {msg.isLiveStreaming ? (
+              <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-[#EEF3FF] px-2.5 text-[10.5px] font-semibold text-[#1D46B8]">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                <span>生成中</span>
+              </span>
+            ) : isStreaming ? (
               <button
                 type="button"
                 onClick={() => setVisibleChars(msg.content.length)}
@@ -501,6 +532,14 @@ const AssistantReplyCard: React.FC<{
             )}
           </div>
         </div>
+
+        {/* 实时工具核查进度条 */}
+        {msg.isLiveStreaming && msg.streamStatusLabel && (
+          <div className="mb-3 flex items-center gap-2 rounded-lg border border-[#DCE7FE] bg-[#F5F8FF] px-3 py-2 text-[11.5px] font-medium text-[#1D46B8]">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#2356D8]" />
+            <span className="truncate">{msg.streamStatusLabel}</span>
+          </div>
+        )}
 
         {/* 顶部关键指标摘要带（细线分栏，单行清晰对齐） */}
         {msg.highlights && msg.highlights.length > 0 && (
@@ -545,15 +584,37 @@ const AssistantReplyCard: React.FC<{
         )}
 
         {/* 结构化排版正文 */}
-        <StructuredAiContent
-          text={shownText}
-          accentBar={isRestricted ? 'bg-[#DC2626]' : activeStyle.bar}
-          accentSoft={isRestricted ? 'bg-rose-50' : activeStyle.bg}
-          accentText={isRestricted ? 'text-[#DC2626]' : activeStyle.text}
-          accentRing={isRestricted ? 'ring-rose-200' : activeStyle.ring}
-          isStreaming={isStreaming}
-          onOpenConfig={isRestricted ? undefined : onOpenConfig}
-        />
+        {shownText ? (
+          <StructuredAiContent
+            text={shownText}
+            accentBar={isRestricted ? 'bg-[#DC2626]' : activeStyle.bar}
+            accentSoft={isRestricted ? 'bg-rose-50' : activeStyle.bg}
+            accentText={isRestricted ? 'text-[#DC2626]' : activeStyle.text}
+            accentRing={isRestricted ? 'ring-rose-200' : activeStyle.ring}
+            isStreaming={isStreaming}
+            onOpenConfig={isRestricted ? undefined : onOpenConfig}
+          />
+        ) : (
+          msg.isLiveStreaming && (
+            <div className="flex items-center gap-1.5 py-1 text-xs text-slate-400">
+              <span>正在组织答复内容</span>
+              <span className="inline-block h-3.5 w-[2px] animate-pulse bg-[#2356D8]" />
+            </div>
+          )
+        )}
+
+        {/* 人机协同待确认操作卡 */}
+        {!isRestricted &&
+          msg.actionConfirms &&
+          msg.actionConfirms.length > 0 &&
+          msg.actionConfirms.map((actConfirm) => (
+            <AiActionConfirmCard
+              key={actConfirm.actionId}
+              action={actConfirm}
+              onSuccess={onActionConfirmSuccess}
+              onError={onActionConfirmError}
+            />
+          ))}
 
         {/* 要点列表（随流式完成后柔和浮入） */}
         {!isStreaming && msg.bullets && msg.bullets.length > 0 && (
@@ -832,12 +893,13 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     [enabledAgents, activeAiAgentId]
   );
 
-  const [histories, setHistories] = useState<Record<string, AiChatMessage[]>>({});
+  const [histories, setHistories] = useState<Record<string, WorkspaceChatMessage[]>>({});
   const [remoteTodos, setRemoteTodos] = useState<{ items: WorkflowTaskItem[]; total: number } | null>(null);
   const [todoError, setTodoError] = useState(false);
   const [latestStreamId, setLatestStreamId] = useState<string | null>(null);
   const [inputText, setInputText] = useState('');
   const [thinking, setThinking] = useState(false);
+  const [activeStreamMsgId, setActiveStreamMsgId] = useState<string | null>(null);
   const [busyActionType, setBusyActionType] = useState<string | null>(null);
   const [replyChannel, setReplyChannel] = useState<'remote' | 'mock' | 'fallback'>(
     isRemoteApiMode() ? 'remote' : 'mock'
@@ -1001,6 +1063,33 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     ];
   }, [todoCount, visibleProjects, methodologyConfig.stageWarnDays]);
 
+  const stopGeneration = useCallback(() => {
+    const controller = chatAbortRef.current;
+    if (!controller) return;
+    controller.abort();
+    chatAbortRef.current = null;
+    setThinking(false);
+    if (activeAgent && activeStreamMsgId) {
+      setHistories((prev) => {
+        const list = prev[activeAgent.id] || [];
+        const nextList = list
+          .map((m) =>
+            m.id === activeStreamMsgId
+              ? { ...m, isLiveStreaming: false, streamStatusLabel: undefined }
+              : m
+          )
+          .filter(
+            (m) =>
+              m.id !== activeStreamMsgId ||
+              Boolean(m.content.trim() || m.widget || m.actionConfirms?.length)
+          );
+        return { ...prev, [activeAgent.id]: nextList };
+      });
+    }
+    setActiveStreamMsgId(null);
+    pushToast('已停止生成', 'info');
+  }, [activeAgent, activeStreamMsgId, pushToast]);
+
   const sendQuestion = async (rawQuestion: string, targetAgentOverride?: AiAgentProfile) => {
     const q = rawQuestion.trim();
     const targetAgent = targetAgentOverride || activeAgent;
@@ -1012,11 +1101,21 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
 
     const now = new Date();
     const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    const userMsg: AiChatMessage = {
+    const userMsg: WorkspaceChatMessage = {
       id: `u-msg-${Date.now()}`,
       role: 'user',
       content: q,
       timestamp: ts,
+    };
+    const streamMsgId = `ai-live-${Date.now() + 1}`;
+    const placeholderMsg: WorkspaceChatMessage = {
+      id: streamMsgId,
+      role: 'assistant',
+      content: '',
+      timestamp: ts,
+      isLiveStreaming: true,
+      streamStatusLabel: '正在理解您的问题并核对权限范围…',
+      actionConfirms: [],
     };
 
     const agentId = targetAgent.id;
@@ -1027,10 +1126,11 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     pinnedBottomRef.current = true;
     setHistories((prev) => ({
       ...prev,
-      [agentId]: [...(prev[agentId] || []), userMsg],
+      [agentId]: [...(prev[agentId] || []), userMsg, placeholderMsg],
     }));
     setInputText('');
     setThinking(true);
+    setActiveStreamMsgId(streamMsgId);
 
     const liveContext = {
       user,
@@ -1053,37 +1153,127 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
 
     const controller = new AbortController();
     chatAbortRef.current = controller;
+    let receivedAnyDelta = false;
+    let wasForbidden = false;
+
+    const patchStreamMsg = (
+      updater: (msg: WorkspaceChatMessage) => WorkspaceChatMessage
+    ) => {
+      setHistories((prev) => ({
+        ...prev,
+        [agentId]: (prev[agentId] || []).map((m) =>
+          m.id === streamMsgId ? updater(m) : m
+        ),
+      }));
+    };
 
     try {
-      const result = await aiAssistantApi.sendAiChat({
-        agent: targetAgent,
-        allAgents: normalizedAgents,
-        question: q,
-        history: prevHistory,
-        liveContext,
-        llm: aiPlatformConfig.llm,
-        signal: controller.signal,
-      });
+      const result = await aiAssistantApi.streamAiChat(
+        {
+          agent: targetAgent,
+          allAgents: normalizedAgents,
+          question: q,
+          history: prevHistory,
+          liveContext,
+          llm: aiPlatformConfig.llm,
+          signal: controller.signal,
+        },
+        {
+          onStatus: (ev) => {
+            if (controller.signal.aborted) return;
+            patchStreamMsg((m) => ({ ...m, streamStatusLabel: ev.label }));
+          },
+          onDelta: (ev) => {
+            if (controller.signal.aborted) return;
+            receivedAnyDelta = true;
+            patchStreamMsg((m) => ({
+              ...m,
+              content: m.content + ev.text,
+              streamStatusLabel: undefined,
+            }));
+          },
+          onWidget: (widget) => {
+            if (controller.signal.aborted) return;
+            patchStreamMsg((m) => ({ ...m, widget }));
+          },
+          onActionConfirm: (action) => {
+            if (controller.signal.aborted) return;
+            patchStreamMsg((m) => {
+              const existing = m.actionConfirms || [];
+              if (existing.some((a) => a.actionId === action.actionId)) return m;
+              return { ...m, actionConfirms: [...existing, action] };
+            });
+          },
+          onForbidden: (forbiddenMsg) => {
+            wasForbidden = true;
+            patchStreamMsg(() => ({
+              ...forbiddenMsg,
+              id: streamMsgId,
+              isLiveStreaming: false,
+              streamStatusLabel: undefined,
+            }));
+          },
+          onDone: (doneEv) => {
+            const firstSrc = doneEv.sources?.[0]?.title?.trim();
+            patchStreamMsg((m) => ({
+              ...m,
+              isLiveStreaming: false,
+              streamStatusLabel: undefined,
+              sourceTag: firstSrc ? `来源 · ${firstSrc}` : m.sourceTag,
+              tokensUsed: doneEv.tokensUsed,
+              quotaRemaining: doneEv.quotaRemaining,
+            }));
+          },
+        },
+        controller.signal
+      );
 
-      if (controller.signal.aborted) return;
       setReplyChannel(result.source);
-      setLatestStreamId(result.data.id);
-      setHistories((prev) => ({
-        ...prev,
-        [agentId]: [...(prev[agentId] || []), result.data],
+      if (wasForbidden) return;
+
+      patchStreamMsg((m) => ({
+        ...m,
+        content: m.content || result.data.content,
+        highlights: result.data.highlights ?? m.highlights,
+        bullets: result.data.bullets ?? m.bullets,
+        actions: result.data.actions ?? m.actions,
+        widget: m.widget ?? result.data.widget,
+        sourceTag: m.sourceTag || result.data.sourceTag,
+        timestamp: result.data.timestamp || m.timestamp,
+        isLiveStreaming: false,
+        streamStatusLabel: undefined,
       }));
+      setLatestStreamId(null);
     } catch {
-      if (controller.signal.aborted) return;
-      setHistories((prev) => ({
-        ...prev,
-        [agentId]: (prev[agentId] || []).filter((msg) => msg.id !== userMsg.id),
-      }));
-      setInputText(q);
+      if (controller.signal.aborted) {
+        patchStreamMsg((m) => ({
+          ...m,
+          isLiveStreaming: false,
+          streamStatusLabel: undefined,
+        }));
+        return;
+      }
+      if (!receivedAnyDelta) {
+        setHistories((prev) => ({
+          ...prev,
+          [agentId]: (prev[agentId] || []).filter(
+            (msg) => msg.id !== userMsg.id && msg.id !== streamMsgId
+          ),
+        }));
+        setInputText(q);
+      } else {
+        patchStreamMsg((m) => ({
+          ...m,
+          isLiveStreaming: false,
+          streamStatusLabel: undefined,
+        }));
+      }
       pushToast('发送失败，请重试', 'warning');
     } finally {
       if (chatAbortRef.current === controller) {
         chatAbortRef.current = null;
         setThinking(false);
+        setActiveStreamMsgId(null);
       }
     }
   };
@@ -1549,6 +1739,58 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                         ActiveIcon={ActiveIcon}
                         activeStyle={activeStyle}
                         onAction={(act) => void handleAction(act)}
+                        onActionConfirmSuccess={(confirmedAct, editedPayload) => {
+                          pushToast(`已确认执行「${confirmedAct.title}」`, 'success');
+                          if (
+                            !isRemoteApiMode() &&
+                            confirmedAct.endpoint.includes('daily-reports')
+                          ) {
+                            const today = getTodayStr();
+                            const validWorkTypes: CreateDailyReportInput['workType'][] = [
+                              '客户拜访',
+                              '方案交流',
+                              '项目交付',
+                              '商务谈判',
+                              '客户经营',
+                              '内部协同',
+                            ];
+                            const validWorkModes: CreateDailyReportInput['workMode'][] = [
+                              '电话沟通',
+                              '现场上门',
+                              '远程会议',
+                              '驻场实施',
+                            ];
+                            const rawType = String(editedPayload.workType || '');
+                            const rawMode = String(editedPayload.workMode || '');
+                            const workType: CreateDailyReportInput['workType'] = validWorkTypes.includes(
+                              rawType as CreateDailyReportInput['workType']
+                            )
+                              ? (rawType as CreateDailyReportInput['workType'])
+                              : '商务谈判';
+                            const workMode: CreateDailyReportInput['workMode'] = validWorkModes.includes(
+                              rawMode as CreateDailyReportInput['workMode']
+                            )
+                              ? (rawMode as CreateDailyReportInput['workMode'])
+                              : '远程会议';
+                            addDailyReport({
+                              id: `dr-ai-${Date.now()}`,
+                              code: `RB-${today.replace(/-/g, '')}-${Math.floor(10 + Math.random() * 89)}`,
+                              day: Number(today.slice(8, 10)) || new Date().getDate(),
+                              date: String(editedPayload.date || today),
+                              owner: user?.name || '向望俊',
+                              dept: user?.department || '销售一部（政企与制造）',
+                              workType,
+                              workMode,
+                              customerShort: String(editedPayload.customerShort || '综合商机'),
+                              plan: String(editedPayload.plan || confirmedAct.title),
+                              result: String(editedPayload.result || confirmedAct.summary),
+                              status: '已闭环',
+                              reviewed: false,
+                              readByOwner: true,
+                            });
+                          }
+                        }}
+                        onActionConfirmError={(errMsg) => pushToast(errMsg, 'error')}
                         busyActionType={busyActionType}
                         onCopied={() => pushToast('已复制回复内容', 'info')}
                         onRegenerate={() => void regenerateReply(msg.id)}
@@ -1573,7 +1815,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                 ))}
 
                 <AnimatePresence>
-                  {thinking && (
+                  {thinking && !activeStreamMsgId && (
                     <AiThinkingIndicator
                       accentBar={activeStyle.bar}
                       agentTitle={displayAgentTitle}
@@ -1654,16 +1896,29 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                 Enter 发送
               </span>
             )}
-            <motion.button
-              type="submit"
-              disabled={!inputText.trim() || thinking}
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.95 }}
-              className="group inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2356D8] to-[#1D46B8] px-3.5 text-xs font-semibold text-white shadow-[0_2px_8px_rgba(35,86,216,0.28)] transition hover:opacity-95 disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-500 disabled:shadow-none sm:px-4"
-            >
-              <Send className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-              <span>{thinking ? '思考中' : '发送'}</span>
-            </motion.button>
+            {thinking ? (
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.95 }}
+                onClick={stopGeneration}
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-semibold text-[#DC2626] transition hover:bg-rose-100 sm:px-4"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                <span>停止生成</span>
+              </motion.button>
+            ) : (
+              <motion.button
+                type="submit"
+                disabled={!inputText.trim()}
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.95 }}
+                className="group inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2356D8] to-[#1D46B8] px-3.5 text-xs font-semibold text-white shadow-[0_2px_8px_rgba(35,86,216,0.28)] transition hover:opacity-95 disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-500 disabled:shadow-none sm:px-4"
+              >
+                <Send className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                <span>发送</span>
+              </motion.button>
+            )}
           </form>
         </div>
       </div>

@@ -99,6 +99,8 @@ function normalizeUserProfile(raw: Record<string, unknown> | null | undefined): 
   const name = String(raw.name);
   return {
     id: String(raw.id),
+    tenantId: String(raw.tenantId || 'default'),
+    tenantName: raw.tenantName ? String(raw.tenantName) : undefined,
     username,
     name,
     phone: String(raw.phone || ''),
@@ -216,7 +218,8 @@ function runLocalLogin(username: string, password: string): ApiResponse<LoginRes
  */
 export async function login(
   username: string,
-  password: string
+  password: string,
+  tenantCode?: string
 ): Promise<ApiResponse<LoginResponseData>> {
   const trimmedUser = username.trim();
   if (!trimmedUser || !password.trim()) {
@@ -228,7 +231,7 @@ export async function login(
       const res = await request<Record<string, unknown>>(GO_API_ENDPOINTS.auth.login, {
         method: 'POST',
         skipAuth: true,
-        body: JSON.stringify({ username: trimmedUser, password }),
+        body: JSON.stringify({ username: trimmedUser, password, tenantCode: tenantCode?.trim().toLowerCase() || undefined }),
       });
       const data = res.data || {};
       const token = String(data.token || data.accessToken || data.access_token || '');

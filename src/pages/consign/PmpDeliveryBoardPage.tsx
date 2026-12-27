@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Circle,
   ClipboardCheck,
+  Clock,
   Copy,
   FileText,
   Layers,
@@ -66,6 +67,7 @@ import {
   createPmpOrder,
   DEFAULT_DELIVERY_RULE_SET,
   getChecklistItemsForHub,
+  getDeliveryManDays,
   getDeliveryReviewApproval,
   getPublicDeliveryRules,
   getRequiredKcpForNextStage,
@@ -84,6 +86,7 @@ import {
   summarizePmpChecklist,
   toggleChecklistItem,
   toggleKcpGate,
+  updateDeliveryManDays,
   assignTechLead,
   type DeliveryApprovalStatus,
   type DeliveryRuleSet,
@@ -211,6 +214,8 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
   });
   const [followDraft, setFollowDraft] = useState('');
   const [techLeadDraft, setTechLeadDraft] = useState('');
+  const [budgetManDaysInput, setBudgetManDaysInput] = useState('0');
+  const [actualManDaysInput, setActualManDaysInput] = useState('0');
 
   // 启动会新增干系人轻量折叠表单
   const [addStakeholderOpen, setAddStakeholderOpen] = useState(false);
@@ -567,6 +572,44 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
     setActiveId(rowId);
     setDrawerTab(tab);
   }, []);
+
+  useEffect(() => {
+    if (!activeRow) return;
+    const state = getDeliveryManDays(
+      activeRow.id,
+      resolveDeliveryGrade(activeRow),
+      activeRow.progress || 0
+    );
+    setBudgetManDaysInput(String(state.budgetManDays));
+    setActualManDaysInput(String(state.actualManDays));
+  }, [activeRow?.id, activeRow?.deliveryGrade, activeRow?.progress]);
+
+  const handleSaveManDays = useCallback(async () => {
+    if (!activeRow || submittingKey) return;
+    const budget = Number(budgetManDaysInput);
+    const actual = Number(actualManDaysInput);
+    if (!Number.isFinite(budget) || budget < 0 || !Number.isFinite(actual) || actual < 0) {
+      pushToast('请输入不小于 0 的人天数值', 'warning');
+      return;
+    }
+    setSubmittingKey('manDays');
+    try {
+      const res = await updateDeliveryManDays(activeRow.id, {
+        budgetManDays: budget,
+        actualManDays: actual,
+      });
+      setBudgetManDaysInput(String(res.budgetManDays));
+      setActualManDaysInput(String(res.actualManDays));
+      pushToast(
+        res.overrunWarning ? '人天已保存，实投已超出预算人天' : '预算与实投人天已保存',
+        res.overrunWarning ? 'warning' : 'success'
+      );
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '人天保存失败', 'error');
+    } finally {
+      setSubmittingKey(null);
+    }
+  }, [activeRow, submittingKey, budgetManDaysInput, actualManDaysInput, pushToast]);
 
   const launchWorkflow = useCallback(
     (templateCode: string, row?: HubRow) => {
@@ -1827,6 +1870,82 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                   </div>
                 </div>
               </DrawerSection>
+
+              {/* 预算人天与实投人天校准条 */}
+              {(() => {
+                const budgetVal = Math.max(0, Number(budgetManDaysInput) || 0);
+                const actualVal = Math.max(0, Number(actualManDaysInput) || 0);
+                const isOver = budgetVal > 0 && actualVal > budgetVal;
+                const ratioPct = budgetVal > 0 ? Math.round((actualVal / budgetVal) * 100) : 0;
+                return (
+                  <div
+                    className={`flex flex-col gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between ${
+                      isOver
+                        ? 'border-rose-200/90 bg-rose-50/40'
+                        : 'border-[#E2E8F0] bg-white'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                        <Clock className="h-3.5 w-3.5 text-[#2356D8]" />
+                        人天校准
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ring-1 ring-inset ${
+                          isOver
+                            ? 'bg-rose-50 text-[#DC2626] ring-rose-200'
+                            : 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
+                        }`}
+                      >
+                        {budgetVal > 0
+                          ? isOver
+                            ? `超预算 +${Number((actualVal - budgetVal).toFixed(1))} 天`
+                            : `消耗 ${ratioPct}%`
+                          : '未设预算'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-600">
+                        <span>预算</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.5}
+                          value={budgetManDaysInput}
+                          onChange={(e) => setBudgetManDaysInput(e.target.value)}
+                          className="h-7 w-16 rounded-md border border-[#D2DCE9] bg-white px-2 text-right text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-[#2356D8]"
+                        />
+                        <span className="text-slate-400">人天</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-600">
+                        <span>实投</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.5}
+                          value={actualManDaysInput}
+                          onChange={(e) => setActualManDaysInput(e.target.value)}
+                          className="h-7 w-16 rounded-md border border-[#D2DCE9] bg-white px-2 text-right text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-[#2356D8]"
+                        />
+                        <span className="text-slate-400">人天</span>
+                      </label>
+                      <button
+                        type="button"
+                        disabled={submittingKey === 'manDays'}
+                        onClick={() => void handleSaveManDays()}
+                        className="oa-btn-brand h-7 px-2.5 text-[11px] active:scale-[0.98]"
+                      >
+                        {submittingKey === 'manDays' ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Save className="h-3 w-3" />
+                        )}
+                        <span>{submittingKey === 'manDays' ? '保存中' : '保存'}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* 七步贯通进度轨（手机端专属 7 等分紧凑轨零裁切，平板/桌面保持 DrawerStepRail） */}
               <div className="rounded-xl border border-[#E2E8F0] bg-white px-2 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:hidden">

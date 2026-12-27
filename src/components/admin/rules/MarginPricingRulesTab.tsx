@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Popconfirm } from 'antd';
 import {
   Check,
+  Clock,
   Percent,
   Plus,
   RefreshCw,
@@ -29,14 +30,18 @@ import {
   TableSkeletonRows,
 } from '@/components/ui/StripeKit';
 import {
+  DEFAULT_LABOR_COST_RATES,
   DEFAULT_PRICING_RULE_SET,
   createMarginRedline,
   deleteMarginRedline,
+  getLaborCostRates,
   getRuleSet,
   listMarginRedlines,
   listPublicVendors,
+  saveLaborCostRates,
   saveRuleSet,
   updateMarginRedline,
+  type LaborCostRateItem,
   type MarginRedlineItem,
   type PricingRuleSet,
   type UpsertMarginRedlinePayload,
@@ -150,6 +155,11 @@ export const MarginPricingRulesTab: React.FC = () => {
 
   const [redlines, setRedlines] = useState<MarginRedlineItem[]>([]);
   const [vendors, setVendors] = useState<VendorMasterItem[]>([]);
+  const [laborRates, setLaborRates] = useState<LaborCostRateItem[]>(DEFAULT_LABOR_COST_RATES);
+  const [savedLaborSnapshot, setSavedLaborSnapshot] = useState<LaborCostRateItem[]>(
+    DEFAULT_LABOR_COST_RATES
+  );
+  const [savingLabor, setSavingLabor] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [keyword, setKeyword] = useState('');
@@ -169,15 +179,18 @@ export const MarginPricingRulesTab: React.FC = () => {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [ruleData, redlineList, vendorList] = await Promise.all([
+      const [ruleData, redlineList, vendorList, laborList] = await Promise.all([
         getRuleSet<PricingRuleSet>('pricing', DEFAULT_PRICING_RULE_SET),
         listMarginRedlines(),
         listPublicVendors(),
+        getLaborCostRates(),
       ]);
       setPricingRule(ruleData);
       setSavedPricingSnapshot(ruleData);
       setRedlines(redlineList);
       setVendors(vendorList);
+      setLaborRates(laborList);
+      setSavedLaborSnapshot(laborList);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '加载报价规则失败', 'error');
     } finally {
@@ -193,6 +206,43 @@ export const MarginPricingRulesTab: React.FC = () => {
     () => JSON.stringify(pricingRule) !== JSON.stringify(savedPricingSnapshot),
     [pricingRule, savedPricingSnapshot]
   );
+
+  const isLaborDirty = useMemo(
+    () => JSON.stringify(laborRates) !== JSON.stringify(savedLaborSnapshot),
+    [laborRates, savedLaborSnapshot]
+  );
+
+  const handleSaveLaborRates = async () => {
+    if (laborRates.length === 0) {
+      pushToast('请至少保留一条岗位人天成本标准', 'warning');
+      return;
+    }
+    setSavingLabor(true);
+    try {
+      const saved = await saveLaborCostRates(laborRates);
+      setLaborRates(saved);
+      setSavedLaborSnapshot(saved);
+      pushToast('技术岗位人天标准成本表已保存', 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '保存人天成本表失败', 'error');
+    } finally {
+      setSavingLabor(false);
+    }
+  };
+
+  const handleAddLaborRate = () => {
+    setLaborRates((prev) => [
+      ...prev,
+      {
+        id: `lcr-custom-${Date.now()}`,
+        roleTrack: '交付序列',
+        gradeLevel: '中级/骨干',
+        dailyCostYuan: 1200,
+        hourlyCostYuan: 150,
+        remark: '',
+      },
+    ]);
+  };
 
   const handleSavePricingRule = async () => {
     if (pricingRule.defaultMarginRedlinePct < 0 || pricingRule.defaultMarginRedlinePct > 100) {
@@ -858,6 +908,227 @@ export const MarginPricingRulesTab: React.FC = () => {
           )}
         </div>
       </DataTableCard>
+
+      {/* 技术岗位人天标准成本表维护区 */}
+      <div className="px-3 sm:px-4 lg:px-6">
+        <SurfaceCard
+          title="技术岗位人天标准成本表"
+          icon={<Clock className="h-3.5 w-3.5" />}
+          badge={isLaborDirty ? '未保存' : '已生效'}
+          badgeTone={isLaborDirty ? 'amber' : 'emerald'}
+          extra={
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleAddLaborRate}
+                className="oa-btn-ghost h-8 px-2.5 text-xs"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                新增岗位档位
+              </button>
+              <button
+                type="button"
+                disabled={savingLabor || !isLaborDirty}
+                onClick={() => void handleSaveLaborRates()}
+                className="oa-btn-brand h-8 px-3.5 text-xs"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {savingLabor ? '保存中...' : '保存成本表'}
+              </button>
+            </div>
+          }
+        >
+        <div className="hidden overflow-x-auto md:block">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-[#EDF2F7] text-[11px] font-medium text-slate-500">
+                <th className="py-2 pr-3">岗位序列</th>
+                <th className="py-2 px-3">职级档位</th>
+                <th className="py-2 px-3 text-right">日成本 (¥/人天)</th>
+                <th className="py-2 px-3 text-right">折算时薪 (¥/小时)</th>
+                <th className="py-2 px-3">备注说明</th>
+                <th className="w-12 py-2 pl-2 text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EDF2F7]">
+              {laborRates.map((row) => (
+                <tr key={row.id} className="hover:bg-[#FAFBFD]">
+                  <td className="py-2.5 pr-3">
+                    <select
+                      value={row.roleTrack}
+                      onChange={(e) =>
+                        setLaborRates((prev) =>
+                          prev.map((it) =>
+                            it.id === row.id ? { ...it, roleTrack: e.target.value } : it
+                          )
+                        )
+                      }
+                      className="h-8 rounded-lg border border-[#D2DCE9] bg-white px-2.5 text-xs text-slate-800 outline-none focus:border-[#2356D8]"
+                    >
+                      {['售前序列', '交付序列', '售后序列', '销售序列'].map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="py-2.5 px-3">
+                    <select
+                      value={row.gradeLevel}
+                      onChange={(e) =>
+                        setLaborRates((prev) =>
+                          prev.map((it) =>
+                            it.id === row.id ? { ...it, gradeLevel: e.target.value } : it
+                          )
+                        )
+                      }
+                      className="h-8 rounded-lg border border-[#D2DCE9] bg-white px-2.5 text-xs text-slate-800 outline-none focus:border-[#2356D8]"
+                    >
+                      {['专家/高级', '中级/骨干', '标准'].map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="py-2.5 px-3 text-right">
+                    <input
+                      type="number"
+                      min={0}
+                      step={50}
+                      value={row.dailyCostYuan}
+                      onChange={(e) => {
+                        const daily = Math.max(0, Number(e.target.value) || 0);
+                        setLaborRates((prev) =>
+                          prev.map((it) =>
+                            it.id === row.id
+                              ? {
+                                  ...it,
+                                  dailyCostYuan: daily,
+                                  hourlyCostYuan: Number((daily / 8).toFixed(2)),
+                                }
+                              : it
+                          )
+                        );
+                      }}
+                      className="h-8 w-28 rounded-lg border border-[#D2DCE9] bg-white px-2.5 text-right text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-[#2356D8]"
+                    />
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-semibold tabular-nums text-slate-600">
+                    ¥{(row.dailyCostYuan / 8).toFixed(2)}
+                  </td>
+                  <td className="py-2.5 px-3">
+                    <input
+                      type="text"
+                      value={row.remark}
+                      onChange={(e) =>
+                        setLaborRates((prev) =>
+                          prev.map((it) =>
+                            it.id === row.id ? { ...it, remark: e.target.value } : it
+                          )
+                        )
+                      }
+                      placeholder="选填"
+                      className="h-8 w-full min-w-[180px] rounded-lg border border-[#D2DCE9] bg-white px-2.5 text-xs text-slate-700 outline-none focus:border-[#2356D8]"
+                    />
+                  </td>
+                  <td className="py-2.5 pl-2 text-right">
+                    <button
+                      type="button"
+                      disabled={laborRates.length <= 1}
+                      onClick={() =>
+                        setLaborRates((prev) => prev.filter((it) => it.id !== row.id))
+                      }
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-35"
+                      aria-label="删除岗位档位"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="divide-y divide-[#EDF2F7] md:hidden">
+          {laborRates.map((row) => (
+            <div key={row.id} className="space-y-2 py-3 first:pt-0 last:pb-0">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <select
+                    value={row.roleTrack}
+                    onChange={(e) =>
+                      setLaborRates((prev) =>
+                        prev.map((it) =>
+                          it.id === row.id ? { ...it, roleTrack: e.target.value } : it
+                        )
+                      )
+                    }
+                    className="h-8 rounded-lg border border-[#D2DCE9] bg-white px-2 text-xs text-slate-800"
+                  >
+                    {['售前序列', '交付序列', '售后序列', '销售序列'].map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={row.gradeLevel}
+                    onChange={(e) =>
+                      setLaborRates((prev) =>
+                        prev.map((it) =>
+                          it.id === row.id ? { ...it, gradeLevel: e.target.value } : it
+                        )
+                      )
+                    }
+                    className="h-8 rounded-lg border border-[#D2DCE9] bg-white px-2 text-xs text-slate-800"
+                  >
+                    {['专家/高级', '中级/骨干', '标准'].map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  disabled={laborRates.length <= 1}
+                  onClick={() => setLaborRates((prev) => prev.filter((it) => it.id !== row.id))}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-35"
+                  aria-label="删除"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-3 text-xs tabular-nums">
+                <label className="flex items-center gap-1.5 text-slate-600">
+                  <span>日成本 ¥</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={50}
+                    value={row.dailyCostYuan}
+                    onChange={(e) => {
+                      const daily = Math.max(0, Number(e.target.value) || 0);
+                      setLaborRates((prev) =>
+                        prev.map((it) =>
+                          it.id === row.id
+                            ? { ...it, dailyCostYuan: daily, hourlyCostYuan: Number((daily / 8).toFixed(2)) }
+                            : it
+                        )
+                      );
+                    }}
+                    className="h-8 w-24 rounded-lg border border-[#D2DCE9] bg-white px-2 text-right font-semibold text-slate-900"
+                  />
+                </label>
+                <span className="text-slate-500">时薪 ¥{(row.dailyCostYuan / 8).toFixed(2)}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+        </SurfaceCard>
+      </div>
 
       <Drawer
         open={drawerOpen}

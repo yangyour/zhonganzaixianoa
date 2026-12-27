@@ -32,6 +32,9 @@ func WithTenantTx(ctx context.Context, db *gorm.DB, id string, fn func(*gorm.DB)
 	id = shared.TenantID(id)
 	_, nested := db.Statement.ConnPool.(gorm.TxCommitter)
 	return db.WithContext(WithTenant(ctx, id)).Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() != "postgres" {
+			return fn(tx)
+		}
 		var previous string
 		if nested {
 			if err := tx.Raw("SELECT coalesce(current_setting('app.current_tenant_id',true),'')").Row().Scan(&previous); err != nil {

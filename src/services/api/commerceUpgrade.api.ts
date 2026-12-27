@@ -8,6 +8,12 @@ import {
   parseSnCodes,
   type ApiCallResult,
 } from '@/services/api/commerce.api';
+import {
+  DEFAULT_LABOR_COST_RATES,
+  DEFAULT_LEGAL_REDLINE_RULE_SET,
+  type LaborCostRateItem,
+  type LegalRedlineRuleSet,
+} from '@/services/api/businessRules.api';
 import { API_MODE, downloadBlob, getAuthToken, API_BASE_URL, request } from '@/services/http';
 import type { ContractExecRecord, CustomerAssetItem, HubRow } from '@/types/oa';
 import { getNowMinuteStr, getTodayStr } from '@/utils/date';
@@ -245,6 +251,15 @@ export const COMMERCE_UPGRADE_ENDPOINTS = {
   milestones: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/milestones`,
   triggerMilestone: (id: string, seq: number) =>
     `/commerce/sales-contracts/${encodeURIComponent(id)}/milestones/${seq}/trigger`,
+  redlineReview: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/redline-review`,
+  redlineReviewLatest: (id: string) =>
+    `/commerce/sales-contracts/${encodeURIComponent(id)}/redline-reviews/latest`,
+  redlineReviewAck: (id: string, reviewId: string) =>
+    `/commerce/sales-contracts/${encodeURIComponent(id)}/redline-reviews/${encodeURIComponent(reviewId)}/ack`,
+  contractTrueProfitability: (id: string) =>
+    `/commerce/sales-contracts/${encodeURIComponent(id)}/true-profitability`,
+  projectTrueProfitability: (id: string) =>
+    `/sales/projects/${encodeURIComponent(id)}/true-profitability`,
 } as const;
 
 const PROFILE_STORAGE_KEY = 'zhonganoa_contract_upgrade_profiles_v1';
@@ -1300,6 +1315,543 @@ export async function createUpgradedPurchaseOrder(
     expiryDate: payload.expiryDate,
     idempotencyKey: payload.idempotencyKey,
   });
+}
+
+/* ============================================================================
+ * 6. N04 甲方非标合同 AI 法务 8 大红线审阅（兼容 mock | remote）
+ * ========================================================================== */
+
+export type RedlineSeverity = 'high' | 'medium' | 'low';
+
+export interface ContractRedlineFinding {
+  ruleCode: string;
+  ruleName: string;
+  severity: RedlineSeverity;
+  locator: string;
+  matchedExcerpt: string;
+  riskExplain: string;
+  suggestedClause: string;
+}
+
+export interface ContractRedlineReview {
+  id: string;
+  contractId: string;
+  draftFileName: string;
+  overallRiskLevel: RedlineSeverity;
+  highRiskCount: number;
+  mediumRiskCount: number;
+  findings: ContractRedlineFinding[];
+  autoChecklist: LegalChecklistState;
+  humanAckNote: string;
+  acknowledgedBy: string;
+  acknowledgedAt?: string;
+  createdAt?: string;
+}
+
+const REDLINE_REVIEW_STORAGE_KEY = 'zhonganoa_contract_redline_reviews_v1';
+
+function readMockLegalRules(): LegalRedlineRuleSet {
+  try {
+    const raw = localStorage.getItem('zhonganoa_business_rules_v1_set_legal_redlines');
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LegalRedlineRuleSet>;
+      if (parsed && Array.isArray(parsed.rules) && parsed.rules.length > 0) {
+        return {
+          ...DEFAULT_LEGAL_REDLINE_RULE_SET,
+          ...parsed,
+          rules: parsed.rules,
+        };
+      }
+    }
+  } catch {
+    // ignore storage read error
+  }
+  return DEFAULT_LEGAL_REDLINE_RULE_SET;
+}
+
+function normalizeRedlineReview(
+  raw: Record<string, unknown>,
+  fallbackContractId: string
+): ContractRedlineReview {
+  const rawFindings = Array.isArray(raw.findings) ? raw.findings : [];
+  const findings: ContractRedlineFinding[] = rawFindings.map((item, idx) => {
+    const obj = (item || {}) as Record<string, unknown>;
+    const sev = String(obj.severity || 'medium');
+    return {
+      ruleCode: String(obj.ruleCode || `RULE_${idx + 1}`),
+      ruleName: String(obj.ruleName || '风险条款'),
+      severity: sev === 'high' || sev === 'low' ? sev : 'medium',
+      locator: String(obj.locator || `第 ${idx + 1} 处`),
+      matchedExcerpt: String(obj.matchedExcerpt || ''),
+      riskExplain: String(obj.riskExplain || ''),
+      suggestedClause: String(obj.suggestedClause || ''),
+    };
+  });
+  const highRiskCount = Number.isFinite(Number(raw.highRiskCount))
+    ? Number(raw.highRiskCount)
+    : findings.filter((f) => f.severity === 'high').length;
+  const mediumRiskCount = Number.isFinite(Number(raw.mediumRiskCount))
+    ? Number(raw.mediumRiskCount)
+    : findings.filter((f) => f.severity === 'medium').length;
+  const levelRaw = String(raw.overallRiskLevel || '');
+  const overallRiskLevel: RedlineSeverity =
+    levelRaw === 'high' || levelRaw === 'medium' || levelRaw === 'low'
+      ? levelRaw
+      : highRiskCount > 0
+      ? 'high'
+      : mediumRiskCount > 0
+      ? 'medium'
+      : 'low';
+  const ac = (raw.autoChecklist || {}) as Partial<LegalChecklistState>;
+
+  return {
+    id: String(raw.id || `rl-${Date.now()}`),
+    contractId: String(raw.contractId || fallbackContractId),
+    draftFileName: String(raw.draftFileName || '甲方非标合同初稿.docx'),
+    overallRiskLevel,
+    highRiskCount,
+    mediumRiskCount,
+    findings,
+    autoChecklist: {
+      liabilityCap: Boolean(ac.liabilityCap),
+      ipOwnership: Boolean(ac.ipOwnership),
+      paymentTerms: Boolean(ac.paymentTerms),
+      disputeJurisdiction: Boolean(ac.disputeJurisdiction),
+    },
+    humanAckNote: String(raw.humanAckNote || ''),
+    acknowledgedBy: String(raw.acknowledgedBy || ''),
+    acknowledgedAt: raw.acknowledgedAt ? String(raw.acknowledgedAt) : undefined,
+    createdAt: raw.createdAt ? String(raw.createdAt) : getNowMinuteStr(),
+  };
+}
+
+function runLocalRedlineScan(
+  contractId: string,
+  text: string,
+  draftFileName: string
+): ContractRedlineReview {
+  const ruleSet = readMockLegalRules();
+  const sampleFallbackText =
+    '第四条 付款方式：甲方在收到业主最终付款后30日内向乙方支付合同尾款，乙方须先开具全额增值税专用发票。' +
+    '\n第六条 验收条款：双方签署终验报告后办理结算，具体验收时间由甲方另行通知。' +
+    '\n第九条 违约责任：如发生安全事件或工期延误，乙方应赔偿甲方全部损失并承担一切连带责任。' +
+    '\n第十二条 争议解决：因本合同引起的争议由甲方所在地人民法院管辖。';
+  const sourceText = text.trim().length >= 8 ? text.trim() : sampleFallbackText;
+  const paragraphs = sourceText
+    .split(/\r?\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const findings: ContractRedlineFinding[] = [];
+  const activeRules = ruleSet.rules.filter((r) => r.enabled !== false);
+
+  for (const rule of activeRules) {
+    const matchedParaIdx = paragraphs.findIndex((p) =>
+      rule.keywords.some((kw) => kw && p.includes(kw))
+    );
+    if (matchedParaIdx < 0) continue;
+
+    if (
+      Array.isArray(rule.mustAlsoContain) &&
+      rule.mustAlsoContain.length > 0 &&
+      rule.mustAlsoContain.some((safeKw) => safeKw && sourceText.includes(safeKw))
+    ) {
+      continue;
+    }
+
+    const excerpt = paragraphs[matchedParaIdx];
+    const clauseMatch = excerpt.match(/第[一二三四五六七八九十百\d]+[条款章]/);
+    const locator = clauseMatch ? `${clauseMatch[0]}（第 ${matchedParaIdx + 1} 段）` : `第 ${matchedParaIdx + 1} 段`;
+    const riskExplain =
+      rule.mustAlsoContain && rule.mustAlsoContain.length > 0
+        ? `命中「${rule.name}」敏感表述，且全文未检测到「${rule.mustAlsoContain.join(' / ')}」等兜底保护条款。`
+        : `命中「${rule.name}」红线表述，可能带来回款周期失控或履约责任无限放大。`;
+
+    findings.push({
+      ruleCode: rule.code,
+      ruleName: rule.name,
+      severity: rule.severity,
+      locator,
+      matchedExcerpt: excerpt.length > 160 ? `${excerpt.slice(0, 160)}...` : excerpt,
+      riskExplain,
+      suggestedClause: rule.suggestion,
+    });
+  }
+
+  const hitCodes = new Set(findings.map((f) => f.ruleCode));
+  const highRiskCount = findings.filter((f) => f.severity === 'high').length;
+  const mediumRiskCount = findings.filter((f) => f.severity === 'medium').length;
+  const overallRiskLevel: RedlineSeverity =
+    highRiskCount > 0 ? 'high' : mediumRiskCount > 0 ? 'medium' : 'low';
+
+  return {
+    id: `rl-${Date.now()}`,
+    contractId,
+    draftFileName,
+    overallRiskLevel,
+    highRiskCount,
+    mediumRiskCount,
+    findings,
+    autoChecklist: {
+      liabilityCap: !hitCodes.has('UNLIMITED_PENALTY') && !hitCodes.has('SECURITY_SLA_UNBOUNDED'),
+      ipOwnership: !hitCodes.has('IP_OWNERSHIP_TRAP'),
+      paymentTerms:
+        !hitCodes.has('BACK_TO_BACK_PAY') &&
+        !hitCodes.has('NO_SILENT_ACCEPT') &&
+        !hitCodes.has('INVOICE_BEFORE_ACCEPT'),
+      disputeJurisdiction: !hitCodes.has('JURISDICTION_CHECK'),
+    },
+    humanAckNote: '',
+    acknowledgedBy: '',
+    createdAt: getNowMinuteStr(),
+  };
+}
+
+export async function reviewContractRedlines(
+  contractId: string,
+  payload: { file?: File; rawText?: string; fileName?: string }
+): Promise<ApiCallResult<ContractRedlineReview>> {
+  if (API_MODE === 'remote') {
+    if (payload.file) {
+      const fd = new FormData();
+      fd.append('file', payload.file);
+      if (payload.fileName) fd.append('fileName', payload.fileName);
+      const res = await request<Record<string, unknown>>(
+        COMMERCE_UPGRADE_ENDPOINTS.redlineReview(contractId),
+        { method: 'POST', body: fd, timeoutMs: 30000 }
+      );
+      return {
+        data: normalizeRedlineReview((res.data || {}) as Record<string, unknown>, contractId),
+        source: 'remote',
+      };
+    }
+    const res = await request<Record<string, unknown>>(
+      COMMERCE_UPGRADE_ENDPOINTS.redlineReview(contractId),
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          rawText: payload.rawText || '',
+          fileName: payload.fileName || '粘贴合同条款.txt',
+        }),
+        timeoutMs: 30000,
+      }
+    );
+    return {
+      data: normalizeRedlineReview((res.data || {}) as Record<string, unknown>, contractId),
+      source: 'remote',
+    };
+  }
+
+  let extractedText = payload.rawText || '';
+  const draftFileName = payload.file?.name || payload.fileName || '甲方非标合同初稿.docx';
+  if (payload.file && !extractedText) {
+    const lower = payload.file.name.toLowerCase();
+    if (lower.endsWith('.txt') || lower.endsWith('.md')) {
+      try {
+        extractedText = await payload.file.text();
+      } catch {
+        extractedText = '';
+      }
+    }
+  }
+  const review = runLocalRedlineScan(contractId, extractedText, draftFileName);
+  const map = readJsonMap<ContractRedlineReview>(REDLINE_REVIEW_STORAGE_KEY);
+  map[contractId] = review;
+  writeJsonMap(REDLINE_REVIEW_STORAGE_KEY, map);
+  return { data: review, source: 'mock' };
+}
+
+export async function getLatestContractRedline(
+  contractId: string
+): Promise<ApiCallResult<ContractRedlineReview | null>> {
+  if (API_MODE === 'remote') {
+    try {
+      const res = await request<Record<string, unknown> | null>(
+        COMMERCE_UPGRADE_ENDPOINTS.redlineReviewLatest(contractId),
+        { method: 'GET' }
+      );
+      if (!res.data || typeof res.data !== 'object' || !('id' in res.data)) {
+        return { data: null, source: 'remote' };
+      }
+      return {
+        data: normalizeRedlineReview(res.data, contractId),
+        source: 'remote',
+      };
+    } catch {
+      return { data: null, source: 'remote' };
+    }
+  }
+  const map = readJsonMap<ContractRedlineReview>(REDLINE_REVIEW_STORAGE_KEY);
+  return { data: map[contractId] || null, source: 'mock' };
+}
+
+export async function acknowledgeContractRedline(
+  contractId: string,
+  reviewId: string,
+  payload: { ackNote: string; syncChecklist?: boolean; acknowledgedBy?: string }
+): Promise<ApiCallResult<ContractRedlineReview>> {
+  if (API_MODE === 'remote') {
+    const res = await request<Record<string, unknown>>(
+      COMMERCE_UPGRADE_ENDPOINTS.redlineReviewAck(contractId, reviewId),
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          ackNote: payload.ackNote,
+          syncChecklist: payload.syncChecklist !== false,
+        }),
+      }
+    );
+    return {
+      data: normalizeRedlineReview((res.data || {}) as Record<string, unknown>, contractId),
+      source: 'remote',
+    };
+  }
+
+  const map = readJsonMap<ContractRedlineReview>(REDLINE_REVIEW_STORAGE_KEY);
+  const current = map[contractId];
+  const updated: ContractRedlineReview = {
+    ...(current || {
+      id: reviewId,
+      contractId,
+      draftFileName: '甲方非标合同初稿.docx',
+      overallRiskLevel: 'low',
+      highRiskCount: 0,
+      mediumRiskCount: 0,
+      findings: [],
+      autoChecklist: {
+        liabilityCap: true,
+        ipOwnership: true,
+        paymentTerms: true,
+        disputeJurisdiction: true,
+      },
+      humanAckNote: '',
+      acknowledgedBy: '',
+    }),
+    humanAckNote: payload.ackNote.trim(),
+    acknowledgedBy: payload.acknowledgedBy || '当前经办人',
+    acknowledgedAt: getNowMinuteStr(),
+  };
+  map[contractId] = updated;
+  writeJsonMap(REDLINE_REVIEW_STORAGE_KEY, map);
+
+  if (payload.syncChecklist !== false) {
+    saveContractProfile(contractId, {
+      contractTemplateMode: 'party_a_custom',
+      legalChecklist: {
+        liabilityCap: true,
+        ipOwnership: true,
+        paymentTerms: true,
+        disputeJurisdiction: true,
+      },
+    });
+  }
+  return { data: updated, source: 'mock' };
+}
+
+/* ============================================================================
+ * 7. N05 零填表工程师人天成本与三层真净利穿透（兼容 mock | remote）
+ * ========================================================================== */
+
+export interface LaborCostSummary {
+  presalesDays: number;
+  deliveryDays: number;
+  afterSalesTicketDays: number;
+  totalManDays: number;
+  budgetManDays: number;
+  manDayOverrunWarning: boolean;
+  totalLaborCost: number;
+}
+
+export interface TrueProfitabilityReport {
+  targetId: string;
+  revenueExclTax: number;
+  purchaseCostExclTax: number;
+  grossProfit: number;
+  grossMarginPct: number;
+  reimbursedExpense: number;
+  afterExpenseProfit: number;
+  afterExpenseMarginPct: number;
+  laborSummary: LaborCostSummary;
+  trueOperatingProfit: number;
+  trueOperatingMarginPct: number;
+  masked: boolean;
+}
+
+export interface TrueProfitabilityHints {
+  salesAmount?: number;
+  purchaseAmount?: number;
+  marginRate?: number;
+  expenseEstimate?: number;
+  masked?: boolean;
+}
+
+function readMockLaborRates(): LaborCostRateItem[] {
+  try {
+    const raw = localStorage.getItem('zhonganoa_business_rules_v1_labor_cost_rates');
+    if (raw) {
+      const parsed = JSON.parse(raw) as LaborCostRateItem[];
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore storage read error
+  }
+  return DEFAULT_LABOR_COST_RATES;
+}
+
+function safeFinite(v: unknown, fallback = 0): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function normalizeProfitabilityReport(
+  raw: Record<string, unknown>,
+  targetId: string
+): TrueProfitabilityReport {
+  const laborRaw = ((raw.laborSummary || {}) as Record<string, unknown>);
+  const presalesDays = Math.max(0, safeFinite(laborRaw.presalesDays, 0));
+  const deliveryDays = Math.max(0, safeFinite(laborRaw.deliveryDays, 0));
+  const afterSalesTicketDays = Math.max(0, safeFinite(laborRaw.afterSalesTicketDays, 0));
+  const totalManDays = safeFinite(
+    laborRaw.totalManDays,
+    Number((presalesDays + deliveryDays + afterSalesTicketDays).toFixed(2))
+  );
+  const budgetManDays = Math.max(0, safeFinite(laborRaw.budgetManDays, 0));
+  return {
+    targetId: String(raw.targetId || targetId),
+    revenueExclTax: safeFinite(raw.revenueExclTax, 0),
+    purchaseCostExclTax: safeFinite(raw.purchaseCostExclTax, 0),
+    grossProfit: safeFinite(raw.grossProfit, 0),
+    grossMarginPct: safeFinite(raw.grossMarginPct, 0),
+    reimbursedExpense: safeFinite(raw.reimbursedExpense, 0),
+    afterExpenseProfit: safeFinite(raw.afterExpenseProfit, 0),
+    afterExpenseMarginPct: safeFinite(raw.afterExpenseMarginPct, 0),
+    laborSummary: {
+      presalesDays,
+      deliveryDays,
+      afterSalesTicketDays,
+      totalManDays,
+      budgetManDays,
+      manDayOverrunWarning:
+        typeof laborRaw.manDayOverrunWarning === 'boolean'
+          ? laborRaw.manDayOverrunWarning
+          : budgetManDays > 0 && totalManDays > budgetManDays,
+      totalLaborCost: safeFinite(laborRaw.totalLaborCost, 0),
+    },
+    trueOperatingProfit: safeFinite(raw.trueOperatingProfit, 0),
+    trueOperatingMarginPct: safeFinite(raw.trueOperatingMarginPct, 0),
+    masked: Boolean(raw.masked),
+  };
+}
+
+function buildMockTrueProfitability(
+  targetId: string,
+  hints?: TrueProfitabilityHints
+): TrueProfitabilityReport {
+  const seed = Array.from(targetId).reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const salesIncl = Math.max(0, safeFinite(hints?.salesAmount, 680000 + (seed % 9) * 85000));
+  const revenueExclTax = Number((salesIncl / 1.13).toFixed(2));
+  const purchaseIncl =
+    hints?.purchaseAmount !== undefined && Number.isFinite(hints.purchaseAmount)
+      ? Math.max(0, hints.purchaseAmount)
+      : hints?.marginRate !== undefined && Number.isFinite(hints.marginRate)
+      ? Math.max(0, salesIncl * (1 - hints.marginRate / 100))
+      : salesIncl * (0.66 + (seed % 11) * 0.015);
+  const purchaseCostExclTax = Number((purchaseIncl / 1.13).toFixed(2));
+  const grossProfit = Number((revenueExclTax - purchaseCostExclTax).toFixed(2));
+  const grossMarginPct =
+    revenueExclTax > 0 ? Number(((grossProfit / revenueExclTax) * 100).toFixed(2)) : 0;
+
+  const reimbursedExpense = Number(
+    safeFinite(hints?.expenseEstimate, Math.round(revenueExclTax * (0.014 + (seed % 5) * 0.004))).toFixed(2)
+  );
+  const afterExpenseProfit = Number((grossProfit - reimbursedExpense).toFixed(2));
+  const afterExpenseMarginPct =
+    revenueExclTax > 0 ? Number(((afterExpenseProfit / revenueExclTax) * 100).toFixed(2)) : 0;
+
+  const rates = readMockLaborRates();
+  const findRate = (track: string, fallback: number) =>
+    rates.find((r) => r.roleTrack.includes(track))?.dailyCostYuan ?? fallback;
+  const preRate = findRate('售前', 1500);
+  const delRate = findRate('交付', 1100);
+  const srvRate = findRate('售后', 800);
+
+  const presalesDays = Number((2 + (seed % 5) * 1.0).toFixed(1));
+  const deliveryDays = Number((6 + (seed % 12) * 1.5).toFixed(1));
+  const afterSalesTicketDays = Number((1.25 + (seed % 4) * 0.75).toFixed(2));
+  const totalManDays = Number((presalesDays + deliveryDays + afterSalesTicketDays).toFixed(2));
+  const budgetManDays = Number(
+    (salesIncl >= 1_000_000 ? 25 : salesIncl >= 400_000 ? 15 : 8).toFixed(1)
+  );
+  const totalLaborCost = Number(
+    (presalesDays * preRate + deliveryDays * delRate + afterSalesTicketDays * srvRate).toFixed(2)
+  );
+  const trueOperatingProfit = Number((afterExpenseProfit - totalLaborCost).toFixed(2));
+  const trueOperatingMarginPct =
+    revenueExclTax > 0 ? Number(((trueOperatingProfit / revenueExclTax) * 100).toFixed(2)) : 0;
+
+  const masked = Boolean(hints?.masked);
+  return {
+    targetId,
+    revenueExclTax: masked ? 0 : revenueExclTax,
+    purchaseCostExclTax: masked ? 0 : purchaseCostExclTax,
+    grossProfit: masked ? 0 : grossProfit,
+    grossMarginPct: masked ? 0 : grossMarginPct,
+    reimbursedExpense: masked ? 0 : reimbursedExpense,
+    afterExpenseProfit: masked ? 0 : afterExpenseProfit,
+    afterExpenseMarginPct: masked ? 0 : afterExpenseMarginPct,
+    laborSummary: {
+      presalesDays,
+      deliveryDays,
+      afterSalesTicketDays,
+      totalManDays,
+      budgetManDays,
+      manDayOverrunWarning: budgetManDays > 0 && totalManDays > budgetManDays,
+      totalLaborCost: masked ? 0 : totalLaborCost,
+    },
+    trueOperatingProfit: masked ? 0 : trueOperatingProfit,
+    trueOperatingMarginPct: masked ? 0 : trueOperatingMarginPct,
+    masked,
+  };
+}
+
+export async function getContractTrueProfitability(
+  contractId: string,
+  hints?: TrueProfitabilityHints
+): Promise<ApiCallResult<TrueProfitabilityReport>> {
+  if (API_MODE === 'remote') {
+    const res = await request<Record<string, unknown>>(
+      COMMERCE_UPGRADE_ENDPOINTS.contractTrueProfitability(contractId),
+      { method: 'GET' }
+    );
+    return {
+      data: normalizeProfitabilityReport((res.data || {}) as Record<string, unknown>, contractId),
+      source: 'remote',
+    };
+  }
+  return {
+    data: buildMockTrueProfitability(contractId, hints),
+    source: 'mock',
+  };
+}
+
+export async function getProjectTrueProfitability(
+  projectId: string,
+  hints?: TrueProfitabilityHints
+): Promise<ApiCallResult<TrueProfitabilityReport>> {
+  if (API_MODE === 'remote') {
+    const res = await request<Record<string, unknown>>(
+      COMMERCE_UPGRADE_ENDPOINTS.projectTrueProfitability(projectId),
+      { method: 'GET' }
+    );
+    return {
+      data: normalizeProfitabilityReport((res.data || {}) as Record<string, unknown>, projectId),
+      source: 'remote',
+    };
+  }
+  return {
+    data: buildMockTrueProfitability(projectId, hints),
+    source: 'mock',
+  };
 }
 
 export { parseSnCodes };

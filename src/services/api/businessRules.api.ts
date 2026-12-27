@@ -30,6 +30,8 @@ export const BUSINESS_RULES_ENDPOINTS = {
   publicVendors: '/rules/public/vendors',
   publicCalendar: (year: number) => `/rules/public/calendar?year=${encodeURIComponent(String(year))}`,
   adminCalendar: '/admin/rules/calendar',
+  legalRedlines: '/rules/legal_redlines',
+  laborCostRates: '/rules/labor-cost-rates',
 } as const;
 
 export type BusinessRuleKey =
@@ -40,7 +42,8 @@ export type BusinessRuleKey =
   | 'crm'
   | 'calendar'
   | 'hr'
-  | 'kpi';
+  | 'kpi'
+  | 'legal_redlines';
 
 // ============================================================================
 // 一、数据类型定义（契约第 3、4、5 节）
@@ -881,6 +884,8 @@ function getDefaultRuleSetByKey(key: string): unknown {
       return DEFAULT_KPI_RULE_SET;
     case 'calendar':
       return DEFAULT_WORK_CALENDAR_PAYLOAD();
+    case 'legal_redlines':
+      return DEFAULT_LEGAL_REDLINE_RULE_SET;
     default:
       return {};
   }
@@ -1535,4 +1540,301 @@ export async function saveWorkCalendar(payload: WorkCalendarPayload): Promise<Wo
   invalidateBusinessRulesCache('calendar');
   notifyRuleUpdated('calendar');
   return res.data || payload;
+}
+
+// ============================================================================
+// 十、非标合同法务 8 大红线规则集 & 技术岗位人天标准成本表（N04 / N05）
+// ============================================================================
+
+export type LegalRedlineSeverity = 'high' | 'medium' | 'low';
+
+export interface LegalRedlineRuleItem {
+  code: string;
+  name: string;
+  severity: LegalRedlineSeverity;
+  enabled?: boolean;
+  keywords: string[];
+  mustAlsoContain?: string[];
+  suggestion: string;
+}
+
+export interface LegalRedlineRuleSet {
+  requireReviewBeforeCustomSeal: boolean;
+  maxLiabilityCapPct: number;
+  defaultSilentAcceptDays: number;
+  rules: LegalRedlineRuleItem[];
+}
+
+export const DEFAULT_LEGAL_REDLINE_RULE_SET: LegalRedlineRuleSet = {
+  requireReviewBeforeCustomSeal: false,
+  maxLiabilityCapPct: 20,
+  defaultSilentAcceptDays: 15,
+  rules: [
+    {
+      code: 'BACK_TO_BACK_PAY',
+      name: '背靠背付款陷阱',
+      severity: 'high',
+      enabled: true,
+      keywords: ['收到业主', '最终用户付款后', '背靠背', '上级拨款后'],
+      suggestion:
+        '建议修改为明确固定账期（如到货或终验合格后 15 个工作日内付款），删除以第三方付款为前提的付款条件。',
+    },
+    {
+      code: 'NO_SILENT_ACCEPT',
+      name: '缺乏默示验收兜底',
+      severity: 'high',
+      enabled: true,
+      keywords: ['验收合格后付款', '签署终验报告后'],
+      mustAlsoContain: ['视为验收', '日内组织验收'],
+      suggestion:
+        '建议补充：甲方应在收到乙方验收申请后 10 个工作日内组织验收，逾期未验收且未提出书面实质性异议的，视为验收合格。',
+    },
+    {
+      code: 'UNLIMITED_PENALTY',
+      name: '违约金或赔偿无上限',
+      severity: 'high',
+      enabled: true,
+      keywords: ['全部损失', '一切连带责任', '双倍赔偿', '千分之五'],
+      mustAlsoContain: ['不超过合同总额'],
+      suggestion:
+        '建议增加责任封顶条款：任何一方因本合同承担的累计违约金及赔偿总额不超过本合同已收款项或合同总额的 10%~20%。',
+    },
+    {
+      code: 'SECURITY_SLA_UNBOUNDED',
+      name: '网络安全零事故绝对担保',
+      severity: 'medium',
+      enabled: true,
+      keywords: ['确保绝对安全', '杜绝一切黑客', '任何安全事件均由乙方'],
+      suggestion:
+        '建议界定安全责任边界：在所供软硬件产品规格与约定托管服务范围内尽到行业专业勤勉义务，不含第三方未知漏洞或甲方违规操作。',
+    },
+    {
+      code: 'IP_OWNERSHIP_TRAP',
+      name: '原厂商业软件知识产权转移',
+      severity: 'high',
+      enabled: true,
+      keywords: ['全部知识产权归甲方', '源代码移交甲方'],
+      suggestion:
+        '建议明确：第三方原厂标准软硬件及乙方既有工具的知识产权仍归原权利人所有，甲方获得约定范围内的使用许可。',
+    },
+    {
+      code: 'ONSITE_SCOPE_CREEP',
+      name: '无边界免费驻场要求',
+      severity: 'medium',
+      enabled: true,
+      keywords: ['随时派员驻场', '免费提供长期驻场'],
+      suggestion:
+        '建议明确现场支持人天上限与响应级别，超出约定人天按标准人天单价另行签署增补协议。',
+    },
+    {
+      code: 'JURISDICTION_CHECK',
+      name: '异地诉讼或仲裁管辖',
+      severity: 'low',
+      enabled: true,
+      keywords: ['甲方所在地人民法院', '仲裁委员会'],
+      suggestion:
+        '关注异地维权成本，大额合同优先协商原告所在地法院或深圳仲裁机构管辖。',
+    },
+    {
+      code: 'INVOICE_BEFORE_ACCEPT',
+      name: '先开全额专票且无付款期限',
+      severity: 'medium',
+      enabled: true,
+      keywords: ['先开具全额增值税专用发票'],
+      suggestion:
+        '建议按付款里程碑分期等额开票，并明确甲方收票后不超过 15 个工作日完成支付。',
+    },
+  ],
+};
+
+function normalizeLegalRedlineRuleSet(raw: unknown): LegalRedlineRuleSet {
+  const base = unwrapRulePayload<Partial<LegalRedlineRuleSet>>(raw, DEFAULT_LEGAL_REDLINE_RULE_SET);
+  const rulesRaw = Array.isArray(base.rules) && base.rules.length > 0
+    ? base.rules
+    : DEFAULT_LEGAL_REDLINE_RULE_SET.rules;
+  const rules: LegalRedlineRuleItem[] = rulesRaw.map((item, idx) => ({
+    code: String(item.code || `CUSTOM_RULE_${idx + 1}`).trim(),
+    name: String(item.name || '自定义红线条款').trim(),
+    severity:
+      item.severity === 'high' || item.severity === 'medium' || item.severity === 'low'
+        ? item.severity
+        : 'medium',
+    enabled: item.enabled !== false,
+    keywords: Array.isArray(item.keywords)
+      ? item.keywords.map((k) => String(k).trim()).filter(Boolean)
+      : [],
+    mustAlsoContain: Array.isArray(item.mustAlsoContain)
+      ? item.mustAlsoContain.map((k) => String(k).trim()).filter(Boolean)
+      : undefined,
+    suggestion: String(item.suggestion || '').trim(),
+  }));
+
+  return {
+    requireReviewBeforeCustomSeal: Boolean(base.requireReviewBeforeCustomSeal),
+    maxLiabilityCapPct: Number.isFinite(Number(base.maxLiabilityCapPct))
+      ? Math.max(1, Math.min(100, Number(base.maxLiabilityCapPct)))
+      : DEFAULT_LEGAL_REDLINE_RULE_SET.maxLiabilityCapPct,
+    defaultSilentAcceptDays: Number.isFinite(Number(base.defaultSilentAcceptDays))
+      ? Math.max(1, Math.min(90, Math.round(Number(base.defaultSilentAcceptDays))))
+      : DEFAULT_LEGAL_REDLINE_RULE_SET.defaultSilentAcceptDays,
+    rules,
+  };
+}
+
+export async function getLegalRedlineRules(): Promise<LegalRedlineRuleSet> {
+  if (API_MODE !== 'remote') {
+    const stored = readMockStorage<LegalRedlineRuleSet>(
+      'set_legal_redlines',
+      DEFAULT_LEGAL_REDLINE_RULE_SET
+    );
+    return normalizeLegalRedlineRuleSet(stored);
+  }
+  const res = await request<LegalRedlineRuleSet | { payload: LegalRedlineRuleSet }>(
+    BUSINESS_RULES_ENDPOINTS.legalRedlines,
+    { method: 'GET' }
+  );
+  return normalizeLegalRedlineRuleSet(res.data);
+}
+
+export async function saveLegalRedlineRules(
+  payload: LegalRedlineRuleSet
+): Promise<LegalRedlineRuleSet> {
+  const normalized = normalizeLegalRedlineRuleSet(payload);
+  if (API_MODE !== 'remote') {
+    writeMockStorage('set_legal_redlines', normalized);
+    invalidateBusinessRulesCache('legal_redlines');
+    notifyRuleUpdated('legal_redlines');
+    return structuredCloneFallback(normalized);
+  }
+  const res = await request<LegalRedlineRuleSet | { payload: LegalRedlineRuleSet }>(
+    BUSINESS_RULES_ENDPOINTS.legalRedlines,
+    {
+      method: 'PUT',
+      body: JSON.stringify(normalized),
+    }
+  );
+  const saved = normalizeLegalRedlineRuleSet(res.data ?? normalized);
+  invalidateBusinessRulesCache('legal_redlines');
+  notifyRuleUpdated('legal_redlines');
+  return saved;
+}
+
+export interface LaborCostRateItem {
+  id: string;
+  roleTrack: string;
+  gradeLevel: string;
+  dailyCostYuan: number;
+  hourlyCostYuan: number;
+  remark: string;
+  updatedAt?: string;
+}
+
+export const DEFAULT_LABOR_COST_RATES: LaborCostRateItem[] = [
+  {
+    id: 'lcr-pre-sr',
+    roleTrack: '售前序列',
+    gradeLevel: '专家/高级',
+    dailyCostYuan: 1800,
+    hourlyCostYuan: 225,
+    remark: '高级售前解决方案架构师内部全包日成本',
+  },
+  {
+    id: 'lcr-pre-std',
+    roleTrack: '售前序列',
+    gradeLevel: '标准',
+    dailyCostYuan: 1200,
+    hourlyCostYuan: 150,
+    remark: '常规售前支持内部全包日成本',
+  },
+  {
+    id: 'lcr-del-sr',
+    roleTrack: '交付序列',
+    gradeLevel: '专家/高级',
+    dailyCostYuan: 1500,
+    hourlyCostYuan: 187.5,
+    remark: '高级项目经理或重保专家日成本',
+  },
+  {
+    id: 'lcr-del-std',
+    roleTrack: '交付序列',
+    gradeLevel: '标准',
+    dailyCostYuan: 1000,
+    hourlyCostYuan: 125,
+    remark: '实施交付工程师标准日成本',
+  },
+  {
+    id: 'lcr-srv-std',
+    roleTrack: '售后序列',
+    gradeLevel: '标准',
+    dailyCostYuan: 800,
+    hourlyCostYuan: 100,
+    remark: '400 与运维售后工程师标准日成本',
+  },
+];
+
+function normalizeLaborCostRate(raw: Partial<LaborCostRateItem>, idx: number): LaborCostRateItem {
+  const daily = Number.isFinite(Number(raw.dailyCostYuan))
+    ? Math.max(0, Number(raw.dailyCostYuan))
+    : 1000;
+  const hourly = Number.isFinite(Number(raw.hourlyCostYuan))
+    ? Math.max(0, Number(raw.hourlyCostYuan))
+    : Number((daily / 8).toFixed(2));
+  return {
+    id: String(raw.id || `lcr-${Date.now()}-${idx}`),
+    roleTrack: String(raw.roleTrack || '交付序列').trim(),
+    gradeLevel: String(raw.gradeLevel || '标准').trim(),
+    dailyCostYuan: Number(daily.toFixed(2)),
+    hourlyCostYuan: Number((daily / 8).toFixed(2)) || hourly,
+    remark: String(raw.remark || '').trim(),
+    updatedAt: raw.updatedAt,
+  };
+}
+
+export async function getLaborCostRates(): Promise<LaborCostRateItem[]> {
+  if (API_MODE !== 'remote') {
+    const list = readMockStorage<LaborCostRateItem[]>('labor_cost_rates', DEFAULT_LABOR_COST_RATES);
+    return (Array.isArray(list) && list.length > 0 ? list : DEFAULT_LABOR_COST_RATES).map(
+      normalizeLaborCostRate
+    );
+  }
+  const res = await request<LaborCostRateItem[] | { items?: LaborCostRateItem[] }>(
+    BUSINESS_RULES_ENDPOINTS.laborCostRates,
+    { method: 'GET' }
+  );
+  const rawList = Array.isArray(res.data)
+    ? res.data
+    : res.data && typeof res.data === 'object' && Array.isArray(res.data.items)
+    ? res.data.items
+    : [];
+  return rawList.map(normalizeLaborCostRate);
+}
+
+export async function saveLaborCostRates(
+  items: LaborCostRateItem[]
+): Promise<LaborCostRateItem[]> {
+  const normalized = items.map((item, idx) => ({
+    ...normalizeLaborCostRate(item, idx),
+    updatedAt: getNowMinuteStr(),
+  }));
+  if (API_MODE !== 'remote') {
+    writeMockStorage('labor_cost_rates', normalized);
+    invalidateBusinessRulesCache('labor-cost-rates');
+    notifyRuleUpdated('labor-cost-rates');
+    return structuredCloneFallback(normalized);
+  }
+  const res = await request<LaborCostRateItem[] | { items?: LaborCostRateItem[] }>(
+    BUSINESS_RULES_ENDPOINTS.laborCostRates,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ items: normalized }),
+    }
+  );
+  const rawList = Array.isArray(res.data)
+    ? res.data
+    : res.data && typeof res.data === 'object' && Array.isArray(res.data.items)
+    ? res.data.items
+    : normalized;
+  invalidateBusinessRulesCache('labor-cost-rates');
+  notifyRuleUpdated('labor-cost-rates');
+  return rawList.map(normalizeLaborCostRate);
 }

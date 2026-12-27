@@ -11,11 +11,13 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"zhonganoa-server/internal/database"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
 
 type monitorAlert struct {
+	TenantID string
 	SNCode, GatewayID, CustomerName, VendorBrand, AlertCode, Severity, Title, Detail, Status string
 }
 
@@ -49,8 +51,19 @@ func (s service) alert(c *gin.Context) {
 	}
 	u := shared.CurrentUser(c)
 	var out alertResult
-	err := s.db(c).Transaction(func(tx *gorm.DB) error {
-		t, err := s.alertTicket(tx, u, in)
+	tenant := shared.TenantOf(c)
+	// 只有通过网关签名校验的完整报文可指定租户。员工演练始终沿用登录身份。
+	if u == nil {
+		tenant = shared.TenantID(in.TenantID)
+	}
+	err := database.WithTenantTx(c.Request.Context(), s.db(c), tenant, func(tx *gorm.DB) error {
+		if u == nil && tenant != "default" {
+			var id string
+			if err := tx.Table("sys_tenants").Select("id").Where("id=? AND status='active' AND (expire_date IS NULL OR expire_date>=CURRENT_DATE)", tenant).Take(&id).Error; err != nil {
+				return err
+			}
+		}
+		t, err := s.alertTicket(tx, u, in, tenant)
 		if err != nil {
 			return err
 		}
@@ -100,8 +113,7 @@ func (s service) alert(c *gin.Context) {
 	s.done(c, out.TicketID, out, err)
 }
 
-func (s service) alertTicket(tx *gorm.DB, u *shared.AuthUser, in monitorAlert) (Ticket, error) {
-	tenant := ServiceTenant(u)
+func (s service) alertTicket(tx *gorm.DB, u *shared.AuthUser, in monitorAlert, tenant string) (Ticket, error) {
 	t := Ticket{TenantID: tenant, WarrantyStatus: "未知", TicketInput: TicketInput{Source: "监控告警", Title: in.Title, Description: in.Detail, VendorBrand: in.VendorBrand}}
 	customers := s.customers(tx, u).Where("tenant_id=?", tenant)
 	device := ""

@@ -111,7 +111,7 @@ func newRouter(deps *shared.Deps) (*gin.Engine, error) {
 	r.Use(gin.Recovery())
 	if gin.Mode() != gin.TestMode {
 		r.Use(gin.LoggerWithConfig(gin.LoggerConfig{Skip: func(c *gin.Context) bool {
-			return c.FullPath() == "/api/v1/public/portal/:token"
+			return c.FullPath() == "/api/v1/public/portal/:token" || c.FullPath() == "/api/v1/public/client-space/:spaceToken/verify"
 		}}))
 	}
 
@@ -156,6 +156,7 @@ func newRouter(deps *shared.Deps) (*gin.Engine, error) {
 
 	// Wave 2 CRM / Sales / C631S Methodology & Pricing / Commerce & Finance modules
 	customer.RegisterRoutes(authed, deps)
+	customer.RegisterClientSpaceRoutes(nil, public, deps)
 	assetchannel.RegisterRoutes(authed, deps)
 	sales.RegisterRoutes(authed, deps)
 	methodology.RegisterRoutes(authed, deps)

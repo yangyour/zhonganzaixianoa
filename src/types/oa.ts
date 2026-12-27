@@ -43,6 +43,7 @@ export interface UserActionOverride {
 }
 
 export interface UserProfile {
+  tenantName?: string;
   id: string;
   username: string;
   name: string;

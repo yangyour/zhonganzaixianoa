@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { useOAStore } from '@/store/OAStoreContext';
+import { enqueueOfflineAction } from '@/utils/offlineFieldQueue';
+import { FINANCE_WORKSPACE_ENDPOINTS } from '@/services/api/financeWorkspace.api';
 import { API_MODE } from '@/services/http';
 import { commitFieldMemo, extractFieldMemo, type FieldMemoDraft } from '@/services/api/financeWorkspace.api';
 import type { DailyReportRow } from '@/mock/businessData';
@@ -133,6 +135,13 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
     setResultError(false);
     setCommitting(true);
     try {
+      if (API_MODE === 'remote' && !navigator.onLine && user?.id) {
+        await enqueueOfflineAction({ userId: user.id, actionType: 'field_note',
+          endpoint: FINANCE_WORKSPACE_ENDPOINTS.fieldMemoCommit, payload: { rawText, ...draft } });
+        pushToast('已暂存，联网后提交', 'success');
+        onClose();
+        return;
+      }
       const res = await commitFieldMemo({ rawText, ...draft });
       const dateStr = draft.dailyReportDraft.date || getTodayStr();
       const dayNum = Number(dateStr.slice(8, 10)) || new Date().getDate();

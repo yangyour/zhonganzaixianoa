@@ -21,6 +21,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
+	"zhonganoa-server/internal/database"
 	"zhonganoa-server/internal/modules/serviceticket"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
@@ -222,10 +223,17 @@ func (h handler) verifySpace(c *gin.Context) {
 	hash := spaceDigest(raw)
 	counter := "zhonganoa:cspace:fail:" + hash
 	var out gin.H
-	err = h.spaceDB(c).Transaction(func(tx *gorm.DB) error {
+	// 仅用授权摘要定位租户，绑定事务后重新锁定授权并检查联系人。
+	var tenant string
+	db := h.spaceDB(c)
+	if err := db.Table(grantTable).Select("tenant_id").Where("token_hash=?", hash).Take(&tenant).Error; err != nil {
+		spaceResult(c, nil, err)
+		return
+	}
+	err = database.WithTenantTx(ctx, db, tenant, func(tx *gorm.DB) error {
 		// 同一访问码串行核验，避免并发请求在第五次失败前同时通过计数检查。
 		var g spaceGrant
-		if err := liveGrant(tx, "UPDATE").Where("g.token_hash=?", hash).Take(&g).Error; err != nil {
+		if err := liveGrant(tx, "UPDATE").Where("g.token_hash=? AND g.tenant_id=?", hash, tenant).Take(&g).Error; err != nil {
 			return err
 		}
 		count, err := h.Redis.Get(ctx, counter).Int()
@@ -300,7 +308,7 @@ func (h handler) withSpace(action spaceAction) gin.HandlerFunc {
 			return
 		}
 		var out any
-		err = h.spaceDB(c).Transaction(func(tx *gorm.DB) error {
+		err = database.WithTenantTx(c.Request.Context(), h.spaceDB(c), claims.TenantID, func(tx *gorm.DB) error {
 			var g spaceGrant
 			if err := liveGrant(tx, "SHARE").Select("g.id,g.customer_id,g.tenant_id").Where("g.id=? AND g.customer_id=? AND g.tenant_id=?", claims.ID, claims.Subject, claims.TenantID).Take(&g).Error; err != nil {
 				return err

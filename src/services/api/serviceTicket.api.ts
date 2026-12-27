@@ -41,9 +41,22 @@ export const SERVICE_TICKET_ENDPOINTS = {
   snLookup: '/assets/sn-lookup',
   renewalLeads: '/sales/leads',
   publicRules: '/rules/public/serviceticket',
+  entitlements: '/service-tickets/entitlements',
+  entitlementConsume: (id: string) => `/service-tickets/entitlements/${encodeURIComponent(id)}/consume`,
+  entitlementConvertUpsell: (id: string) =>
+    `/service-tickets/entitlements/${encodeURIComponent(id)}/convert-upsell`,
+  alertsSimulate: '/service-tickets/alerts/simulate',
 } as const;
 
 export type TicketSlaStatus = 'NORMAL' | 'WARNING' | 'OVERDUE' | 'MET';
+
+export interface TicketRunbookItem {
+  title: string;
+  brand?: string;
+  alertCode?: string;
+  steps: string[];
+  sourceRef?: string;
+}
 
 export type Ticket400Row = HubRow & {
   severity?: string;
@@ -52,6 +65,10 @@ export type Ticket400Row = HubRow & {
   firstRespondedAt?: string;
   slaStatus?: TicketSlaStatus;
   slaRemainingMinutes?: number | null;
+  mergedAlertCount?: number;
+  lastAlertAt?: string;
+  autoRecovered?: boolean;
+  aiRunbookJson?: TicketRunbookItem[];
 };
 
 export type WecomBindingItem = WecomGroupBinding & {
@@ -305,6 +322,10 @@ interface BackendTicketDto {
   firstRespondedAt?: string;
   slaStatus?: TicketSlaStatus;
   slaRemainingMinutes?: number | null;
+  mergedAlertCount?: number;
+  lastAlertAt?: string;
+  autoRecovered?: boolean;
+  aiRunbookJson?: unknown;
 }
 
 interface BackendBindingDto {
@@ -778,6 +799,13 @@ function mapBackendTicketToHubRow(dto: BackendTicketDto): Ticket400Row {
     slaStatus: dto.slaStatus || undefined,
     slaRemainingMinutes:
       typeof dto.slaRemainingMinutes === 'number' ? dto.slaRemainingMinutes : undefined,
+    mergedAlertCount:
+      typeof dto.mergedAlertCount === 'number' && dto.mergedAlertCount > 0
+        ? dto.mergedAlertCount
+        : undefined,
+    lastAlertAt: dto.lastAlertAt || undefined,
+    autoRecovered: Boolean(dto.autoRecovered),
+    aiRunbookJson: normalizeRunbookItems(dto.aiRunbookJson),
   };
 }
 
@@ -2083,4 +2111,745 @@ export async function getCustomerServiceHistory(
     msp: msp.map(mapBackendMspTicket),
     ticketHours: tickets.reduce((sum, ticket) => sum + Number(ticket.workHours ?? 0), 0),
   };
+}
+
+/* ============================================================================
+ * 6. N08 · MSP 托管服务包权益额度账本（mock | remote 双模）
+ * ========================================================================== */
+
+export type EntitlementItemType =
+  | 'inspection_visits'
+  | 'onsite_mandays'
+  | 'support_hours'
+  | 'endpoint_seats';
+
+export type EntitlementStatus = 'active' | 'low_balance' | 'exhausted' | 'expired';
+
+export type EntitlementUsageSourceType =
+  | 'inspection'
+  | 'ticket_400'
+  | 'msp_ticket'
+  | 'manual_adjust';
+
+export interface EntitlementUsage {
+  id: string;
+  entitlementId: string;
+  sourceType: EntitlementUsageSourceType;
+  sourceBizId: string;
+  deductQty: number;
+  operatorId?: string;
+  operatorName: string;
+  remark: string;
+  createdAt: string;
+}
+
+export interface ServiceEntitlement {
+  id: string;
+  customerId: string;
+  customerName: string;
+  contractId?: string;
+  contractNo: string;
+  packageName: string;
+  itemType: EntitlementItemType;
+  unitLabel: string;
+  totalQuota: number;
+  usedQuota: number;
+  serviceStart: string;
+  serviceEnd: string;
+  upsellLeadId: string;
+  upsellLeadNo?: string;
+  ownerId?: string;
+  status: EntitlementStatus;
+  usages: EntitlementUsage[];
+}
+
+export interface ListEntitlementsParams {
+  customerId?: string;
+  status?: EntitlementStatus | 'all';
+}
+
+export interface CreateEntitlementPayload {
+  customerId: string;
+  customerName: string;
+  contractNo?: string;
+  packageName: string;
+  itemType: EntitlementItemType;
+  unitLabel: string;
+  totalQuota: number;
+  serviceStart: string;
+  serviceEnd: string;
+}
+
+export interface ConsumeEntitlementPayload {
+  sourceType: EntitlementUsageSourceType;
+  sourceBizId: string;
+  deductQty: number;
+  remark?: string;
+  operatorName?: string;
+}
+
+export interface ConvertEntitlementUpsellResult {
+  leadId: string;
+  leadNo: string;
+}
+
+const LOCAL_ENTITLEMENTS_KEY = 'zhonganoa_n08_entitlements_v1';
+
+const DEFAULT_MOCK_ENTITLEMENTS: ServiceEntitlement[] = [
+  {
+    id: 'ent-sile-01',
+    customerId: 'c1',
+    customerName: '深圳市思乐数据技术有限公司',
+    contractNo: 'XSHT-2026-0082',
+    packageName: '2026 年度核心网 7×24 安全托管与巡检包',
+    itemType: 'inspection_visits',
+    unitLabel: '次',
+    totalQuota: 4,
+    usedQuota: 4,
+    serviceStart: '2026-01-01',
+    serviceEnd: '2026-12-31',
+    upsellLeadId: '',
+    status: 'exhausted',
+    usages: [
+      {
+        id: 'eu-101',
+        entitlementId: 'ent-sile-01',
+        sourceType: 'inspection',
+        sourceBizId: 'XJ-202603-011',
+        deductQty: 1,
+        operatorName: '何志伟',
+        remark: 'Q1 边界防火墙与核心交换巡检',
+        createdAt: '2026-03-18 15:20',
+      },
+      {
+        id: 'eu-102',
+        entitlementId: 'ent-sile-01',
+        sourceType: 'inspection',
+        sourceBizId: 'XJ-202606-024',
+        deductQty: 1,
+        operatorName: '何志伟',
+        remark: 'Q2 等保复测前安全加固巡检',
+        createdAt: '2026-06-21 16:40',
+      },
+      {
+        id: 'eu-103',
+        entitlementId: 'ent-sile-01',
+        sourceType: 'inspection',
+        sourceBizId: 'XJ-202609-037',
+        deductQty: 1,
+        operatorName: '林俊杰',
+        remark: 'Q3 节前重保巡检',
+        createdAt: '2026-09-25 14:10',
+      },
+      {
+        id: 'eu-104',
+        entitlementId: 'ent-sile-01',
+        sourceType: 'inspection',
+        sourceBizId: 'XJ-202612-009',
+        deductQty: 1,
+        operatorName: '何志伟',
+        remark: 'Q4 年终安全基线复核巡检',
+        createdAt: '2026-12-12 17:05',
+      },
+    ],
+  },
+  {
+    id: 'ent-mindray-02',
+    customerId: 'c2',
+    customerName: '深圳迈瑞生物医疗电子股份有限公司',
+    contractNo: 'XSHT-2026-0105',
+    packageName: '零信任网关应急驻场服务包',
+    itemType: 'onsite_mandays',
+    unitLabel: '人天',
+    totalQuota: 10,
+    usedQuota: 9,
+    serviceStart: '2026-02-01',
+    serviceEnd: '2027-01-31',
+    upsellLeadId: '',
+    status: 'low_balance',
+    usages: [
+      {
+        id: 'eu-201',
+        entitlementId: 'ent-mindray-02',
+        sourceType: 'ticket_400',
+        sourceBizId: 'GD400-202608-219',
+        deductQty: 5,
+        operatorName: '何志伟',
+        remark: '海外分支零信任集群扩容调优驻场',
+        createdAt: '2026-08-14 18:00',
+      },
+      {
+        id: 'eu-202',
+        entitlementId: 'ent-mindray-02',
+        sourceType: 'msp_ticket',
+        sourceBizId: 'MSP-202611-4091',
+        deductQty: 4,
+        operatorName: '陈志强',
+        remark: 'aTrust 双活切换应急保障',
+        createdAt: '2026-11-19 19:30',
+      },
+    ],
+  },
+  {
+    id: 'ent-byd-03',
+    customerId: 'c3',
+    customerName: '比亚迪精密制造有限公司',
+    contractNo: 'XSHT-2026-0148',
+    packageName: '研发终端防泄密年度技术支持包',
+    itemType: 'support_hours',
+    unitLabel: '小时',
+    totalQuota: 80,
+    usedQuota: 36,
+    serviceStart: '2026-03-01',
+    serviceEnd: '2027-02-28',
+    upsellLeadId: '',
+    status: 'active',
+    usages: [
+      {
+        id: 'eu-301',
+        entitlementId: 'ent-byd-03',
+        sourceType: 'ticket_400',
+        sourceBizId: 'GD400-202610-312',
+        deductQty: 16,
+        operatorName: '林俊杰',
+        remark: 'CAD 2026 插件加密策略白名单适配',
+        createdAt: '2026-10-20 11:45',
+      },
+      {
+        id: 'eu-302',
+        entitlementId: 'ent-byd-03',
+        sourceType: 'msp_ticket',
+        sourceBizId: 'MSP-202612-1182',
+        deductQty: 20,
+        operatorName: '何志伟',
+        remark: '终端策略巡检与日志审计优化',
+        createdAt: '2026-12-03 16:20',
+      },
+    ],
+  },
+  {
+    id: 'ent-gf-04',
+    customerId: 'c4',
+    customerName: '广发证券股份有限公司',
+    contractNo: 'XSHT-2026-0163',
+    packageName: '金融终端托管席位与重保包',
+    itemType: 'endpoint_seats',
+    unitLabel: '终端',
+    totalQuota: 500,
+    usedQuota: 465,
+    serviceStart: '2026-01-15',
+    serviceEnd: '2027-01-14',
+    upsellLeadId: '',
+    status: 'low_balance',
+    usages: [
+      {
+        id: 'eu-401',
+        entitlementId: 'ent-gf-04',
+        sourceType: 'manual_adjust',
+        sourceBizId: 'INIT-2026-01',
+        deductQty: 465,
+        operatorName: '项目交付组',
+        remark: '首批投研与分支机构终端纳管激活',
+        createdAt: '2026-02-08 10:00',
+      },
+    ],
+  },
+];
+
+function computeEntitlementStatus(total: number, used: number, serviceEnd: string): EntitlementStatus {
+  const today = getTodayStr();
+  if (serviceEnd && serviceEnd < today) return 'expired';
+  const remain = total - used;
+  if (remain <= 0) return 'exhausted';
+  if (total > 0 && remain / total <= 0.15) return 'low_balance';
+  return 'active';
+}
+
+function normalizeEntitlement(raw: Partial<ServiceEntitlement>): ServiceEntitlement {
+  const totalQuota = Number(raw.totalQuota || 0);
+  const usedQuota = Number(raw.usedQuota || 0);
+  const serviceEnd = raw.serviceEnd || '';
+  return {
+    id: raw.id || `ent-${Date.now()}`,
+    customerId: raw.customerId || '',
+    customerName: raw.customerName || '-',
+    contractId: raw.contractId || '',
+    contractNo: raw.contractNo || '-',
+    packageName: raw.packageName || '年度托管服务包',
+    itemType: raw.itemType || 'inspection_visits',
+    unitLabel: raw.unitLabel || '次',
+    totalQuota,
+    usedQuota,
+    serviceStart: raw.serviceStart || '',
+    serviceEnd,
+    upsellLeadId: raw.upsellLeadId || '',
+    upsellLeadNo: raw.upsellLeadNo || (raw.upsellLeadId ? raw.upsellLeadId : ''),
+    ownerId: raw.ownerId || '',
+    status: raw.status || computeEntitlementStatus(totalQuota, usedQuota, serviceEnd),
+    usages: Array.isArray(raw.usages) ? raw.usages : [],
+  };
+}
+
+function readLocalEntitlements(): ServiceEntitlement[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_ENTITLEMENTS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.map((i) => normalizeEntitlement(i));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_MOCK_ENTITLEMENTS.map((e) => ({ ...e, usages: e.usages.map((u) => ({ ...u })) }));
+}
+
+function writeLocalEntitlements(list: ServiceEntitlement[]): void {
+  try {
+    localStorage.setItem(LOCAL_ENTITLEMENTS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function listServiceEntitlements(
+  params: ListEntitlementsParams = {},
+  signal?: AbortSignal
+): Promise<ServiceEntitlement[]> {
+  const filterItems = (items: ServiceEntitlement[]) =>
+    items.filter((e) => {
+      if (params.customerId && e.customerId !== params.customerId) return false;
+      if (params.status && params.status !== 'all' && e.status !== params.status) return false;
+      return true;
+    });
+
+  if (API_MODE !== 'remote') {
+    return filterItems(readLocalEntitlements());
+  }
+
+  const qs = buildQuery({
+    customerId: params.customerId,
+    status: params.status === 'all' ? undefined : params.status,
+  });
+  const res = await request<Partial<ServiceEntitlement>[]>(
+    `${SERVICE_TICKET_ENDPOINTS.entitlements}${qs}`,
+    { method: 'GET', signal }
+  );
+  return filterItems((Array.isArray(res.data) ? res.data : []).map(normalizeEntitlement));
+}
+
+export async function createServiceEntitlement(
+  payload: CreateEntitlementPayload
+): Promise<ServiceEntitlement> {
+  const packageName = payload.packageName.trim();
+  const totalQuota = Number(payload.totalQuota);
+  if (!payload.customerName.trim() || !packageName || !Number.isFinite(totalQuota) || totalQuota <= 0) {
+    throw new Error('请填写客户、服务包名称与大于 0 的总额度');
+  }
+
+  if (API_MODE !== 'remote') {
+    const list = readLocalEntitlements();
+    const created = normalizeEntitlement({
+      id: `ent-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      customerId: payload.customerId || `cust-${Date.now()}`,
+      customerName: payload.customerName.trim(),
+      contractNo: payload.contractNo?.trim() || '-',
+      packageName,
+      itemType: payload.itemType,
+      unitLabel: payload.unitLabel,
+      totalQuota,
+      usedQuota: 0,
+      serviceStart: payload.serviceStart || getTodayStr(),
+      serviceEnd: payload.serviceEnd || '2027-12-31',
+      upsellLeadId: '',
+      usages: [],
+    });
+    writeLocalEntitlements([created, ...list]);
+    return created;
+  }
+
+  const res = await request<Partial<ServiceEntitlement>>(SERVICE_TICKET_ENDPOINTS.entitlements, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return normalizeEntitlement(res.data);
+}
+
+export async function consumeServiceEntitlement(
+  entitlementId: string,
+  payload: ConsumeEntitlementPayload
+): Promise<ServiceEntitlement> {
+  const qty = Number(payload.deductQty);
+  if (!entitlementId.trim() || !payload.sourceBizId.trim() || !Number.isFinite(qty) || qty <= 0) {
+    throw new Error('请填写关联单号与大于 0 的扣减数量');
+  }
+
+  if (API_MODE !== 'remote') {
+    const list = readLocalEntitlements();
+    const target = list.find((e) => e.id === entitlementId);
+    if (!target) throw new Error('未找到对应的服务包记录');
+    const dup = target.usages.some(
+      (u) => u.sourceType === payload.sourceType && u.sourceBizId === payload.sourceBizId.trim()
+    );
+    if (dup) return target;
+    const nextUsed = Number((target.usedQuota + qty).toFixed(2));
+    const usage: EntitlementUsage = {
+      id: `eu-${Date.now()}`,
+      entitlementId,
+      sourceType: payload.sourceType,
+      sourceBizId: payload.sourceBizId.trim(),
+      deductQty: qty,
+      operatorName: payload.operatorName || '值班工程师',
+      remark: payload.remark?.trim() || '工单服务核销',
+      createdAt: getNowMinuteStr(),
+    };
+    const updatedItem: ServiceEntitlement = {
+      ...target,
+      usedQuota: nextUsed,
+      status: computeEntitlementStatus(target.totalQuota, nextUsed, target.serviceEnd),
+      usages: [usage, ...target.usages],
+    };
+    writeLocalEntitlements(list.map((e) => (e.id === entitlementId ? updatedItem : e)));
+    return updatedItem;
+  }
+
+  const res = await request<Partial<ServiceEntitlement>>(
+    SERVICE_TICKET_ENDPOINTS.entitlementConsume(entitlementId),
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        sourceType: payload.sourceType,
+        sourceBizId: payload.sourceBizId.trim(),
+        deductQty: qty,
+        remark: payload.remark?.trim() || '',
+      }),
+    }
+  );
+  return normalizeEntitlement(res.data);
+}
+
+export async function convertEntitlementToUpsell(
+  entitlementId: string
+): Promise<ConvertEntitlementUpsellResult> {
+  if (API_MODE !== 'remote') {
+    const list = readLocalEntitlements();
+    const target = list.find((e) => e.id === entitlementId);
+    if (!target) throw new Error('未找到对应的服务包记录');
+    if (target.upsellLeadId) {
+      return { leadId: target.upsellLeadId, leadNo: target.upsellLeadNo || target.upsellLeadId };
+    }
+    const today = getTodayStr();
+    const leadNo = `XS-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 700 + 200)}`;
+    const leadId = `lead-upsell-${Date.now()}`;
+    writeLocalEntitlements(
+      list.map((e) =>
+        e.id === entitlementId ? { ...e, upsellLeadId: leadId, upsellLeadNo: leadNo } : e
+      )
+    );
+    return { leadId, leadNo };
+  }
+
+  const res = await request<ConvertEntitlementUpsellResult>(
+    SERVICE_TICKET_ENDPOINTS.entitlementConvertUpsell(entitlementId),
+    { method: 'POST' }
+  );
+  return res.data;
+}
+
+/* ============================================================================
+ * 7. N09 · 监控告警风暴 15 分钟滑动窗口收敛与历史排障卡（mock | remote 双模）
+ * ========================================================================== */
+
+export interface SimulateMonitorAlertPayload {
+  snCode?: string;
+  gatewayId?: string;
+  customerName?: string;
+  vendorBrand?: string;
+  alertCode: string;
+  severity: 'P1' | 'P2' | 'P3' | 'P4';
+  title: string;
+  detail?: string;
+  status: 'firing' | 'resolved';
+}
+
+export interface SimulateMonitorAlertResult {
+  action: 'created' | 'merged' | 'auto_recovered' | 'ignored_resolved';
+  ticketId: string;
+  ticketNo: string;
+  mergedAlertCount: number;
+  ticket?: Ticket400Row;
+}
+
+function normalizeRunbookItems(raw: unknown): TicketRunbookItem[] | undefined {
+  let arr: unknown[] = [];
+  if (Array.isArray(raw)) {
+    arr = raw;
+  } else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) arr = parsed;
+    } catch {
+      return undefined;
+    }
+  }
+  if (arr.length === 0) return undefined;
+  const items: TicketRunbookItem[] = [];
+  for (const entry of arr) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const title = String(obj.title || obj.caseTitle || '历史同类排障参考').trim();
+    let steps: string[] = [];
+    if (Array.isArray(obj.steps)) {
+      steps = obj.steps.map((s) => String(s).trim()).filter(Boolean);
+    } else if (typeof obj.content === 'string' && obj.content.trim()) {
+      steps = obj.content
+        .split(/\r?\n|；|;/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+    if (steps.length === 0) continue;
+    items.push({
+      title,
+      brand: typeof obj.brand === 'string' ? obj.brand : undefined,
+      alertCode: typeof obj.alertCode === 'string' ? obj.alertCode : undefined,
+      steps,
+      sourceRef: typeof obj.sourceRef === 'string' ? obj.sourceRef : undefined,
+    });
+  }
+  return items.length > 0 ? items : undefined;
+}
+
+const LOCAL_ALERT_TICKETS_KEY = 'zhonganoa_n09_alert_tickets_v1';
+
+const DEFAULT_RUNBOOKS_BY_CODE: Record<string, TicketRunbookItem[]> = {
+  AF_IPS_DROP: [
+    {
+      title: '深信服 AF 边界防火墙 IPS 策略误拦排障步骤',
+      brand: '深信服',
+      alertCode: 'AF_IPS_DROP',
+      steps: [
+        '登录 AF 控制台查看「安全日志 → 入侵防御」，定位命中的规则 ID 与源/目的 IP。',
+        '核对业务接口报文特征，确认非恶意载荷后将该业务段加入该规则例外白名单。',
+        '业务侧复测返回 200 后观察 10 分钟，确认丢包率归零并归档规则变更记录。',
+      ],
+      sourceRef: '排障库 #KB-AF-4081',
+    },
+  ],
+  ATRUST_SESS_HIGH: [
+    {
+      title: '深信服 aTrust 零信任并发会话逼近上限处置指引',
+      brand: '深信服',
+      alertCode: 'ATRUST_SESS_HIGH',
+      steps: [
+        '检查节点 CPU/内存及并发在线会话分布，排查异常客户端短时重连风暴。',
+        '临时将僵尸会话空闲超时由 60 分钟下调至 20 分钟并释放异常句柄。',
+        '评估主备集群负载，若日常峰值持续超 80%，向客户提出扩容授权建议。',
+      ],
+      sourceRef: '排障库 #KB-AT-9204',
+    },
+  ],
+  WAF_VRRP_FLAP: [
+    {
+      title: '长亭雷池 WAF 双机 VRRP 心跳抖动主备切换排查',
+      brand: '长亭',
+      alertCode: 'WAF_VRRP_FLAP',
+      steps: [
+        '登录主备节点执行网口丢包统计，检查 HA 心跳直连光纤与光模块光衰值。',
+        '核对上联核心交换机 STP/端口安全策略，避免短暂环路或广播抑制阻断心跳包。',
+        '稳定后确认主备配置同步一致，观察 15 分钟无二次切换即通知客户复核。',
+      ],
+      sourceRef: '排障库 #KB-WAF-3102',
+    },
+  ],
+};
+
+function readMockAlertTickets(): Ticket400Row[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_ALERT_TICKETS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as Ticket400Row[];
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function writeMockAlertTickets(rows: Ticket400Row[]): void {
+  try {
+    localStorage.setItem(LOCAL_ALERT_TICKETS_KEY, JSON.stringify(rows.slice(0, 60)));
+  } catch {
+    // ignore
+  }
+}
+
+export function getMockAlertTickets(): Ticket400Row[] {
+  return readMockAlertTickets();
+}
+
+export function enrichMockTicketAlertMeta(row: HubRow): Ticket400Row {
+  const existing = row as Ticket400Row;
+  if (existing.mergedAlertCount || existing.autoRecovered || existing.aiRunbookJson?.length) {
+    return existing;
+  }
+  if (row.subGroup === '客户巡检') return existing;
+  const text = `${row.title} ${row.extra || ''}`;
+  if (text.includes('AF') || text.includes('防火墙') || text.includes('403')) {
+    return {
+      ...existing,
+      mergedAlertCount: 14,
+      lastAlertAt: `${row.date} 10:42`,
+      autoRecovered: false,
+      aiRunbookJson: DEFAULT_RUNBOOKS_BY_CODE.AF_IPS_DROP,
+    };
+  }
+  if (text.includes('aTrust') || text.includes('零信任') || text.includes('VPN')) {
+    return {
+      ...existing,
+      mergedAlertCount: 9,
+      lastAlertAt: `${row.date} 11:15`,
+      autoRecovered: row.status !== '完成',
+      aiRunbookJson: DEFAULT_RUNBOOKS_BY_CODE.ATRUST_SESS_HIGH,
+    };
+  }
+  if (text.includes('WAF') || text.includes('雷池') || text.includes('切换')) {
+    return {
+      ...existing,
+      mergedAlertCount: 6,
+      lastAlertAt: `${row.date} 09:50`,
+      autoRecovered: row.status !== '完成',
+      aiRunbookJson: DEFAULT_RUNBOOKS_BY_CODE.WAF_VRRP_FLAP,
+    };
+  }
+  return existing;
+}
+
+export async function simulateMonitorAlert(
+  payload: SimulateMonitorAlertPayload
+): Promise<SimulateMonitorAlertResult> {
+  if (!payload.alertCode.trim() || !payload.title.trim()) {
+    throw new Error('请填写告警编码与告警标题');
+  }
+
+  if (API_MODE !== 'remote') {
+    const nowStr = getNowMinuteStr();
+    const today = getTodayStr();
+    const fp = `${(payload.snCode || payload.customerName || 'default').trim().toUpperCase()}::${payload.alertCode.trim().toUpperCase()}`;
+    const stored = readMockAlertTickets();
+    const idx = stored.findIndex(
+      (t) =>
+        t.status !== '完成' &&
+        (t.extra || '').includes(`[FP:${fp}]`)
+    );
+
+    if (payload.status === 'resolved') {
+      if (idx < 0) {
+        return { action: 'ignored_resolved', ticketId: '', ticketNo: '', mergedAlertCount: 0 };
+      }
+      const target = {
+        ...stored[idx],
+        autoRecovered: true,
+        lastAlertAt: nowStr,
+      };
+      stored[idx] = target;
+      writeMockAlertTickets(stored);
+      return {
+        action: 'auto_recovered',
+        ticketId: target.id,
+        ticketNo: target.code,
+        mergedAlertCount: target.mergedAlertCount || 1,
+        ticket: target,
+      };
+    }
+
+    if (idx >= 0) {
+      const nextCount = (stored[idx].mergedAlertCount || 1) + 1;
+      const target: Ticket400Row = {
+        ...stored[idx],
+        mergedAlertCount: nextCount,
+        lastAlertAt: nowStr,
+        autoRecovered: false,
+      };
+      stored[idx] = target;
+      writeMockAlertTickets(stored);
+      return {
+        action: 'merged',
+        ticketId: target.id,
+        ticketNo: target.code,
+        mergedAlertCount: nextCount,
+        ticket: target,
+      };
+    }
+
+    const matchedAsset = payload.snCode
+      ? matchAssetBySnLocal(payload.snCode).asset
+      : null;
+    const brand =
+      normalizeVendorName(payload.vendorBrand || matchedAsset?.brand || '') ||
+      inferVendorBrandFromText(payload.title);
+    const customer =
+      payload.customerName?.trim() ||
+      matchedAsset?.customerName ||
+      '深圳市思乐数据技术有限公司';
+    const runbooks = DEFAULT_RUNBOOKS_BY_CODE[payload.alertCode.trim().toUpperCase()] || [
+      {
+        title: `${brand} 同类设备告警快速排查步骤`,
+        brand,
+        alertCode: payload.alertCode.trim(),
+        steps: [
+          '核对设备接口状态、CPU/内存负载及近 15 分钟系统告警日志。',
+          '排查上联链路与安全策略最近变更记录，确认是否触发限流或阻断。',
+          '处置恢复后持续观察 10 分钟确认无重复告警，再通知客户复核关单。',
+        ],
+        sourceRef: '排障经验库',
+      },
+    ];
+    const code = `GD400-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 700 + 200)}`;
+    const created: Ticket400Row = {
+      id: `alt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      code,
+      title: payload.title.trim(),
+      customer,
+      owner: '何志伟',
+      status: '启动',
+      subGroup: '400工单问题',
+      brand,
+      snCode: payload.snCode?.trim() || matchedAsset?.snCode || undefined,
+      progress: 25,
+      date: today,
+      ticketSource: 'MSP平台联动',
+      severity: payload.severity === 'P1' ? '紧急' : payload.severity === 'P2' ? '高优' : '常规',
+      mergedAlertCount: 1,
+      lastAlertAt: nowStr,
+      autoRecovered: false,
+      aiRunbookJson: runbooks,
+      extra: `${payload.detail?.trim() || '监控告警自动收敛建单'} [FP:${fp}]`,
+    };
+    writeMockAlertTickets([created, ...stored]);
+    return {
+      action: 'created',
+      ticketId: created.id,
+      ticketNo: created.code,
+      mergedAlertCount: 1,
+      ticket: created,
+    };
+  }
+
+  const res = await request<SimulateMonitorAlertResult>(SERVICE_TICKET_ENDPOINTS.alertsSimulate, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return res.data;
+}
+
+export function updateMockAlertTicketStatus(ticketId: string, nextStatus: string, nextProgress: number): void {
+  const list = readMockAlertTickets();
+  if (!list.some((t) => t.id === ticketId)) return;
+  writeMockAlertTickets(
+    list.map((t) =>
+      t.id === ticketId
+        ? { ...t, status: nextStatus, progress: nextProgress }
+        : t
+    )
+  );
 }
