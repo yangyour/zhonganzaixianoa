@@ -422,14 +422,25 @@ def test_m04_catalog_forms(page, login, base_url):
     expect(forms.first).to_be_visible()
     visible = [t for t in data if forms.filter(has=text(page, t["name"])).count()]
     assert len(visible) == forms.count() and len(visible) > 0
+    redirects = {
+        "wf_price_approval": "/application/sales/priceApprovalAnalysis",
+        "wf_delivery": "/application/consign/projectDeliveryOverview",
+    }
+    contracts = {"wf_sales_contract": "新增销售合同", "wf_purchase_contract": "新增采购合同"}
     for template in visible:
         assert template["enabled"] and not template["hidden"]
         forms.filter(has=text(page, template["name"])).click()
-        expect(text(page, "发起 · " + template["name"])).to_be_visible()
+        code = template["code"]
+        if code in redirects:
+            page.wait_for_url(base_url + redirects[code])
+            request_data(page, TEMPLATES, lambda: page.goto(base_url + "/workflow-center/start-workflow"))
+            continue
+        title = contracts.get(code, "发起 · " + template["name"])
+        expect(text(page, title)).to_be_visible()
         expect(button(page, "提交审批")).to_be_visible()
         button(page, "取消").click()
         expect(button(page, "提交审批")).to_have_count(0)
-    print(f"已检查发起表单 {len(visible)} / 目录 {len(data)}")
+    print(f"已检查发起入口 {len(visible)} / 目录 {len(data)}")
     assert not writes
 
 
@@ -863,11 +874,11 @@ def test_m03_field_claim_reopen(page, login, base_url):
     page.get_by_placeholder("如：思乐数据 / 华强智造").fill(title)
     report = request_data(page, REPORT, button(page, "提交日报").click, "POST")
     source = REPORT + "/reimbursable"
-    open_drawer = button(page, "外勤转报销")
+    open_drawer = button(page, "转报销")
     rows = request_data(page, source, open_drawer.click)
     line = next(r for r in rows if r["id"] == report["id"])
     button(page, "取消全选").click()
-    submit = page.get_by_role("button", name=re.compile("生成报销单$"))
+    submit = button(page, "生成报销单")
     expect(submit).to_be_disabled()
     button(page, "选择 " + title).click()
     amount = page.get_by_role("dialog").get_by_role("spinbutton")
