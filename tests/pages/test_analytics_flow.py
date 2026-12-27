@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from playwright.sync_api import expect
 
-from test_group0 import api, capture, open_ratio, SAVE
+from test_group0 import SAVE, api, capture, metric_value, open_ratio
 
 ANALYSIS = "/application/analysis/"
 MATRIX = "/analytics/bi-matrix"
@@ -63,9 +63,5 @@ def test_bi_reconnect_and_totals(page, login, route, mode, label):
         amount = Decimal(str(data["total"]["total"]["signedWan"]))
         rounded = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         expected = "¥" + f"{rounded:,.2f}".rstrip("0").rstrip(".")
-    if mode == "customerOp":
-        expect(heading.locator("../..")).to_contain_text(expected)
-    else:
-        tile = heading.locator("xpath=ancestor::div[.//*[contains(@class,'oa-metric-val')]][1]")
-        expect(tile.locator(".oa-metric-val")).to_contain_text(expected)
+    expect(metric_value(page, label)).to_have_text(expected)
     capture(page, "M14-" + mode)

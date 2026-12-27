@@ -37,7 +37,7 @@ def test_m13_empty_and_reconnect(operations, page):
     try:
         with page.expect_event("requestfailed", predicate=lambda r: r.url.endswith(API)):
             refresh.click(timeout=4000)
-        expect(page.get_by_text("经营机会加载失败")).to_be_visible()
+        expect(page.get_by_text("经营机会加载失败").filter(visible=True)).to_be_visible()
         expect(page.locator("tbody tr").filter(has_text="详情")).to_have_count(0)
         expect(page.get_by_text("JY-202612-122")).to_have_count(0)
     finally:

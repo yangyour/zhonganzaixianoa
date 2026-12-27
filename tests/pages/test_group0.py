@@ -12,6 +12,12 @@ SAVE = "/targets/quarter-ratios"
 def api(route, method="GET"):
     return lambda response: urlsplit(response.url).path == "/api/v1" + route and response.request.method == method
 
+def metric_value(page, label):
+    heading = page.get_by_text(label, exact=True).filter(visible=True)
+    tile = heading.locator("xpath=ancestor::div[.//*[contains(@class,'oa-metric-val')]][1]")
+    return tile.locator(".oa-metric-val")
+
+
 def capture(page, name):
     if dest := os.environ.get("OA_EVIDENCE_DIR"):
         Path(dest).mkdir(parents=True, exist_ok=True)
@@ -198,9 +204,9 @@ def test_bi_new_sales_match_server(page,login):
     assert resp.value.ok
     amount=resp.value.json()['data']['total']['total']['signedWan']
     amount_text=f"{amount:,.2f}".rstrip("0").rstrip(".")
-    expect(page.get_by_text("实际签约完成",exact=True).locator("xpath=ancestor::div[.//*[contains(@class,'oa-metric-val')]][1]").locator(".oa-metric-val")).to_contain_text('¥'+amount_text,timeout=3500)
+    expect(metric_value(page, "实际签约完成")).to_contain_text('¥'+amount_text,timeout=3500)
     page.get_by_role("button",name='全年',exact=True).click()
-    page.get_by_label("筛选原厂",exact=True).click()
+    page.get_by_label("筛选原厂",exact=True).filter(visible=True).click()
     with page.expect_response(lambda r: api("/analytics/bi-matrix")(r) and "brand=" in r.url) as filtered:
         page.locator(".ant-select-item-option-content").filter(has_text="深信服").first.click()
     assert filtered.value.json()["data"]["brands"] == ["深信服"]
@@ -215,7 +221,7 @@ def test_bi_new_sales_match_server(page,login):
     page.keyboard.press("Escape")
     expect(page.get_by_text("深信服、华为小计", exact=True)).to_be_visible()
     subtotal = f"{data['total']['total']['signedWan']:,.2f}".rstrip("0").rstrip(".")
-    expect(page.get_by_text("实际签约完成", exact=True).locator("xpath=ancestor::div[.//*[contains(@class,'oa-metric-val')]][1]").locator(".oa-metric-val")).to_contain_text("¥" + subtotal)
+    expect(metric_value(page, "实际签约完成")).to_contain_text("¥" + subtotal)
     capture(page,"M14-bi")
 
 def test_sales_month_switch(page, login):
@@ -233,8 +239,8 @@ def test_sales_month_switch(page, login):
     payload = changed.value.json()["data"]
     assert payload["period"] == "MONTH"
     target = f"{payload['summary']['totalTargetWan']:,.2f}".rstrip("0").rstrip(".")
-    label = page.get_by_text(f"{payload['year']} 年 {month} 月目标", exact=True)
-    expect(label.locator("xpath=ancestor::div[.//*[contains(@class,'oa-metric-val')]][1]").locator(".oa-metric-val")).to_contain_text("¥" + target)
+    label = f"{payload['year']} 年 {month} 月目标"
+    expect(metric_value(page, label)).to_contain_text("¥" + target)
     with page.expect_response(lambda r: route(r) and "period=YEAR" in r.url) as annual:
         page.get_by_role("button", name="全年", exact=True).click()
     assert "month" not in parse_qs(urlsplit(annual.value.url).query)

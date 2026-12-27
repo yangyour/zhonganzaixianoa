@@ -121,7 +121,7 @@ def test_progress_source_and_filter(page, login, base_url):
         search.fill(project["code"])
     assert [r["id"] for r in data(found)["rows"]] == [project["id"]]
     row = page.locator("tbody tr").filter(has_text=project["title"])
-    expect(row.locator("td").nth(5)).to_have_text(f'{project["progress"]}%')
+    expect(row.get_by_text(f'{project["progress"]}%', exact=True)).to_be_visible()
     row.locator("td").nth(1).click()
     expect(page.get_by_text("当前里程碑", exact=True)).to_be_visible()
     expect(page.get_by_text("推进 +10%", exact=True)).to_have_count(0)

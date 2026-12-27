@@ -14,8 +14,26 @@ def test_renewal_owner(page, login, base_url):
 
     login(page, "admin")
     admin = auth()
-    assert page.request.post(api + root + "/scan-expiring", headers=admin, data={}).ok
+    initial = page.request.get(api + board, headers=admin).json()["data"]["items"]
+    # Two operators may trigger the same scan. A competing request may return busy
+    # or see that no new assets remain. Neither outcome can create extra rows.
+    scans = page.evaluate("""async path => {
+        const headers = {
+            Authorization: 'Bearer ' + localStorage.getItem('zhonganoa_jwt_token'),
+            'Content-Type': 'application/json'
+        };
+        return Promise.all([1, 2].map(async () => {
+            const res = await fetch(path, {method: 'POST', headers, body: '{}'});
+            const body = await res.json();
+            return [res.status, body.data?.createdCount];
+        }));
+    }""", api + root + "/scan-expiring")
+    assert all(status in (200, 409) for status, _ in scans)
+    counts = [count for status, count in scans if status == 200]
+    assert counts and sum(count > 0 for count in counts) <= 1
     renewals = page.request.get(api + board, headers=admin).json()["data"]["items"]
+    assert len(renewals) == len(initial) + sum(counts)
+    assert len({row["id"] for row in renewals}) == len(renewals)
     assert len(renewals) >= 2
     page.evaluate("localStorage.clear()")
     login(page, "wanghy")
