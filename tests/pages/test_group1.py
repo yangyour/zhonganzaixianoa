@@ -54,6 +54,149 @@ def test_m01_login(page, base_url, login):
     expect(page.get_by_text("登录安全与在线会话")).to_have_count(0)
 
 
+def member_action(page, row, action):
+    row.get_by_role("button", name="更多操作").click()
+    page.get_by_role("menuitem").filter(has_text=action).click()
+
+
+def test_m01_member_lifecycle(page, login):
+    login(page, "admin")
+    account = "qa" + uuid4().hex[:10]
+    dept_name, role_name, member = ("部门" + account, "角色" + account, "成员" + account)
+    users = "/admin/org/users"
+    save = page.get_by_role("button", name="保存", exact=True)
+    with page.expect_response(api("/admin/org/roles")):
+        page.goto("/admin/organization/orgrole")
+    page.get_by_text("新建角色", exact=True).click()
+    role_input = page.get_by_placeholder("例如：大区销售总监")
+    role_input.fill(role_name)
+    with page.expect_response(api("/admin/org/roles", "POST")) as role:
+        save.click()
+    assert role.value.ok
+    role_id = role.value.json()["data"]["id"]
+    expect(role_input).to_be_hidden()
+
+    with page.expect_response(api(users)):
+        page.goto("/admin/organization/orguser")
+    new_dept = page.get_by_role("button", name="新建部门")
+    new_dept.click()
+    dept_input = page.get_by_placeholder("例如：华南政企销售部")
+    dept_input.fill("   ")
+    save.click()
+    expect(page.get_by_text("请输入部门名称", exact=True).first).to_be_visible()
+    dept_input.fill(dept_name)
+    page.get_by_role("button", name="取消", exact=True).click()
+    expect(dept_input).to_be_hidden()
+    new_dept.click()
+    expect(dept_input).to_have_value("")
+    dept_input.fill(dept_name)
+    with page.expect_response(api("/admin/org/depts", "POST")) as dept:
+        save.click()
+    assert dept.value.ok
+    dept_id = dept.value.json()["data"]["id"]
+    expect(dept_input).to_be_hidden()
+    page.get_by_text("新建成员", exact=True).click()
+    expect(page.get_by_text("创建后可通过“重置密码”设置登录密码", exact=True)).to_be_visible()
+    name = page.get_by_placeholder("请输入姓名", exact=True)
+    name.fill(member)
+    save.click()
+    expect(page.get_by_text("请输入登录账号", exact=True).first).to_be_visible()
+    page.get_by_placeholder("例如：zhangsan").fill(account)
+    with page.expect_response(api(users, "POST")) as created:
+        save.click()
+    assert created.value.ok
+    user = created.value.json()["data"]
+    assert user["deptId"] == dept_id and user["status"] == "active"
+    assert user["roleIds"] == ["role:sales"]
+    endpoint = users + "/" + user["id"]
+    expect(name).to_be_hidden()
+    row = page.locator("tr").filter(has_text=member)
+    row.get_by_text("详情", exact=True).click()
+    page.get_by_text("调整角色", exact=True).click()
+    page.get_by_placeholder(re.compile(r"搜索 \d+ 个角色")).fill(role_name)
+    with page.expect_response(api(endpoint, "PUT")) as assigned:
+        page.get_by_text(role_name, exact=True).click()
+    assert assigned.value.ok
+    expect(page.get_by_role("button", name="移除" + role_name)).to_be_visible()
+    with page.expect_response(api(users)) as refreshed:
+        page.reload()
+    stored = [u for u in refreshed.value.json()["data"] if u["username"] == account]
+    assert len(stored) == 1 and stored[0]["deptName"] == dept_name
+    assert stored[0]["roleIds"] == ["role:sales", role_id]
+    page.get_by_placeholder("搜姓名 / 账号").last.fill(account)
+    member_action(page, row, "重置密码")
+    page.get_by_placeholder("至少 8 位字母与数字组合").fill(os.environ["OA_E2E_PASSWORD"])
+    with page.expect_response(api(endpoint + "/reset-password", "POST")) as reset:
+        page.get_by_text("确认重置", exact=True).click()
+    assert reset.value.ok
+    result = reset.value.json()["data"]
+    if result["temporaryPassword"] or result["mustChangeOnNextLogin"]:
+        pytest.fail("unexpected custom reset result")
+    expect(page.get_by_text("新密码已生效", exact=True)).to_be_visible()
+    expect(page.get_by_text("下次登录时需修改密码", exact=False)).to_have_count(0)
+    page.get_by_role("button", name="完成", exact=True).click()
+
+    with page.expect_response(api("/auth/login", "POST")) as signed_in:
+        login(page, account)
+    identity = signed_in.value.json()["data"]["user"]
+    assert identity["deptId"] == dept_id and set(identity["roleIds"]) == {"role:sales", role_id}
+    login(page, "admin")
+    page.goto("/admin/organization/orguser")
+    page.get_by_placeholder("搜姓名 / 账号").last.fill(account)
+    member_action(page, row, "停用账号")
+    expect(row.get_by_text("已停用", exact=True)).to_be_visible()
+    with page.expect_response(api("/auth/sessions")) as sessions:
+        page.goto("/admin/system/portal-auth")
+    assert sessions.value.ok and all(s["username"] != account for s in sessions.value.json()["data"])
+    page.goto("/login")
+    page.get_by_placeholder("请输入企业账号").fill(account)
+    page.get_by_placeholder("请输入登录密码").fill(os.environ["OA_E2E_PASSWORD"])
+    with page.expect_response(api("/auth/login", "POST")) as disabled:
+        page.locator('button[type="submit"]').click()
+    assert disabled.value.status == 401
+    expect(page.get_by_text("账号或密码错误", exact=True).first).to_be_visible()
+    login(page, "admin")
+    page.goto("/admin/system/log")
+    with page.expect_response(api("/auth/login-logs")) as logs:
+        page.get_by_text("登录日志", exact=True).last.click()
+    statuses = [r["status"] for r in logs.value.json()["data"] if r["username"] == account]
+    assert statuses == ["failed", "success"]
+
+
+def test_m01_two_editors_same_account(page, login):
+    login(page, "admin")
+    other = page.context.new_page()
+    users = "/admin/org/users"
+    account = "dup" + uuid4().hex[:10]
+    try:
+        for tab, name in [(page, "先填成员"), (other, "后填成员")]:
+            with tab.expect_response(api(users)):
+                tab.goto("/admin/organization/orguser")
+            tab.get_by_text("新建成员", exact=True).click()
+            tab.get_by_placeholder("请输入姓名", exact=True).fill(name)
+            tab.get_by_placeholder("例如：zhangsan").fill(account)
+        # Hold the first editor's submit until the second has committed.
+        pending = []
+        page.route("**/admin/org/users", lambda route: pending.append(route), times=1)
+        with page.expect_request("**/admin/org/users"):
+            page.get_by_role("button", name="保存", exact=True).click()
+        expect(page.get_by_text("保存中...", exact=True)).to_be_disabled()
+        with other.expect_response(api(users, "POST")) as first:
+            other.get_by_role("button", name="保存", exact=True).click()
+        assert first.value.ok
+        with page.expect_response(api(users, "POST")) as conflict:
+            pending.pop().continue_()
+        assert conflict.value.status == 409
+        expect(page.get_by_placeholder("请输入姓名", exact=True)).to_have_value("先填成员")
+        page.get_by_role("button", name="取消", exact=True).click()
+        with page.expect_response(api(users)) as refreshed:
+            page.reload()
+        matches = [u["name"] for u in refreshed.value.json()["data"] if u["username"] == account]
+        assert matches == ["后填成员"]
+    finally:
+        other.close()
+
+
 def test_m01_edition_and_denied_menu(page, login, base_url):
     login(page, "admin")
     api_root = base_url + "/api/v1"
@@ -197,6 +340,193 @@ def test_m01_override(page, login, base_url):
     expect(row).to_have_count(0)
 
 
+def test_m16_common_settings_retry(page, login):
+    login(page, "admin")
+    path = "/admin/system/settings"
+    with page.expect_response(api(path)) as initial:
+        page.goto("/admin/system/common-setting")
+    previous = initial.value.json()["data"]["orgSync"]["corpName"]
+    company = page.get_by_text("企业名称 *", exact=True).locator("..").locator("input")
+    save = page.get_by_text("保存设置", exact=True)
+    expect(company).to_have_value(previous)
+    changed = "隔离企业" + uuid4().hex[:8]
+    company.fill(changed)
+    page.context.set_offline(True)
+    try:
+        with page.expect_event("requestfailed", predicate=lambda r: r.method == "PUT" and r.url.endswith(path)):
+            save.click()
+        expect(save).to_be_enabled()
+        expect(company).to_have_value(changed)
+        expect(page.get_by_text("设置已保存", exact=True)).to_have_count(0)
+    finally:
+        page.context.set_offline(False)
+    with page.expect_response(api(path, "PUT")) as saved:
+        save.click()
+    assert saved.value.ok and saved.value.json()["data"]["orgSync"]["corpName"] == changed
+    page.reload()
+    expect(company).to_have_value(changed)
+    company.fill(previous)
+    with page.expect_response(api(path, "PUT")) as restored:
+        save.click()
+    assert restored.value.json()["data"]["orgSync"]["corpName"] == previous
+
+
+def test_m16_admin_unknown_account(page, login):
+    login(page, "admin")
+    path = "/admin/system/admins"
+    with page.expect_response(api(path)) as before:
+        page.goto("/admin/system/manager-setting")
+    assert before.value.ok
+    original = before.value.json()["data"]
+    page.get_by_text("新增管理员", exact=True).click()
+    submit = page.get_by_role("button", name="确定", exact=True)
+    submit.click()
+    expect(page.get_by_text("请填写姓名与账号", exact=True).first).to_be_visible()
+    account = "missing" + uuid4().hex[:10]
+    page.get_by_placeholder("姓名", exact=True).fill("无对应成员")
+    page.get_by_placeholder("账号", exact=True).fill(account)
+    with page.expect_response(api(path, "POST")) as rejected:
+        submit.click()
+    assert rejected.value.status == 404
+    expect(submit).to_be_visible()
+    page.get_by_role("button", name="取消", exact=True).click()
+    with page.expect_response(api(path)) as after:
+        page.reload()
+    assert after.value.json()["data"] == original
+    page.get_by_placeholder("姓名 / 账号 / 部门").last.fill(account)
+    expect(page.locator("tr").filter(has_text=account)).to_have_count(0)
+
+
+def test_m16_dictionary(page, login):
+    login(page, "admin")
+    path = "/admin/system/dictionaries"
+    with page.expect_response(api(path)) as loaded:
+        page.goto("/admin/system/dataDictionary")
+    assert loaded.value.ok
+    code = "qa_" + uuid4().hex[:10]
+    page.get_by_text("新增字典", exact=True).click()
+    key = page.get_by_placeholder("例如 contractStage")
+    key.fill("1" + code)
+    page.get_by_placeholder("例如 合同履约阶段").fill("隔离字典" + code)
+    create = page.get_by_text("创建并维护选项", exact=True)
+    create.click()
+    expect(page.get_by_text("字典编码仅支持字母开头及字母数字下划线").first).to_be_visible()
+    key.fill(code)
+    with page.expect_response(api(path, "POST")) as created:
+        create.click()
+    assert created.value.ok
+    entry = page.get_by_placeholder("如 option_1")
+    label = page.get_by_placeholder("如 重点客户")
+    add = page.get_by_role("button", name="添加", exact=True)
+    endpoint = path + "/" + code + "/items"
+    entry.fill("opt")
+    label.fill("选项原值")
+    page.get_by_placeholder("序号", exact=True).fill("999")
+    with page.expect_response(api(endpoint, "POST")) as added:
+        add.click()
+    assert added.value.ok
+    expect(entry).to_have_value("")
+    entry.fill("opt")
+    label.fill("不应覆盖")
+    with page.expect_response(api(endpoint, "POST")) as duplicate:
+        add.click()
+    assert duplicate.value.status == 409
+    page.reload()
+    page.get_by_placeholder("编码 / 名称 / 选项").last.fill(code)
+    page.locator("tr").filter(has_text=code).get_by_text("维护选项").click()
+    expect(page.get_by_text("字典选项清单", exact=True)).to_be_visible()
+    row = page.locator("tr.oa-row").filter(has_text="选项原值")
+    expect(row).to_have_count(1)
+    expect(row).to_contain_text("999")
+    expect(page.get_by_text("不应覆盖", exact=True)).to_have_count(0)
+
+
+def test_m16_monitor(page, login):
+    login(page, "admin")
+    erp, events = api("/integrations/erp/outbox"), api("/admin/monitor/events")
+    with page.expect_response(erp) as queue, page.expect_response(events) as logs:
+        page.goto("/admin/system/erp-monitor")
+    assert queue.value.ok and logs.value.ok
+    page.get_by_placeholder("搜单号、类型或失败原因").fill(uuid4().hex)
+    expect(page.get_by_text("暂无匹配的 ERP 同步任务").last).to_be_visible()
+    page.get_by_text("流程与消息事件日志", exact=True).click()
+    page.get_by_placeholder("搜事件类型、通道或对象").fill(uuid4().hex)
+    expect(page.get_by_text("暂无匹配的事件投递记录").last).to_be_visible()
+    with page.expect_response(erp) as queue, page.expect_response(events) as logs:
+        page.get_by_title("刷新队列数据").click()
+    assert queue.value.ok and logs.value.ok
+    expect(page.get_by_text("立即重试", exact=True)).to_have_count(0)
+
+
+def test_m16_business_rules(page, login):
+    login(page, "admin")
+    page.goto("/admin/system/business-rules")
+    expect(page.get_by_text("全局报价参数", exact=True)).to_be_visible()
+    page.get_by_text("单号规则", exact=True).click()
+    search = page.get_by_placeholder("搜索单据名称、前缀、样本...")
+    expect(page.get_by_title("点击复制样本").first).to_be_visible()
+    search.fill(uuid4().hex)
+    expect(page.get_by_text("未找到匹配的编号规则")).to_be_visible()
+    search.clear()
+    edit = page.locator("tr").get_by_text("编辑", exact=True).first
+    edit.click()
+    prefix = page.get_by_placeholder("如 ZA-XS")
+    original = prefix.input_value()
+    prefix.fill("QATEMP")
+    page.get_by_role("button", name="取消", exact=True).click()
+    expect(prefix).to_be_hidden()
+    edit.click()
+    expect(prefix).to_have_value(original)
+    page.get_by_role("button", name="取消", exact=True).click()
+    page.get_by_text("合同与财务", exact=True).click()
+    expect(page.get_by_placeholder("搜索模板名、编码、签约主体...")).to_be_visible()
+    page.get_by_text("原厂矩阵", exact=True).click()
+    page.get_by_placeholder("搜索品牌名、编码、别名...").fill(uuid4().hex)
+    expect(page.get_by_text("暂无匹配的原厂品牌")).to_be_visible()
+    page.get_by_text("交付与工单SLA", exact=True).click()
+    expect(page.get_by_text("保存交付规则", exact=True)).to_be_visible()
+    page.get_by_text("日历与绩效人资", exact=True).click()
+    expect(page.get_by_text("工作日报提交与提醒规则", exact=True)).to_be_visible()
+
+
+def test_m16_config_edit_cancel(page, login):
+    login(page, "admin")
+    page.goto("/admin/system/sales-methodology")
+    expect(page.get_by_text("阶段名称", exact=True)).to_be_visible()
+    page.get_by_text("方法论模板", exact=True).click()
+    expect(page.get_by_placeholder("如：C631S 赢单分析")).to_be_visible()
+
+    page.goto("/admin/system/workflow-studio")
+    search = page.get_by_placeholder("搜索流程名称或编码")
+    search.fill(uuid4().hex)
+    expect(page.get_by_text("没有匹配的流程模板", exact=True)).to_be_visible()
+    search.clear()
+    expect(page.get_by_text("没有匹配的流程模板", exact=True)).to_be_hidden()
+    new = page.get_by_role("button", name="新建流程", exact=True)
+    new.click()
+    create = page.get_by_text("创建并配置节点", exact=True)
+    expect(create).to_be_disabled()
+    name = page.get_by_placeholder("如：固定资产申购审批")
+    name.fill("取消的审批")
+    expect(create).to_be_enabled()
+    page.get_by_role("button", name="取消", exact=True).click()
+    expect(name).to_be_hidden()
+    new.click()
+    expect(name).to_have_value("")
+    page.get_by_role("button", name="取消", exact=True).click()
+
+    page.goto("/admin/system/ai-agents")
+    expect(page.get_by_text("知识问答命中测试", exact=True)).to_be_visible()
+    page.get_by_text("人设与快捷提问", exact=True).first.click()
+    assistant = page.get_by_text("数字助理名称", exact=True).locator("..").locator("input")
+    original = assistant.input_value()
+    assistant.fill("仅编辑未保存")
+    page.get_by_text("撤销编辑", exact=True).click()
+    expect(assistant).to_have_value(original)
+    page.get_by_text("模型与数据接入", exact=True).click()
+    expect(page.get_by_text("推理模式与模型接口配置", exact=True)).to_be_visible()
+
+
 def test_m16_storage(page, login, base_url):
     login(page, "admin")
     page.goto(base_url + "/admin/system/integration-setting")
@@ -306,10 +636,22 @@ def test_m16_audit(page, login, base_url):
     login(page, "admin")
     page.goto(base_url + "/admin/system/log")
     expect(page.get_by_text("哈希链完整", exact=False)).to_be_visible()
+    search = page.get_by_placeholder("操作人 / 对象 / IP").last
+    delayed = []
+    missing = uuid4().hex
+    old = "**/admin/system/audit-logs?*keyword=" + missing + "*"
+    page.route(old, lambda route: delayed.append(route), times=1)
+    with page.expect_request(old):
+        search.fill(missing)
     with page.expect_response(lambda r: api("/admin/system/audit-logs")(r) and "keyword=admin" in r.url) as logs:
-        page.get_by_placeholder("操作人 / 对象 / IP").fill("admin")
+        search.fill("admin")
     records = logs.value.json()["data"]
     assert records["summary"]["allValid"] and records["items"]
+    with page.expect_response(old) as outdated:
+        delayed.pop().continue_()
+    assert not outdated.value.json()["data"]["items"]
+    page.wait_for_load_state("networkidle")
+    expect(page.locator("tr").get_by_text("#" + str(records["items"][0]["seqNo"]), exact=True)).to_be_visible()
     with page.expect_download() as download, page.expect_response(api("/admin/system/audit-logs/export")) as export:
         page.get_by_text("导出审计").click()
     assert export.value.ok and "keyword=admin" in export.value.url
