@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -307,7 +308,16 @@ func (m module) command(c *gin.Context) {
 	ticketEnabled := b.Available["srv_tickets_400"] && m.enabled(ctx, "consign.ticket400")
 	renewalEnabled := b.Available["op_renewal_projects"] && m.enabled(ctx, "operation.renewal")
 
-	cacheTag := fmt.Sprintf("screen2:%t:%t:%t:%t:%t:%q", b.Projects, finance, channelEnabled, deliveryEnabled, ticketEnabled, activeRegion)
+	noticeDays := 30
+	if renewalEnabled && b.Available["sys_configs"] {
+		var cfg struct{ ConfigValue string }
+		if err := db.Table("sys_configs").Select("config_value").Where("config_key=?", "operation.renewal.notice_days").Limit(1).Find(&cfg).Error; err == nil {
+			if days, e := strconv.Atoi(strings.TrimSpace(cfg.ConfigValue)); e == nil && days >= 0 {
+				noticeDays = days
+			}
+		}
+	}
+	cacheTag := fmt.Sprintf("screen2:%d:%t:%t:%t:%t:%t:%q", noticeDays, b.Projects, finance, channelEnabled, deliveryEnabled, ticketEnabled, activeRegion)
 	key, hit := m.cached(c, b, cacheTag)
 	if hit {
 		return
@@ -1116,7 +1126,7 @@ func (m module) command(c *gin.Context) {
 		rq := `SELECT r.customer_name,r.stage,r.estimated_amount,r.service_end
   FROM op_renewal_projects r JOIN (?) u ON u.id=r.owner_id WHERE r.target_year=?`
 		if err := db.Raw(rq, b.People, b.Year).Scan(&rRows).Error; err == nil {
-			soon := today.AddDate(0, 0, 30)
+			soon := today.AddDate(0, 0, noticeDays)
 			for _, rr := range rRows {
 				rgn := inferRegion(rr.CustomerName)
 				if region != "" && rgn != region {

@@ -90,8 +90,11 @@ type certificate struct {
 	ExpireDate  time.Time `json:"expireDate"`
 	DaysLeft    int       `json:"daysLeft"`
 	Warning     bool      `json:"warning"`
+	Critical    bool      `json:"critical"`
 }
 type talentGridRow struct {
+	Dimensions     string  `json:"-"`
+	Bonus          float64 `json:"-"`
 	EmployeeID     string  `json:"employeeId"`
 	Name           string  `json:"name"`
 	Grade          string  `json:"grade"`

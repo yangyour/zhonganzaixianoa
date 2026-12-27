@@ -6,6 +6,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -38,7 +39,21 @@ func (m module) teamEvidence(c *gin.Context, track string) ([]employeeEvidence, 
         LEFT JOIN LATERAL (SELECT * FROM hr_competency_assessments WHERE employee_id=a.id AND year=extract(year FROM current_date)) b ON true
         LEFT JOIN LATERAL (SELECT * FROM hr_annual_growth_records WHERE employee_id=a.id AND year=extract(year FROM current_date)) g ON true
         WHERE a.status='active' AND u.status='active' AND (?='' OR a.track=?) ORDER BY b.composite_score DESC NULLS LAST,a.id`, projects, track, track).Scan(&people).Error
-	return people, err
+	if err != nil {
+		return nil, err
+	}
+	rules, err := loadHR(db)
+	if err != nil {
+		return nil, err
+	}
+	for i, p := range people {
+		var scores []float64
+		if json.Unmarshal([]byte(p.Dimensions), &scores) == nil && len(scores) == 5 {
+			people[i].CompositeScore = rules.composite(scores)
+		}
+	}
+	sort.SliceStable(people, func(i, j int) bool { return people[i].CompositeScore > people[j].CompositeScore })
+	return people, nil
 }
 func medianSalary(rows []employeeEvidence) float64 {
 	salaries := []float64{}
@@ -505,19 +520,24 @@ func (m module) credentialAudit(c *gin.Context) {
 		result(c, nil, e)
 		return
 	}
+	rules, e := loadHR(db)
+	if e != nil {
+		result(c, nil, e)
+		return
+	}
 	alerts, gaps := []gin.H{}, []gin.H{}
 	for _, r := range certs {
 		if r.ExpireDate == nil {
 			continue
 		}
-		days, _ := expiryWarning(time.Now(), *r.ExpireDate)
-		if days > 120 {
+		days, _ := expiryWarning(time.Now().In(time.FixedZone("CST", 8*3600)), *r.ExpireDate, rules)
+		if days > rules.CertExpiryWarnDays {
 			continue
 		}
 		urgency := "warning"
 		if days < 0 {
 			urgency = "expired"
-		} else if days <= 30 {
+		} else if days <= rules.CertExpiryCriticalDays {
 			urgency = "critical"
 		}
 		alerts = append(alerts, gin.H{"empId": r.EmployeeID, "empName": r.EmpName, "dept": r.DeptName, "track": r.Track, "daysLeft": days, "urgency": urgency,
@@ -572,6 +592,11 @@ func (m module) vendorReadiness(c *gin.Context) {
 		}
 		day = dt
 	}
+	rules, e := loadHR(m.db(c))
+	if e != nil {
+		result(c, nil, e)
+		return
+	}
 	certs, e := activeCerts(m.db(c))
 	if e != nil {
 		result(c, nil, e)
@@ -592,7 +617,7 @@ func (m module) vendorReadiness(c *gin.Context) {
 				continue
 			}
 			if r.ExpireDate != nil {
-				n, soon := expiryWarning(day, *r.ExpireDate)
+				n, soon := expiryWarning(day, *r.ExpireDate, rules)
 				if n < 0 {
 					continue
 				}
@@ -622,7 +647,7 @@ func (m module) vendorReadiness(c *gin.Context) {
 			advice = fmt.Sprintf("还需 %d 人持证", required-len(names))
 		case expiring > 0:
 			status = "证书临期预警"
-			advice = fmt.Sprintf("%d 张证书将在 120 天内到期", expiring)
+			advice = fmt.Sprintf("%d 张证书将在 %d 天内到期", expiring, rules.CertExpiryWarnDays)
 		case required > 0:
 			status = "金牌保级稳健"
 			advice = "有效持证人数达标"

@@ -471,10 +471,14 @@ func ensureAISchema(db *gorm.DB) {
 			endpoint_url text NOT NULL DEFAULT '',
 			model_name text NOT NULL DEFAULT 'deepseek-chat',
 			api_key_enc text NOT NULL DEFAULT '',
-			include_company_articles boolean NOT NULL DEFAULT true,
+			allow_private_network boolean NOT NULL DEFAULT false,
+ include_company_articles boolean NOT NULL DEFAULT true,
 			include_live_business_data boolean NOT NULL DEFAULT true,
 			updated_at text NOT NULL DEFAULT ''
 		)`).Error
+	}
+	if !db.Migrator().HasColumn("ai_llm_configs", "allow_private_network") {
+		_ = db.Exec("ALTER TABLE ai_llm_configs ADD COLUMN allow_private_network boolean NOT NULL DEFAULT false").Error
 	}
 	if db.Migrator().HasTable("ai_agent_profiles") {
 		agentCols := []struct{ name, def string }{
@@ -771,23 +775,26 @@ func (m module) saveAgent(c *gin.Context) {
 		Tagline        string   `json:"tagline"`
 		Icon           string   `json:"icon"`
 		Accent         string   `json:"accent"`
-		Prompt         string   `json:"prompt"`
-		SystemPrompt   string   `json:"systemPrompt"`
+		Prompt         *string  `json:"prompt"`
+		SystemPrompt   *string  `json:"systemPrompt"`
 		WelcomeMessage string   `json:"welcomeMessage"`
 		QuickPrompts   []string `json:"quickPrompts"`
 		Enabled        *bool    `json:"enabled"`
 		APIKey         string   `json:"apiKey"`
 	}
-	if c.ShouldBindJSON(&in) != nil || strings.TrimSpace(in.Name) == "" {
+	if c.ShouldBindJSON(&in) != nil || (strings.TrimSpace(in.Name) == "" && (c.Request.Method == http.MethodPost || in.DeptID == nil && in.Prompt == nil && in.SystemPrompt == nil)) {
 		response.BadRequest(c, "请填写智能体名称")
 		return
 	}
 	if id := c.Param("id"); id != "" {
 		in.ID = id
 	}
-	prompt := strings.TrimSpace(in.SystemPrompt)
-	if prompt == "" {
-		prompt = strings.TrimSpace(in.Prompt)
+	prompt := ""
+	if in.SystemPrompt != nil {
+		prompt = strings.TrimSpace(*in.SystemPrompt)
+	}
+	if prompt == "" && in.Prompt != nil {
+		prompt = strings.TrimSpace(*in.Prompt)
 	}
 	rawKey := strings.TrimSpace(in.APIKey)
 	hasPlainKey := rawKey != "" && !isMaskedInput(rawKey)
@@ -809,9 +816,12 @@ func (m module) saveAgent(c *gin.Context) {
 	db := m.db(c)
 	ensureAISchema(db)
 
-	fields := map[string]any{
-		"name":   redact(strings.TrimSpace(in.Name)),
-		"prompt": redact(prompt),
+	fields := map[string]any{}
+	if name := strings.TrimSpace(in.Name); name != "" {
+		fields["name"] = redact(name)
+	}
+	if in.Prompt != nil || in.SystemPrompt != nil {
+		fields["prompt"] = redact(prompt)
 	}
 	// 未提供部门或启停状态时保留原限制；显式空字符串才表示解除部门限定。
 	if in.DeptID != nil {
@@ -829,7 +839,9 @@ func (m module) saveAgent(c *gin.Context) {
 				kind = "department"
 			}
 		}
-		fields["kind"] = kind
+		if c.Request.Method == http.MethodPost || in.Kind != "" {
+			fields["kind"] = kind
+		}
 		if strings.TrimSpace(in.Department) != "" {
 			fields["department"] = redact(strings.TrimSpace(in.Department))
 		}
@@ -932,6 +944,7 @@ func (m module) deleteAgent(c *gin.Context) {
 }
 
 type llmConfigRow struct {
+	AllowPrivateNetwork     bool
 	ID                      string
 	Mode                    string
 	ProviderName            string
@@ -944,6 +957,7 @@ type llmConfigRow struct {
 }
 
 type llmConfigResponse struct {
+	AllowPrivateNetwork     bool   `json:"allowPrivateNetwork"`
 	Mode                    string `json:"mode"`
 	ProviderName            string `json:"providerName"`
 	EndpointURL             string `json:"endpointUrl"`
@@ -1006,6 +1020,7 @@ func (m module) getLLMConfig(c *gin.Context) {
 	}
 	response.OK(c, llmConfigResponse{
 		Mode:                    row.Mode,
+		AllowPrivateNetwork:     row.AllowPrivateNetwork,
 		ProviderName:            redact(row.ProviderName),
 		EndpointURL:             safeEndpoint(row.EndpointURL),
 		ModelName:               redact(normalizeLLMModelName(row.ModelName)),
@@ -1050,10 +1065,10 @@ func (m module) resetLLMConfig(c *gin.Context) {
 
 func (m module) saveLLMConfig(c *gin.Context) {
 	var in struct {
-		Mode, ProviderName, EndpointURL, ModelName      *string
-		APIKey                                          string
-		ClearAPIKey                                     bool
-		IncludeCompanyArticles, IncludeLiveBusinessData *bool
+		Mode, ProviderName, EndpointURL, ModelName                           *string
+		APIKey                                                               string
+		ClearAPIKey                                                          bool
+		IncludeCompanyArticles, IncludeLiveBusinessData, AllowPrivateNetwork *bool
 	}
 	if c.ShouldBindJSON(&in) != nil {
 		response.BadRequest(c, "请检查模型配置格式")
@@ -1085,10 +1100,24 @@ func (m module) saveLLMConfig(c *gin.Context) {
 	if in.ModelName != nil {
 		fields["model_name"] = normalizeLLMModelName(clean(*in.ModelName))
 	}
+	db := m.db(c)
+	ensureAISchema(db)
+	allowPrivate := false
+	if in.AllowPrivateNetwork != nil {
+		allowPrivate = *in.AllowPrivateNetwork
+		fields["allow_private_network"] = allowPrivate
+	} else if in.EndpointURL != nil {
+		var old llmConfigRow
+		if err := db.Table("ai_llm_configs").Select("allow_private_network").Where("id=?", "default").Limit(1).Find(&old).Error; err != nil {
+			result(c, nil, err)
+			return
+		}
+		allowPrivate = old.AllowPrivateNetwork
+	}
 	if in.EndpointURL != nil {
 		endpoint := clean(*in.EndpointURL)
 		safe := safeEndpoint(endpoint)
-		if endpoint != "" && (safe == "" || !validModelURL(endpoint) || !validModelURL(safe)) {
+		if endpoint != "" && (safe == "" || !allowedModelURL(endpoint, allowPrivate) || !allowedModelURL(safe, allowPrivate)) {
 			response.BadRequest(c, "请检查模型接口地址")
 			return
 		}
@@ -1114,8 +1143,6 @@ func (m module) saveLLMConfig(c *gin.Context) {
 	if in.IncludeLiveBusinessData != nil {
 		fields["include_live_business_data"] = *in.IncludeLiveBusinessData
 	}
-	db := m.db(c)
-	ensureAISchema(db)
 	// POST 只初始化一次。PUT 仅更新显式字段，避免并发保存时恢复刚清除的密钥。
 	onConflict := clause.OnConflict{Columns: []clause.Column{{Name: "id"}}}
 	if c.Request.Method == "POST" {
@@ -1292,19 +1319,29 @@ func (m module) addKnowledge(c *gin.Context) {
 		result(c, nil, errInvalid)
 		return
 	}
-	if (in.Visibility != "private" && !u.IsAdmin) || (in.Visibility == "department" && u.DeptID == "") {
+	if in.Visibility != "private" && !u.IsAdmin {
 		response.Forbidden(c, "无权发布共享知识")
 		return
 	}
 	db := m.db(c)
 	ensureAISchema(db)
 
-	var n int64
-	if err := agentScope(db, u).Where("id=? AND enabled=?", in.AgentID, true).Count(&n).Error; err != nil || n != 1 {
+	var target agentDBRow
+	if err := agentScope(db, u).Select("dept_id").Where("id=? AND enabled=?", in.AgentID, true).Take(&target).Error; err != nil {
 		response.Forbidden(c, "智能体不可用")
 		return
 	}
 
+	deptID := u.DeptID
+	if in.Visibility == "department" {
+		if target.DeptID != "" {
+			deptID = target.DeptID
+		}
+		if deptID == "" {
+			response.Forbidden(c, "请选择所属部门")
+			return
+		}
+	}
 	id := strings.TrimSpace(in.ID)
 	if id == "" {
 		id = uuid.NewString()
@@ -1340,7 +1377,7 @@ func (m module) addKnowledge(c *gin.Context) {
 		"content":    body,
 		"visibility": in.Visibility,
 		"owner_id":   u.ID,
-		"dept_id":    u.DeptID,
+		"dept_id":    deptID,
 	}
 	if db.Migrator().HasColumn("ai_knowledge_entries", "category") {
 		fields["category"] = redact(category)
@@ -1368,11 +1405,8 @@ func (m module) addKnowledge(c *gin.Context) {
 
 func (m module) updateKnowledge(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
-	if id == "" {
-		response.BadRequest(c, "请指定知识条目")
-		return
-	}
 	var in struct {
+		ID         string   `json:"id"`
 		AgentID    string   `json:"agentId"`
 		Category   string   `json:"category"`
 		Title      string   `json:"title"`
@@ -1386,12 +1420,20 @@ func (m module) updateKnowledge(c *gin.Context) {
 		response.BadRequest(c, "请检查填写内容")
 		return
 	}
+	if id == "" {
+		id = strings.TrimSpace(in.ID)
+	}
+	if id == "" {
+		response.BadRequest(c, "请指定知识条目")
+		return
+	}
 	body := strings.TrimSpace(in.Content)
 	if body == "" {
 		body = strings.TrimSpace(in.Answer)
 	}
 	title := strings.TrimSpace(in.Title)
-	if title == "" || body == "" || len(body) > 64000 {
+	visibilityOnly := title == "" && body == "" && in.Visibility != ""
+	if !visibilityOnly && (title == "" || body == "" || len(body) > 64000) {
 		response.BadRequest(c, "请检查标题和正文")
 		return
 	}
@@ -1417,9 +1459,13 @@ func (m module) updateKnowledge(c *gin.Context) {
 		updatedAt = time.Now().Format("2006-01-02")
 	}
 	vis := strings.TrimSpace(in.Visibility)
-	var saved struct{ AgentID, Visibility, OwnerID, DeptID string }
-	err := db.Table("ai_knowledge_entries").Select("agent_id,visibility,owner_id,dept_id").Where("id=?", id).Take(&saved).Error
+	var saved struct{ AgentID, Visibility, OwnerID, DeptID, Title, Content, Category, KeywordsJSON string }
+	err := db.Table("ai_knowledge_entries").Select("agent_id,visibility,owner_id,dept_id,title,content,category,keywords_json").Where("id=?", id).Take(&saved).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		result(c, nil, err)
+		return
+	}
+	if visibilityOnly && err != nil {
 		result(c, nil, err)
 		return
 	}
@@ -1433,9 +1479,31 @@ func (m module) updateKnowledge(c *gin.Context) {
 		result(c, nil, errInvalid)
 		return
 	}
-	if vis == "department" && saved.Visibility != "department" && u.DeptID == "" {
-		response.Forbidden(c, "请选择所属部门")
-		return
+	deptID := u.DeptID
+	if vis == "department" {
+		agent := strings.TrimSpace(in.AgentID)
+		if agent == "" {
+			agent = saved.AgentID
+		}
+		if agent == "" {
+			agent = defaultAgent(id)
+		}
+		if saved.Visibility == "department" && saved.AgentID == agent {
+			deptID = saved.DeptID
+		} else {
+			var target agentDBRow
+			if e := agentScope(db, u).Select("dept_id").Where("id=?", agent).Take(&target).Error; e != nil {
+				result(c, nil, e)
+				return
+			}
+			if target.DeptID != "" {
+				deptID = target.DeptID
+			}
+		}
+		if deptID == "" {
+			response.Forbidden(c, "请选择所属部门")
+			return
+		}
 	}
 	if err == nil && saved.Visibility != "public" && saved.OwnerID != u.ID && !(saved.Visibility == "department" && saved.DeptID != "" && saved.DeptID == u.DeptID) {
 		response.Forbidden(c, "无权修改该知识")
@@ -1450,8 +1518,12 @@ func (m module) updateKnowledge(c *gin.Context) {
 			"content":    body,
 			"visibility": vis,
 		}
-		if vis != saved.Visibility && vis != "public" {
-			fields["dept_id"] = u.DeptID
+		if visibilityOnly {
+			fields = map[string]any{"visibility": vis}
+			title, body, category, kws = redact(saved.Title), redact(saved.Content), redact(saved.Category), parseStringSlice(saved.KeywordsJSON)
+		}
+		if vis != saved.Visibility && vis != "public" || vis == "department" && saved.DeptID != deptID {
+			fields["dept_id"] = deptID
 			fields["owner_id"] = u.ID
 		}
 		if agent := strings.TrimSpace(in.AgentID); agent != saved.AgentID {
@@ -1463,17 +1535,19 @@ func (m module) updateKnowledge(c *gin.Context) {
 			fields["agent_id"] = agent
 		}
 		if db.Migrator().HasColumn("ai_knowledge_entries", "category") {
-			fields["category"] = redact(category)
-			fields["keywords_json"] = string(rawKws)
+			if !visibilityOnly {
+				fields["category"] = redact(category)
+				fields["keywords_json"] = string(rawKws)
+			}
 			fields["updated_at"] = updatedAt
 		}
-		if db.Migrator().HasColumn("ai_knowledge_entries", "embedding") {
+		if !visibilityOnly && db.Migrator().HasColumn("ai_knowledge_entries", "embedding") {
 			fields["embedding"] = nil
 			if v := m.embedding(c.Request.Context(), title+" "+body); v != "" {
 				fields["embedding"] = gorm.Expr("?::vector", v)
 			}
 		}
-		err := changed(db.Table("ai_knowledge_entries").Where("id=? AND visibility=? AND owner_id=? AND dept_id=?", id, saved.Visibility, saved.OwnerID, saved.DeptID).Updates(fields))
+		err := changed(db.Table("ai_knowledge_entries").Where("id=? AND visibility=? AND owner_id=? AND dept_id=? AND agent_id=?", id, saved.Visibility, saved.OwnerID, saved.DeptID, saved.AgentID).Updates(fields))
 		result(c, knowledgeItem{
 			ID:         id,
 			AgentID:    in.AgentID,
@@ -1506,7 +1580,7 @@ func (m module) updateKnowledge(c *gin.Context) {
 		"content":    body,
 		"visibility": vis,
 		"owner_id":   u.ID,
-		"dept_id":    u.DeptID,
+		"dept_id":    deptID,
 	}
 	if db.Migrator().HasColumn("ai_knowledge_entries", "category") {
 		fields["category"] = redact(category)
@@ -2223,36 +2297,62 @@ func (m module) chatWithModel(c *gin.Context, transport http.RoundTripper) {
 		return
 	}
 
-	var n int64
-	if err := agentScope(m.db(c), u).Where("id=? AND enabled=?", in.AgentID, true).Count(&n).Error; err != nil || n != 1 {
+	var agent agentDBRow
+	if err := agentScope(m.db(c), u).Select("id,name,prompt").Where("id=? AND enabled=?", in.AgentID, true).Take(&agent).Error; err != nil {
 		_ = ledger("", "denied", 0)
 		response.Forbidden(c, "智能体不可用")
 		return
 	}
-
-	respond := func(local gin.H, publicKnowledge bool) {
+	prompt := strings.TrimSpace(agent.Prompt)
+	if prompt == "" {
+		prompt = builtInAgentsCatalog[agent.ID].SystemPrompt
+	}
+	knowledgeOnly := strings.Contains(prompt, "仅根据知识库") || strings.Contains(prompt, "仅依据知识库") || strings.Contains(prompt, "只使用知识库") || strings.Contains(prompt, "仅限知识库")
+	respond := func(local gin.H) {
 		mode := local["mode"].(string)
-		intent := modelIntent(question, mode, publicKnowledge)
-		if tip, configured := m.modelTipFor(c.Request.Context(), m.db(c), transport, intent); configured {
-			mode = "custom_fallback"
-			if tip != "" {
-				mode = "custom_api"
-				text := local["answer"].(string) + "\n参考建议：" + tip
-				local["content"], local["answer"] = text, text
-				local["localMode"], local["mode"] = local["mode"], mode
-				tag, _ := local["sourceTag"].(string)
-				if tag == "" {
-					tag = "知识库"
+		hits, _ := local["sources"].([]entry)
+		text := local["answer"].(string)
+		// 本地检索不回显管理员指令。按提示词设置控制资料范围、篇幅和引用。
+		if !strings.HasPrefix(mode, "live_") && (strings.Contains(prompt, "简短") || strings.Contains(prompt, "简洁") || strings.Contains(prompt, "一句话")) {
+			for i, ch := range text {
+				if strings.ContainsRune("。！？\n", ch) {
+					text = text[:i+len(string(ch))]
+					break
 				}
-				local["sourceTag"] = tag + " · 模型建议"
 			}
 		}
+		if len(hits) > 0 && (strings.Contains(prompt, "注明来源") || strings.Contains(prompt, "标注出处")) {
+			text += "\n来源：" + hits[0].Title
+		}
+		if agent.Prompt != "" && text == "未找到相关知识" {
+			text = redact(agent.Name) + "未找到相关知识"
+		}
+		// 私有或部门知识命中时保留本地答案，避免无上下文的外部回答覆盖原始依据。
+		if (!knowledgeOnly || len(hits) > 0) && (len(hits) == 0 || hits[0].Visibility == "public") && restrictedReason(nil, &shared.AuthUser{}, question) == "" {
+			if answer, configured := m.modelAnswer(c.Request.Context(), m.db(c), transport, prompt, question, hits); configured {
+				mode = "custom_fallback"
+				if answer != "" && restrictedReason(m.db(c), u, answer) == "" {
+					mode = "custom_api"
+					if strings.HasPrefix(local["mode"].(string), "live_") {
+						text += "\n" + answer
+					} else {
+						text = answer
+					}
+					local["localMode"], local["mode"] = local["mode"], mode
+					local["sourceTag"] = "模型问答"
+				}
+			}
+		}
+		local["content"], local["answer"] = text, text
 		result(c, local, ledger(in.AgentID, mode, local["hitCount"].(int)))
 	}
 	articles, live, err := aiSources(m.db(c), in.IncludeCompanyArticles, in.IncludeLiveBusinessData)
 	if err != nil {
 		result(c, nil, err)
 		return
+	}
+	if knowledgeOnly {
+		live, articles = false, false
 	}
 	if live && roiQuestion.MatchString(question) && isHR(u) && m.Features.IsEnabled(c.Request.Context(), "hr.core") && m.Features.IsEnabled(c.Request.Context(), "hr.talent") {
 		rows, e := loadROI(m.db(c))
@@ -2277,7 +2377,7 @@ func (m module) chatWithModel(c *gin.Context, transport http.RoundTripper) {
 			result(c, nil, e)
 			return
 		}
-		respond(reply, false)
+		respond(reply)
 		return
 	}
 	if live && isSalesDeliverySummaryQuery(question) {
@@ -2286,7 +2386,7 @@ func (m module) chatWithModel(c *gin.Context, transport http.RoundTripper) {
 			result(c, nil, err)
 			return
 		} else if ok {
-			respond(agg, false)
+			respond(agg)
 			return
 		}
 	}
@@ -2318,7 +2418,7 @@ func (m module) chatWithModel(c *gin.Context, transport http.RoundTripper) {
 	}
 	if len(hits) > 0 {
 		answer = hits[0].Content
-	} else if kb, ok := m.matchBuiltInKnowledge(m.db(c), u, in.AgentID, question); ok {
+	} else if kb, ok := m.matchBuiltInKnowledge(m.db(c), u, in.AgentID, question); ok && (!knowledgeOnly || kb.AgentID == in.AgentID) {
 		answer = kb.Answer
 		var kbHighlights []gin.H
 		for _, h := range kb.Highlights {
@@ -2350,7 +2450,7 @@ func (m module) chatWithModel(c *gin.Context, transport http.RoundTripper) {
 		} else if kb.ID == "hr-probation" {
 			resp["widget"] = gin.H{"type": "probation_readiness"}
 		}
-		respond(resp, kb.Visibility == "public")
+		respond(resp)
 		return
 	} else if len(facts) > 0 {
 		answer = strings.Join(facts, "，")
@@ -2367,7 +2467,7 @@ func (m module) chatWithModel(c *gin.Context, transport http.RoundTripper) {
 		"card":       card,
 		"highlights": highlights,
 		"timestamp":  time.Now().Format("15:04"),
-	}, len(hits) > 0 && hits[0].Visibility == "public")
+	})
 }
 
 func (m module) matchBuiltInKnowledge(db *gorm.DB, u *shared.AuthUser, agentID, question string) (knowledgeItem, bool) {

@@ -335,6 +335,8 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 				continue
 			}
 			switch field {
+			case "composite_score":
+				continue
 			case "dimensions", "benchmark_scores", "cand_scores":
 				scores, err := fiveScores(v)
 				if err != nil {
@@ -342,8 +344,13 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 					return
 				}
 				v = asJSON(scores)
-				if field == "dimensions" && body["compositeScore"] == nil {
-					values["composite_score"] = average(scores)
+				if field == "dimensions" {
+					rules, e := loadHR(db)
+					if e != nil {
+						result(c, nil, e)
+						return
+					}
+					values["composite_score"] = rules.composite(scores)
 				}
 			case "vendor_certs", "dimension_labels", "core_vendors", "required_certs", "hiring_traits":
 				list, err := textList(v)

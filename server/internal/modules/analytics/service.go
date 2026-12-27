@@ -77,7 +77,7 @@ func (p *period) resolve(r ratios) {
 func tables(db *gorm.DB) (map[string]bool, error) {
 	var names []string
 	err := db.Raw(`SELECT relname FROM pg_class WHERE relkind IN ('r','v','p','m') AND pg_table_is_visible(oid)
- AND relname ~ '^(com_|fin_|chn_|crm_|sal_|syn_|del_|srv_|op_|tgt_|v_ka_|wf_)'`).Scan(&names).Error
+ AND relname ~ '^(com_|fin_|chn_|crm_|sal_|syn_|del_|srv_|op_|tgt_|v_ka_|wf_|sys_work_calendar_days$|sys_configs$)'`).Scan(&names).Error
 	result := map[string]bool{}
 	for _, name := range names {
 		result[name] = true

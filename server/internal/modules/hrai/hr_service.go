@@ -1,9 +1,11 @@
 package hrai
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -241,17 +243,21 @@ func (m module) adjust(c *gin.Context) {
 	result(c, gin.H{"id": id}, err)
 }
 
-func gridPosition(grade string, score float64) string {
+func gridPosition(grade string, score float64, configured ...nineBox) string {
+	cut := defaultHR().NineBoxCutoffs
+	if len(configured) > 0 {
+		cut = configured[0]
+	}
 	perf, comp := "low", "low"
-	switch grade {
-	case "S", "A":
+	switch {
+	case slices.Contains(cut.PerfHighGrades, grade):
 		perf = "high"
-	case "B+":
+	case slices.Contains(cut.PerfMidGrades, grade):
 		perf = "mid"
 	}
-	if score >= 89 {
+	if score >= cut.CompHigh {
 		comp = "high"
-	} else if score >= 78 {
+	} else if score >= cut.CompMid {
 		comp = "mid"
 	}
 	return perf + "-" + comp
@@ -259,10 +265,13 @@ func gridPosition(grade string, score float64) string {
 
 func (m module) loadTalentGrid(db *gorm.DB, yearParam string) ([]talentGridRow, error) {
 	var rows []talentGridRow
-	var err error
+	rules, err := loadHR(db)
+	if err != nil {
+		return nil, err
+	}
 	if db.Dialector.Name() == "postgres" {
-		err = db.Raw(`SELECT a.id employee_id,a.name,g.grade,least(99,round((SELECT avg(value::numeric) FROM jsonb_array_elements_text(b.dimensions))) +
-          least(8,round(coalesce((SELECT sum(points) FROM hr_contribution_records r WHERE r.employee_id=a.id AND extract(year FROM r.created_at)=g.year),0)/10.0))) AS composite_score FROM hr_employee_archives a
+		err = db.Raw(`SELECT a.id employee_id,a.name,g.grade,b.dimensions::text AS dimensions,
+          least(8,round(coalesce((SELECT sum(points) FROM hr_contribution_records r WHERE r.employee_id=a.id AND extract(year FROM r.created_at)=g.year),0)/10.0)) AS bonus FROM hr_employee_archives a
  JOIN hr_annual_growth_records g ON g.employee_id=a.id JOIN hr_competency_assessments b ON b.employee_id=a.id AND b.year=g.year
  WHERE a.status='active' AND g.year=coalesce(nullif(?,'')::int,extract(year FROM current_date)) ORDER BY a.id`, yearParam).Scan(&rows).Error
 	} else {
@@ -272,7 +281,7 @@ func (m module) loadTalentGrid(db *gorm.DB, yearParam string) ([]talentGridRow, 
 				year = parsed
 			}
 		}
-		err = db.Raw(`SELECT a.id AS employee_id,a.name,g.grade,b.composite_score FROM hr_employee_archives a
+		err = db.Raw(`SELECT a.id AS employee_id,a.name,g.grade,b.dimensions,b.composite_score FROM hr_employee_archives a
  JOIN hr_annual_growth_records g ON g.employee_id=a.id JOIN hr_competency_assessments b ON b.employee_id=a.id AND b.year=g.year
  WHERE a.status='active' AND g.year=? ORDER BY a.id`, year).Scan(&rows).Error
 	}
@@ -280,7 +289,11 @@ func (m module) loadTalentGrid(db *gorm.DB, yearParam string) ([]talentGridRow, 
 		rows = make([]talentGridRow, 0)
 	}
 	for i, r := range rows {
-		rows[i].CellID = gridPosition(r.Grade, r.CompositeScore)
+		var scores []float64
+		if json.Unmarshal([]byte(r.Dimensions), &scores) == nil && len(scores) == 5 {
+			rows[i].CompositeScore = math.Min(99, math.Round(rules.composite(scores))+r.Bonus)
+		}
+		rows[i].CellID = gridPosition(r.Grade, rows[i].CompositeScore, rules.NineBoxCutoffs)
 	}
 	return rows, err
 }
@@ -290,15 +303,24 @@ func (m module) grid(c *gin.Context) {
 	result(c, rows, err)
 }
 
-func expiryWarning(today, expiry time.Time) (int, bool) {
+func expiryWarning(today, expiry time.Time, configured ...hrRules) (int, bool) {
+	warn := defaultHR().CertExpiryWarnDays
+	if len(configured) > 0 {
+		warn = configured[0].CertExpiryWarnDays
+	}
 	date := func(t time.Time) time.Time { return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC) }
 	days := int(date(expiry).Sub(date(today)).Hours() / 24)
-	return days, days >= 0 && days <= 120
+	return days, days >= 0 && days <= warn
 }
 func advice(c *gin.Context, items any, basis string, err error) {
 	result(c, gin.H{"items": items, "basis": basis, "requiresHumanConfirmation": true}, err)
 }
 func (m module) radar(c *gin.Context) {
+	rules, e := loadHR(m.db(c))
+	if e != nil {
+		result(c, nil, e)
+		return
+	}
 	var rows []certificate
 	db := m.db(c).Table("hr_employee_certificates AS cert").Select("cert.employee_id,cert.name,cert.vendor_brand,cert.expire_date").
 		Joins("JOIN hr_employee_archives a ON a.id=cert.employee_id AND a.status='active' AND cert.expire_date IS NOT NULL AND cert.category='原厂认证' AND (cert.issue_date IS NULL OR cert.issue_date<=current_date)")
@@ -308,9 +330,10 @@ func (m module) radar(c *gin.Context) {
 	err := db.Order("cert.expire_date,cert.id").Find(&rows).Error
 	now := time.Now().In(time.FixedZone("CST", 8*3600))
 	for i, r := range rows {
-		rows[i].DaysLeft, rows[i].Warning = expiryWarning(now, r.ExpireDate)
+		rows[i].DaysLeft, rows[i].Warning = expiryWarning(now, r.ExpireDate, rules)
+		rows[i].Critical = rows[i].DaysLeft >= 0 && rows[i].DaysLeft <= rules.CertExpiryCriticalDays
 	}
-	advice(c, rows, "在职员工原厂证书在到期前 120 天内预警，负数表示已过期", err)
+	advice(c, rows, fmt.Sprintf("在职员工原厂证书在到期前 %d 天内预警，负数表示已过期", rules.CertExpiryWarnDays), err)
 }
 
 // 客户与在途商机都在当前用户可见范围内时，才使用商机品牌匹配接棒人的有效认证。

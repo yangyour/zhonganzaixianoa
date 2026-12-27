@@ -93,6 +93,11 @@ VALUES ('msp','msp','ka','甲','咨询','一般','closed','王海洋','inbound',
 	check("KPI_EFFECTIVE_FOLLOW", q, 1, follow)
 	check("KPI_NEW_PROJECTS", q, 2, "proj", "proposal")
 	check("KPI_REPORT_ONTIME", "2024-01", 100.0/23, "first", "late")
+	if err := db.Exec(`CREATE TABLE sys_work_calendar_days(work_date date PRIMARY KEY,day_type text);
+ INSERT INTO sys_work_calendar_days VALUES('2024-01-02','HOLIDAY'),('2024-01-06','WORKDAY')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	check("KPI_REPORT_ONTIME", "2024-01", 200.0/23, "first", "weekend")
 	check("KPI_PRESALES_TECH_OK", q, 100.0/3, "early", "proj", "proposal")
 	check("KPI_PRESALES_WIN_AMT", q, 4, "c1", "c2")
 	check("KPI_PRESALES_DOC", q, 2, "a", "c")

@@ -2,10 +2,12 @@ package delivery
 
 import (
 	"slices"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	ruleconfig "zhonganoa-server/internal/modules/analytics"
 	"zhonganoa-server/internal/shared"
 )
 
@@ -33,7 +35,11 @@ func DispatchApprovedContract(tx *gorm.DB, deps *shared.Deps, contractID string)
 	if err := contractTeam(tx, &in, true); err != nil {
 		return err
 	}
-	o := newOrder(in, &shared.AuthUser{ID: c.OwnerID, DeptID: c.DeptID})
+	rules, err := loadRules(tx)
+	if err != nil {
+		return err
+	}
+	o := rules.newOrder(in, &shared.AuthUser{ID: c.OwnerID, DeptID: c.DeptID})
 	return createOrder(tx, &o)
 }
 
@@ -45,6 +51,15 @@ func hasDelivery(tx *gorm.DB, contractID string) (bool, error) {
 }
 
 func createOrder(tx *gorm.DB, o *order) error {
+	kind := "delivery_order"
+	if o.OrderType == "POC_TEST" {
+		kind = "test_order"
+	}
+	number, err := ruleconfig.NextBusinessNumber(tx, kind, o.OrderNo, time.Now())
+	if err != nil {
+		return err
+	}
+	o.OrderNo = number
 	if o.ContractID == "" {
 		return tx.Create(o).Error
 	}

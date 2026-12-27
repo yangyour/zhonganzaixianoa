@@ -52,8 +52,13 @@ type extraction struct {
 }
 
 type Ticket struct {
-	ID       string `json:"id" gorm:"primaryKey"`
-	TicketNo string `json:"ticketNo" gorm:"uniqueIndex"`
+	ID                  string     `json:"id" gorm:"primaryKey"`
+	TicketNo            string     `json:"ticketNo" gorm:"uniqueIndex"`
+	ResponseDeadlineAt  *time.Time `json:"responseDeadlineAt"`
+	ResolveDeadlineAt   *time.Time `json:"resolveDeadlineAt"`
+	FirstRespondedAt    *time.Time `json:"firstRespondedAt"`
+	SLAStatus           string     `json:"slaStatus" gorm:"-"`
+	SLARemainingMinutes int        `json:"slaRemainingMinutes" gorm:"-"`
 	TicketInput
 	WarrantyStatus   string     `json:"warrantyStatus"`
 	ServiceEnd       *date      `json:"serviceEnd" gorm:"type:date"`

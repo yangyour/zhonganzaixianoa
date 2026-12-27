@@ -85,10 +85,15 @@ func (m module) archivePerformance(c *gin.Context) {
 	res := m.db(c).Exec("UPDATE hr_annual_growth_records SET archived_at=? WHERE year=? AND archived_at IS NULL", time.Now(), in.Year)
 	result(c, gin.H{"archived": true, "year": in.Year, "archivedCount": res.RowsAffected}, changed(res))
 }
-func upsertScores(tx *gorm.DB, id string, scores []float64) error {
-	return changed(tx.Exec(`INSERT INTO hr_competency_assessments(id,employee_id,year,dimensions,composite_score)
+func upsertScores(tx *gorm.DB, id string, scores []float64) (float64, error) {
+	rules, err := loadHR(tx)
+	if err != nil {
+		return 0, err
+	}
+	score := rules.composite(scores)
+	return score, changed(tx.Exec(`INSERT INTO hr_competency_assessments(id,employee_id,year,dimensions,composite_score)
         VALUES(?,?,?,?,?) ON CONFLICT(employee_id,year) DO UPDATE SET dimensions=excluded.dimensions,composite_score=excluded.composite_score`,
-		uuid.NewString(), id, time.Now().Year(), asJSON(scores), average(scores)))
+		uuid.NewString(), id, time.Now().Year(), asJSON(scores), score))
 }
 func (m module) saveScores(c *gin.Context, body map[string]any) {
 	scores, err := fiveScores(body["scores"])
@@ -97,15 +102,18 @@ func (m module) saveScores(c *gin.Context, body map[string]any) {
 		return
 	}
 	id := c.Param("id")
+	var composite float64
 	err = m.db(c).Transaction(func(tx *gorm.DB) error {
 		note, _ := body["note"].(string)
 		action, _ := body["developmentAction"].(string)
 		if e := changed(tx.Exec("UPDATE hr_employee_archives SET evaluator_note=?,development_action=? WHERE id=? AND status='active'", note, action, id)); e != nil {
 			return e
 		}
-		return upsertScores(tx, id, scores)
+		var e error
+		composite, e = upsertScores(tx, id, scores)
+		return e
 	})
-	result(c, gin.H{"empId": id, "savedAt": time.Now().UTC(), "compositeScore": average(scores)}, err)
+	result(c, gin.H{"empId": id, "savedAt": time.Now().UTC(), "compositeScore": composite}, err)
 }
 func (m module) addContribution(c *gin.Context) {
 	var in struct {

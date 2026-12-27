@@ -20,8 +20,10 @@ const contractFields = `c.id,c.contract_no,coalesce(sealed_at,c.created_at)::dat
 const reportJoin = `syn_daily_reports r ON r.owner_id=e.uid AND r.report_date BETWEEN e.first_day AND e.last_day`
 
 // 日报按工作日计。缺报日保留在分母，穿透只返回真实单据，每天取最早提交的一条。
+const weekdayFilter = "extract(isodow FROM d.day)<=5"
+const calendarFilter = `coalesce((SELECT day_type='WORKDAY' FROM sys_work_calendar_days WHERE work_date=d.day::date),` + weekdayFilter + `)`
 const workdayJoin = `LATERAL generate_series(e.first_day::timestamp,
- least(e.last_day,current_date)::timestamp,interval '1 day') d(day) ON extract(isodow FROM d.day)<=5
+ least(e.last_day,current_date)::timestamp,interval '1 day') d(day) ON ` + weekdayFilter + `
  LEFT JOIN LATERAL (
    SELECT id,plan_content,report_date,created_at FROM syn_daily_reports
    WHERE owner_id=e.uid AND report_date=d.day::date ORDER BY created_at,id LIMIT 1
@@ -191,6 +193,9 @@ func (m module) collect(db *gorm.DB, rows []evaluation, detail bool) error {
 		if !ready {
 			continue
 		}
+		if s.code == "KPI_REPORT_ONTIME" && available["sys_work_calendar_days"] {
+			s.join = strings.Replace(workdayJoin, weekdayFilter, calendarFilter, 1)
+		}
 		allowed[s.table] = true
 		active[s.code] = true
 		parts = append(parts, fmt.Sprintf("SELECT e.id,'%s',%s FROM (SELECT * FROM periods WHERE code='%s') e JOIN %s", s.table, s.fields, s.code, s.join))
@@ -250,6 +255,10 @@ func (m module) collect(db *gorm.DB, rows []evaluation, detail bool) error {
 	if err = db.Raw(query, string(data)).Scan(&result).Error; err != nil {
 		return err
 	}
+	rules := kpiRules{MaxUncappedRatePct: 130}
+	if err := LoadBusinessRule(db, "kpi", &rules); err != nil {
+		return err
+	}
 	for _, v := range result {
 		r := byID[v.ID]
 		r.ActualValue = v.Actual
@@ -258,14 +267,7 @@ func (m module) collect(db *gorm.DB, rows []evaluation, detail bool) error {
 		if r.MetricCode == "KPI_CONTRACT_SIGNED" || r.MetricCode == "KPI_STRATEGIC_SIGNED" {
 			actual /= 10000
 		}
-		rate := math.Max(0, divide(actual, r.Target))
-		if r.MetricCode == "KPI_NET_MARGIN" && r.Baseline != nil && actual < *r.Baseline {
-			rate = 0
-		}
-		if r.Capped {
-			rate = math.Min(1, rate)
-		}
-		r.Score = math.Round(rate*float64(r.Weight)*100) / 100
+		r.Score = rules.score(r, actual)
 		if detail {
 			if err := json.Unmarshal([]byte(v.Records), &r.EvidenceRecords); err != nil {
 				return err
@@ -293,4 +295,24 @@ func (m module) collect(db *gorm.DB, rows []evaluation, detail bool) error {
 		}
 	}
 	return nil
+}
+
+type kpiRules struct {
+	EnforceBaselineFloor bool
+	MaxUncappedRatePct   float64
+}
+
+func (rules kpiRules) score(r *evaluation, actual float64) float64 {
+	if (rules.EnforceBaselineFloor || r.MetricCode == "KPI_NET_MARGIN") && r.Baseline != nil && actual < *r.Baseline {
+		return 0
+	}
+	rate := math.Max(0, divide(actual, r.Target))
+	limit := rules.MaxUncappedRatePct / 100
+	if limit <= 0 {
+		limit = 1.3
+	}
+	if r.Capped {
+		limit = 1
+	}
+	return math.Round(math.Min(limit, rate)*float64(r.Weight)*100) / 100
 }

@@ -2,7 +2,7 @@ package hrai
 
 import (
 	"encoding/json"
-	"math"
+
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"zhonganoa-server/internal/modules/analytics"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -49,13 +50,6 @@ func fiveScores(v any) ([]float64, error) {
 		out[i] = n
 	}
 	return out, nil
-}
-func average(scores []float64) float64 {
-	var sum float64
-	for _, v := range scores {
-		sum += v
-	}
-	return math.Round(sum*100/float64(len(scores))) / 100
 }
 
 var stages = []string{"简历初筛", "HR沟通", "业务一面", "业务二面", "Offer待入职", "已入职"}
@@ -188,9 +182,13 @@ func provision(tx *gorm.DB, id, username, hash string, person candidate, salary 
 	if role != "" {
 		roles = append(roles, "role:"+role)
 	}
+	employeeNo, err := analytics.NextBusinessNumber(tx, "employee_no", "EMP-"+strings.ToUpper(strings.TrimPrefix(id, "user:")[:12]), time.Now())
+	if err != nil {
+		return err
+	}
 	if e := tx.Exec(`INSERT INTO sys_users(id,username,password_hash,name,dept_id,dept_name,title,role_ids,employee_no)
         VALUES(?,?,?,?,?,coalesce((SELECT name FROM sys_depts WHERE id=?),''),?,?::jsonb,?)`,
-		id, strings.TrimSpace(username), hash, person.Name, person.DeptID, person.DeptID, person.Title, asJSON(roles), "EMP-"+strings.ToUpper(strings.TrimPrefix(id, "user:")[:12])).Error; e != nil {
+		id, strings.TrimSpace(username), hash, person.Name, person.DeptID, person.DeptID, person.Title, asJSON(roles), employeeNo).Error; e != nil {
 		return e
 	}
 	return createArchive(tx, id, person, salary)
@@ -296,7 +294,7 @@ func (m module) createEmployee(c *gin.Context, body map[string]any) {
 			if e != nil {
 				return e
 			}
-			if e = upsertScores(tx, id, scores); e != nil {
+			if _, e = upsertScores(tx, id, scores); e != nil {
 				return e
 			}
 		}

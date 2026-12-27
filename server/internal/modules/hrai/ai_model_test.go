@@ -86,7 +86,9 @@ func TestCustomModelChat(t *testing.T) {
 	status := 200
 	reply := func(tip string) string { return fmt.Sprintf(`{"choices":[{"message":{"content":%q}}]}`, tip) }
 	data := reply(intro)
-	expected := "prepare_expense_documents"
+	const prompt = "按差旅专员的口吻回答"
+	admin("PUT", "/ai/agents/agent-personal", `{"name":"差旅助手","systemPrompt":"按差旅专员的口吻回答"}`, 200)
+	expected := "出差报销"
 	calls := 0
 	transport := embeddingTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
@@ -98,15 +100,18 @@ func TestCustomModelChat(t *testing.T) {
 			Messages []struct{ Role, Content string }
 		}
 		body, err := io.ReadAll(r.Body)
-		if err != nil || json.Unmarshal(body, &in) != nil || len(in.Messages) != 2 || in.Model != "qa-model" || in.Messages[1].Content != expected {
-			t.Fatal("unapproved intent")
+		if err != nil || json.Unmarshal(body, &in) != nil || len(in.Messages) != 2 || in.Model != "qa-model" || in.Messages[0].Role != "system" || !strings.Contains(in.Messages[0].Content, prompt) || in.Messages[1].Role != "user" || !strings.Contains(in.Messages[1].Content, expected) {
+			t.Fatal("missing agent instructions or question")
 		}
-		for _, s := range []string{key, "出差报销", "隐私记录", "内部测试正文", "汇总交付风险", "测试甲方", "测试项目", "987654", "user:", "wrong.invalid", "ignored"} {
+		if expected == "出差报销" && !strings.Contains(in.Messages[1].Content, "内部测试正文") {
+			t.Fatal("missing authorized knowledge")
+		}
+		for _, s := range []string{key, "隐私记录", "13800138000", "测试甲方", "测试项目", "987654", "user:", "wrong.invalid", "ignored"} {
 			if strings.Contains(string(body), s) {
 				t.Fatal("payload leaked private material")
 			}
 		}
-		if deadline, ok := r.Context().Deadline(); !ok || time.Until(deadline) > 3*time.Second {
+		if deadline, ok := r.Context().Deadline(); !ok || time.Until(deadline) > 30*time.Second {
 			t.Fatal("timeout missing")
 		}
 		if status == 0 {
@@ -134,13 +139,15 @@ func TestCustomModelChat(t *testing.T) {
 	if !strings.Contains(got, intro) || !strings.Contains(got, "内部测试正文") || !strings.Contains(got, `"mode":"custom_api"`) {
 		t.Fatal("missing suggestion or original source")
 	}
-	expected = "review_delivery_risks"
+	expected = "汇总交付风险"
 	got = chat(`{"message":"汇总交付风险"}`, 200, 1)
 	if !strings.Contains(got, "project_alert_cards") || !strings.Contains(got, "live_aggregate") {
 		t.Fatal("lost local project card")
 	}
-	expected = "prepare_expense_documents"
 	chat(`{"message":"出差报销 测试甲方"}`, 200, 0)
+	expected = "如何整理行程说明"
+	chat(`{"message":"如何整理行程说明 13800138000"}`, 200, 1)
+	expected = "出差报销"
 	chat(`{"message":"他人薪资"}`, 403, 0)
 	chat(`{"message":"其他人的客户"}`, 403, 0)
 	chat(`{"agentId":"unknown","message":"出差报销"}`, 403, 0)
@@ -162,7 +169,7 @@ func TestCustomModelChat(t *testing.T) {
 	if e := db.Table("ai_call_ledgers").Where("mode='custom_fallback'").Count(&count).Error; e != nil || count != 8 {
 		t.Fatal("fallback ledger")
 	}
-	if e := db.Table("ai_call_ledgers").Where("mode='custom_api'").Count(&count).Error; e != nil || count != 2 {
+	if e := db.Table("ai_call_ledgers").Where("mode='custom_api'").Count(&count).Error; e != nil || count != 3 {
 		t.Fatal("success ledger")
 	}
 	admin("PUT", path, `{"mode":"local_rag"}`, 200)
@@ -219,7 +226,7 @@ func testConfiguredModelPG(t *testing.T, d *shared.Deps, admin func(string, stri
 		calls++
 		var req struct{ Messages []struct{ Content string } }
 		if r.URL.String() != endpoint || r.Header.Get("Authorization") != "Bearer "+key ||
-			json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Messages) != 2 || req.Messages[1].Content != "prioritize_approvals" {
+			json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Messages) != 2 || req.Messages[1].Content != "我的待办" {
 			t.Fatal("unexpected model request")
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"可按紧急程度安排处理顺序。"}}]}`))}, nil

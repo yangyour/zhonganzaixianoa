@@ -103,8 +103,14 @@ func (h handler) list(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	rules, err := loadRules(h.DB.WithContext(c.Request.Context()))
+	if err != nil {
+		fail(c, err)
+		return
+	}
 	data := make([]orderView, len(rows))
 	for i, o := range rows {
+		rules.currentGrade(&o)
 		data[i] = h.view(shared.CurrentUser(c), o)
 	}
 	if c.Param("id") != "" {
@@ -181,7 +187,11 @@ func (h handler) edit(c *gin.Context) {
 			if in.IsIronTriangle != nil {
 				o.IsIronTriangle = *in.IsIronTriangle
 			}
-			o.GradeLevel = ComputeDeliveryGrade(o.ContractAmount, o.IsIronTriangle)
+			rules, err := loadRules(tx)
+			if err != nil {
+				return err
+			}
+			o.GradeLevel = ComputeDeliveryGrade(o.ContractAmount, o.IsIronTriangle, rules.GradeThresholdsWan)
 		}
 		err := tx.Model(o).Select("ServiceProviderType", "HandoverSummary", "ContractAmount", "IsIronTriangle", "GradeLevel", "UpdatedAt").Updates(o).Error
 		updated = *o
@@ -250,7 +260,11 @@ func (h handler) create(c *gin.Context) {
 		if err := h.resolveLinks(tx, u, &in.OrderInput); err != nil {
 			return err
 		}
-		o = newOrder(in.OrderInput, u)
+		rules, err := loadRules(tx)
+		if err != nil {
+			return err
+		}
+		o = rules.newOrder(in.OrderInput, u)
 		if in.Title != "" {
 			o.HandoverSummary["title"] = strings.TrimSpace(in.Title)
 		}
@@ -305,7 +319,24 @@ func (h handler) checklist(c *gin.Context) {
 	}
 	var updated map[string]bool
 	err := h.change(c, "checklist", func(tx *gorm.DB, o *order) error {
-		if !slices.Contains(required[o.OrderType][o.PMPStage], in.Key) {
+		rules, err := loadRules(tx)
+		if err != nil {
+			return err
+		}
+		valid := slices.Contains(rules.keys(o.OrderType, o.PMPStage, false), in.Key)
+		// 在途单据允许补勾新设的前序必做项，不能撤销已通过阶段的检查。
+		if !valid && *in.Checked && !o.Checklist[in.Key] {
+			for _, stage := range stages {
+				if stage == o.PMPStage {
+					break
+				}
+				if slices.Contains(rules.keys(o.OrderType, stage, true), in.Key) {
+					valid = true
+					break
+				}
+			}
+		}
+		if !valid {
 			return inputError("请选择有效的检查项")
 		}
 		if o.Checklist == nil {
@@ -400,16 +431,17 @@ func (h handler) advance(c *gin.Context) {
 				return err
 			}
 		}
-		var err error
-		next, err = o.nextStage(enabled)
+		rules, err := loadRules(tx)
+		if err != nil {
+			return err
+		}
+		rules.currentGrade(o)
+		next, err = rules.nextStage(o, enabled)
 		if err != nil {
 			return err
 		}
 		if in.ToStage != "" && in.ToStage != next {
 			return inputError("请按顺序推进")
-		}
-		if previous == "复核" && o.OrderType == "DELIVERY" && o.ApprovalStatus != "" && o.ApprovalStatus != "NOT_SUBMITTED" && o.ApprovalStatus != "APPROVED" {
-			return inputError("请先完成交付复核审批")
 		}
 		if next == "完成" && o.OrderType == "DELIVERY" && o.ContractID != "" {
 			if err := commerce.CompleteDelivery(tx, h.Deps, o.ContractID, o.CustomerID); err != nil {
@@ -419,7 +451,7 @@ func (h handler) advance(c *gin.Context) {
 				return err
 			}
 		}
-		return tx.Model(o).Update("pmp_stage", next).Error
+		return tx.Model(o).Updates(map[string]any{"pmp_stage": next, "grade_level": o.GradeLevel}).Error
 	})
 	if err != nil {
 		fail(c, err)

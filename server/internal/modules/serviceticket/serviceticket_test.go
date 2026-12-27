@@ -119,6 +119,10 @@ func fixture(t *testing.T) *shared.Deps {
 		must(t, e)
 		exec(string(source))
 		exec(string(source))
+		sla, e := os.ReadFile("../../../migrations/055_delivery_sla_crm_rules.sql")
+		must(t, e)
+		exec(string(sla))
+		exec(string(sla))
 		var count int64
 		must(t, db.Model(&Ticket{}).Count(&count).Error)
 		if count != 1 {

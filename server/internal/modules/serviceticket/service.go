@@ -83,6 +83,7 @@ func extract(text string) extraction {
 }
 
 func (t *Ticket) reminders() {
+	t.updateSLA(time.Now())
 	t.WarrantyExpired = t.WarrantyStatus == "已过保"
 	t.SuggestRenewal = t.WarrantyExpired
 }
@@ -206,11 +207,6 @@ func (s service) draft(db *gorm.DB, u *shared.AuthUser, in screenshot) (Ticket, 
 }
 
 var validHash = regexp.MustCompile("^[0-9a-f]{64}$")
-
-func insertTicket(db *gorm.DB, t *Ticket, id string) error {
-	t.ID, t.TicketNo, t.Status = id, "400-"+strings.ToUpper(strings.ReplaceAll(id, "-", "")), "待受理"
-	return db.Create(t).Error
-}
 
 func (s service) existing(db *gorm.DB, u *shared.AuthUser, in screenshot) (Ticket, error) {
 	var t Ticket
@@ -491,5 +487,6 @@ func (s service) convertMSP(db *gorm.DB, u *shared.AuthUser, id, customerID stri
 		}
 		return insertTicket(tx, &t, ticketID)
 	})
+	t.reminders()
 	return t, err
 }

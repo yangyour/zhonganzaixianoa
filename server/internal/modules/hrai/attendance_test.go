@@ -101,6 +101,11 @@ func TestAttendancePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(string(migration))
+	calendar, err := os.ReadFile("../../../migrations/056_calendar_kpi_hr_ai_config.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(string(calendar))
 	run(`CREATE TABLE hr_attendance_monthly(id text PRIMARY KEY,employee_id text,month date,days numeric(4,1));
     INSERT INTO hr_attendance_monthly VALUES ('a','onsite-a','2028-02-01',19.5),('b','onsite-b','2028-02-01',22);
     INSERT INTO syn_daily_reports(id,owner_id,owner_name,dept_id,dept_name,report_date,report_month,work_type,work_mode,status,plan_content)

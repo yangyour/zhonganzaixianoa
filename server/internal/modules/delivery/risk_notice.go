@@ -32,9 +32,13 @@ func (h handler) riskNotice(tx *gorm.DB, o *order, r risk, actor *shared.AuthUse
 	if o.ContractID != "" {
 		candidatesFor = candidatesFor.Or("id IN (?)", tx.Table("com_sales_contracts").Select("owner_id").Where("id=? AND customer_id=?", o.ContractID, o.CustomerID))
 	}
-	candidatesFor = candidatesFor.Or(`title IN ('交付总监','交付经理','售后总监','售后经理')
+	rules, err := loadRules(tx)
+	if err != nil {
+		return err
+	}
+	candidatesFor = candidatesFor.Or(`title IN ?
  OR jsonb_exists_any(role_ids,ARRAY['SYS251229094708954','SYS251229094723585'])
- OR id=(SELECT manager_id FROM sys_users WHERE id=? AND status='active' AND manager_id<>'')`, o.TechLeadID)
+ OR id=(SELECT manager_id FROM sys_users WHERE id=? AND status='active' AND manager_id<>'')`, rules.RiskNoticeTitles, o.TechLeadID)
 	if err := tx.Table("sys_users").Select("id,username,name,dept_id,dept_name,manager_id,role_ids,role_name,is_admin,is_dept_lead,data_scope").
 		Where("status='active'").Where(candidatesFor).
 		Order("id").Find(&candidates).Error; err != nil {

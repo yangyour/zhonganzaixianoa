@@ -9,6 +9,8 @@ import (
 
 func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	m := module{deps}
+	r.GET("/rules/public/calendar", m.calendar)
+	r.PUT("/admin/rules/calendar", m.calendar)
 	group := func(prefix, feature string) *gin.RouterGroup {
 		return r.Group(prefix, func(c *gin.Context) {
 			u := shared.CurrentUser(c)

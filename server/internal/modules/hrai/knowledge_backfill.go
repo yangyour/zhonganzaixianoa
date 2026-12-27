@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -19,7 +20,7 @@ func (m module) backfillLocalKnowledge() {
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 	defer cancel()
 	// 历史知识只能发往宿主机固定地址。禁用代理和跳转，也不读取自定义模型地址。
-	client := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := localVectorClient()
 	defer client.CloseIdleConnections()
 	selected, updated, err := m.fillMissingEmbeddings(ctx, client)
 	if err != nil || selected > 0 {
@@ -34,11 +35,30 @@ func (m module) fillMissingEmbeddings(ctx context.Context, client *http.Client) 
 	if !db.Migrator().HasColumn(table, "embedding") {
 		return 0, 0, nil
 	}
+	return m.fillBatch(ctx, client, db, nil)
+}
+
+func localVectorClient() *http.Client {
+	return &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+func (m module) fillBatch(ctx context.Context, client *http.Client, db *gorm.DB, after *string) (int, int, error) {
+	const table = "ai_knowledge_entries"
 	var entries []struct{ ID, Title, Content string }
-	if err := db.Table(table).Select("id,title,content").
-		Where("embedding IS NULL AND trim(title)<>'' AND trim(content)<>''").
-		Order("created_at,id").Limit(knowledgeBackfillLimit).Find(&entries).Error; err != nil {
+	q := db.Table(table).Select("id,title,content").Where("embedding IS NULL AND trim(title)<>'' AND trim(content)<>''")
+	if after == nil {
+		q = q.Order("created_at,id")
+	} else {
+		if *after != "" {
+			q = q.Where("id>?", *after)
+		}
+		q = q.Order("id")
+	}
+	if err := q.Limit(knowledgeBackfillLimit).Find(&entries).Error; err != nil {
 		return 0, 0, err
+	}
+	if after != nil && len(entries) > 0 {
+		*after = entries[len(entries)-1].ID
 	}
 	updated := 0
 	for _, kb := range entries {
@@ -62,4 +82,43 @@ func (m module) fillMissingEmbeddings(ctx context.Context, client *http.Client) 
 		updated += int(res.RowsAffected)
 	}
 	return len(entries), updated, ctx.Err()
+}
+
+type reindexResult struct {
+	Processed int   `json:"processed"`
+	Failed    int   `json:"failed"`
+	Remaining int64 `json:"remaining"`
+}
+
+func (m module) reindexKnowledge(c *gin.Context) {
+	client := localVectorClient()
+	defer client.CloseIdleConnections()
+	stats, err := m.reindex(c.Request.Context(), client)
+	result(c, stats, err)
+}
+
+func (m module) reindex(ctx context.Context, client *http.Client) (reindexResult, error) {
+	db := m.DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard})
+	var stats reindexResult
+	q := db.Table("ai_knowledge_entries")
+	if !db.Migrator().HasColumn("ai_knowledge_entries", "embedding") {
+		err := q.Count(&stats.Remaining).Error
+		stats.Failed = int(stats.Remaining)
+		return stats, err
+	}
+	// 按主键翻页，向量服务失败或内容已变更的记录不会卡住后续批次。
+	after := ""
+	for {
+		n, updated, err := m.fillBatch(ctx, client, db, &after)
+		if err != nil {
+			return stats, err
+		}
+		stats.Processed += updated
+		stats.Failed += n - updated
+		if n < knowledgeBackfillLimit {
+			break
+		}
+	}
+	err := q.Where("embedding IS NULL").Count(&stats.Remaining).Error
+	return stats, err
 }

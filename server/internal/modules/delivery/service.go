@@ -15,13 +15,17 @@ import (
 	"zhonganoa-server/internal/shared"
 )
 
-func ComputeDeliveryGrade(amount float64, isIronTriangle bool) string {
+func ComputeDeliveryGrade(amount float64, isIronTriangle bool, thresholds ...gradeThresholds) string {
+	limits := defaultRules().GradeThresholdsWan
+	if len(thresholds) > 0 && thresholds[0].SS > thresholds[0].S && thresholds[0].S > thresholds[0].A && thresholds[0].A > 0 {
+		limits = thresholds[0]
+	}
 	switch {
-	case amount >= 2000000:
+	case amount >= limits.SS*10000:
 		return "SS"
-	case amount >= 1000000:
+	case amount >= limits.S*10000:
 		return "S"
-	case amount >= 500000 || isIronTriangle:
+	case amount >= limits.A*10000 || isIronTriangle:
 		return "A"
 	default:
 		return "标准"
@@ -60,7 +64,9 @@ type inputError string
 
 func (e inputError) Error() string { return string(e) }
 
-func newOrder(in OrderInput, u *shared.AuthUser) order {
+func newOrder(in OrderInput, u *shared.AuthUser) order { return defaultRules().newOrder(in, u) }
+
+func (r deliveryRules) newOrder(in OrderInput, u *shared.AuthUser) order {
 	if in.Collaborators == nil {
 		in.Collaborators = []string{}
 	}
@@ -73,10 +79,10 @@ func newOrder(in OrderInput, u *shared.AuthUser) order {
 		prefix = "XMCS"
 	}
 	o := order{ID: id, OrderNo: prefix + "-" + time.Now().Format("20060102") + "-" + strings.ToUpper(id[:8]+id[9:13]),
-		OrderInput: in, OwnerID: u.ID, DeptID: u.DeptID, GradeLevel: ComputeDeliveryGrade(in.ContractAmount, in.IsIronTriangle),
+		OrderInput: in, OwnerID: u.ID, DeptID: u.DeptID, GradeLevel: ComputeDeliveryGrade(in.ContractAmount, in.IsIronTriangle, r.GradeThresholdsWan),
 		PMPStage: stages[0], Checklist: map[string]bool{}, KCPGates: map[string]bool{}}
-	for _, keys := range required[in.OrderType] {
-		for _, key := range keys {
+	for _, stage := range stages[:3] {
+		for _, key := range r.keys(in.OrderType, stage, false) {
 			o.Checklist[key] = false
 		}
 	}
@@ -87,19 +93,26 @@ func newOrder(in OrderInput, u *shared.AuthUser) order {
 }
 
 func (o *order) nextStage(ironEnabled bool) (string, error) {
+	return defaultRules().nextStage(o, ironEnabled)
+}
+
+func (rules deliveryRules) nextStage(o *order, ironEnabled bool) (string, error) {
 	index := slices.Index(stages, o.PMPStage)
 	if index < 0 || index+1 >= len(stages) || required[o.OrderType] == nil {
 		return "", inputError("当前阶段无法推进")
 	}
 	for _, stage := range stages[:index+1] {
-		for _, key := range required[o.OrderType][stage] {
+		for _, key := range rules.keys(o.OrderType, stage, true) {
 			if !o.Checklist[key] {
 				return "", inputError("请先完成" + stage + "阶段的必做项")
 			}
 		}
 	}
 	next := stages[index+1]
-	priority := o.IsIronTriangle || o.GradeLevel == "SS" || o.GradeLevel == "S" || o.GradeLevel == "A"
+	priority := rules.needsKCP(o)
+	if next == "推送" && o.OrderType == "DELIVERY" && o.ApprovalStatus != "APPROVED" && (rules.RequireReviewApprovalBeforePush || o.ApprovalStatus != "" && o.ApprovalStatus != "NOT_SUBMITTED") {
+		return "", inputError("请先完成交付复核审批")
+	}
 	if gate := gateBefore[next]; o.OrderType == "DELIVERY" && gate != "" && ironEnabled && priority && !o.KCPGates[gate] {
 		return "", inputError("请先通过 " + strings.ToUpper(gate) + " 评审")
 	}

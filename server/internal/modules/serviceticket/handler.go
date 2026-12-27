@@ -134,6 +134,7 @@ func list[T any](s service, order string) gin.HandlerFunc {
 func readScreenshot(c *gin.Context) (screenshot, bool) {
 	var req struct {
 		screenshot
+		Priority    string `json:"priority"`
 		Msg         string `json:"msg_id"`
 		Chat        string `json:"chat_id"`
 		SN          string `json:"sn_code"`
@@ -157,6 +158,9 @@ func readScreenshot(c *gin.Context) (screenshot, bool) {
 	}
 	if req.SNCode == "" {
 		req.SNCode = req.SN
+	}
+	if req.Severity == "" {
+		req.Severity = req.Priority
 	}
 	return req.screenshot, true
 }
@@ -275,6 +279,10 @@ func (s service) advance(c *gin.Context) {
 			if in.Status != next {
 				return inputError("请按顺序推进工单")
 			}
+			if t.Status == "待受理" && t.FirstRespondedAt == nil {
+				now := time.Now()
+				t.FirstRespondedAt = &now
+			}
 			t.Status = next
 		} else if in.WorkHours == nil && in.AssigneeID == "" && in.AssigneeName == "" {
 			return inputError("请指定负责人、工时或下一阶段")
@@ -296,7 +304,7 @@ func (s service) advance(c *gin.Context) {
 			now := time.Now()
 			t.ClosedAt = &now
 		}
-		return tx.Model(&t).Select("status", "work_hours", "assignee_id", "assignee_name", "closed_at").Updates(&t).Error
+		return tx.Model(&t).Select("status", "work_hours", "assignee_id", "assignee_name", "closed_at", "first_responded_at").Updates(&t).Error
 	})
 	t.reminders()
 	s.done(c, t.ID, t, err)
@@ -424,16 +432,22 @@ func (s service) replyWecom(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
 	defer cancel()
 	db = db.WithContext(ctx)
-	update := db.Model(&r).Where("push_status = ?", "待投递").Update("push_status", status)
-	if update.Error != nil {
-		fail(c, update.Error)
-		return
-	}
-	if update.RowsAffected == 0 {
-		if err := db.Where("id=?", r.ID).Take(&r).Error; err != nil {
-			fail(c, err)
-			return
+	err := db.Transaction(func(tx *gorm.DB) error {
+		update := tx.Model(&r).Where("push_status = ?", "待投递").Update("push_status", status)
+		if update.Error != nil {
+			return update.Error
 		}
+		if update.RowsAffected == 0 {
+			return tx.Where("id=?", r.ID).Take(&r).Error
+		}
+		if status == "已回推" {
+			return recordDelivered(tx, r.TicketID)
+		}
+		return nil
+	})
+	if err != nil {
+		fail(c, err)
+		return
 	}
 	if s.deps.Audit != nil {
 		s.deps.Audit.Record(ctx, u, "serviceticket", c.Request.Method+" "+c.FullPath(), r.ID, gin.H{"pushStatus": r.PushStatus}, c.ClientIP())
@@ -617,7 +631,13 @@ func (s service) receipt(c *gin.Context) {
 		if row.PushStatus == "已回推" || row.PushStatus == status {
 			return nil
 		}
-		return tx.Model(&row).Update("push_status", status).Error
+		if err := tx.Model(&row).Update("push_status", status).Error; err != nil {
+			return err
+		}
+		if status == "已回推" {
+			return recordDelivered(tx, row.TicketID)
+		}
+		return nil
 	})
 	s.done(c, in.ReplyID, gin.H{"replyId": row.ID, "pushStatus": row.PushStatus}, err)
 }

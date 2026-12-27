@@ -231,6 +231,7 @@ func TestPostgres(t *testing.T) {
 	migrate("015_hr_ai_erp")
 	migrate("023_hr_lifecycle_talent")
 	migrate("023_hr_lifecycle_talent")
+	migrate("056_calendar_kpi_hr_ai_config")
 	migrate("025_commerce_fulfillment")
 	migrate("037_hrai_purchase_finance")
 	migrate("037_hrai_purchase_finance")

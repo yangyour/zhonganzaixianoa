@@ -137,11 +137,21 @@ func TestConfiguredTicketGateways(t *testing.T) {
 	retry := fmt.Sprintf(`{"text":"已受理","replyId":%q}`, replyID.Load())
 	send(path, retry, "", 202)
 	send(path, retry, "", 202)
+	var pending Ticket
+	must(t, d.DB.Where("id=?", ticket.ID).Take(&pending).Error)
+	if pending.FirstRespondedAt != nil {
+		t.Fatal("queue acceptance was counted as delivery")
+	}
 	receipt := fmt.Sprintf(`{"replyId":%q,"chatId":"chat","ticketId":%q,"delivered":true}`, replyID.Load(), ticket.ID)
 	send("/wecom/receipt", receipt, "wrong", 401)
 	send("/wecom/receipt", strings.Replace(receipt, `"chat"`, `"other"`, 1), sign, 404)
 	send("/wecom/receipt", receipt, sign, 200)
 	send("/wecom/receipt", strings.Replace(receipt, "true", "false", 1), sign, 200)
+	var delivered Ticket
+	must(t, d.DB.Where("id=?", ticket.ID).Take(&delivered).Error)
+	if delivered.FirstRespondedAt == nil {
+		t.Fatal("missing first response on confirmed delivery")
+	}
 	if result[reply](t, send(path, retry, "", 200)).PushStatus != "已回推" || replies.Load() != 2 {
 		t.Fatal("duplicate send or invalid receipt")
 	}
