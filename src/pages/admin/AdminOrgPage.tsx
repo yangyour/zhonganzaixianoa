@@ -892,7 +892,7 @@ export const AdminOrgPage: React.FC = () => {
         footer={
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
             <div className="text-xs text-slate-400">
-              {editingUser ? `入职日期：${editingUser.joinDate || '-'}` : '默认初始密码将在创建后生效'}
+              {editingUser ? `入职日期：${editingUser.joinDate || '-'}` : '创建后可通过“重置密码”设置登录密码'}
             </div>
             <div className="ml-auto flex items-center gap-2">
               <button
@@ -1087,15 +1087,21 @@ export const AdminOrgPage: React.FC = () => {
         {resetResult && (
           <div className="space-y-3 text-xs">
             <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
-              <span className="font-medium text-[#0F8A5F]">新临时密码已生效</span>
-              <CodeChip
-                value={resetResult.temporaryPassword}
-                onCopied={() => pushToast('临时密码已复制', 'success')}
-              />
+              <span className="font-medium text-[#0F8A5F]">
+                {resetResult.temporaryPassword ? '临时密码已生效' : '新密码已生效'}
+              </span>
+              {resetResult.temporaryPassword && (
+                <CodeChip
+                  value={resetResult.temporaryPassword}
+                  onCopied={() => pushToast('临时密码已复制', 'success')}
+                />
+              )}
             </div>
-            <div className="text-[11.5px] text-slate-500">
-              账号 <span className="font-mono text-slate-700">{resetResult.username}</span> 下次登录时需修改密码。
-            </div>
+            {resetResult.mustChangeOnNextLogin && (
+              <div className="text-[11.5px] text-slate-500">
+                账号 <span className="font-mono text-slate-700">{resetResult.username}</span> 下次登录时需修改密码。
+              </div>
+            )}
           </div>
         )}
       </Modal>
