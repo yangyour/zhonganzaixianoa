@@ -942,14 +942,18 @@ def test_m09_contract_gate(page, login, base_url):
 
 
 def approve_by_inbox(page, login, base_url, instance_id, approvers):
+    def inbox(response):
+        return "/workflows/tasks?mode=todo&" in response.url and "pageSize=200" in response.url
+
+    completed = set()
     for step, username in enumerate(approvers, 1):
         page.context.clear_cookies()
         page.evaluate("localStorage.clear()")
         login(page, username)
-        with page.expect_response(lambda r: "/workflows/tasks?mode=todo&" in r.url
-                                  and "pageSize=200" in r.url) as result:
+        with page.expect_response(inbox) as result:
             page.goto(base_url + "/workflow-center/my-unfinished-workitem")
         task, = [t for t in data(result.value)["items"] if t["instanceId"] == instance_id]
+        assert task["id"] not in completed
         title = task["title"]
         page.get_by_placeholder("搜索标题、单号或客户").fill(title)
         row = page.locator("tr").filter(has_text=title)
@@ -972,10 +976,18 @@ def approve_by_inbox(page, login, base_url, instance_id, approvers):
             assert approval["workflowId"] == instance_id
             assert approval["id"] == info["instance"]["relatedBizId"]
             assert approval["pendingTaskId"] == task["id"]
-        with page.expect_response(api("/workflows/tasks/" + task["id"] + "/action", "POST")) as approved:
-            approve.click()
+        with page.expect_response(inbox) as refreshed:
+            with page.expect_response(api("/workflows/tasks/" + task["id"] + "/action", "POST")) as approved:
+                approve.click()
         data(approved.value)
-        expect(row).to_have_count(0)
+        completed.add(task["id"])
+        # 审批人可能同时是下一节点的会签人，单据标题相同，任务编号不同。
+        remaining = [t for t in data(refreshed.value)["items"] if t["instanceId"] == instance_id]
+        assert all(t["id"] not in completed and t["nodeIndex"] > task["nodeIndex"] for t in remaining)
+        assert len(remaining) <= 1
+        expect(row).to_have_count(len(remaining))
+        if remaining:
+            expect(row).to_contain_text(remaining[0]["nodeName"])
         if step == len(approvers) and info["instance"]["relatedBizType"] == "priceApproval":
             # 跨部门会签结束后恢复原可见范围。
             assert page.evaluate("""async path => (await fetch('/api/v1' + path, {
