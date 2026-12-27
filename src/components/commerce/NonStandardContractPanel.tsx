@@ -45,8 +45,9 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
   const { contractTemplateMode: templateMode, clausePreset, legalChecklist } = profile;
   const remote = API_MODE === 'remote';
   const [draft, setDraft] = useState(legalChecklist);
+  const archived = remote && Boolean(profile.countersignedPdfKey);
   const checklist = remote ? draft : legalChecklist;
-  const checkedCount = LEGAL_CHECK_ITEMS.filter((it) => checklist[it.key]).length;
+  const checkedCount = archived ? LEGAL_CHECK_ITEMS.length : LEGAL_CHECK_ITEMS.filter((it) => checklist[it.key]).length;
   const allLegalChecked = checkedCount === LEGAL_CHECK_ITEMS.length;
   const currentClause = CLAUSE_PRESETS.find((c) => c.key === clausePreset) || CLAUSE_PRESETS[0];
 
@@ -202,12 +203,12 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
               </div>
               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                 {LEGAL_CHECK_ITEMS.map((item) => {
-                  const checked = checklist[item.key];
+                  const checked = archived || checklist[item.key];
                   return (
                     <button
                       key={item.key}
                       type="button"
-                      onClick={() => toggleLegalItem(item.key)}
+                      disabled={archived} onClick={() => toggleLegalItem(item.key)}
                       className={`flex items-start gap-2 rounded-lg px-3 py-2 text-left text-[11.5px] transition ${
                         checked
                           ? 'bg-emerald-50/70 font-medium text-[#0F8A5F] ring-1 ring-emerald-200/80'
@@ -231,7 +232,7 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
                 </div>
                 <div className="mt-0.5 text-[11px] tabular-nums text-slate-400">
                   {profile.countersignedPdfKey
-                    ? `归档时间 ${profile.countersignedUploadedAt || '已归档'}`
+                    ? profile.countersignedUploadedAt ? `归档时间 ${profile.countersignedUploadedAt}` : '已归档'
                     : allLegalChecked ? '请上传双方盖章定稿 PDF' : `尚有 ${4 - checkedCount} 项待勾选确认`}
                 </div>
               </div>
@@ -239,9 +240,9 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
                 <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={handleFileChange} />
                 <button
                   type="button"
-                  disabled={!allLegalChecked || uploading}
+                  hidden={archived} disabled={archived || !allLegalChecked || uploading}
                   onClick={() => fileInputRef.current?.click()}
-                  className="oa-btn-brand h-8 px-3 text-xs"
+                  className={archived ? 'hidden' : 'oa-btn-brand h-8 px-3 text-xs'}
                 >
                   <Upload className="h-3.5 w-3.5" />
                   {uploading ? '上传中...' : profile.countersignedPdfKey ? '重新上传 PDF' : '上传双章 PDF'}

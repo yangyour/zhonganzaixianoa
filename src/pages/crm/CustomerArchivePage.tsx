@@ -30,7 +30,7 @@ import { useOAStore } from '@/store/OAStoreContext';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useViewport } from '@/hooks/useViewport';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
-import { listCustomerStaff, type CustomerStaff } from '@/services/api/customer.api';
+import { listCustomerStaff, type CustomerStaff, type PublicSeaPolicy } from '@/services/api/customer.api';
 import { recommendCustomerHandoverSuccessor } from '@/utils/hrAiEngine';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
@@ -318,6 +318,26 @@ const CustomerArchiveContent: React.FC = () => {
     return () => controller.abort();
   }, [user?.id, meName, reloadSeq, canViewRecord]);
 
+  const [policies, setPolicies] = useState<PublicSeaPolicy[] | null>(null);
+  const [policyBusy, setPolicyBusy] = useState(false);
+  const editPolicies = async (changes?: PublicSeaPolicy[]) => {
+    if (policyBusy) return;
+    setPolicyBusy(true);
+    try {
+      const rows = await customerApi.publicSeaPolicies(changes);
+      if (changes) {
+        setPolicies(null);
+        setReloadSeq(n => n + 1);
+        pushToast('回收规则已保存', 'success');
+      } else setPolicies(rows);
+    } catch (e) {
+      pushToast(e instanceof Error ? e.message : '回收规则操作失败', 'error');
+    } finally { setPolicyBusy(false); }
+  };
+  const policyAction = remote && user?.isAdmin && scopeTab === 'publicSea' && (
+    <button type="button" className="oa-btn-ghost h-8 shrink-0 px-2 text-xs" disabled={policyBusy}
+      onClick={() => void editPolicies()}>回收规则</button>
+  );
   const [seaRows, setSeaRows] = useState<RemoteCustomerRecord[]>([]);
   useEffect(() => {
     if (!remote) return;
@@ -940,6 +960,7 @@ const CustomerArchiveContent: React.FC = () => {
             widthClass="w-full"
             className="min-w-0 flex-1 [&_input]:!h-9"
           />
+          {scopeTab === 'publicSea' ? policyAction : (
           <button
             type="button"
             onClick={() => setMobileFilterOpen((v) => !v)}
@@ -957,6 +978,7 @@ const CustomerArchiveContent: React.FC = () => {
               </span>
             )}
           </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -1108,6 +1130,7 @@ const CustomerArchiveContent: React.FC = () => {
               { value: 'publicSea', label: '公海池', count: stats.publicSea },
             ]}
           />
+          {scopeTab !== 'publicSea' && <>
           <Select
             size="small"
             showSearch
@@ -1146,6 +1169,7 @@ const CustomerArchiveContent: React.FC = () => {
               </div>
             )}
           />
+          </>}
         </div>
 
         <div className="hidden w-full shrink-0 items-center justify-between gap-1.5 md:flex xl:w-auto xl:justify-end">
@@ -1173,6 +1197,7 @@ const CustomerArchiveContent: React.FC = () => {
                 </span>
               )}
             </button>
+            {scopeTab === 'publicSea' ? policyAction : (
             <button
               type="button"
               onClick={openBatchHandover}
@@ -1181,6 +1206,7 @@ const CustomerArchiveContent: React.FC = () => {
               <ArrowRightLeft className="h-3.5 w-3.5 text-[#0E7490]" />
               <span>交接{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
             </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -1198,6 +1224,38 @@ const CustomerArchiveContent: React.FC = () => {
           </div>
         </div>
       </FilterToolbar>
+
+      <Modal open={policies !== null} title="公海回收规则" onClose={() => !policyBusy && setPolicies(null)}
+        footer={<button type="button" className="oa-btn-brand h-8 text-xs" disabled={policyBusy || !policies?.length}
+          onClick={() => {
+            if (!policies) return;
+            if (policies.some(p => !Number.isInteger(p.maxUnfollowedDays) || p.maxUnfollowedDays < 1 ||
+              !Number.isInteger(p.warnBeforeDays) || p.warnBeforeDays < 0 || p.warnBeforeDays >= p.maxUnfollowedDays ||
+              !Number.isInteger(p.cooldownDays) || p.cooldownDays < 0)) {
+              pushToast('请填写有效天数，提前提醒须早于回收日', 'warning');
+              return;
+            }
+            void editPolicies(policies);
+          }}>{policyBusy ? '保存中…' : '保存'}</button>}>
+        <div className="divide-y divide-[#EDF2F7] text-xs tabular-nums">
+          {policies?.map((row, i) => {
+            const patch = (value: Partial<PublicSeaPolicy>) => setPolicies(policies.map((p, k) => k === i ? { ...p, ...value } : p));
+            return <div key={row.tier} className="space-y-2 py-3">
+              <div className="flex items-center justify-between font-medium">
+                {row.tier}
+                <Switch size="small" aria-label={row.tier} checked={row.enabled} onChange={enabled => patch({ enabled })} />
+              </div>
+              {row.enabled && <div className="grid grid-cols-3 gap-3">
+                {([['maxUnfollowedDays', '未跟进天数'], ['warnBeforeDays', '提前提醒天数'], ['cooldownDays', '认领冷却天数']] as const).map(([field, label]) =>
+                  <label key={field} className="text-slate-600">{label}
+                    <input className="oa-input mt-1 h-8 w-full text-right" type="number" min={field === 'maxUnfollowedDays' ? 1 : 0}
+                      value={Number.isFinite(row[field]) ? row[field] : ''} onChange={e => patch({ [field]: e.currentTarget.valueAsNumber })} />
+                  </label>)}
+              </div>}
+            </div>;
+          })}
+        </div>
+      </Modal>
 
       {/* 全司防撞单客户台账：手机端商业档案卡片流 + 平板列分层 + 桌面全列 */}
       <DataTableCard className="!mx-3 sm:!mx-4 lg:!mx-6">

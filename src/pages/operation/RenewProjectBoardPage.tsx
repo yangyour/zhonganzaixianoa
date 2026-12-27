@@ -506,6 +506,10 @@ export const RenewProjectBoardPage: React.FC = () => {
       setCotermOpen(true);
       return;
     }
+    if (API_MODE === 'remote') {
+      pushToast('请选择同一客户的至少两张待续费单', 'warning');
+      return;
+    }
     openRenewMergeWorkflow(targets);
   };
 
@@ -1599,7 +1603,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                                       const peers = board.items.filter(
                                         (p) => p.customer === item.customer
                                       );
-                                      openRenewMergeWorkflow(peers.length > 1 ? peers : [item]);
+                                      openCotermMerge(peers.length > 1 ? peers : [item]);
                                     }}
                                     className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
                                   >

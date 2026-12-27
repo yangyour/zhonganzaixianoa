@@ -328,7 +328,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         }
       })
       .catch(() => {
-        // 接口未就绪或 404 时平滑降级，零报错
+        if (!controller.signal.aborted) setRemoteOaMetrics({});
       })
       .finally(() => {
         if (oaMetricsAbortRef.current === controller) {
@@ -441,16 +441,16 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           remoteOaMetrics[emp.name]
         : undefined;
 
-      if (remoteMetric) {
+      if (isRemoteApiMode()) {
         return {
-          clientCount: Number(remoteMetric.clientCount) || 0,
-          channelCount: Number(remoteMetric.channelCount) || 0,
-          projectCount: Number(remoteMetric.projectCount) || 0,
-          signedWan: Number((Number(remoteMetric.signedWan) || 0).toFixed(1)),
-          presalesProjects: Number(remoteMetric.presalesProjects) || 0,
-          deliveryCount: Number(remoteMetric.deliveryCount) || 0,
-          ticketCount: Number(remoteMetric.ticketCount) || 0,
-          onsiteDays: Number(remoteMetric.onsiteDays) || 0,
+          clientCount: Number(remoteMetric?.clientCount) || 0,
+          channelCount: Number(remoteMetric?.channelCount) || 0,
+          projectCount: Number(remoteMetric?.projectCount) || 0,
+          signedWan: Number((Number(remoteMetric?.signedWan) || 0).toFixed(1)),
+          presalesProjects: Number(remoteMetric?.presalesProjects) || 0,
+          deliveryCount: Number(remoteMetric?.deliveryCount) || 0,
+          ticketCount: Number(remoteMetric?.ticketCount) || 0,
+          onsiteDays: Number(remoteMetric?.onsiteDays) || 0,
           contributionPoints,
           competencyComposite,
         };

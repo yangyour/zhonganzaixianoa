@@ -131,7 +131,7 @@ export function SavedViewBar<T extends Record<string, unknown> = Record<string, 
       pushToast('请输入视图名称', 'warning');
       return;
     }
-    if (views.length >= maxViews) {
+    if (views.length >= maxViews && !views.some(v => v.viewName === trimmed)) {
       pushToast(`最多可保存 ${maxViews} 个常用视图`, 'warning');
       return;
     }
@@ -154,7 +154,8 @@ export function SavedViewBar<T extends Record<string, unknown> = Record<string, 
             created = res.data;
           }
         } catch {
-          // 远端失败时自动回退本地存储
+          pushToast('保存失败，请重试', 'warning');
+          return;
         }
       }
 
@@ -169,7 +170,7 @@ export function SavedViewBar<T extends Record<string, unknown> = Record<string, 
         };
       }
 
-      const next = [...views, created];
+      const next = [...views.filter(v => v.id !== created.id && v.viewName !== trimmed), created];
       setViews(next);
       writeLocalViews(localKey, next);
       setSelectedId(created.id);
@@ -184,20 +185,21 @@ export function SavedViewBar<T extends Record<string, unknown> = Record<string, 
   const handleDelete = useCallback(
     async (e: React.MouseEvent, target: SavedViewItem) => {
       e.stopPropagation();
-      const next = views.filter((v) => v.id !== target.id);
-      setViews(next);
-      writeLocalViews(localKey, next);
-      if (selectedId === target.id) setSelectedId(null);
-
       if (canUseRemoteSavedViews(user?.id) && !target.id.startsWith('local-view-')) {
         try {
           await request(`/user-preferences/saved-views/${encodeURIComponent(target.id)}`, {
             method: 'DELETE',
           });
         } catch {
-          // 静默忽略远端删除失败，本地已同步移除
+          pushToast('删除失败，请重试', 'warning');
+          return;
         }
       }
+      const next = views.filter((v) => v.id !== target.id);
+      setViews(next);
+      writeLocalViews(localKey, next);
+      if (selectedId === target.id) setSelectedId(null);
+
       pushToast(`已删除视图「${target.viewName}」`, 'info');
     },
     [localKey, pushToast, selectedId, user?.id, views]

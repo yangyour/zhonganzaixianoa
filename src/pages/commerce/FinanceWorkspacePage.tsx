@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Input, InputNumber, Select } from 'antd';
+import { Dropdown, Input, InputNumber, Select } from 'antd';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -133,9 +133,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
   const [drillCommission, setDrillCommission] = useState<CommissionStatementItem | null>(null);
 
   // 凭证导出菜单
-  const [erpMenuOpen, setErpMenuOpen] = useState(false);
   const [exportingErp, setExportingErp] = useState(false);
-  const erpMenuRef = useRef<HTMLDivElement | null>(null);
 
   // 登记/导入水单弹窗
   const [createReceiptOpen, setCreateReceiptOpen] = useState(false);
@@ -172,17 +170,6 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
   useEffect(() => {
     setActiveTab(defaultTab);
   }, [defaultTab]);
-
-  useEffect(() => {
-    if (!erpMenuOpen) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (erpMenuRef.current && !erpMenuRef.current.contains(e.target as Node)) {
-        setErpMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, [erpMenuOpen]);
 
   const loadBankPool = useCallback(async (signal?: AbortSignal) => {
     setReceiptsLoading(true);
@@ -558,7 +545,6 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
   };
 
   const handleExportErp = async (template: 'kingdee' | 'yonyou') => {
-    setErpMenuOpen(false);
     setExportingErp(true);
     try {
       await exportErpVouchers(month, template);
@@ -603,7 +589,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
     <PageShell>
       {/* 单行核心工具条：页签切换 + 全局财务主操作（零顶部 H1 横幅） */}
       <FilterToolbar className="flex items-center justify-between gap-2.5 overflow-x-auto tabular-nums">
-        <div className="flex w-full items-center justify-between gap-2 xl:w-auto">
+        <div className="flex shrink-0 items-center gap-2">
           <SegmentedTabs
             layoutId="finance-workspace-tabs"
             value={activeTab}
@@ -639,7 +625,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {onSwitchToContracts && (
             <button
               type="button"
@@ -669,50 +655,18 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
             <span>识别数电发票</span>
           </button>
 
-          <div ref={erpMenuRef} className="relative">
-            <button
-              type="button"
-              disabled={exportingErp}
-              onClick={() => setErpMenuOpen((v) => !v)}
-              className="oa-btn-ghost h-8 text-xs"
-            >
-              {exportingErp ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <FileSpreadsheet className="h-3.5 w-3.5 text-[#0F8A5F]" />
-              )}
+          <Dropdown trigger={['click']} placement="bottomRight" disabled={exportingErp} menu={{
+            items: [
+              { key: 'kingdee', label: '金蝶 K3 / 云星空', onClick: () => void handleExportErp('kingdee') },
+              { key: 'yonyou', label: '用友 U8 / YonBIP', onClick: () => void handleExportErp('yonyou') },
+            ],
+          }}>
+            <button type="button" disabled={exportingErp} className="oa-btn-ghost h-8 text-xs">
+              {exportingErp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5 text-[#0F8A5F]" />}
               <span>导出金蝶/用友凭证</span>
-              <ChevronDown className="h-3 w-3 text-slate-400" />
+              <ChevronDown className="h-3 w-3" />
             </button>
-            <AnimatePresence>
-              {erpMenuOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: 4, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 2, scale: 0.98 }}
-                  transition={{ duration: 0.14 }}
-                  className="absolute right-0 top-9 z-40 w-48 overflow-hidden rounded-xl border border-[#DCE3EE] bg-white p-1.5 shadow-[0_12px_30px_rgba(15,23,42,0.12)]"
-                >
-                  <button
-                    type="button"
-                    onClick={() => void handleExportErp('kingdee')}
-                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
-                  >
-                    <span>金蝶 K3 / 云星空</span>
-                    <Download className="h-3.5 w-3.5 text-slate-400" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleExportErp('yonyou')}
-                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
-                  >
-                    <span>用友 U8 / YonBIP</span>
-                    <Download className="h-3.5 w-3.5 text-slate-400" />
-                  </button>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
+          </Dropdown>
         </div>
       </FilterToolbar>
 

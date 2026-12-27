@@ -45,7 +45,6 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
   onMerged,
 }) => {
   const [targetAlignDate, setTargetAlignDate] = useState('');
-  const [remark, setRemark] = useState('');
   const [preview, setPreview] = useState<CotermMergePreviewResult | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -80,7 +79,6 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
   useEffect(() => {
     if (!open || items.length === 0) return;
     setTargetAlignDate(defaultTargetAlignDate(items));
-    setRemark('');
     setErrorMsg(null);
   }, [open, items.map((i) => i.id).join(',')]);
 
@@ -90,6 +88,7 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
       return;
     }
     const controller = new AbortController();
+    setPreview(null);
     setLoadingPreview(true);
     setErrorMsg(null);
     previewCotermMerge(
@@ -119,7 +118,7 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
   const hasZeroDaysLine = Boolean(preview?.lines.some((l) => l.prorateDays <= 0));
 
   const handleConfirm = async () => {
-    if (!isSameCustomer || items.length < 2 || !targetAlignDate || submitting) return;
+    if (!preview || preview.targetAlignDate !== targetAlignDate || !isSameCustomer || items.length < 2 || !targetAlignDate || submitting) return;
     if (hasZeroDaysLine) {
       setErrorMsg('目标到期日必须晚于所有选中续费单的原到期日');
       return;
@@ -133,7 +132,6 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
           customerName: primaryCustomer,
           renewalIds: items.map((i) => i.id),
           targetAlignDate,
-          remark: remark.trim() || undefined,
         },
         sources
       );
@@ -150,7 +148,7 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
     <Modal
       open={open}
       onClose={onClose}
-      title="续费拉齐合并续签"
+      title="合并续费"
       subtitle={primaryCustomer ? `${primaryCustomer} · 共 ${items.length} 项待合并` : ''}
       icon={<GitMerge className="h-4 w-4" />}
       tone="brand"
@@ -172,7 +170,7 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
           </button>
           <button
             type="button"
-            disabled={submitting || loadingPreview || !isSameCustomer || items.length < 2 || hasZeroDaysLine}
+            disabled={!preview || preview.targetAlignDate !== targetAlignDate || submitting || loadingPreview || !isSameCustomer || items.length < 2 || hasZeroDaysLine}
             onClick={handleConfirm}
             className="oa-btn-brand text-xs disabled:opacity-45"
           >
@@ -287,23 +285,13 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
                 合计 {preview.sourceCount} 项资产 · 平均拉齐周期 {preview.avgDays} 天
               </span>
               <span className="font-semibold text-slate-700">
-                年费基数 ¥{preview.annualTotalAmount.toLocaleString('zh-CN')} →{' '}
+                年费 ¥{preview.annualTotalAmount.toLocaleString('zh-CN')} ·{' '}
                 <strong className="text-[#0F8A5F]">
                   实签 ¥{preview.mergedTotalAmount.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
                 </strong>
               </span>
             </div>
           )}
-        </div>
-
-        <div>
-          <label className="mb-1 block font-medium text-slate-600">合并签约备注（选填）</label>
-          <input
-            value={remark}
-            onChange={(e) => setRemark(e.target.value)}
-            placeholder="如：统一对齐至自然年底，便于客户一次性预算立项"
-            className="oa-input w-full text-xs"
-          />
         </div>
 
         {errorMsg && (
