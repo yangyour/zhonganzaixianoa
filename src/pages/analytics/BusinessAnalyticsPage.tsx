@@ -2330,8 +2330,8 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                 <input
                   type="range"
                   min={0}
-                  max={60}
-                  value={Math.min(60, ratioDraft[k])}
+                  max={100}
+                  value={ratioDraft[k]}
                   onChange={(e) =>
                     setRatioDraft((prev) => ({
                       ...prev,

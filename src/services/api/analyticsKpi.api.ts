@@ -228,6 +228,7 @@ export interface AnalyticsApiResult<T> {
   data: T;
   source: ApiSourceMode;
   fallbackReason?: string;
+  forbidden?: boolean;
   persistedIds?: string[];
 }
 
@@ -2704,7 +2705,8 @@ export async function saveKpiTemplate(
       source: 'remote',
     };
   } catch (err) {
-    return { data: normalized, source: 'fallback', fallbackReason: getErrMessage(err) };
+    return { data: normalized, source: 'fallback', fallbackReason: getErrMessage(err),
+      forbidden: err instanceof Error && 'status' in err && err.status === 403 };
   }
 }
 

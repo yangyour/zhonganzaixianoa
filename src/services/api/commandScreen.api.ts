@@ -1201,6 +1201,8 @@ export function adaptRemoteCommandScreen(
   if (
     !Number.isFinite(r.grandTotalWan) ||
     !Array.isArray(r.monthlySigned) ||
+    !Array.isArray(r.riskAlerts) ||
+    !Array.isArray(r.visibleEvents) ||
     typeof r.channelEnabled !== 'boolean' ||
     typeof r.contractEnabled !== 'boolean'
   ) {

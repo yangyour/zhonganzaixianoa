@@ -191,6 +191,7 @@ const ScreenSelect: React.FC<{
 export const CommandScreenPage: React.FC = () => {
   const navigate = useNavigate();
   const {
+    user,
     customers,
     channels,
     projects,
@@ -230,7 +231,8 @@ export const CommandScreenPage: React.FC = () => {
   const [pulseIndex, setPulseIndex] = useState(0);
   const [pollTick, setPollTick] = useState(0);
 
-  const [remoteSnapshot, setRemoteSnapshot] = useState<CommandScreenSnapshot | null>(null);
+  const scope = JSON.stringify([user?.id, currentYear, period, activeRegion]);
+  const [result, setResult] = useState<{ scope: string; snapshot: CommandScreenSnapshot } | null>(null);
   const [loadingRemote, setLoadingRemote] = useState(API_MODE === 'remote');
   const [remoteError, setRemoteError] = useState<string | null>(null);
 
@@ -287,6 +289,11 @@ export const CommandScreenPage: React.FC = () => {
     }, 2600);
     return () => window.clearInterval(pulse);
   }, [liveOn, overlayOpen]);
+
+  const toggleLive = useCallback(() => {
+    if (!liveOn) triggerRefresh();
+    setLiveOn(!liveOn);
+  }, [liveOn, triggerRefresh]);
 
   // 45 秒静默数据刷新（仅远程模式）
   useEffect(() => {
@@ -374,12 +381,12 @@ export const CommandScreenPage: React.FC = () => {
       else if (e.key === 'r' || e.key === 'R') triggerRefresh();
       else if (e.key === ' ') {
         e.preventDefault();
-        setLiveOn((v) => !v);
+        toggleLive();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [aiBriefOpen, drilldown, focusId, livePopoverOpen, overlayOpen, shortcutsOpen, switchScene, toggleFullscreen, triggerRefresh]);
+  }, [aiBriefOpen, drilldown, focusId, livePopoverOpen, overlayOpen, shortcutsOpen, switchScene, toggleFullscreen, toggleLive, triggerRefresh]);
 
   const snapshotCtx = useMemo(
     () => ({
@@ -434,34 +441,52 @@ export const CommandScreenPage: React.FC = () => {
     [activeRegion, currentYear, period, snapshotCtx, todoCount]
   );
 
+  // 每次请求只读取当时的账号、周期和大区。其他工作台数据更新不应重启大屏请求。
+  const contextRef = useRef(snapshotCtx);
+  contextRef.current = snapshotCtx;
   useEffect(() => {
-    if (API_MODE !== 'remote') {
-      setRemoteSnapshot(null);
-      setRemoteError(null);
-      setLoadingRemote(false);
-      return;
-    }
+    if (API_MODE !== 'remote') return;
     const ac = new AbortController();
     setLoadingRemote(true);
     setRemoteError(null);
-    getCommandScreenSnapshot(snapshotCtx, ac.signal)
+    getCommandScreenSnapshot(contextRef.current, ac.signal)
       .then((res) => {
-        if (res.source === 'remote') {
-          setRemoteSnapshot(res.data);
-          setRemoteError(null);
-        }
+        if (ac.signal.aborted) return;
+        if (res.source !== 'remote') throw new Error();
+        setResult({ scope, snapshot: res.data });
       })
       .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        setRemoteError(err instanceof Error && err.message ? err.message : '大屏实时数据加载失败');
+        if (ac.signal.aborted) return;
+        setResult(null);
+        setRemoteError(err?.status === 403 ? '无权查看经营大屏' : '大屏数据加载失败');
+        setDrilldown(null);
+        setFocusId(null);
+        setAiBriefOpen(false);
+        setLivePopoverOpen(false);
       })
       .finally(() => {
         if (!ac.signal.aborted) setLoadingRemote(false);
       });
     return () => ac.abort();
-  }, [activeRegion, period, pollTick, snapshotCtx]);
+  }, [scope, pollTick]);
 
-  const snap = API_MODE === 'remote' ? remoteSnapshot ?? localSnapshot : localSnapshot;
+  const snap = API_MODE === 'remote' ? (result?.scope === scope ? result.snapshot : null) : localSnapshot;
+  if (!snap) {
+    return (
+      <main className={`flex min-h-[100dvh] flex-col items-center justify-center gap-4 ${darkMode ? 'cockpit-canvas-dark text-slate-100' : 'cockpit-canvas-light text-slate-900'}`}>
+        <div role="status" className="flex items-center gap-2 text-sm">
+          {remoteError && <AlertCircle className="h-4 w-4 text-amber-500" />}
+          {remoteError || '正在读取经营数据'}
+        </div>
+        {remoteError && (
+          <div className="flex gap-3">
+            <button type="button" className="text-sm" onClick={() => navigate('/application/synergy/enterprisePortal')}>返回企业门户</button>
+            <button type="button" className="oa-btn-brand" onClick={triggerRefresh}>重新加载</button>
+          </div>
+        )}
+      </main>
+    );
+  }
 
   return (
     <div
@@ -609,7 +634,7 @@ export const CommandScreenPage: React.FC = () => {
                         variant="glass"
                         size="sm"
                         darkMode={darkMode}
-                        onClick={() => setLiveOn((v) => !v)}
+                        onClick={toggleLive}
                         className="flex-1"
                       >
                         {liveOn ? '暂停节拍' : '恢复实时'}
@@ -1035,23 +1060,6 @@ export const CommandScreenPage: React.FC = () => {
           </div>
         </div>
       </div>
-
-      {/* 远程接口异常提示条（不填充演示假数据，支持一键重试） */}
-      {API_MODE === 'remote' && remoteError && (
-        <div className="relative z-20 mx-4 mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2 text-xs text-rose-200 lg:mx-5">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
-            <span>{remoteError}（为保证数据真实，已暂停展示过期或演示数值）</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setPollTick((t) => t + 1)}
-            className="shrink-0 rounded-md bg-rose-500 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-rose-600"
-          >
-            立即重试
-          </button>
-        </div>
-      )}
 
       {/* 大屏主视窗容器（方向一致的空间连续性转场） */}
       <main className="relative z-10 flex min-h-0 flex-1 flex-col px-3 py-3 pb-6 sm:px-4 md:py-3.5 lg:py-2.5 xl:px-6 xl:py-3.5">

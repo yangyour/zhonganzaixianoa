@@ -38,7 +38,7 @@ def test_renewal_owner(page, login, base_url):
     row = mine[0]
     path = root + "/" + row["id"]
     page.get_by_role("button", name="参与跟进池", exact=False).click()
-    page.get_by_text(row["customer"], exact=True).first.click()
+    page.get_by_text(row["customer"], exact=True).filter(visible=True).first.click()
 
     def patch(action):
         with page.expect_response(lambda r: r.request.method == "PATCH" and urlsplit(r.url).path == "/api/v1" + path) as result:

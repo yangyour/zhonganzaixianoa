@@ -56,7 +56,7 @@ def test_kpi_weights(page, login, base_url):
     name = new_template(page)
     weights = page.locator("tbody input[max='100']")
     save = button(page, "保存模板")
-    send = page.get_by_role("button", name=re.compile("^批量派发"))
+    send = page.get_by_role("button", name=re.compile("^派发 "))
     for a, b in [("0", "100"), ("99", "2"), ("49", "50"), ("49.999", "50"), ("20.5", "79.5")]:
         weights.first.fill(a)
         weights.last.fill(b)
@@ -136,7 +136,7 @@ def test_kpi_calibration_and_evidence(page, login, base_url):
     assert saved["items"][0]["metricCode"] == "KPI_ONSITE_VISITS"
     template_id = saved["id"]
     dispatch_path = f"{TEMPLATES}/{template_id}/dispatch"
-    send = page.get_by_role("button", name=re.compile("^批量派发"))
+    send = page.get_by_role("button", name=re.compile("^派发 "))
     dispatched = request_data(page, dispatch_path, send.dblclick, "POST")
     assert len(dispatched) > 0
     assert len({d["userId"] for d in dispatched}) == len(dispatched)

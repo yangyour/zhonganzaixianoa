@@ -27,10 +27,10 @@ def operations(page, login, base_url):
 def test_m13_empty_and_reconnect(operations, page):
     expect(page.locator("tbody tr").filter(has_text="详情")).to_have_count(len(operations))
     if not operations:
-        expect(page.get_by_text("暂无匹配单据")).to_be_visible()
+        expect(page.get_by_text("暂无匹配单据").filter(visible=True)).to_be_visible()
     search = page.get_by_placeholder("搜索编号、项目或客户")
     search.fill(uuid4().hex)
-    expect(page.get_by_text("暂无匹配单据")).to_be_visible()
+    expect(page.get_by_text("暂无匹配单据").filter(visible=True)).to_be_visible()
     search.clear()
     refresh = page.get_by_role("button", name="刷新经营机会")
     page.context.set_offline(True)
@@ -51,7 +51,7 @@ def test_m13_empty_and_reconnect(operations, page):
 
 def test_m13_create_cancel_and_advance(operations, page):
     title = "经营验证" + uuid4().hex[:10]
-    create = page.get_by_text("发起经营", exact=True)
+    create = page.get_by_role("button", name="发起经营", exact=True)
     create.click()
     field = page.get_by_placeholder("请输入机会名称")
     field.fill(title, timeout=4000)

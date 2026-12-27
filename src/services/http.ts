@@ -88,13 +88,13 @@ export async function request<T>(
         // ignore non-json error body
       }
       if (message) {
-        throw new Error(message);
+        throw Object.assign(new Error(message), { status: response.status });
       }
       if (response.status === 502 || response.status === 503 || response.status === 504) {
         throw new Error('服务暂时繁忙，请稍后重试');
       }
       if (response.status === 403) {
-        throw new Error('当前账号无权执行该操作');
+        throw Object.assign(new Error('当前账号无权执行该操作'), { status: response.status });
       }
       throw new Error(`接口请求失败 (${response.status})`);
     }

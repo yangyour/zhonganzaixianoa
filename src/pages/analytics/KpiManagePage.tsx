@@ -529,7 +529,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     try {
       const res = await saveKpiTemplateApi(tplDraft);
       if (API_MODE === 'remote' && res.source !== 'remote') {
-        const denied = res.fallbackReason?.includes('403');
+        const denied = res.forbidden;
         pushToast(denied ? '无权保存考核模板' : '模板保存失败，请重试', 'error');
         if (denied) setCatalogRetry((value) => value + 1);
         return;

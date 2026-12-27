@@ -46,4 +46,3 @@ def test_enterprise_menu_routes(page, login):
             problems.append((path, type(exc).__name__, errors.copy()))
             print(path, "failed", errors, flush=True)
     assert not problems, problems
-

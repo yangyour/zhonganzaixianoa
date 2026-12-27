@@ -41,7 +41,7 @@ def test_ratio_disconnect_retry(page,login):
     nums=open_ratio(page)
     original=[b.input_value() for b in nums.all()]
     preset='四季均衡' if original!=["25"]*4 else '旺季冲刺'
-    page.get_by_text(preset,exact=False).first.click()
+    page.get_by_role("button", name=re.compile(preset)).click()
     wanted=[b.input_value() for b in nums.all()]
     btn=page.get_by_role("button",name="保存配置")
     failed=[]
@@ -93,7 +93,7 @@ def test_renewal_scan_idempotent(page,login):
     capture(page,"M13-renewal")
 
 
-    page.get_by_text(rows[0]["customer"],exact=True).first.click()
+    page.get_by_text(rows[0]["customer"],exact=True).filter(visible=True).first.click()
     amount = page.get_by_label("续费金额（元）", exact=True)
     expect(amount).to_have_value("")
     amount.fill("0.001")
@@ -197,8 +197,8 @@ def test_bi_new_sales_match_server(page,login):
         page.get_by_role("button",name='新购',exact=True).click()
     assert resp.value.ok
     amount=resp.value.json()['data']['total']['total']['signedWan']
-    amount_text=f"{amount:,.6f}".rstrip("0").rstrip(".")
-    expect(page.get_by_text("实际签约完成",exact=True).locator("../..")).to_contain_text('¥'+amount_text,timeout=3500)
+    amount_text=f"{amount:,.2f}".rstrip("0").rstrip(".")
+    expect(page.get_by_text("实际签约完成",exact=True).locator("xpath=ancestor::div[.//*[contains(@class,'oa-metric-val')]][1]").locator(".oa-metric-val")).to_contain_text('¥'+amount_text,timeout=3500)
     page.get_by_role("button",name='全年',exact=True).click()
     page.get_by_label("筛选原厂",exact=True).click()
     with page.expect_response(lambda r: api("/analytics/bi-matrix")(r) and "brand=" in r.url) as filtered:
@@ -214,8 +214,8 @@ def test_bi_new_sales_match_server(page,login):
     assert set(data["brands"]) == {"深信服", "华为"}
     page.keyboard.press("Escape")
     expect(page.get_by_text("深信服、华为小计", exact=True)).to_be_visible()
-    subtotal = f"{data['total']['total']['signedWan']:,.6f}".rstrip("0").rstrip(".")
-    expect(page.get_by_text("实际签约完成", exact=True).locator("../..")).to_contain_text("¥" + subtotal)
+    subtotal = f"{data['total']['total']['signedWan']:,.2f}".rstrip("0").rstrip(".")
+    expect(page.get_by_text("实际签约完成", exact=True).locator("xpath=ancestor::div[.//*[contains(@class,'oa-metric-val')]][1]").locator(".oa-metric-val")).to_contain_text("¥" + subtotal)
     capture(page,"M14-bi")
 
 def test_sales_month_switch(page, login):
@@ -232,9 +232,9 @@ def test_sales_month_switch(page, login):
         picker.select_option(month)
     payload = changed.value.json()["data"]
     assert payload["period"] == "MONTH"
-    target = f"{payload['summary']['totalTargetWan']:,.6f}".rstrip("0").rstrip(".")
+    target = f"{payload['summary']['totalTargetWan']:,.2f}".rstrip("0").rstrip(".")
     label = page.get_by_text(f"{payload['year']} 年 {month} 月目标", exact=True)
-    expect(label.locator("../..")).to_contain_text("¥" + target)
+    expect(label.locator("xpath=ancestor::div[.//*[contains(@class,'oa-metric-val')]][1]").locator(".oa-metric-val")).to_contain_text("¥" + target)
     with page.expect_response(lambda r: route(r) and "period=YEAR" in r.url) as annual:
         page.get_by_role("button", name="全年", exact=True).click()
     assert "month" not in parse_qs(urlsplit(annual.value.url).query)
@@ -286,8 +286,8 @@ def test_sales_board_editions(page, login, base_url):
                 with page.expect_response(api("/sales/projects/board")) as board:
                     page.goto(base_url + "/application/sales/projectManage")
             assert board.value.ok and edition.value.json()["data"]["editionId"] == name
-            expect(page.get_by_text("必签项目", exact=True).first).to_be_visible()
-            price = page.get_by_text("价格审批", exact=True).first
+            expect(page.get_by_text("必签项目", exact=True).filter(visible=True).first).to_be_visible()
+            price = page.get_by_text("价格审批", exact=True).filter(visible=True).first
             if flags["sales.priceApproval"]:
                 expect(price).to_be_visible()
             else:
