@@ -1084,10 +1084,12 @@ export async function lookupAssetBySn(
     return { query: trimmed, exactMatch: null, matches: [], source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    if (getErrReason(err).includes('(404)')) {
+    const status = err instanceof Error && 'status' in err ? err.status : undefined;
+    if (status === 404 || getErrReason(err).includes('(404)')) {
       return { query: trimmed, exactMatch: null, matches: [], source: 'remote' };
     }
-    return { query: trimmed, exactMatch: null, matches: [], source: 'fallback', fallbackReason: getErrReason(err) };
+    return { query: trimmed, exactMatch: null, matches: [], source: 'fallback',
+      fallbackReason: status === 409 ? '编号对应多台设备，请核对' : getErrReason(err) };
   }
 }
 

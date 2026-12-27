@@ -42,9 +42,16 @@ func number(prefix, id string) string {
 
 func claim(db *gorm.DB, id string, u *shared.AuthUser) (lead, error) {
 	var l lead
-	result := db.Raw(`UPDATE sal_leads SET owner_id=?,owner_name=?,dept_id=?,status='跟进中',updated_at=NOW()
+	err := db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Raw(`UPDATE sal_leads SET owner_id=?,owner_name=?,dept_id=?,status='跟进中',updated_at=NOW()
  WHERE id=? AND status='公海待认领' AND (owner_id IS NULL OR owner_id='') RETURNING *`, u.ID, u.Name, u.DeptID, id).Scan(&l)
-	return l, claimResult(result)
+		if err := claimResult(result); err != nil {
+			return err
+		}
+		// 只有认领成功后才能读取跟进历史，与“我的线索”保持一致。
+		return tx.Where("lead_id=?", id).Order("created_at,id").Find(&l.Comments).Error
+	})
+	return l, err
 }
 
 func claimResult(result *gorm.DB) error {
