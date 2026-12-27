@@ -85,6 +85,9 @@ func (m module) customArchive(c *gin.Context) {
 		if template != "party_a_custom" {
 			return badRequest("请选择甲方非标合同")
 		}
+		if err = requireAcknowledgment(tx, u, id); err != nil {
+			return err
+		}
 		if err = verifyPrice(tx, s, f); err != nil {
 			return err
 		}

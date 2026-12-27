@@ -261,6 +261,8 @@ func pdfText(data []byte) (string, error) {
 			stream = stream[loc[1]:]
 			if token[0] == '(' || token[0] == '<' {
 				text.WriteString(pdfString(token))
+			} else if string(token) == "ET" {
+				text.WriteByte('\n')
 			} else {
 				text.WriteByte(' ')
 			}

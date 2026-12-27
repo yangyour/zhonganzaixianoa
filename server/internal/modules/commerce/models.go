@@ -20,7 +20,15 @@ func (e badRequest) Error() string { return string(e) }
 // 数据库存元，Go 内部按分运算。拒绝需四舍五入的输入，避免浮点和隐式截断。
 type money int64
 
-func (v money) String() string                { return fmt.Sprintf("%d.%02d", v/100, v%100) }
+// Yuan 供原厂返点与采购共用同一分位金额格式。
+type Yuan = money
+
+func (v money) String() string {
+	if v < 0 {
+		return fmt.Sprintf("-%d.%02d", -(v / 100), -(v % 100))
+	}
+	return fmt.Sprintf("%d.%02d", v/100, v%100)
+}
 func (v money) Value() (driver.Value, error)  { return v.String(), nil }
 func (v money) MarshalJSON() ([]byte, error)  { return []byte(v.String()), nil }
 func (v *money) UnmarshalJSON(b []byte) error { return v.Scan(strings.Trim(string(b), "\"")) }

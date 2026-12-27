@@ -19,9 +19,11 @@ type OrderInput struct {
 }
 
 type order struct {
-	ApprovalStatus string `json:"approvalStatus,omitempty" gorm:"->"`
-	ID             string `json:"id" gorm:"primaryKey"`
-	OrderNo        string `json:"orderNo"`
+	BudgetManDays  float64 `json:"budgetManDays" gorm:"<-:update"`
+	ActualManDays  float64 `json:"actualManDays" gorm:"<-:update"`
+	ApprovalStatus string  `json:"approvalStatus,omitempty" gorm:"->"`
+	ID             string  `json:"id" gorm:"primaryKey"`
+	OrderNo        string  `json:"orderNo"`
 	OrderInput     `gorm:"embedded"`
 	GradeLevel     string          `json:"gradeLevel"`
 	PMPStage       string          `json:"pmpStage" gorm:"column:pmp_stage"`

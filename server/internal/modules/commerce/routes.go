@@ -55,6 +55,17 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	finance.POST("/receipt-verifications", action("commerce.receivable", "verify"), m.book("收款核销"))
 	finance.POST("/payment-verifications", require("commerce.purchase"), deps.Perm.RequireAction("field", "unmaskAmount"), action("commerce.payment", "verify"), m.book("付款核销"))
 	finance.POST("/invoices", action("commerce.invoice", "issue"), m.book("开票"))
+	sales.POST("/:id/redline-review", action("commerce.salesContract", "edit"), m.redlineReview)
+	sales.GET("/:id/redline-reviews/latest", m.latestReview)
+	sales.POST("/:id/redline-reviews/:reviewId/ack", action("commerce.salesContract", "sign"), m.ackReview)
+	sales.GET("/:id/true-profitability", m.profitability(false))
+	authed.GET("/sales/projects/:id/true-profitability", require("sales.projects"), action("sales.projects", "view"), m.profitability(true))
+	for _, method := range []string{"GET", "PUT"} {
+		authed.Handle(method, "/rules/legal_redlines", require("commerce.salesContract"), RuleAccess(true), m.legalRules)
+		authed.Handle(method, "/rules/labor-cost-rates", require("commerce.salesContract"), action("field", "unmaskAmount"), m.laborRates)
+	}
+	purchase.POST("/purchase-orders/:id/apply-rebate", require("commerce.finance"), action("commerce.payment", "verify"), action("field", "unmaskAmount"), m.applyRebate)
+	purchase.GET("/suppliers/credit-waterline", m.creditWaterline)
 	m.upgradeRoutes(sales, purchase, finance)
 	authed.GET("/commerce/finance/ar-aging", require("commerce.finance"), m.aging)
 	authed.GET("/commerce/bank-pool", require("commerce.finance"), action("commerce.receivable", "verify"), m.bankList)

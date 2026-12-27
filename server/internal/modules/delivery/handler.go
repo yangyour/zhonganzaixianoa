@@ -283,7 +283,11 @@ func (h handler) change(c *gin.Context, action string, fn func(*gorm.DB, *order)
 	u := shared.CurrentUser(c)
 	var o order
 	err := h.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := scoped(tx, h.Perm, u).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", c.Param("id")).Take(&o).Error; err != nil {
+		q := scoped(tx, h.Perm, u)
+		if action == "manDays" && tx.Dialector.Name() == "postgres" {
+			q = q.Where("coalesce(to_jsonb(del_pmp_orders)->>'tenant_id','default')=?", commerce.TenantID(u))
+		}
+		if err := q.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", c.Param("id")).Take(&o).Error; err != nil {
 			return err
 		}
 		if o.PMPStage == "完成" && action != "review" {

@@ -362,4 +362,5 @@ func TestUpgradePostgres(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
+	testNextGenCommerce(t, deps, exec, apply, check)
 }

@@ -575,6 +575,7 @@ func TestOperationPostgres(t *testing.T) {
 			t.Fatal("未隐藏金额")
 		}
 	}
+	testRebateRoutes(t, deps, exec)
 }
 
 func TestRenewalSchedule(t *testing.T) {

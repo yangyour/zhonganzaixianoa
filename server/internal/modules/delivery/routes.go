@@ -29,6 +29,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	g.GET("/orders/:id", h.list)
 	g.POST("/orders", h.create)
 	g.PUT("/orders/:id", h.edit)
+	g.PUT("/orders/:id/man-days", h.manDays)
 	g.DELETE("/orders/:id", h.remove)
 	g.POST("/orders/:id/checklist", h.checklist)
 	g.PATCH("/orders/:id/checklist", h.checklist)

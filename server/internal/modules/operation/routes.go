@@ -51,6 +51,11 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 			}
 		}
 	}
+	rebates := r.Group("/operation/vendor-rebates", featureOnly(matrixFeature))
+	rebates.GET("/overview", s.rebateOverview)
+	rebates.PUT("/policies", s.savePolicy)
+	rebates.GET("/vouchers", featureOnly("commerce.purchase"), s.rebateVouchers)
+	rebates.POST("/vouchers", featureOnly("commerce.purchase"), s.rebateVouchers)
 	s.registerUpgrade(op, access)
 	op.GET("/renewals", access(renewalFeature, "view"), s.renewals)
 	op.PATCH("/renewals/:id", access(renewalFeature, "update"), s.updateRenewal)

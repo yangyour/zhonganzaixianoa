@@ -60,13 +60,20 @@ func createOrder(tx *gorm.DB, o *order) error {
 		return err
 	}
 	o.OrderNo = number
+	// 一并返回数据库按定级生成的初始预算。
+	insert := tx
+	if tx.Dialector.Name() == "postgres" {
+		insert = tx.Clauses(clause.Returning{})
+	}
 	if o.ContractID == "" {
-		return tx.Create(o).Error
+		return insert.Create(o).Error
 	}
 	// 关联单据直接在库内复制分位金额，避免大额合同经过浮点转换。
-	if err := tx.Omit("ContractAmount").Create(o).Error; err != nil {
+	amount := o.ContractAmount
+	if err := insert.Omit("ContractAmount").Create(o).Error; err != nil {
 		return err
 	}
+	o.ContractAmount = amount
 	return tx.Model(o).UpdateColumn("contract_amount", tx.Table("com_sales_contracts").Select("total_amount").Where("id=?", o.ContractID)).Error
 }
 
