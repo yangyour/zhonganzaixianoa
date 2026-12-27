@@ -8,21 +8,23 @@ import (
 
 // Keep password hashes out of the API model, Redis and JWT.
 type account struct {
-	ID           string
-	Username     string
-	PasswordHash string `json:"-"`
-	Name         string
-	DeptID       string
-	DeptName     string
-	ManagerID    string
-	RoleIDs      []string `gorm:"column:role_ids;serializer:json"`
-	RoleName     string
-	IsAdmin      bool
-	IsDeptLead   bool
-	DataScope    shared.DataScopeMode
+	TenantID, TenantName string
+	ID                   string
+	Username             string
+	PasswordHash         string `json:"-"`
+	Name                 string
+	DeptID               string
+	DeptName             string
+	ManagerID            string
+	RoleIDs              []string `gorm:"column:role_ids;serializer:json"`
+	RoleName             string
+	IsAdmin              bool
+	IsDeptLead           bool
+	DataScope            shared.DataScopeMode
 }
 
 type session struct {
+	TenantID    string    `gorm:"-" json:"-"`
 	ID          string    `json:"id"`
 	UserID      string    `json:"userId"`
 	Username    string    `json:"username"`

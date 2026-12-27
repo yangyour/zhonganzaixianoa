@@ -42,7 +42,7 @@ func respond(c *gin.Context, v any, err error) {
 	switch {
 	case err == nil:
 		response.OK(c, v)
-	case errors.Is(err, errAdminAccount):
+	case errors.Is(err, errAdminAccount), errors.Is(err, ErrSeats):
 		response.Forbidden(c, err.Error())
 	case errors.As(err, &invalid):
 		response.BadRequest(c, string(invalid))

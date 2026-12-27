@@ -9,6 +9,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"gorm.io/gorm"
 
+	"zhonganoa-server/internal/database"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -18,19 +19,24 @@ const (
 	sessionLifetime = time.Hour
 )
 
+type tenantClaims struct {
+	jwt.RegisteredClaims
+	TenantID string `json:"tenant_id"`
+}
+
 func (m *Module) signToken(s session) (string, error) {
 	secret := m.deps.Cfg.JWTSecret
 	if secret == "" {
 		return "", errors.New("missing JWT signing key")
 	}
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, tenantClaims{TenantID: shared.TenantID(s.TenantID), RegisteredClaims: jwt.RegisteredClaims{
 		Issuer: tokenIssuer, Subject: s.UserID, ID: s.ID,
 		IssuedAt: jwt.NewNumericDate(s.CreatedAt), ExpiresAt: jwt.NewNumericDate(s.ExpiresAt),
-	}).SignedString([]byte(secret))
+	}}).SignedString([]byte(secret))
 }
 
-func (m *Module) parseToken(raw string) (*jwt.RegisteredClaims, error) {
-	claims := new(jwt.RegisteredClaims)
+func (m *Module) parseToken(raw string) (*tenantClaims, error) {
+	claims := new(tenantClaims)
 	_, err := jwt.ParseWithClaims(raw, claims, func(*jwt.Token) (any, error) {
 		if m.deps.Cfg.JWTSecret == "" {
 			return nil, errors.New("missing JWT signing key")
@@ -43,6 +49,7 @@ func (m *Module) parseToken(raw string) (*jwt.RegisteredClaims, error) {
 	if claims.Subject == "" || claims.ID == "" {
 		return nil, jwt.ErrTokenInvalidClaims
 	}
+	claims.TenantID = shared.TenantID(claims.TenantID)
 	return claims, nil
 }
 
@@ -59,13 +66,14 @@ func (m *Module) AuthMiddleware() gin.HandlerFunc {
 			unauthorized(c)
 			return
 		}
-		ctx := c.Request.Context()
+		ctx := database.WithTenant(c.Request.Context(), claims.TenantID)
+		c.Request = c.Request.WithContext(ctx)
 		d := m.deps
 		if d.Redis == nil {
 			unavailable(c)
 			return
 		}
-		keys, err := d.Redis.MGet(ctx, d.RedisKey("blacklist:"+claims.ID), d.RedisKey("session:"+claims.ID)).Result()
+		keys, err := d.Redis.MGet(ctx, d.RedisKeyForTenant(claims.TenantID, "blacklist:"+claims.ID), d.RedisKeyForTenant(claims.TenantID, "session:"+claims.ID)).Result()
 		if err != nil {
 			unavailable(c)
 			return
@@ -77,7 +85,17 @@ func (m *Module) AuthMiddleware() gin.HandlerFunc {
 
 		// Check durable revocation and account status even after Redis recovery.
 		var a account
-		err = d.DB.WithContext(ctx).Table("sys_users AS u").
+		db := d.DB.WithContext(ctx)
+		tenant, err := resolveTenant(db, "id", claims.TenantID)
+		if err != nil {
+			tenantError(c, err)
+			return
+		}
+		accounts := db.Table("sys_users AS u")
+		if tenant.scoped {
+			accounts = accounts.Where("u.tenant_id=? AND s.tenant_id=u.tenant_id", tenant.ID)
+		}
+		err = accounts.
 			Select("u.id, u.username, u.name, u.dept_id, u.dept_name, u.manager_id, u.role_ids, u.role_name, u.is_admin, u.is_dept_lead, u.data_scope").
 			Joins("JOIN sys_auth_sessions s ON s.user_id = u.id").
 			Where("u.id = ? AND u.status = ? AND s.id = ? AND NOT s.revoked AND s.expires_at > NOW()", claims.Subject, activeStatus, claims.ID).
@@ -90,10 +108,19 @@ func (m *Module) AuthMiddleware() gin.HandlerFunc {
 			unavailable(c)
 			return
 		}
+		a.TenantID, a.TenantName = tenant.ID, tenant.Name
 		u := a.user(claims.ID)
 		m.fillPermissions(ctx, u)
 		// 个人禁止后台访问时，所有管理路由共用此限制。套餐读取供登录后的导航使用。
 		path := c.FullPath()
+		// 全局配置与授权策略仍由平台管理，企业管理员仅管理本企业组织和用量。
+		if claims.TenantID != "default" && strings.Contains(path, "/admin/") &&
+			!strings.Contains(path, "/admin/org/") && !strings.HasSuffix(path, "/admin/tenant-usage") &&
+			!(c.Request.Method == "GET" && strings.HasSuffix(path, "/admin/rbac/edition")) {
+			c.Abort()
+			response.Forbidden(c, "仅主企业管理员可操作")
+			return
+		}
 		if u.IsAdmin && d.Perm != nil && !d.Perm.HasAction(ctx, u, "admin", "access") &&
 			((strings.Contains(path, "/admin/") && !(c.Request.Method == "GET" && strings.HasSuffix(path, "/admin/rbac/edition"))) ||
 				strings.Contains(path, "/auth/sessions") || strings.HasSuffix(path, "/auth/login-logs")) {

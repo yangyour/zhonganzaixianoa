@@ -58,13 +58,22 @@ func caseKind(scene string) string {
 }
 func (m module) caseSources(c *gin.Context, kind string) *gorm.DB {
 	if kind == projectCase {
-		return m.visibleBusiness(c, "sal_projects", "sales.projects").Where("stage='4-1'")
+		q := m.visibleBusiness(c, "sal_projects", "sales.projects").Where("stage='4-1'")
+		if shared.CurrentUser(c).TenantID != "" {
+			q = q.Where("tenant_id=?", shared.TenantOf(c))
+		}
+		return q
 	}
 	q := m.db(c).Table("srv_tickets_400").Where("status='已关闭'")
 	if m.Perm == nil || !m.Features.IsEnabled(c.Request.Context(), "consign.ticket400") || !m.Perm.HasAction(c.Request.Context(), shared.CurrentUser(c), "consign.ticket400", "view") {
 		return q.Where("false")
 	}
-	return q.Where("customer_id IN (?)", m.visibleBusiness(c, "crm_customers", "basics.customer").Select("id"))
+	customers := m.visibleBusiness(c, "crm_customers", "basics.customer").Select("id")
+	if shared.CurrentUser(c).TenantID != "" {
+		q = q.Where("tenant_id=?", shared.TenantOf(c))
+		customers = customers.Where("tenant_id=?", shared.TenantOf(c))
+	}
+	return q.Where("customer_id IN (?)", customers)
 }
 func (m module) editableCase(c *gin.Context, kind, id string) *gorm.DB {
 	q := m.caseSources(c, kind).Where("id=?", id)
@@ -215,6 +224,9 @@ func (m module) recommendCases(c *gin.Context) {
 
 func (m module) findCases(c *gin.Context, in caseQuery, kind string, words []string, vector string) ([]gin.H, error) {
 	base := m.db(c).Table("ai_knowledge_chunks").Where("source_type=? AND visibility_scope='source' AND source_biz_id IN (?)", kind, m.caseSources(c, kind).Select("id"))
+	if shared.CurrentUser(c).TenantID != "" {
+		base = base.Where("tenant_id=?", shared.TenantOf(c))
+	}
 	if in.ProjectID != "" && kind == projectCase {
 		base = base.Where("source_biz_id<>?", in.ProjectID)
 	}

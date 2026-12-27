@@ -1,15 +1,19 @@
 package database
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
 	"zhonganoa-server/internal/config"
 )
 
@@ -22,7 +26,12 @@ func ConnectPostgres(cfg *config.Config) (*gorm.DB, error) {
 	if cfg.AppEnv == "development" {
 		logMode = logger.Info
 	}
-	return gorm.Open(postgres.Open(dsn), &gorm.Config{
+	pg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	pool := sql.OpenDB(tenantConnector{stdlib.GetConnector(*pg)})
+	return gorm.Open(postgres.New(postgres.Config{Conn: pool}), &gorm.Config{
 		Logger: logger.Default.LogMode(logMode),
 	})
 }

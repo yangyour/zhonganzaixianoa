@@ -21,6 +21,8 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"zhonganoa-server/internal/database"
 	"zhonganoa-server/internal/shared"
 )
 
@@ -220,7 +222,7 @@ func modelText(s string, limit int) string {
 }
 
 // 模型只接收脱敏的问题和可公开的命中片段，业务卡片、部门资料、个人笔记和历史消息留在本地。
-func requestModelAnswer(ctx context.Context, transport http.RoundTripper, cfg llmConfigRow, key, prompt, question string, hits []entry) string {
+func requestModelAnswer(ctx context.Context, transport http.RoundTripper, cfg llmConfigRow, key, prompt, question string, hits []entry, db *gorm.DB, u *shared.AuthUser, usage *modelUsage) string {
 	var sources []string
 	for _, hit := range hits {
 		if hit.Visibility != "public" || restrictedReason(nil, &shared.AuthUser{}, hit.Title+hit.Content) != "" {
@@ -254,6 +256,20 @@ func requestModelAnswer(ctx context.Context, transport http.RoundTripper, cfg ll
 		transport = tr
 	}
 	client := http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// 早期无配额表的单机 SQLite 实例保留原有调用方式。
+	if db.Dialector.Name() == "postgres" || db.Migrator().HasTable("sys_tenants") {
+		day := quotaDay()
+		reserved := int64(len(payload) + 1024)
+		allowed, e := reserveTokens(db, u, day, reserved)
+		if e != nil || !allowed {
+			return ""
+		}
+		defer func() {
+			if settleTokens(db, u, day, reserved, *usage) != nil {
+				usage.Total = reserved
+			}
+		}()
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return ""
@@ -265,12 +281,22 @@ func requestModelAnswer(ctx context.Context, transport http.RoundTripper, cfg ll
 	const limit = 16 << 10
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	var reply struct {
+		Usage   modelUsage
 		Choices []struct{ Message struct{ Content string } }
 	}
 	if err != nil || len(data) > limit || json.Unmarshal(data, &reply) != nil || len(reply.Choices) != 1 {
 		return ""
 	}
 	tip := strings.TrimSpace(reply.Choices[0].Message.Content)
+	*usage = reply.Usage
+	if usage.Prompt < 0 || usage.Completion < 0 || usage.Total < 0 || usage.Prompt > 1<<30 || usage.Completion > 1<<30 || usage.Total > 1<<30 {
+		*usage = modelUsage{}
+	}
+	if usage.Total == 0 && usage.Prompt == 0 && usage.Completion == 0 {
+		usage.Prompt = int64(len([]rune(system + content)))
+		usage.Completion = int64(len([]rune(tip)))
+	}
+	usage.Total = max(usage.Total, usage.Prompt+usage.Completion)
 	if tip == "" || (key != "" && strings.Contains(tip, key)) || (len([]rune(prompt)) >= 8 && strings.Contains(tip, prompt)) || restrictedReason(nil, &shared.AuthUser{}, tip) != "" {
 		return ""
 	}
@@ -282,12 +308,12 @@ func requestModelAnswer(ctx context.Context, transport http.RoundTripper, cfg ll
 	return modelText(tip, 4096)
 }
 
-func (m module) modelAnswer(ctx context.Context, db *gorm.DB, transport http.RoundTripper, prompt, question string, hits []entry) (string, bool) {
+func (m module) modelAnswer(ctx context.Context, db *gorm.DB, transport http.RoundTripper, prompt, question string, hits []entry, u *shared.AuthUser, usage *modelUsage) (string, bool) {
 	if !db.Migrator().HasTable("ai_llm_configs") || !db.Migrator().HasTable("ai_call_ledgers") {
 		return "", false
 	}
 	var cfg llmConfigRow
-	if err := db.Table("ai_llm_configs").Where("id='default' AND mode='custom_api'").Take(&cfg).Error; err != nil {
+	if err := db.Table("ai_llm_configs").Where("id=? AND mode='custom_api'", database.ContextTenant(ctx)).Take(&cfg).Error; err != nil {
 		return "", false
 	}
 	if !allowedModelURL(cfg.EndpointURL, cfg.AllowPrivateNetwork) || !modelName.MatchString(cfg.ModelName) {
@@ -300,7 +326,7 @@ func (m module) modelAnswer(ctx context.Context, db *gorm.DB, transport http.Rou
 	if containsBusinessIdentity(db, question, hits) {
 		return "", false
 	}
-	return requestModelAnswer(ctx, transport, cfg, key, prompt, question, hits), true
+	return requestModelAnswer(ctx, transport, cfg, key, prompt, question, hits, db, u, usage), true
 }
 
 // 命中员工、项目或客户全名时只使用本地结果，查询只返回布尔值，不记录原始问题。

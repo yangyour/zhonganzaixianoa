@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"zhonganoa-server/internal/modules/org"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -31,6 +32,8 @@ func result(c *gin.Context, data any, err error) {
 	switch {
 	case err == nil:
 		response.OK(c, data)
+	case errors.Is(err, org.ErrSeats):
+		response.Forbidden(c, err.Error())
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.NotFound(c, "记录不存在")
 	case errors.Is(err, errConflict):

@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
+	"zhonganoa-server/internal/database"
 	"zhonganoa-server/internal/modules/org"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
@@ -19,12 +20,20 @@ import (
 func (m *Module) login(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	var in struct {
-		Username string `json:"username" binding:"required"`
-		Password string `json:"password" binding:"required"`
+		TenantCode string `json:"tenantCode"`
+		Username   string `json:"username" binding:"required"`
+		Password   string `json:"password" binding:"required"`
 	}
 	ctx := c.Request.Context()
 	db := m.deps.DB.WithContext(ctx)
 	bindErr := c.ShouldBindJSON(&in)
+	tenant, err := resolveTenant(db, "code", shared.TenantID(strings.TrimSpace(in.TenantCode)))
+	if err != nil {
+		tenantError(c, err)
+		return
+	}
+	ctx = database.WithTenant(ctx, tenant.ID)
+	db = db.WithContext(ctx)
 	entry := loginLog{
 		Username: strings.TrimSpace(in.Username), IP: c.ClientIP(), UserAgent: c.Request.UserAgent(),
 		Status: "failed", Message: "账号或密码错误",
@@ -39,11 +48,16 @@ func (m *Module) login(c *gin.Context) {
 		return
 	}
 	var a account
-	err := db.Table("sys_users").Where("username = ? AND status = ?", entry.Username, activeStatus).Take(&a).Error
+	accounts := db.Table("sys_users").Where("username = ? AND status = ?", entry.Username, activeStatus)
+	if tenant.scoped {
+		accounts = accounts.Where("tenant_id=?", tenant.ID)
+	}
+	err = accounts.Take(&a).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		unavailable(c)
 		return
 	}
+	a.TenantID, a.TenantName = tenant.ID, tenant.Name
 	valid := err == nil && matches(a.PasswordHash, in.Password)
 	if err == nil && !a.IsAdmin {
 		policy, err := org.ReadLoginPolicy(db)
@@ -215,7 +229,7 @@ func (m *Module) sessions(c *gin.Context) {
 	// A Redis eviction ends the session even if the database TTL has not elapsed.
 	keys := make([]string, len(rows))
 	for i, s := range rows {
-		keys[i] = m.deps.RedisKey("session:" + s.ID)
+		keys[i] = m.deps.RedisKeyForTenant(shared.TenantOf(c), "session:"+s.ID)
 	}
 	owners, err := m.deps.Redis.MGet(ctx, keys...).Result()
 	if err != nil {
@@ -270,4 +284,37 @@ func (m *Module) loginLogs(c *gin.Context) {
 		return
 	}
 	response.OKPage(c, rows, page, size, total)
+}
+
+type loginTenant struct {
+	scoped   bool
+	ID, Name string
+	Enabled  bool
+}
+
+var errInactive = errors.New("企业已停用或已到期，请联系管理员")
+
+func resolveTenant(db *gorm.DB, field, value string) (loginTenant, error) {
+	var t loginTenant
+	// 兼容只安装了早期认证迁移的独立实例。
+	if value == "default" && !db.Migrator().HasTable("sys_tenants") {
+		return loginTenant{ID: "default", Name: "默认主企业租户", Enabled: true}, nil
+	}
+	err := db.Table("sys_tenants").Select("id,name,status='active' AND (expire_date IS NULL OR expire_date>=CURRENT_DATE) AS enabled").Where(field+"=?", value).Take(&t).Error
+	t.scoped = true
+	if err == nil && !t.Enabled {
+		err = errInactive
+	}
+	return t, err
+}
+func tenantError(c *gin.Context, err error) {
+	c.Abort()
+	switch {
+	case errors.Is(err, errInactive):
+		response.Forbidden(c, err.Error())
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		response.Unauthorized(c, "企业、账号或密码错误")
+	default:
+		unavailable(c)
+	}
 }

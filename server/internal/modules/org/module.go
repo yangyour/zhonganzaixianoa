@@ -67,6 +67,10 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) error {
 		}
 		c.Next()
 	})
+	admin.GET("/tenant-usage", m.tenantUsage)
+	admin.GET("/tenants", platformAdmin, m.tenants)
+	admin.POST("/tenants", platformAdmin, m.createTenant)
+	admin.PUT("/tenants/:id", platformAdmin, m.updateTenant)
 	admin.GET("/monitor/events", m.read(monitorEvents))
 	admin.POST("/monitor/workflow-events/:instanceId/retry", m.retryWorkflow)
 	admin.GET("/configs/binding-status", m.read(bindingStatus))

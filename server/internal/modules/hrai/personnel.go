@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"zhonganoa-server/internal/modules/analytics"
+	"zhonganoa-server/internal/modules/org"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -177,6 +178,9 @@ func employeeByID(tx *gorm.DB, id string) (gin.H, error) {
 }
 
 func provision(tx *gorm.DB, id, username, hash string, person candidate, salary float64) error {
+	if err := org.CheckSeats(tx); err != nil {
+		return err
+	}
 	role := map[string]string{"销售序列": "sales", "售前方案": "presales", "交付售后": "delivery", "技术开发": "development"}[person.Track]
 	roles := []string{}
 	if role != "" {

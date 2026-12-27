@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"zhonganoa-server/internal/database"
 	"zhonganoa-server/internal/modules/org"
 	"zhonganoa-server/internal/shared"
 )
@@ -22,7 +23,7 @@ const activeStatus = "active"
 
 func (a account) user(sid string) *shared.AuthUser {
 	return &shared.AuthUser{
-		ID: a.ID, Username: a.Username, Name: a.Name, Department: a.DeptName, DeptID: a.DeptID,
+		ID: a.ID, TenantID: shared.TenantID(a.TenantID), TenantName: a.TenantName, Username: a.Username, Name: a.Name, Department: a.DeptName, DeptID: a.DeptID,
 		Role: a.RoleName, RoleIDs: a.RoleIDs, IsAdmin: a.IsAdmin, IsDeptLead: a.IsDeptLead,
 		ManagerID: a.ManagerID, DataScope: a.DataScope, SessionID: sid, Permissions: []string{},
 	}
@@ -72,7 +73,7 @@ func (m *Module) startSession(ctx context.Context, a account, entry loginLog) (s
 	}
 	now := time.Now().Truncate(time.Second)
 	s := session{
-		ID: hex.EncodeToString(id[:]), UserID: a.ID, Username: a.Username, DisplayName: a.Name,
+		TenantID: a.TenantID, ID: hex.EncodeToString(id[:]), UserID: a.ID, Username: a.Username, DisplayName: a.Name,
 		RoleName: a.RoleName, AuthMethod: "账号密码", IP: entry.IP, Device: entry.UserAgent,
 		CreatedAt: now, ExpiresAt: now.Add(lifetime),
 	}
@@ -88,7 +89,7 @@ func (m *Module) startSession(ctx context.Context, a account, entry loginLog) (s
 	err = d.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// bcrypt 校验期间可能发生密码重置或停用。持锁复核至会话提交。
 		var current account
-		if err := tx.Table("sys_users").Clauses(clause.Locking{Strength: "SHARE"}).
+		if err := tx.Table("sys_users").Select("password_hash").Clauses(clause.Locking{Strength: "SHARE"}).
 			Where("id = ? AND username = ? AND status = ?", a.ID, a.Username, activeStatus).Take(&current).Error; err != nil {
 			return err
 		}
@@ -101,7 +102,7 @@ func (m *Module) startSession(ctx context.Context, a account, entry loginLog) (s
 		if err := tx.Create(&entry).Error; err != nil {
 			return err
 		}
-		return d.Redis.Set(ctx, d.RedisKey("session:"+s.ID), a.ID, time.Until(s.ExpiresAt)).Err()
+		return d.Redis.Set(ctx, d.RedisKeyForTenant(database.ContextTenant(ctx), "session:"+s.ID), a.ID, time.Until(s.ExpiresAt)).Err()
 	})
 	return s, token, err
 }
@@ -135,9 +136,9 @@ func (m *Module) blacklist(ctx context.Context, s session) error {
 	}
 	_, err := d.Redis.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 		if ttl := time.Until(s.ExpiresAt); ttl > 0 {
-			pipe.Set(ctx, d.RedisKey("blacklist:"+s.ID), "1", ttl)
+			pipe.Set(ctx, d.RedisKeyForTenant(database.ContextTenant(ctx), "blacklist:"+s.ID), "1", ttl)
 		}
-		pipe.Del(ctx, d.RedisKey("session:"+s.ID))
+		pipe.Del(ctx, d.RedisKeyForTenant(database.ContextTenant(ctx), "session:"+s.ID))
 		return nil
 	})
 	return err
@@ -160,7 +161,7 @@ func (m *Module) loginAttempt(ctx context.Context, id string, threshold int, val
 	if d.Redis == nil {
 		return false, errors.New("redis unavailable")
 	}
-	key := d.RedisKey("auth:failures:" + strconv.Itoa(threshold) + ":" + id)
+	key := d.RedisKeyForTenant(database.ContextTenant(ctx), "auth:failures:"+strconv.Itoa(threshold)+":"+id)
 	n, err := countLoginAttempt.Run(ctx, d.Redis, []string{key}, threshold, valid, 15*60).Int()
 	return n == 1, err
 }

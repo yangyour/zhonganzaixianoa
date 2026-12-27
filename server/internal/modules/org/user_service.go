@@ -95,6 +95,7 @@ func saveUser(tx *gorm.DB, r *mutation) (any, error) {
 			"status":    u.Status,
 		}
 	}
+	wasActive := !r.create && u.Status == "active"
 	admin, hadRoles := u.IsAdmin, len(u.RoleIDs) > 0
 	if err := r.decode(&u); err != nil {
 		return nil, err
@@ -107,6 +108,11 @@ func saveUser(tx *gorm.DB, r *mutation) (any, error) {
 	case "active", "disabled", "resigned":
 	default:
 		return nil, bad("账号状态无效")
+	}
+	if u.Status == "active" && !wasActive {
+		if err := CheckSeats(tx); err != nil {
+			return nil, err
+		}
 	}
 	switch u.DataScope {
 	case shared.ScopeAll, shared.ScopeSelfOnly, shared.ScopeBusinessRelated, shared.ScopeDeptAndSub:

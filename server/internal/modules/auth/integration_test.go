@@ -281,4 +281,45 @@ func TestAuthIntegration(t *testing.T) {
 	if err := tx.Table("sys_audit_logs").Where("module='auth' AND action IN ('password','force-logout')").Count(&audits).Error; err != nil || audits != 2 {
 		t.Fatal("missing auth audit")
 	}
+
+	foundation, e := os.ReadFile("../../../migrations/061_multi_tenant_foundation_and_quotas.sql")
+	if e != nil {
+		t.Fatal(e)
+	}
+	exec(string(foundation))
+	// 存量令牌、同名账号登录和停用后立即拒绝。
+	if !strings.Contains(request("GET", "me", member, "", 200), `"tenantId":"default"`) {
+		t.Fatal("default tenant missing")
+	}
+	exec(`INSERT INTO sys_tenants(id,code,name) VALUES('second','two','乙企业')`)
+	var hash string
+	if e = tx.Table("sys_users").Select("password_hash").Where("id='user:fangm'").Row().Scan(&hash); e != nil {
+		t.Fatal(e)
+	}
+	e = database.WithTenantTx(ctx, tx, "second", func(q *gorm.DB) error {
+		if e := q.Exec(`INSERT INTO sys_users(id,username,password_hash,name,is_admin) VALUES ('second-admin','fangm',?,'乙管理员',true)`, hash).Error; e != nil {
+			return e
+		}
+		raw := request("POST", "login", "", `{"tenantCode":"two","username":"fangm","password":"123"}`, 200)
+		var v struct {
+			Data struct {
+				Token, SessionID string
+				User             shared.AuthUser
+			}
+		}
+		if e := json.Unmarshal([]byte(raw), &v); e != nil {
+			return e
+		}
+		keys = append(keys, deps.RedisKeyForTenant("second", "session:"+v.Data.SessionID))
+		if v.Data.User.ID != "second-admin" || v.Data.User.TenantID != "second" || v.Data.User.TenantName != "乙企业" {
+			t.Fatal("wrong identity")
+		}
+		request("GET", "me", v.Data.Token, "", 200)
+		exec(`UPDATE sys_tenants SET status='suspended' WHERE id='second'`)
+		request("GET", "me", v.Data.Token, "", 403)
+		return nil
+	})
+	if e != nil {
+		t.Fatal(e)
+	}
 }

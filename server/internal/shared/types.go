@@ -23,6 +23,8 @@ const (
 )
 
 type AuthUser struct {
+	TenantID    string        `json:"tenantId"`
+	TenantName  string        `json:"tenantName"`
 	ID          string        `json:"id"`
 	Username    string        `json:"username"`
 	Name        string        `json:"name"`
@@ -88,4 +90,32 @@ type Deps struct {
 
 func (d *Deps) RedisKey(suffix string) string {
 	return d.Cfg.RedisKeyPrefix + suffix
+}
+
+func TenantID(id string) string {
+	if id == "" {
+		return "default"
+	}
+	return id
+}
+
+func TenantOf(c *gin.Context) string {
+	if u := CurrentUser(c); u != nil {
+		return TenantID(u.TenantID)
+	}
+	return "default"
+}
+
+func (d *Deps) RedisKeyForTenant(id, suffix string) string {
+	if TenantID(id) == "default" {
+		return d.RedisKey(suffix)
+	}
+	return d.RedisKey("tenant:" + id + ":" + suffix)
+}
+
+func TenantObjectKey(id, key string) string {
+	if TenantID(id) == "default" {
+		return key
+	}
+	return "tenants/" + id + "/" + key
 }

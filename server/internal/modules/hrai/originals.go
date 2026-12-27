@@ -19,6 +19,7 @@ import (
 	"github.com/minio/minio-go/v7"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"zhonganoa-server/internal/database"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -187,7 +188,7 @@ func (m module) uploadOriginal(c *gin.Context, candidate bool) {
 		return
 	}
 	f.Digest = fmt.Sprintf("%x", sha256.Sum256(data))
-	key := f.key()
+	key := shared.TenantObjectKey(shared.TenantOf(c), f.key())
 	info, err := m.MinIO.PutObject(ctx, originalBucket, key, bytes.NewReader(data), f.SizeBytes, minio.PutObjectOptions{ContentType: "application/octet-stream"})
 	if err != nil {
 		response.ServerError(c, "原件上传失败")
@@ -255,7 +256,7 @@ func (m module) downloadOriginal(c *gin.Context, f originalFile) {
 }
 
 func (m module) readOriginal(ctx context.Context, f originalFile) ([]byte, error) {
-	obj, err := m.MinIO.GetObject(ctx, originalBucket, f.key(), minio.GetObjectOptions{})
+	obj, err := m.MinIO.GetObject(ctx, originalBucket, shared.TenantObjectKey(database.ContextTenant(ctx), f.key()), minio.GetObjectOptions{})
 	if err != nil {
 		return nil, err
 	}
