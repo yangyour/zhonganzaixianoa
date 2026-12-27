@@ -1,3 +1,4 @@
+import { copyText } from '@/utils/copyText';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -571,8 +572,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
     val >= 10000 ? `${(val / 10000).toFixed(val % 10000 === 0 ? 0 : 1)} 万` : val.toLocaleString('zh-CN');
 
   const handleCopyToolEndpoint = () => {
-    navigator.clipboard
-      ?.writeText(toolEndpointUrl)
+    copyText(toolEndpointUrl)
       .then(() => {
         setToolEndpointCopied(true);
         pushToast('已复制受控工具接入地址', 'info');
@@ -683,7 +683,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 }
               />
               <span className="text-[11px] tabular-nums text-slate-500">
-                今日业务核查 {usageSummary.toolCallsToday} 次 · 采纳率 {usageSummary.adoptionRatePct}%
+                今日业务核查 {usageSummary.toolCallsToday} 次 · 采纳率 {Number(usageSummary.adoptionRatePct.toFixed(1))}%
               </span>
             </div>
           </div>
@@ -694,7 +694,6 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 <Link2 className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
                 受控工具接入地址
               </span>
-              <span className="text-[10.5px] text-slate-400">按账号权限接入授权客户端</span>
             </div>
             <div className="flex min-w-0 items-center gap-2">
               <code

@@ -1,3 +1,4 @@
+import { copyText } from '@/utils/copyText';
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -38,7 +39,7 @@ export interface ContractAiRedlineDrawerProps {
   contractId: string;
   contractCode: string;
   readOnly?: boolean;
-  onAcknowledged?: (review: ContractRedlineReview, syncedChecklist: LegalChecklistState) => void;
+  onAcknowledged?: (review: ContractRedlineReview, syncedChecklist?: LegalChecklistState) => void;
   onToast: (msg: string, type?: 'success' | 'info' | 'warning' | 'error') => void;
 }
 
@@ -123,7 +124,7 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
 
   const handleCopySuggestion = async (ruleCode: string, text: string) => {
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       setCopiedCode(ruleCode);
       onToast('修改建议话术已复制', 'success');
       window.setTimeout(() => setCopiedCode((p) => (p === ruleCode ? null : p)), 1800);
@@ -148,10 +149,7 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
       });
       setReview(res.data);
       setAckNote(res.data.humanAckNote || finalNote);
-      const nextChecklist: LegalChecklistState = syncChecklist
-        ? { liabilityCap: true, ipOwnership: true, paymentTerms: true, disputeJurisdiction: true }
-        : res.data.autoChecklist;
-      onAcknowledged?.(res.data, nextChecklist);
+      onAcknowledged?.(res.data, syncChecklist ? res.data.autoChecklist : undefined);
       onToast(syncChecklist ? '已确认并更新核对清单' : '法务复核意见已保存', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : '提交复核确认失败', 'error');
@@ -174,7 +172,7 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
       widthClass="max-w-3xl"
       zIndexClass="z-[60]"
       footer={
-        review && !readOnly ? (
+        review && !readOnly && !review.acknowledgedAt ? (
           <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-600 select-none">
               <input type="checkbox" checked={syncChecklist} onChange={(e) => setSyncChecklist(e.target.checked)} className="h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#2356D8] focus:ring-[#2356D8]" />
@@ -353,7 +351,7 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
                   </span>
                 )}
               </div>
-              {readOnly ? (
+              {readOnly || review.acknowledgedAt ? (
                 <div className="rounded-lg bg-[#F8FAFC] px-3 py-2 text-xs text-slate-700">
                   {review.humanAckNote || '暂未填写人工核验结论'}
                 </div>

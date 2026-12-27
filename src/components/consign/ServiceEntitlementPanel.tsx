@@ -104,7 +104,11 @@ export const ServiceEntitlementPanel: React.FC<ServiceEntitlementPanelProps> = (
 
   const handleCreate = async () => {
     const resolvedName = customerName || createForm.customerName;
-    const resolvedId = customerId || createForm.customerId || customers.find((c) => c.name === resolvedName)?.id || `cust-${Date.now()}`;
+    const resolvedId = customerId || createForm.customerId || customers.find((c) => c.name === resolvedName)?.id;
+    if (!resolvedId) {
+      pushToast('请从客户档案中选择客户', 'warning');
+      return;
+    }
     setSavingCreate(true);
     try {
       await createServiceEntitlement({ customerId: resolvedId, customerName: resolvedName, contractNo: createForm.contractNo, packageName: createForm.pkgName, itemType: createForm.type, unitLabel: ITEM_TYPE_META[createForm.type].unit, totalQuota: Number(createForm.quota), serviceStart: getTodayStr(), serviceEnd: createForm.end });

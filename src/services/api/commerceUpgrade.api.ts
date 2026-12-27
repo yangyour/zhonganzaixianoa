@@ -1637,12 +1637,7 @@ export async function acknowledgeContractRedline(
   if (payload.syncChecklist !== false) {
     saveContractProfile(contractId, {
       contractTemplateMode: 'party_a_custom',
-      legalChecklist: {
-        liabilityCap: true,
-        ipOwnership: true,
-        paymentTerms: true,
-        disputeJurisdiction: true,
-      },
+      legalChecklist: updated.autoChecklist,
     });
   }
   return { data: updated, source: 'mock' };

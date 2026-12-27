@@ -1,3 +1,4 @@
+import { copyText } from '@/utils/copyText';
 import { ServiceEntitlementPanel } from '@/components/consign/ServiceEntitlementPanel';
 import { isRemoteApiMode } from '@/services/api/auth.api';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -233,9 +234,14 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
     };
   }, []);
 
-  const copyFieldValue = (key: string, text: string, label: string) => {
+  const copyFieldValue = async (key: string, text: string, label: string) => {
     if (!text) return;
-    navigator.clipboard?.writeText(text).catch(() => {});
+    try {
+      await copyText(text);
+    } catch {
+      pushToast('复制失败，请手动复制', 'warning');
+      return;
+    }
     setCopiedKey(key);
     pushToast(`已复制${label}`, 'info');
     if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);

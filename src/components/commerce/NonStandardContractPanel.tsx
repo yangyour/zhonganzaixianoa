@@ -578,6 +578,7 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
         readOnly={archived}
         onAcknowledged={(rev, syncedChecklist) => {
           setLatestRedline(rev);
+          if (!syncedChecklist) return;
           if (remote) {
             setDraft(syncedChecklist);
           } else {
