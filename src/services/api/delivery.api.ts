@@ -527,6 +527,7 @@ export interface DeliveryServiceAnalyticsData {
     techExchange: number[];
   };
   matrixRows: DeliveryMatrixRow[];
+  orderStats?: { reviewCount: number; activeRisks: number };
   issueTypes: ServiceIssueTypeItem[];
   productLines: ProductLineEfficiencyItem[];
   source: DataSourceMode;
@@ -1852,127 +1853,72 @@ function buildLocalAnalytics(
   };
 }
 
+// 月报只包含可见的交付单和测试单，未返回的月份按零计。
 function adaptRemoteMonthlyStats(
   stats: BackendMonthlyStatDto[],
-  params: DeliveryServiceAnalyticsParams,
-  options?: {
-    fallbackDeliveryRows?: HubRow[];
-    fallbackTestRows?: HubRow[];
-    fallbackServiceRows?: HubRow[];
-  }
-): Omit<DeliveryServiceAnalyticsData, 'source' | 'fallbackReason'> {
-  const base = buildLocalAnalytics(params, options);
-  if (!Array.isArray(stats) || stats.length === 0) {
-    return base;
-  }
-
-  const deliveryByMonth = new Map<string, number>();
-  const pocByMonth = new Map<string, number>();
-  const distinctMonths = new Set<string>();
-  let remoteDeliveryTotal = 0;
-  let remoteDeliveryCompleted = 0;
-  let remotePocTotal = 0;
-  let remoteReviewCount = 0;
-  let remoteWeightedScoreSum = 0;
-
-  for (const row of stats) {
-    const total = Math.max(0, safeNum(row.total, 0));
-    const completed = Math.max(0, safeNum(row.completed, 0));
-    const reviewCount = Math.max(0, safeNum(row.reviewCount, 0));
-    const avgScore = safeNum(row.avgScore, 0);
-    const monthNum = Number((row.month || '').split('-')[1]);
-    const monthLabel =
-      Number.isFinite(monthNum) && monthNum >= 1 && monthNum <= 12 ? `${monthNum}月` : '';
-
-    if (monthLabel) {
-      distinctMonths.add(monthLabel);
-    }
-
-    if (row.orderType === 'DELIVERY') {
-      remoteDeliveryTotal += total;
-      remoteDeliveryCompleted += completed;
-      if (monthLabel) {
-        deliveryByMonth.set(monthLabel, (deliveryByMonth.get(monthLabel) || 0) + total);
-      }
-    } else if (row.orderType === 'POC_TEST') {
-      remotePocTotal += total;
-      if (monthLabel) {
-        pocByMonth.set(monthLabel, (pocByMonth.get(monthLabel) || 0) + total);
-      }
-    }
-
-    if (reviewCount > 0 && avgScore > 0) {
-      remoteReviewCount += reviewCount;
-      remoteWeightedScoreSum += avgScore * reviewCount;
-    }
-  }
-
-  const useDirectSeries = distinctMonths.size >= 3;
-  const delivery = base.months.map((m, idx) => {
-    const real = deliveryByMonth.get(m);
-    if (useDirectSeries) return real ?? 0;
-    if (real !== undefined && idx === base.months.length - 1) {
-      return Math.max(base.trendSeries.delivery[idx], real);
-    }
-    return base.trendSeries.delivery[idx];
-  });
-  const pocTest = base.months.map((m, idx) => {
-    const real = pocByMonth.get(m);
-    if (useDirectSeries) return real ?? 0;
-    if (real !== undefined && idx === base.months.length - 1) {
-      return Math.max(base.trendSeries.pocTest[idx], real);
-    }
-    return base.trendSeries.pocTest[idx];
-  });
-
-  const matrixRows: DeliveryMatrixRow[] = base.matrixRows.map((row) => {
-    const vals =
-      row.key === 'delivery' ? delivery : row.key === 'pocTest' ? pocTest : row.vals;
-    return {
-      ...row,
-      vals,
-      total: vals.reduce((a, b) => a + b, 0),
-      momPct: calcMomPct(vals),
-    };
-  });
-
-  const monthlyTotals = base.months.map((_, i) =>
-    matrixRows.reduce((sum, r) => sum + (r.vals[i] || 0), 0)
+  params: DeliveryServiceAnalyticsParams
+): DeliveryServiceAnalyticsData {
+  const range = params.range ?? '6m';
+  const count = range === 'quarter' ? 3 : range === '12m' ? 12 : 6;
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const [year, month] = today.split('-').map(Number);
+  const keys = Array.from({ length: count }, (_, i) =>
+    new Date(Date.UTC(year, month - count + i, 1)).toISOString().slice(0, 7)
   );
-  const totalServices = monthlyTotals.reduce((a, b) => a + b, 0);
-  const deliveryTotalCount = delivery.reduce((a, b) => a + b, 0);
-  const deliveryCompletedCount =
-    useDirectSeries && remoteDeliveryTotal > 0
-      ? remoteDeliveryCompleted
-      : Math.min(deliveryTotalCount, Math.max(remoteDeliveryCompleted, Math.round(deliveryTotalCount * 0.962)));
-  const firstPassAcceptanceRate =
-    useDirectSeries && remoteDeliveryTotal > 0
-      ? Number(((remoteDeliveryCompleted / remoteDeliveryTotal) * 100).toFixed(1))
-      : base.summary.firstPassAcceptanceRate;
-  const avgSatisfaction =
-    remoteReviewCount > 0
-      ? Number((remoteWeightedScoreSum / remoteReviewCount).toFixed(2))
-      : base.summary.avgSatisfaction;
-
+  const delivery = Array<number>(count).fill(0);
+  const pocTest = Array<number>(count).fill(0);
+  let completed = 0;
+  let reviewCount = 0;
+  let weightedScore = 0;
+  let activeRisks = 0;
+  for (const row of stats) {
+    const idx = keys.indexOf(row.month);
+    if (idx < 0 || !['DELIVERY', 'POC_TEST'].includes(row.orderType) ||
+        ![row.total, row.completed, row.reviewCount, row.activeRisks].every(n => Number.isInteger(n) && n >= 0) ||
+        row.completed > row.total || row.reviewCount > row.total || !Number.isFinite(row.avgScore)) {
+      throw new Error('月报数据异常');
+    }
+    if (row.orderType === 'DELIVERY') {
+      delivery[idx] += row.total;
+      completed += row.completed;
+    } else {
+      pocTest[idx] += row.total;
+    }
+    activeRisks += row.activeRisks;
+    reviewCount += row.reviewCount;
+    weightedScore += row.avgScore * row.reviewCount;
+  }
+  const matrixRows = [
+    { key: 'delivery', name: '项目交付', color: '#2356D8', vals: delivery },
+    { key: 'pocTest', name: 'POC 测试', color: '#4338CA', vals: pocTest },
+  ].map(row => ({
+    ...row,
+    total: row.vals.reduce((sum, value) => sum + value, 0),
+    momPct: calcMomPct(row.vals),
+  }));
+  const deliveryTotal = matrixRows[0].total;
+  const totals = delivery.map((value, i) => value + pocTest[i]);
   return {
-    ...base,
+    source: 'remote',
+    range,
+    serviceMode: params.serviceMode ?? '全部',
+    months: keys.map(key => Number(key.slice(5)) + '月'),
     summary: {
-      ...base.summary,
-      totalServices,
-      momGrowthPct: calcMomPct(monthlyTotals),
-      firstPassAcceptanceRate,
-      deliveryCompletedCount,
-      deliveryTotalCount: Math.max(deliveryTotalCount, remoteDeliveryTotal),
-      avgSatisfaction,
+      totalServices: deliveryTotal + matrixRows[1].total,
+      momGrowthPct: calcMomPct(totals),
+      deliveryCompletedCount: completed,
+      deliveryTotalCount: deliveryTotal,
+      firstPassAcceptanceRate: deliveryTotal ? Number((100 * completed / deliveryTotal).toFixed(1)) : 0,
+      avgSatisfaction: reviewCount ? weightedScore / reviewCount : 0,
+      avgClosureHours: 0,
+      slaComplianceRate: 0,
+      totalTickets: 0,
     },
-    trendSeries: {
-      ...base.trendSeries,
-      delivery,
-      pocTest,
-    },
+    orderStats: { reviewCount, activeRisks },
+    trendSeries: { delivery, pocTest, inspection: [], ticket400: [], techExchange: [] },
     matrixRows,
-    issueTypes: base.issueTypes,
-    productLines: base.productLines,
+    issueTypes: [],
+    productLines: [],
   };
 }
 
@@ -1991,33 +1937,20 @@ export async function getDeliveryServiceAnalytics(
     return { ...buildLocal(), source: 'mock' };
   }
 
-  try {
-    const qs = buildQueryString({
-      range: params.range ?? '6m',
-      serviceMode: params.serviceMode,
-    });
-    const res = await request<Partial<DeliveryServiceAnalyticsData> | BackendMonthlyStatDto[]>(
-      `${DELIVERY_API_ENDPOINTS.analytics}${qs}`,
-      { method: 'GET', signal: options?.signal }
-    );
-    if (Array.isArray(res.data)) {
-      return {
-        ...adaptRemoteMonthlyStats(res.data, params, options),
-        source: 'remote',
-      };
-    }
-    if (res.data?.months && res.data?.summary && res.data?.matrixRows) {
-      return {
-        ...buildLocal(),
-        ...res.data,
-        source: 'remote',
-      };
-    }
-    return { ...buildLocal(), source: 'fallback', fallbackReason: '返回数据结构不完整' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { ...buildLocal(), source: 'fallback', fallbackReason: getErrReason(err) };
+  const qs = buildQueryString({
+    range: params.range ?? '6m',
+    serviceMode: params.serviceMode,
+  });
+  const res = await request<DeliveryServiceAnalyticsData | BackendMonthlyStatDto[]>(
+    `${DELIVERY_API_ENDPOINTS.analytics}${qs}`,
+    { method: 'GET', signal: options?.signal }
+  );
+  if (Array.isArray(res.data)) return adaptRemoteMonthlyStats(res.data, params);
+  if (res.data?.months && res.data.summary && res.data.matrixRows && res.data.trendSeries &&
+      res.data.issueTypes && res.data.productLines) {
+    return { ...res.data, source: 'remote' };
   }
+  throw new Error('返回数据结构不完整');
 }
 
 export async function createPmpOrder(hub: PmpHubType, input: {

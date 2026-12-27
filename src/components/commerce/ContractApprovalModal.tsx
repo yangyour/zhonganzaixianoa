@@ -54,6 +54,8 @@ interface DraftLine {
   unitPrice: string;
 }
 
+const moneyPattern = /^\d{1,16}(?:\.\d{1,2})?$/;
+
 interface Props {
   purchase: boolean;
   sale?: HubRow;
@@ -147,23 +149,23 @@ export const ContractApprovalModal: React.FC<Props> = ({
     [suppliers, supplierId]
   );
 
-  const linesTotal = useMemo(() => {
-    const sumCents = lines.reduce((acc, ln) => {
-      const q = Math.max(0, Number(ln.qty) || 0);
-      const p = Math.max(0, Number(ln.unitPrice) || 0);
-      return acc + Math.round(q * p * 100);
-    }, 0);
-    return sumCents / 100;
-  }, [lines]);
-
-  const effectiveAmount = !purchase && linesTotal > 0 ? linesTotal : Number(amount);
+  const items = lines.filter(line => line.productName.trim() || line.unitPrice !== '');
+  const validItems = items.every(line =>
+    /^\d+$/.test(line.qty) && Number(line.qty) > 0 && Number(line.qty) <= 2147483647 &&
+    moneyPattern.test(line.unitPrice)
+  );
+  const linesTotal = validItems ? items.reduce((cents, line) =>
+    cents + Number(line.qty) * Math.round(Number(line.unitPrice) * 100), 0) / 100 : 0;
+  const useLines = !purchase && items.length > 0;
+  const effectiveAmount = useLines ? linesTotal : Number(amount);
   const resolvedSupplierName = selectedSupplier?.name || customSupplier.trim();
 
   const valid =
     Boolean(title.trim()) &&
     Boolean(party) &&
     (!purchase || Boolean(resolvedSupplierName)) &&
-    Number.isFinite(effectiveAmount) &&
+    (useLines ? validItems : moneyPattern.test(amount)) &&
+    Number.isSafeInteger(Math.round(effectiveAmount * 100)) &&
     effectiveAmount > 0 &&
     /^[0-9]{1,5}$/.test(term);
 
@@ -192,16 +194,15 @@ export const ContractApprovalModal: React.FC<Props> = ({
     const primaryBrand = purchase
       ? brand.trim()
       : lines.find((l) => l.brand.trim())?.brand.trim() || brand.trim();
-    const normalizedItems: SalesContractLineItem[] = lines
-      .filter((l) => l.productName.trim() || Number(l.unitPrice) > 0)
+    const normalizedItems: SalesContractLineItem[] = items
       .map((l, idx) => ({
         id: `item-${idx + 1}`,
         brand: l.brand.trim() || primaryBrand || '深信服',
         productName: l.productName.trim() || `${l.brand} 设备/服务明细 ${idx + 1}`,
         model: l.model.trim() || undefined,
         unit: fulfillmentMode === 'software_license' ? '套' : '台',
-        qty: Math.max(1, Math.round(Number(l.qty) || 1)),
-        unitPrice: Math.max(0, Number(l.unitPrice) || 0),
+        qty: Number(l.qty),
+        unitPrice: Number(l.unitPrice),
         purchasedQty: 0,
         deliveredQty: 0,
       }));
@@ -614,7 +615,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
                   </div>
                 ))}
               </div>
-              {linesTotal === 0 && (
+              {!useLines && (
                 <label className="block min-w-0 pt-1">
                   <span className="font-medium text-slate-700">
                     或直接填写合同总额（元） <span className="text-[#DC2626]">*</span>
