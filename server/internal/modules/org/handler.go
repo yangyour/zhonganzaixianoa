@@ -30,6 +30,8 @@ import (
 
 var moduleStartedAt = time.Now()
 
+var errAdminAccount = errors.New("仅系统管理员可维护该账号")
+
 type bad string
 
 func (b bad) Error() string { return string(b) }
@@ -40,6 +42,8 @@ func respond(c *gin.Context, v any, err error) {
 	switch {
 	case err == nil:
 		response.OK(c, v)
+	case errors.Is(err, errAdminAccount):
+		response.Forbidden(c, err.Error())
 	case errors.As(err, &invalid):
 		response.BadRequest(c, string(invalid))
 	case errors.Is(err, gorm.ErrRecordNotFound):
@@ -133,6 +137,16 @@ func (m *Module) write(module, action string, fn writeFunc) gin.HandlerFunc {
 			if module == "admins" || (module == "users" && action != "reset-password") {
 				if err := tx.Exec("LOCK TABLE sys_sub_admins IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
 					return err
+				}
+			}
+			// 分管组织的成员不得借重置密码、改账号或交接操作接管系统管理员。
+			if module == "users" && !r.create && !shared.CurrentUser(c).IsAdmin {
+				var target User
+				if err := locked(tx).Select("id,is_admin").First(&target, "id=?", r.id).Error; err != nil {
+					return err
+				}
+				if target.IsAdmin {
+					return errAdminAccount
 				}
 			}
 			result, e = fn(tx, &r)

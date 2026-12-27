@@ -93,7 +93,7 @@ func (m *Module) testSavedChannel(ctx context.Context, channel string, saved map
 		}
 		return true, "邮件服务器已响应，未登录或发送邮件"
 	case "notify":
-		if saved["dingtalk"] != true && saved["wecom"] != true && saved["email"] != true && saved["sms"] != true && saved["smsUrge"] != true {
+		if saved["inApp"] != true && saved["dingtalk"] != true && saved["wecom"] != true && saved["email"] != true && saved["sms"] != true && saved["smsUrge"] != true {
 			return false, "请先启用通知通道"
 		}
 		if d.Cfg == nil || d.Cfg.RabbitMQVHost != "/zhonganoa" || d.RabbitMQ == nil || d.RabbitMQ.IsClosed() {

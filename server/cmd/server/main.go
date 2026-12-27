@@ -32,6 +32,7 @@ import (
 	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
+	"zhonganoa-server/internal/worker"
 )
 
 func main() {
@@ -89,6 +90,7 @@ func main() {
 
 	jobs, stopJobs := context.WithCancel(context.Background())
 	go operation.RunRenewalSchedule(jobs, deps)
+	go worker.StartDispatcher(jobs, deps)
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit

@@ -2,6 +2,8 @@ package auth
 
 import (
 	"github.com/gin-gonic/gin"
+	"zhonganoa-server/internal/modules/org"
+	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
 
@@ -20,6 +22,27 @@ func (m *Module) RegisterRoutes(public *gin.RouterGroup, authed *gin.RouterGroup
 	group.PUT("/password", m.password)
 	group.GET("/sessions", adminOnly, m.sessions)
 	group.DELETE("/sessions/:id", adminOnly, m.forceLogout)
-	group.GET("/login-logs", adminOnly, m.loginLogs)
-	authed.GET("/admin/system/login-logs", adminOnly, m.loginLogs)
+	group.GET("/login-logs", m.auditAccess, m.loginLogs)
+	authed.GET("/admin/system/login-logs", m.auditAccess, m.loginLogs)
+}
+
+func (m *Module) auditAccess(c *gin.Context) {
+	u := shared.CurrentUser(c)
+	if u != nil && u.IsAdmin {
+		c.Next()
+		return
+	}
+	if u != nil {
+		allowed, err := org.HasAdminModule(m.deps.DB.WithContext(c.Request.Context()), u.ID, "audit-logs")
+		if err != nil {
+			unavailable(c)
+			return
+		}
+		if allowed {
+			c.Next()
+			return
+		}
+	}
+	c.Abort()
+	response.Forbidden(c, "需要审计权限")
 }

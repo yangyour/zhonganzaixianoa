@@ -18,7 +18,7 @@ var settingFields = map[string][]string{
 	"storage":  {"protocol", "endpoint", "bucket", "useSSL", "maxFileSizeMb"},
 	"preview":  {"enabled", "serviceUrl", "watermarkOnPreview"},
 	"mail":     {"smtpHost", "smtpPort", "useSsl", "sender"},
-	"notify":   {"dingtalk", "wecom", "email", "sms", "smsUrge"},
+	"notify":   {"dingtalk", "wecom", "email", "sms", "smsUrge", "inApp"},
 }
 
 var settingSecrets = map[string][]string{

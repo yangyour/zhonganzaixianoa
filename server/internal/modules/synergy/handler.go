@@ -118,8 +118,27 @@ func (m *Module) changeStatus(c *gin.Context) {
 	finish(c, gin.H{"id": c.Param("id"), "status": in.Status, "reportStatus": status}, result.Error)
 }
 
+// 列表、门户、详情和已读操作在分页或写入前应用相同的可见范围。
+func visibleArticles(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
+	q := db.Table("syn_info_articles AS a")
+	if u.IsAdmin {
+		return q
+	}
+	identity := db.Table("sys_users AS emp").Joins("LEFT JOIN sys_depts d ON d.id=emp.dept_id").
+		Select("concat_ws(' ',coalesce(d.name,emp.dept_name,?),emp.title,?::text)", u.Department, u.Role).Where("emp.id=?", u.ID)
+	if len(u.RoleIDs) > 0 {
+		identity = identity.Select(`concat_ws(' ',coalesce(d.name,emp.dept_name,?),emp.title,
+ (SELECT string_agg(name,' ') FROM sys_roles WHERE id IN ?))`, u.Department, u.RoleIDs)
+	}
+	return q.Where(`trim(a.target_audience) IN ('全体员工','全员','全员共享') OR EXISTS (
+ SELECT 1 FROM regexp_split_to_table(a.target_audience,'[、，,；;/|[:space:]]+') AS audience(word)
+ CROSS JOIN (SELECT lower((?)) AS profile) AS viewer
+ WHERE word<>'' AND (strpos(profile,lower(word))>0 OR
+ (word='管理层' AND (? OR profile ~ '(总监|经理|主管|总裁)'))))`, identity, u.IsDeptLead)
+}
+
 func (m *Module) articles(c *gin.Context, recent bool) ([]Article, error) {
-	q := m.db(c.Request.Context()).Table("syn_info_articles AS a").
+	q := visibleArticles(m.db(c.Request.Context()), shared.CurrentUser(c)).
 		Joins("LEFT JOIN syn_article_reads r ON r.article_id=a.id AND r.user_id=?", shared.CurrentUser(c).ID).
 		Select(`a.id,a.category,a.title,a.author,a.target_audience,a.version,a.date::text AS date,a.pinned,
  a.views+(SELECT count(*) FROM syn_article_reads ar WHERE ar.article_id=a.id) AS views,
@@ -222,10 +241,12 @@ func (m *Module) editArticle(c *gin.Context) {
 
 func (m *Module) readArticle(c *gin.Context) {
 	var readAt time.Time
-	err := m.db(c.Request.Context()).Raw(`INSERT INTO syn_article_reads AS receipt(article_id,user_id)
- SELECT id,? FROM syn_info_articles WHERE id=?
+	db, u := m.db(c.Request.Context()), shared.CurrentUser(c)
+	visible := visibleArticles(db, u).Select("a.id").Where("a.id=?", c.Param("id"))
+	err := db.Raw(`INSERT INTO syn_article_reads AS receipt(article_id,user_id)
+ SELECT id,? FROM (?) AS visible
  ON CONFLICT(article_id,user_id) DO UPDATE SET read_at=receipt.read_at
- RETURNING read_at`, shared.CurrentUser(c).ID, c.Param("id")).Row().Scan(&readAt)
+ RETURNING read_at`, u.ID, visible).Row().Scan(&readAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = gorm.ErrRecordNotFound
 	}

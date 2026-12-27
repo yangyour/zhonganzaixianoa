@@ -71,6 +71,11 @@ func (m *Module) login(c *gin.Context) {
 		response.Unauthorized(c, entry.Message)
 		return
 	}
+	enabled, err := readWatermark(db)
+	if err != nil {
+		unavailable(c)
+		return
+	}
 	s, token, err := m.startSession(ctx, a, entry)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		response.Unauthorized(c, entry.Message)
@@ -82,11 +87,32 @@ func (m *Module) login(c *gin.Context) {
 	}
 	u := a.user(s.ID)
 	m.fillPermissions(ctx, u)
-	response.OK(c, gin.H{"token": token, "user": u, "sessionId": s.ID})
+	response.OK(c, gin.H{"token": token, "user": userView{u, enabled}, "sessionId": s.ID, "watermarkEnabled": enabled})
+}
+
+type userView struct {
+	*shared.AuthUser
+	WatermarkEnabled bool `json:"watermarkEnabled"`
+}
+
+func readWatermark(db *gorm.DB) (bool, error) {
+	var enabled bool
+	err := db.Raw("SELECT watermark_enabled FROM sys_settings WHERE id=1").Row().Scan(&enabled)
+	return enabled, err
 }
 
 func (m *Module) me(c *gin.Context) {
-	response.OK(c, shared.CurrentUser(c))
+	enabled, err := readWatermark(m.deps.DB.WithContext(c.Request.Context()))
+	if err != nil {
+		unavailable(c)
+		return
+	}
+	v := userView{shared.CurrentUser(c), enabled}
+	// 保留旧版 /me 的平铺字段。
+	response.OK(c, struct {
+		userView
+		User userView `json:"user"`
+	}{v, v})
 }
 
 func (m *Module) logout(c *gin.Context)      { m.endSession(c, shared.CurrentUser(c).SessionID) }

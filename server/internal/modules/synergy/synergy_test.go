@@ -427,7 +427,25 @@ func TestPostgresRoutes(t *testing.T) {
 	user = owner
 	call("DELETE", ap, "", 403)
 	call("POST", ap+"/read", "", 200)
+	user = admin
+	call("PUT", ap, `{"targetAudience":"技术/财务"}`, 200)
+	user = owner
+	call("GET", ap, "", 404)
+	call("POST", ap+"/read", "", 404)
+	if strings.Contains(string(call("GET", "articles?keyword=改期", "", 200)), "改期") {
+		t.Fatal("restricted article in list")
+	}
+	user = &shared.AuthUser{ID: "lijh", DeptID: "tech"}
+	call("GET", ap, "", 200)
+	run("CREATE TABLE sys_roles(id text PRIMARY KEY,name text); INSERT INTO sys_roles VALUES('finance','财务主管')")
+	user = &shared.AuthUser{ID: "wanghy", RoleIDs: []string{"finance"}}
+	call("GET", ap, "", 200)
+	user = admin
+	call("PUT", ap, `{"targetAudience":"管理层"}`, 200)
+	user = owner
+	call("GET", ap, "", 404)
 	user = lead
+	call("GET", ap, "", 200)
 	call("DELETE", ap, "", 200)
 	call("GET", ap, "", 404)
 	user = owner

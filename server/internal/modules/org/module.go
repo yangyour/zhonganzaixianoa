@@ -3,7 +3,9 @@ package org
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -34,6 +36,14 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) error {
 	if err := SeedFromLegacyJSON(m.deps.DB, dir); err != nil {
 		return err
 	}
+	authed.GET("/org/staff-options", m.read(staffOptions))
+	authed.GET("/runtime/dictionaries", m.read(runtimeDictionaries))
+	authed.GET("/runtime/menus", m.read(runtimeMenus))
+	authed.GET("/runtime/settings", m.read(runtimeSettings))
+	authed.GET("/notifications", m.read(notifications))
+	authed.POST("/notifications/:id/read", m.read(markRead))
+	authed.POST("/notifications/read-all", m.read(markRead))
+
 	admin := authed.Group("/admin", func(c *gin.Context) {
 		user := shared.CurrentUser(c)
 		if user == nil {
@@ -42,12 +52,24 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) error {
 			return
 		}
 		if !user.IsAdmin {
-			response.Forbidden(c, "需要管理员权限")
-			c.Abort()
-			return
+			_, route, _ := strings.Cut(c.FullPath(), "/admin/")
+			allowed, err := HasAdminModule(m.deps.DB.WithContext(c.Request.Context()), user.ID, route)
+			if err != nil {
+				c.Abort()
+				respond(c, nil, err)
+				return
+			}
+			if !allowed {
+				response.Forbidden(c, "需要管理员权限")
+				c.Abort()
+				return
+			}
 		}
 		c.Next()
 	})
+	admin.GET("/monitor/events", m.read(monitorEvents))
+	admin.POST("/monitor/workflow-events/:instanceId/retry", m.retryWorkflow)
+	admin.GET("/configs/binding-status", m.read(bindingStatus))
 	m.registerMenus(admin)
 	m.registerPosts(admin)
 	m.registerConfigs(admin)
@@ -116,6 +138,36 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) error {
 	sys.GET("/audit-logs/export", m.exportAudit)
 	sys.GET("/runtime", m.runtime)
 	return nil
+}
+
+// HasAdminModule 只匹配已登记模块，未分配的接口（包括管理员授权）保留给系统管理员。
+func HasAdminModule(db *gorm.DB, id, route string) (bool, error) {
+	resource, _, _ := strings.Cut(strings.TrimPrefix(route, "system/"), "/")
+	aliases := map[string][]string{
+		"org":              {"org", "组织", "组织管理", "组织架构"},
+		"posts":            {"org", "组织", "组织管理", "组织架构", "岗位管理"},
+		"dictionaries":     {"dict", "dictionary", "dictionaries", "字典", "字典管理", "数据字典"},
+		"external-configs": {"integration", "集成", "集成管理", "外部集成"},
+		"oauth-clients":    {"integration", "集成", "集成管理", "开放接口"},
+		"monitor":          {"integration", "monitor", "集成", "集成管理", "运维监控"},
+		"runtime":          {"monitor", "运维监控"},
+		"audit-logs":       {"audit", "审计", "日志审计", "审计日志", "操作审计", "操作日志"},
+		"menus":            {"menus", "菜单管理"},
+		"configs":          {"configs", "参数管理", "参数配置"},
+	}[resource]
+	if len(aliases) == 0 {
+		return false, nil
+	}
+	var a SubAdmin
+	if err := db.Select("modules").Where("user_id=? AND status='active' AND NOT is_system", id).Limit(1).Find(&a).Error; err != nil {
+		return false, err
+	}
+	for _, module := range a.Modules {
+		if slices.Contains(aliases, strings.ToLower(strings.TrimSpace(module))) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func registerCRUD[T any](group *gin.RouterGroup, m *Module, name string, save writeFunc) {

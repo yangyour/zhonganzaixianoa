@@ -505,6 +505,7 @@ func TestOrgPostgres(t *testing.T) {
 			t.Fatal(q, err)
 		}
 	}
+	testRuntimeBridge(t, tx, router, actor)
 	check(tx.Exec("ALTER TABLE sys_audit_logs DISABLE TRIGGER sys_audit_append_only").Error)
 	check(tx.Exec("UPDATE sys_audit_logs SET detail='{}' WHERE action='handover'").Error)
 	if call("GET", "system/audit-logs?pageSize=1", "", 200)["verifyChain"] != false {

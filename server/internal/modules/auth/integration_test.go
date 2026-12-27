@@ -133,6 +133,9 @@ func TestAuthIntegration(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &out); err != nil {
 			t.Fatal(err)
 		}
+		if strings.Count(raw, `"watermarkEnabled":`) != 2 {
+			t.Fatal("missing login watermark")
+		}
 		d := out.Data
 		if d.SessionID == "" || d.Token == "" || d.User.SessionID != d.SessionID || d.User.Username != name || strings.Contains(raw, "$2a$") {
 			t.Fatal("invalid login response")
@@ -145,6 +148,10 @@ func TestAuthIntegration(t *testing.T) {
 	user, sid := login("wanghy", "123")
 	if ttl, err := rdb.TTL(ctx, deps.RedisKey("session:"+sid)).Result(); err != nil || ttl > 30*time.Minute || ttl < 29*time.Minute {
 		t.Fatalf("session config TTL %v, %v", ttl, err)
+	}
+	exec("UPDATE sys_settings SET watermark_enabled=true")
+	if strings.Count(request("GET", "me", user, "", 200), `"watermarkEnabled":true`) != 2 {
+		t.Fatal("stale watermark")
 	}
 	if !strings.Contains(request("GET", "me", user, "", 200), "data:download") {
 		t.Fatal("missing role permission")
@@ -160,6 +167,10 @@ func TestAuthIntegration(t *testing.T) {
 	request("GET", "sessions", user, "", 403)
 	request("DELETE", "sessions/"+sid, user, "", 403)
 	request("GET", "login-logs", user, "", 403)
+	exec(`INSERT INTO sys_sub_admins(id,user_id,modules) VALUES('audit','user:wanghy','["审计"]')`)
+	request("GET", "login-logs", user, "", 200)
+	request("GET", "sessions", user, "", 403)
+	exec("DELETE FROM sys_sub_admins WHERE id='audit'")
 	list := request("GET", "sessions", admin, "", 200)
 	if !strings.Contains(list, sid) || !strings.Contains(list, `"isCurrent":true`) || !strings.Contains(list, `"name":"王海洋"`) {
 		t.Fatal("missing session fields")

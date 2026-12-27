@@ -257,7 +257,7 @@ func handover(tx *gorm.DB, r *mutation) (any, error) {
 		return nil, bad("请选择其他在职成员接收工作")
 	}
 	var users []User
-	if err := locked(tx).Select("id, name, status, manager_id").Where("id=? OR (id=? AND status='active')", r.id, in.ToUserID).Order("id").Find(&users).Error; err != nil {
+	if err := locked(tx).Select("id, name, status, manager_id, dept_id, dept_name").Where("id=? OR (id=? AND status='active')", r.id, in.ToUserID).Order("id").Find(&users).Error; err != nil {
 		return nil, err
 	}
 	if len(users) != 2 {
@@ -271,30 +271,42 @@ func handover(tx *gorm.DB, r *mutation) (any, error) {
 			targetUser = u
 		}
 	}
-	// 下级接任时先接到原上级，否则会把自己或自己的上级设成下属。
-	var isReport bool
-	if err := tx.Raw(managerChain, in.ToUserID, r.id).Scan(&isReport).Error; err != nil {
+	counts, err := transferScopes(tx, sourceUser, targetUser, in.Scopes)
+	if err != nil {
 		return nil, err
 	}
-	if isReport {
-		if err := checkManager(tx, in.ToUserID, sourceUser.ManagerID); err != nil {
+	var transferred int64
+	for _, n := range counts {
+		transferred += n
+	}
+	// 兼容旧版仅交接汇报关系的请求。单独移交指定业务时保留原组织关系。
+	if in.Scopes == nil || in.MarkResigned || in.FreezeSourceAccount {
+		// 下级接任时先接到原上级，否则会把自己或自己的上级设成下属。
+		var isReport bool
+		if err := tx.Raw(managerChain, in.ToUserID, r.id).Scan(&isReport).Error; err != nil {
 			return nil, err
 		}
-		if err := tx.Model(&User{}).Where("id=?", in.ToUserID).Update("manager_id", sourceUser.ManagerID).Error; err != nil {
-			return nil, err
+		if isReport {
+			if err := checkManager(tx, in.ToUserID, sourceUser.ManagerID); err != nil {
+				return nil, err
+			}
+			if err := tx.Model(&User{}).Where("id=?", in.ToUserID).Update("manager_id", sourceUser.ManagerID).Error; err != nil {
+				return nil, err
+			}
 		}
-	}
-	// Reassign reporting lines and department leadership to the handover receiver.
-	subRes := tx.Model(&User{}).Where("manager_id=?", r.id).Update("manager_id", in.ToUserID)
-	if subRes.Error != nil {
-		return nil, subRes.Error
-	}
-	deptRes := tx.Model(&Dept{}).Where("leader_id=?", r.id).Updates(map[string]any{
-		"leader_id":   targetUser.ID,
-		"leader_name": targetUser.Name,
-	})
-	if deptRes.Error != nil {
-		return nil, deptRes.Error
+		// Reassign reporting lines and department leadership to the handover receiver.
+		subRes := tx.Model(&User{}).Where("manager_id=?", r.id).Update("manager_id", in.ToUserID)
+		if subRes.Error != nil {
+			return nil, subRes.Error
+		}
+		deptRes := tx.Model(&Dept{}).Where("leader_id=?", r.id).Updates(map[string]any{
+			"leader_id":   targetUser.ID,
+			"leader_name": targetUser.Name,
+		})
+		if deptRes.Error != nil {
+			return nil, deptRes.Error
+		}
+		transferred += subRes.RowsAffected + deptRes.RowsAffected
 	}
 	nextStatus := sourceUser.Status
 	if in.MarkResigned {
@@ -313,7 +325,7 @@ func handover(tx *gorm.DB, r *mutation) (any, error) {
 			return nil, err
 		}
 	}
-	transferred := int(subRes.RowsAffected + deptRes.RowsAffected)
+
 	r.detail = map[string]any{
 		"summary":      "执行成员工作交接：" + sourceUser.Name + " -> " + targetUser.Name,
 		"sourceUserId": r.id,
@@ -322,7 +334,7 @@ func handover(tx *gorm.DB, r *mutation) (any, error) {
 		"markResigned": in.MarkResigned,
 		"remark":       in.Remark,
 		"beforeData":   map[string]any{"sourceUser": sourceUser.Name, "status": sourceUser.Status},
-		"afterData":    map[string]any{"targetUser": targetUser.Name, "status": nextStatus, "scopes": in.Scopes, "totalTransferred": transferred},
+		"afterData":    map[string]any{"targetUser": targetUser.Name, "status": nextStatus, "scopes": in.Scopes, "transferredCounts": counts, "totalTransferred": transferred},
 	}
 	return map[string]any{
 		"sourceUserId":      r.id,
@@ -330,10 +342,75 @@ func handover(tx *gorm.DB, r *mutation) (any, error) {
 		"scopes":            in.Scopes,
 		"markResigned":      in.MarkResigned,
 		"remark":            in.Remark,
-		"transferredCounts": map[string]int{"customers": 0, "opportunities": 0, "contracts": 0, "workOrders": 0, "pendingWorkflows": 0},
+		"transferredCounts": counts,
 		"totalTransferred":  transferred,
 		"completedAt":       time.Now().In(chinaZone).Format(time.RFC3339),
 	}, nil
+}
+
+func transferScopes(tx *gorm.DB, from, to User, scopes []string) (map[string]int64, error) {
+	counts := map[string]int64{"customers": 0, "opportunities": 0, "contracts": 0, "workOrders": 0, "pendingWorkflows": 0}
+	if scopes != nil && len(scopes) == 0 {
+		return nil, bad("请选择交接范围")
+	}
+	for _, s := range scopes {
+		if _, ok := counts[s]; !ok {
+			return nil, bad("交接范围无效")
+		}
+	}
+	owner := map[string]any{"owner_id": to.ID, "owner_name": to.Name, "dept_id": to.DeptID}
+	// 采购单按关联销售合同确定负责人，不另计一笔。
+	if slices.Contains(scopes, "contracts") {
+		r := tx.Table("com_sales_contracts").Where("owner_id=?", from.ID).Updates(owner)
+		if r.Error != nil {
+			return nil, r.Error
+		}
+		counts["contracts"] = r.RowsAffected
+	}
+	owner["dept_name"] = to.Department
+	owner["updated_at"] = gorm.Expr("now()")
+	if slices.Contains(scopes, "customers") {
+		r := tx.Table("crm_customers").Where("owner_id=?", from.ID).Updates(owner)
+		if r.Error != nil {
+			return nil, r.Error
+		}
+		counts["customers"] = r.RowsAffected
+	}
+	if slices.Contains(scopes, "opportunities") {
+		r := tx.Table("sal_projects").Where("owner_id=? AND stage_active AND stage NOT IN ('lost','4-1')", from.ID).Updates(owner)
+		if r.Error != nil {
+			return nil, r.Error
+		}
+		counts["opportunities"] = r.RowsAffected
+	}
+	if slices.Contains(scopes, "workOrders") {
+		r := tx.Exec(`UPDATE del_pmp_orders SET
+ dept_id=CASE WHEN owner_id=? THEN ? ELSE dept_id END,
+ owner_id=CASE WHEN owner_id=? THEN ? ELSE owner_id END,
+ tech_lead_name=CASE WHEN tech_lead_id=? THEN ? ELSE tech_lead_name END,
+ tech_lead_id=CASE WHEN tech_lead_id=? THEN ? ELSE tech_lead_id END,updated_at=now()
+ WHERE (owner_id=? OR tech_lead_id=?) AND pmp_stage<>'完成'`, from.ID, to.DeptID, from.ID, to.ID, from.ID, to.Name, from.ID, to.ID, from.ID, from.ID)
+		if r.Error != nil {
+			return nil, r.Error
+		}
+		counts["workOrders"] = r.RowsAffected
+		r = tx.Exec("UPDATE srv_tickets_400 SET assignee_id=?,assignee_name=? WHERE assignee_id=? AND status<>'已关闭'", to.ID, to.Name, from.ID)
+		if r.Error != nil {
+			return nil, r.Error
+		}
+		counts["workOrders"] += r.RowsAffected
+	}
+	if slices.Contains(scopes, "pendingWorkflows") {
+		// 委托任务归原办理人所有，不把他人临时委托的权限转交给接收人。
+		r := tx.Exec(`UPDATE wf_tasks SET assignee_id=?,assignee_name=?,delegated_from='',is_read=false,version=version+1
+ WHERE state='PENDING' AND task_type='APPROVE' AND coalesce(nullif(delegated_from,''),assignee_id) IN ?`,
+			to.ID, to.Name, []string{from.ID, strings.TrimPrefix(from.ID, "user:")})
+		if r.Error != nil {
+			return nil, r.Error
+		}
+		counts["pendingWorkflows"] = r.RowsAffected
+	}
+	return counts, nil
 }
 
 func listRoles(db *gorm.DB) (any, error) {
