@@ -1421,6 +1421,7 @@ export const CompetencyAssessPage: React.FC = () => {
   const [cTitle, setCTitle] = useState('');
   const [cMetric, setCMetric] = useState('');
   const [cPoints, setCPoints] = useState(20);
+  const [savingContribution, setSavingContribution] = useState(false);
 
   const openContribModal = () => {
     if (selectedEmp) {
@@ -1430,17 +1431,22 @@ export const CompetencyAssessPage: React.FC = () => {
   };
 
   const handleAddContrib = async () => {
-    if (!selectedEmp || !cTitle.trim()) return;
-    const ok = await addContributionItem(selectedEmp.id, {
-      dimension: cDim,
-      title: cTitle,
-      metricText: cMetric || '经业务部门核验有效',
-      points: cPoints,
-    });
-    if (!ok) return;
-    setCTitle('');
-    setCMetric('');
-    setContribOpen(false);
+    if (!selectedEmp || !cTitle.trim() || savingContribution) return;
+    setSavingContribution(true);
+    try {
+      const ok = await addContributionItem(selectedEmp.id, {
+        dimension: cDim,
+        title: cTitle,
+        metricText: cMetric || '经业务部门核验有效',
+        points: cPoints,
+      });
+      if (!ok) return;
+      setCTitle('');
+      setCMetric('');
+      setContribOpen(false);
+    } finally {
+      setSavingContribution(false);
+    }
   };
 
   const selectedMoldBench = useMemo(() => {
@@ -2217,7 +2223,7 @@ export const CompetencyAssessPage: React.FC = () => {
 
       <Modal
         open={contribOpen}
-        onClose={() => setContribOpen(false)}
+        onClose={() => !savingContribution && setContribOpen(false)}
         title={selectedEmp ? `为 ${selectedEmp.name} 登记年度价值贡献` : '登记突出贡献'}
         icon={<Sparkles className="h-4 w-4" />}
         tone="emerald"
@@ -2225,16 +2231,16 @@ export const CompetencyAssessPage: React.FC = () => {
         footerLeft="保存后同步累计个人贡献值并提升综合能力评估分"
         footer={
           <>
-            <button type="button" onClick={() => setContribOpen(false)} className="oa-btn-ghost text-xs">
+            <button type="button" disabled={savingContribution} onClick={() => setContribOpen(false)} className="oa-btn-ghost text-xs">
               取消
             </button>
             <button
               type="button"
-              disabled={!cTitle.trim()}
+              disabled={!cTitle.trim() || savingContribution}
               onClick={handleAddContrib}
               className="oa-btn-brand text-xs"
             >
-              保存贡献值
+              {savingContribution ? '保存中…' : '保存贡献值'}
             </button>
           </>
         }
