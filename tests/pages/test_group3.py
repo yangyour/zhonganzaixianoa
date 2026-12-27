@@ -553,11 +553,12 @@ def test_m09_quote(page, login, base_url):
     with page.expect_response(api(path + "/" + quote["id"])) as opened:
         row.first.click()
     detail = data(opened.value)
+    drawer = page.get_by_role("dialog", name=title)
     for key, value in terms.items():
         assert detail[key] == value
-        expect(page.get_by_text(value, exact=True).first).to_be_visible()
+        expect(drawer.get_by_text(value, exact=True).filter(visible=True).first).to_be_visible()
     expect(page.get_by_text(reason, exact=True)).to_be_visible()
-    expect(page.get_by_text("¥37.45", exact=True).first).to_be_visible()
+    expect(drawer.get_by_text("¥37.45", exact=True).filter(visible=True).first).to_be_visible()
     expect(page.get_by_text("赠品 1 项 · 成本 ¥37.45")).to_be_visible()
     expect(page.get_by_text("暂无采购付款明细")).to_be_visible()
     expect(page.get_by_text("货到 15 天电汇")).to_have_count(0)
@@ -811,10 +812,10 @@ def test_m05_sea_policy(page, login, base_url):
     dialog = page.get_by_role("dialog", name="公海回收规则")
     if not any(r["enabled"] for r in policies):
         dialog.get_by_role("switch").first.click()
-    days = dialog.get_by_label("未跟进天数").first
-    warn = dialog.get_by_label("提前提醒天数").first
+    days = dialog.get_by_label("未跟进回收").first
+    warn = dialog.get_by_label("提前提醒").first
     warn.fill(days.input_value())
-    button(dialog, "保存").click()
+    button(dialog, "保存规则").click()
     expect(page.get_by_text("请填写有效天数，提前提醒须早于回收日")).to_be_visible()
     button(dialog, "关闭弹窗").click()
     with page.expect_response(api(path)) as after:
@@ -878,7 +879,7 @@ def test_m09_contract_gate(page, login, base_url):
     for i, stage in enumerate(stages[:6]):
         for index, check in enumerate(stage["checkpoints"]):
             if check["required"]:
-                with page.expect_response(api(path + "/checkpoints", "POST")) as written:
+                with page.expect_response(api(path + "/checkpoints", "PUT")) as written:
                     button(page, "是").nth(index).click()
                 record = data(written.value)
                 assert record["checkpointId"] == check["id"] and record["passed"]
@@ -961,3 +962,72 @@ def approve_by_inbox(page, login, base_url, instance_id, approvers):
     page.context.clear_cookies()
     page.evaluate("localStorage.clear()")
     login(page, "admin")
+
+
+def test_m07_direct_project_and_strategy(page, login, base_url):
+    login(page, "admin")
+    tag = uuid4().hex[:8]
+    name = "直签客户" + tag
+    customer = create_customer(page, base_url, name)
+    page.goto(base_url + BOARD)
+    button(page, "新建项目").click()
+    page.locator("select").filter(has=page.locator(f'option[value="{name}"]')).select_option(value=name)
+    title = "联合组网" + tag
+    page.get_by_placeholder("选客户后自动生成标准命名").fill(title)
+    button(page, "提交立项").click()
+    expect(page.get_by_text("请选择项目风险类型", exact=True).first).to_be_visible()
+    page.locator("select").filter(has=page.locator("option", has_text="请选择风险类型")).select_option(index=1)
+    button(page, "新增设备行").click()
+    for i, (qty, price) in enumerate([("3", "12000.01"), ("2", "380.35")]):
+        row = page.locator("tr").filter(has=page.get_by_placeholder("输入产品名称")).nth(i)
+        row.get_by_placeholder("输入产品名称").fill(f"节点{i}")
+        row.get_by_placeholder("型号", exact=True).fill(f"GW-{i}")
+        row.locator('input[min="1"]').fill(qty)
+        row.locator('input[step="0.01"]').fill(price)
+    with page.expect_response(api("/sales/projects", "POST")) as created:
+        button(page, "提交立项").click()
+    project = data(created.value)
+    assert project["customerId"] == customer["id"] and project["name"] == title
+    assert float(project["expectedAmount"]) == 36760.73
+    expect(button(page, "提交立项")).to_be_hidden()
+    page.goto(base_url + BOARD + "?q=" + tag)
+    pool = page.get_by_role("button", name="可控项目").last
+    pool.click()
+    row = page.locator("tr:visible").filter(has_text=title)
+    edit = row.locator("button[title]").filter(has_text="下一步")
+    edit.click()
+    strategy = page.get_by_placeholder("填写打单关键突破点、商务策略或风险化解方案...")
+    strategy.fill("不保留的方案")
+    strategy.press("Escape")
+    edit.click()
+    expect(strategy).not_to_have_value("不保留的方案")
+    strategy.fill("技术确认" + tag)
+    plan = page.get_by_placeholder("填写本周具体跟进动作与预计达成节点...")
+    plan.fill("周三交流" + tag)
+    with page.expect_response(api("/sales/projects/" + project["id"], "PATCH")) as updated:
+        button(page, "保存更新").click()
+    assert data(updated.value)["nextPlan"] == "周三交流" + tag
+    page.reload()
+    pool.click()
+    expect(row).to_contain_text("技术确认" + tag)
+    expect(row).to_contain_text("周三交流" + tag)
+    capture(page, "M07-direct")
+
+
+def test_m07_manual_amount_after_removing_device(page, login, base_url):
+    login(page, "admin")
+    name = "待选型" + uuid4().hex[:8]
+    lead = new_lead(page, base_url, name)
+    row = claim(page, name, lead)
+    button(row, "转立项").click()
+    page.locator("tr").get_by_title("删除设备行").click()
+    amount = page.get_by_text("预签金额（元）", exact=True).locator("..").locator("input")
+    amount.fill("80000.05")
+    with page.expect_response(api(f"/sales/leads/{lead}/convert", "POST")) as saved:
+        button(page, "确认立项").click()
+    project = data(saved.value)
+    assert float(project["expectedAmount"]) == 80000.05
+    with page.expect_response(api("/sales/projects/board")) as board:
+        button(row, project["projectCode"]).click()
+    item, = [p for p in data(board.value)["pools"]["controllable"]["rows"] if p["id"] == project["projectId"]]
+    assert float(item["expectedAmount"]) == 80000.05

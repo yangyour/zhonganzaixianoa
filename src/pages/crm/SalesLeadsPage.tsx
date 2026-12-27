@@ -1752,6 +1752,7 @@ export const SalesLeadsPage: React.FC = () => {
                 <input
                   type="number"
                   min={0}
+                  step="0.01"
                   value={manualFallbackAmount}
                   onChange={(e) => setManualFallbackAmount(e.target.value)}
                   className="oa-input tabular-nums"
