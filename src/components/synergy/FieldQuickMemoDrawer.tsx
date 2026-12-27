@@ -144,7 +144,7 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
           });
         }
       }
-      pushToast('已同步写入工作日报、客户跟进与商机进展', 'success');
+      pushToast('日报已提交', 'success');
       onCommitted?.(localReport);
       onClose();
     } catch (err) {

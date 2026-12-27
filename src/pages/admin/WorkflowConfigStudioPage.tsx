@@ -878,7 +878,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                 ) : (
                   <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0]">
                     {draft.formSchema.map((field, idx) => (
-                      <div key={`${field.key}-${idx}`} className="space-y-2.5 bg-white p-3.5">
+                      <div key={idx} className="space-y-2.5 bg-white p-3.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#EEF3FF] font-mono text-[10.5px] font-bold text-[#1D46B8]">
