@@ -651,7 +651,7 @@ function inferBrandFromOrder(dto: BackendDeliveryOrderDto): string | undefined {
   return undefined;
 }
 
-function mapBackendRiskToLog(r: BackendDeliveryRiskDto, fallbackOwner: string): PmpRiskLog {
+function mapBackendRiskToLog(r: BackendDeliveryRiskDto): PmpRiskLog {
   const level: PmpRiskLevel =
     r.riskLevel === '阻塞风险'
       ? '阻塞风险'
@@ -662,14 +662,12 @@ function mapBackendRiskToLog(r: BackendDeliveryRiskDto, fallbackOwner: string): 
       : '高风险';
   const desc = (r.description || '').trim();
   const plan = (r.mitigationPlan || '').trim();
-  const reporter =
-    r.reportedBy && !r.reportedBy.startsWith('user:') ? r.reportedBy : fallbackOwner;
   return {
     id: r.id,
     level: level as PmpRiskLog['level'],
     title: plan ? `${desc}（应对：${plan}）` : desc || '待核查交付风险',
-    impactDays: 2,
-    owner: reporter || '交付经理',
+    impactDays: 0,
+    owner: '',
     status: r.resolved ? '已化解' : '跟进中',
     createdAt: (r.createdAt || '').slice(0, 10) || getTodayStr(),
   };
@@ -775,7 +773,7 @@ export function mapBackendOrderToHubRow(
     : undefined;
 
   const pmpRisks = Array.isArray(dto.risks)
-    ? dto.risks.map((rk) => mapBackendRiskToLog(rk, techOwner || owner))
+    ? dto.risks.map(mapBackendRiskToLog)
     : [];
 
   const pmpStakeholders = mapBackendStakeholders(dto.stakeholders);
@@ -1496,7 +1494,8 @@ export async function reportPmpRisk(
       method: 'POST',
       body: JSON.stringify({
         riskLevel: backendLevel,
-        description: localRisk.title,
+        // 风险接口只保存说明和应对措施。工期和责任人作为说明的一部分留存。
+        description: `${localRisk.title}\n预计影响 ${localRisk.impactDays} 天 · 责任人 ${localRisk.owner}`,
       }),
     }
   );
@@ -1504,10 +1503,7 @@ export async function reportPmpRisk(
   const mappedRisk = res.data?.risk
     ? res.data.risk
     : res.data?.id
-    ? {
-        ...mapBackendRiskToLog(res.data, localRisk.owner),
-        impactDays: localRisk.impactDays,
-      }
+    ? mapBackendRiskToLog(res.data)
     : localRisk;
   return {
     id,

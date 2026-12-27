@@ -621,3 +621,38 @@ def test_group4_stock_order(page, login, base_url):
         assert record["purchaseOrderId"] == doc["id"] and record["snCodes"] == batch
         rows = visit(page, base_url, route, api)["items"]
         assert next(r for r in rows if r["id"] == doc["id"])["status"] == status
+
+
+def test_group4_risk_history(page, login, base_url):
+    login(page, "admin")
+    route, endpoint = "consign/projectDelivery", "delivery/orders"
+    marker = "演练风险" + uuid4().hex[:8]
+
+    def reopen():
+        orders = visit(page, base_url, route, endpoint)
+        order = next(r for r in orders if r["orderNo"] == "XMJF-202612-0136")
+        page.locator("tbody tr").filter(has_text=order["orderNo"]).click()
+        return order
+
+    order = reopen()
+    drawer = page.get_by_role("dialog")
+    button(drawer, "上报风险").click()
+    modal = page.get_by_role("dialog", name="上报项目风险")
+    button(modal, "中风险").click()
+    button(modal, "提交风险上报").click()
+    expect(page.get_by_text("请填写风险具体描述")).to_be_visible()
+    modal.locator("textarea").fill(marker)
+    modal.get_by_role("spinbutton").fill("7")
+    modal.locator('input:not([type="number"])').fill("隔离测试负责人")
+    risk = submit_once(page, modal, "提交风险上报", "/risks")
+    assert risk["orderId"] == order["id"] and not risk["resolved"]
+    saved, = [r for r in reopen()["risks"] if r["id"] == risk["id"]]
+    assert marker in saved["description"] and saved["riskLevel"] == "中风险"
+    item = drawer.locator("div").filter(has=button(page, "标记已化解")).filter(has_text=marker).last
+    expect(item).to_contain_text("7 天")
+    expect(item).to_contain_text("隔离测试负责人")
+    with page.expect_response(lambda r: r.url.endswith("/risks") and r.request.method == "POST") as event:
+        button(item, "标记已化解").click()
+    assert data(event.value)["resolved"] is True
+    assert next(r for r in reopen()["risks"] if r["id"] == risk["id"])["resolved"]
+    expect(item).to_have_count(0)

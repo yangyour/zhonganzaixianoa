@@ -2228,7 +2228,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                                       <StatusBadge value={rk.level} />
                                     )}
                                     <span
-                                      className={`font-semibold ${
+                                      className={`whitespace-pre-line break-words font-semibold ${
                                         rk.status === '跟进中'
                                           ? 'text-slate-900'
                                           : 'text-slate-400'
@@ -2238,7 +2238,8 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                                     </span>
                                   </div>
                                   <div className="mt-1 text-[11px] tabular-nums text-slate-500">
-                                    影响 {rk.impactDays} 天 · 责任人 {rk.owner} · {rk.createdAt}
+                                    {rk.impactDays > 0 && `影响 ${rk.impactDays} 天 · `}
+                                    {rk.owner && `责任人 ${rk.owner} · `}{rk.createdAt}
                                   </div>
                                 </div>
                                 {rk.status === '跟进中' ? (

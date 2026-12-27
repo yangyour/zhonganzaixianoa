@@ -157,9 +157,10 @@ def test_group4_customer_service(page, login, base_url):
     clients = directory(page, base_url)
     client = next(r for r in clients if r["id"] == "crm:002082")
     tickets, inspections, _ = open_service(page, client)
-    expect(page.get_by_text(tickets[0]["title"], exact=True).first).to_be_visible()
+    tables = page.get_by_role("dialog").locator("table:visible")
+    expect(tables.get_by_text(tickets[0]["title"], exact=True)).to_be_visible()
     if inspections:
-        expect(page.get_by_text(inspections[0]["title"], exact=True).first).to_be_visible()
+        expect(tables.get_by_text(inspections[0]["title"], exact=True)).to_be_visible()
     title = "档案派单" + uuid4().hex[:10]
     button(page, "新建 400 工单").click()
     field = page.get_by_placeholder("如：核心防火墙策略割接支持")
@@ -200,9 +201,9 @@ def test_group4_customer_service(page, login, base_url):
     expect(page.get_by_text(title, exact=True)).to_have_count(0)
     expect(page.get_by_text(msp_title, exact=True)).to_have_count(0)
     if not rows and not plans:
-        expect(page.get_by_text("暂无 400 工单或巡检记录")).to_be_visible()
+        expect(tables.get_by_text("暂无 400 工单或巡检记录")).to_be_visible()
     if not services:
-        expect(page.get_by_text("暂无 MSP 工单")).to_be_visible()
+        expect(tables.get_by_text("暂无 MSP 工单")).to_be_visible()
     evidence(page, "customer-switched")
 
 
