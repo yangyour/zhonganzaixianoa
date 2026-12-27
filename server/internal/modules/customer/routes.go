@@ -30,6 +30,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 		}
 	})
 	h.registerUpgrades(r, g)
+	h.registerGrants(g)
 	g.GET("/directory", h.directory)
 	g.GET("/staff", h.staff)
 	g.GET("/transfers", h.transfers)

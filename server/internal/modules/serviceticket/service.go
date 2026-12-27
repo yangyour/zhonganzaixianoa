@@ -83,12 +83,16 @@ func extract(text string) extraction {
 }
 
 func (t *Ticket) reminders() {
+	if t.AIRunbookJSON == nil {
+		t.AIRunbookJSON = []runbook{}
+	}
 	t.updateSLA(time.Now())
 	t.WarrantyExpired = t.WarrantyStatus == "已过保"
 	t.SuggestRenewal = t.WarrantyExpired
 }
 
 func (s service) enrich(db *gorm.DB, u *shared.AuthUser, t *Ticket) error {
+	t.TenantID = ServiceTenant(u)
 	t.WarrantyStatus = "未知"
 	t.SNCode = strings.TrimSpace(t.SNCode)
 	if t.SNCode != "" {

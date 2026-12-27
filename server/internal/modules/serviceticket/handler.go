@@ -267,7 +267,7 @@ func (s service) advance(c *gin.Context) {
 	}
 	var t Ticket
 	err := s.db(c).Transaction(func(tx *gorm.DB) error {
-		if err := s.scoped(tx, shared.CurrentUser(c)).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", in.ID).Take(&t).Error; err != nil {
+		if err := s.scoped(tx, shared.CurrentUser(c)).Where("tenant_id=?", ServiceTenant(shared.CurrentUser(c))).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", in.ID).Take(&t).Error; err != nil {
 			return err
 		}
 		next := map[string]string{"待受理": "处理中", "处理中": "待客户确认", "待客户确认": "已关闭"}[t.Status]
@@ -303,6 +303,11 @@ func (s service) advance(c *gin.Context) {
 		if t.Status == "已关闭" {
 			now := time.Now()
 			t.ClosedAt = &now
+			if t.WorkHours > 0 {
+				if err := s.AutoConsumeEntitlement(tx, shared.CurrentUser(c), t.CustomerID, "ticket_400", t.ID, t.WorkHours); err != nil {
+					return err
+				}
+			}
 		}
 		return tx.Model(&t).Select("status", "work_hours", "assignee_id", "assignee_name", "closed_at", "first_responded_at").Updates(&t).Error
 	})
@@ -476,6 +481,7 @@ func (s service) saveInspection(c *gin.Context) {
 				return err
 			}
 		}
+		wasComplete := row.Status == "已完成"
 		var patch struct {
 			CustomerID, CustomerName, Title, EngineerName, Status, Report, Brand, SNCode *string
 			ScheduledDate                                                                *date
@@ -521,9 +527,16 @@ func (s service) saveInspection(c *gin.Context) {
 		}
 		if id == "" {
 			row.ID = uuid.NewString()
-			return tx.Create(&row).Error
+			if err := tx.Create(&row).Error; err != nil {
+				return err
+			}
+		} else if err := tx.Model(&row).Select("customer_id", "customer_name", "title", "scheduled_date", "engineer_name", "status", "report", "brand", "sn_code").Updates(&row).Error; err != nil {
+			return err
 		}
-		return tx.Model(&row).Select("customer_id", "customer_name", "title", "scheduled_date", "engineer_name", "status", "report", "brand", "sn_code").Updates(&row).Error
+		if !wasComplete && row.Status == "已完成" {
+			return s.AutoConsumeEntitlement(tx, u, row.CustomerID, "inspection", row.ID, 1)
+		}
+		return nil
 	})
 	s.done(c, row.ID, row, err)
 }

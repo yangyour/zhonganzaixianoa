@@ -55,6 +55,16 @@ func insertTicket(db *gorm.DB, t *Ticket, id string) error {
 		resolution := t.CreatedAt.Add(time.Duration(limit.ResolveHours * float64(time.Hour)))
 		t.ResponseDeadlineAt, t.ResolveDeadlineAt = &response, &resolution
 		t.updateSLA(t.CreatedAt)
+		// 普通工单沿用表默认值，兼容仍在使用旧工单表的交付流程。
+		if t.AlertFingerprint == "" {
+			t.MergedAlertCount = 1
+			t.AIRunbookJSON = []runbook{}
+			omit := []string{"AlertFingerprint", "MergedAlertCount", "LastAlertAt", "AutoRecovered", "AIRunbookJSON"}
+			if t.TenantID == "" || t.TenantID == "default" {
+				omit = append(omit, "TenantID")
+			}
+			return tx.Omit(omit...).Create(t).Error
+		}
 		return tx.Create(t).Error
 	})
 }

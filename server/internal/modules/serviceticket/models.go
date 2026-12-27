@@ -52,6 +52,12 @@ type extraction struct {
 }
 
 type Ticket struct {
+	TenantID            string     `json:"-" gorm:"default:default"`
+	AlertFingerprint    string     `json:"-"`
+	MergedAlertCount    int        `json:"mergedAlertCount" gorm:"default:1"`
+	LastAlertAt         *time.Time `json:"lastAlertAt"`
+	AutoRecovered       bool       `json:"autoRecovered"`
+	AIRunbookJSON       []runbook  `json:"aiRunbookJson" gorm:"column:ai_runbook_json;serializer:json;type:jsonb"`
 	ID                  string     `json:"id" gorm:"primaryKey"`
 	TicketNo            string     `json:"ticketNo" gorm:"uniqueIndex"`
 	ResponseDeadlineAt  *time.Time `json:"responseDeadlineAt"`

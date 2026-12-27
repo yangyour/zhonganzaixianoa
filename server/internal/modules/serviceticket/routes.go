@@ -22,7 +22,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	RegisterRoutesWithWebhooks(r, r, deps)
 }
 
-// RegisterRoutesWithWebhooks 只有两个验签回调使用网关入口，员工接口仍须通过登录校验。
+// RegisterRoutesWithWebhooks 只有验签回调使用网关入口，员工接口仍须通过登录校验。
 func RegisterRoutesWithWebhooks(authed, public *gin.RouterGroup, deps *shared.Deps) {
 	s := service{deps}
 	group := func(r *gin.RouterGroup) *gin.RouterGroup {
@@ -34,6 +34,7 @@ func RegisterRoutesWithWebhooks(authed, public *gin.RouterGroup, deps *shared.De
 	g := group(authed)
 	wecom := s.feature("integration.wecomTicket", "企微工单")
 	msp := s.feature("integration.msp", "MSP 服务")
+	callbacks.POST("/alerts/webhook", s.signed("alert_webhook", "ALERT_WEBHOOK_SECRET"), s.alert)
 	callbacks.POST("/wecom/webhook", wecom, s.signed(wecomService, "WECOM_WEBHOOK_SECRET"), s.webhook)
 	callbacks.POST("/wecom/receipt", wecom, s.signed(wecomService, "WECOM_WEBHOOK_SECRET"), s.receipt)
 	callbacks.POST("/msp/webhook", msp, s.signed(mspService, "MSP_WEBHOOK_SECRET"), s.mspWebhook)
@@ -46,6 +47,11 @@ func RegisterRoutesWithWebhooks(authed, public *gin.RouterGroup, deps *shared.De
 			c.Abort()
 		}
 	})
+	g.POST("/alerts/simulate", s.alert)
+	g.GET("/entitlements", s.entitlements)
+	g.POST("/entitlements", s.createEntitlement)
+	g.POST("/entitlements/:id/consume", s.consume)
+	g.POST("/entitlements/:id/convert-upsell", s.feature("sales.leads", "销售线索"), s.convertUpsell)
 	g.GET("/400", list[Ticket](s, "created_at DESC, id"))
 	g.POST("/400", s.create)
 	g.GET("/400/:id", list[Ticket](s, "id"))

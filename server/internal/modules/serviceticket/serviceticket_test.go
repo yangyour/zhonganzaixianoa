@@ -132,6 +132,19 @@ func fixture(t *testing.T) *shared.Deps {
 		must(t, db.AutoMigrate(&Ticket{}, &binding{}, &reply{}, &inspection{}, &mspTicket{}))
 		exec("CREATE TABLE srv_webhook_idempotency(source text,msg_id text,ticket_id text,UNIQUE(source,msg_id))")
 	}
+	if pg {
+		for _, file := range []string{"068_msp_service_entitlements", "069_aiops_alert_dedup_and_runbooks"} {
+			raw, err := os.ReadFile("../../../migrations/" + file + ".sql")
+			must(t, err)
+			exec(string(raw))
+			exec(string(raw))
+		}
+	} else {
+		must(t, db.AutoMigrate(&entitlement{}, &usage{}))
+		exec("ALTER TABLE crm_customers ADD COLUMN tenant_id text NOT NULL DEFAULT 'default'")
+		exec("ALTER TABLE crm_customer_assets ADD COLUMN tenant_id text NOT NULL DEFAULT 'default'")
+		exec("ALTER TABLE sys_users ADD COLUMN tenant_id text NOT NULL DEFAULT 'default'")
+	}
 	exec("INSERT INTO srv_wecom_group_bindings(id,chat_id,group_name,customer_id,customer_name,channel_name,default_assignee_id,active) VALUES ('b','chat','服务群','crm:002082','思乐数据','直客','eng',true)")
 	return d
 }
@@ -313,7 +326,7 @@ func TestWarrantyAndProgress(t *testing.T) {
 	for _, days := range []int{-1, 0, 1} {
 		end := today.AddDate(0, 0, days).Format(time.DateOnly)
 		sn := fmt.Sprintf("HW-%d", days)
-		must(t, d.DB.Exec("INSERT INTO crm_customer_assets VALUES (?,'crm:002082','华为',?)", sn, end).Error)
+		must(t, d.DB.Exec("INSERT INTO crm_customer_assets(sn_code,customer_id,vendor_brand,service_end) VALUES (?,'crm:002082','华为',?)", sn, end).Error)
 		w := request(r, "POST", "/400", fmt.Sprintf(`{"snCode":%q,"title":"网络异常"}`, sn), "")
 		row := result[Ticket](t, w)
 		if row.ID == "" || row.WarrantyExpired != (days < 0) || row.SuggestRenewal != (days < 0) || row.ServiceEnd == nil || string(*row.ServiceEnd) != end || row.VendorBrand != "华为" {

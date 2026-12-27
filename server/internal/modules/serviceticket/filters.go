@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"zhonganoa-server/internal/shared"
 )
 
 // The front end groups several stored states under the same workbench filter.
@@ -20,6 +21,7 @@ func filterList[T any](q *gorm.DB, c *gin.Context) *gorm.DB {
 	var item T
 	switch any(item).(type) {
 	case Ticket:
+		q = q.Where("tenant_id=?", ServiceTenant(shared.CurrentUser(c)))
 		columns = append(columns, "ticket_no", "sn_code", "vendor_brand", "title", "description", "assignee_name", "COALESCE((SELECT group_name FROM srv_wecom_group_bindings b WHERE b.chat_id=srv_tickets_400.wecom_chat_id AND b.customer_id=srv_tickets_400.customer_id),'')")
 		switch status {
 		case "处理中":
