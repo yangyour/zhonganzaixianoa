@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -92,6 +93,12 @@ func TestIsolatedPages(t *testing.T) {
 		t.Fatal("test schema not selected")
 	}
 	check(database.RunMigrations(db, "migrations"))
+	// A fresh isolated tenant can use a per-run login without storing a shared seed password.
+	if password := os.Getenv("OA_E2E_PASSWORD"); password != "" {
+		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+		check(err)
+		check(db.Exec("UPDATE sys_users SET password_hash = ? WHERE status = 'active'", string(hash)).Error)
+	}
 	cache, err := infra.ConnectRedis(cfg)
 	if err != nil {
 		t.Fatal("OA test cache unavailable")

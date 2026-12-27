@@ -6,7 +6,7 @@
 
 - 在 OA 开发机使用项目现有工具链和已授权的应用环境。数据库限 zhonganoa 与 zhonganoa_app，Redis 限 DB 6。需要 server/migrations 和 docs/legacy-raw-data 中的组织及字典文件。
 - 使用同一提交的前端和后端。远程构建前端时设置 VITE_API_MODE=remote 及 VITE_API_BASE_URL=/api/v1。将 OA_PAGE_DIST 指向绝对路径、末级名为 dist 的冻结构建目录。
-- 浏览器端需要 Python、pytest、Playwright 和 Chrome。通过受保护的环境变量提供 OA_E2E_PASSWORD，使用隔离种子账号对应的登录口令。不要将口令、令牌或完整响应输出到报告。
+- 浏览器端需要 Python、pytest、Playwright 和 Chrome。通过受保护的环境变量提供 OA_E2E_PASSWORD，为每轮生成独立的随机口令，仅将相同值注入测试进程和浏览器测试。测试入口只在新建的临时结构中为在用种子用户设置该口令。不要将口令、令牌或完整响应输出到报告。
 
 ## 启动和清理
 
@@ -27,7 +27,7 @@ $env:OA_E2E_URL = 'http://127.0.0.1:18130'
 py -m pytest -p no:cacheprovider -q --tb=short tests/pages/test_group0.py
 ```
 
-其他分组分别在新租户运行 test_group1_operations.py 与 test_group1.py、test_group2_kpi.py 与 test_group2.py、test_group3.py、test_group4_ledgers.py 与 test_group4.py、test_group5_screen.py 与 test_group5.py。需要保留截图时将 OA_EVIDENCE_DIR 设为受保护的本地目录，截图不入库。
+test_navigation.py 遍历企业版菜单和后台入口，禁用页单独核对。test_analytics_flow.py 校验跨页权重和四种报表的断线恢复。另用新租户执行 test_renewal_owner.py。其他分组分别在新租户运行 test_group1_operations.py 与 test_group1.py、test_group2_kpi.py 与 test_group2.py、test_group3.py、test_group4_ledgers.py 与 test_group4.py、test_group5_screen.py 与 test_group5.py。需要保留截图时将 OA_EVIDENCE_DIR 设为受保护的本地目录，截图不入库。
 
 每次重跑使用新租户。按 Ctrl+C 或只向对应测试进程发送 SIGTERM，等待 PASS，确认套接字消失。测试退出时先释放专属 Redis 前缀内的键，再移除本进程生成的随机数据库结构。逐套启动和关闭，避免与全量数据库集成测试同时抢占连接。中断时仅核对本次随机标识，不清空共享库。
 
