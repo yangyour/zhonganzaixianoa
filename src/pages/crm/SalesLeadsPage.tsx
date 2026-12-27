@@ -467,6 +467,7 @@ export const SalesLeadsPage: React.FC = () => {
                       salesOwner: '',
                       isMine: false,
                       claimedAt: '-',
+                      recycleOverdue: false,
                     }
                   : l
               )
@@ -546,7 +547,7 @@ export const SalesLeadsPage: React.FC = () => {
           prev
             ? prev.map((l) =>
                 l.id === commentTarget.id
-                  ? { ...l, comments: [...l.comments, res.data.entry] }
+                  ? { ...l, recycleOverdue: false, comments: [...l.comments, res.data.entry] }
                   : l
               )
             : prev
@@ -943,7 +944,7 @@ export const SalesLeadsPage: React.FC = () => {
                         已关闭
                       </span>
                     ) : (
-                      <StatusBadge value={item.status} />
+                      <StatusBadge value={item.status === '跟进中' && item.recycleOverdue ? '跟进超期' : item.status} />
                     )}
                   </div>
                 </div>
@@ -1182,7 +1183,7 @@ export const SalesLeadsPage: React.FC = () => {
                             已关闭
                           </span>
                         ) : (
-                          <StatusBadge value={item.status} />
+                          <StatusBadge value={item.status === '跟进中' && item.recycleOverdue ? '跟进超期' : item.status} />
                         )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-600">
