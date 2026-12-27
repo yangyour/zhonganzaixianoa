@@ -2098,7 +2098,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       pushToast(
         action === '同意'
-          ? `已批量终审通过 ${taskIds.length} 条待办并自动回写业务台账`
+          ? `已批量审批通过 ${taskIds.length} 条待办，业务状态已更新`
           : `已批量转办 ${taskIds.length} 条待办给 ${transferTo || '周明辉'}`,
         'success'
       );
@@ -3633,7 +3633,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setState((prev) => {
         const nextRenew = prev.hubData.renewProject.map((r) =>
           r.id === rowId
-            ? { ...r, status: '必签', progress: 100, extra: '防虚报双项核验通过 · 已确认续约成单' }
+            ? { ...r, status: '必签', progress: 100, extra: '续约核验通过 · 已确认成单' }
             : r
         );
         const cCode = `XSHT-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 600 + 300)}`;
@@ -3669,7 +3669,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ),
         };
       });
-      pushToast('续费防虚报核验通过，已自动生成对应续约销售合同！', 'success');
+      pushToast('续约核验通过，已生成对应续约销售合同', 'success');
       return true;
     },
     [pushToast, state.hubData.renewProject]
@@ -3939,7 +3939,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (delta >= 100) {
           const checks = row.deliveryChecks || [false, false, false, false];
           if (!checks.every(Boolean)) {
-            pushToast('终验门禁拦截：请先在「项目交付总览」勾选核验全部 4 项验收文档后再结项！', 'warning');
+            pushToast('请先在「项目交付总览」勾选核验全部 4 项验收文档后再结项', 'warning');
             return;
           }
           advanceHubStage('projectDelivery', sourceId, ['启动', '执行', '收尾', '复核', '评价', '完成']);
@@ -4148,7 +4148,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         liveEvents: prependLiveEvent(
           prev.liveEvents,
           '审批',
-          `单据 ${target.code} 已双向同步至内部 ERP 订单系统与财务账套`,
+          `单据 ${target.code} 已同步至 ERP 订单系统与财务账套`,
           'sky'
         ),
       }));
@@ -4911,7 +4911,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         row.contractStageNode !== '待审批' &&
         row.contractStageNode !== '待采购'
       ) {
-        pushToast('地址变更门禁拦截：仅「待采购」之前节点允许变更收货地址！', 'warning');
+        pushToast('仅「待采购」之前节点支持修改收货地址', 'warning');
         return false;
       }
       const today = record.date || getTodayStr();

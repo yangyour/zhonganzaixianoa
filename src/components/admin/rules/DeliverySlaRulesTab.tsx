@@ -15,8 +15,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { SpringSwitch } from '@/components/admin/AdminCraftKit';
 import {
-  FilterToolbar,
   MetricBand,
   MetricTile,
   SegmentedTabs,
@@ -190,12 +190,25 @@ export const DeliverySlaRulesTab: React.FC = () => {
   const [deliveryRules, setDeliveryRules] = useState<DeliveryRuleSet>(DEFAULT_DELIVERY_RULE_SET);
   const [ticketRules, setTicketRules] = useState<ServiceTicketRuleSet>(DEFAULT_SERVICE_TICKET_RULE_SET);
   const [crmRules, setCrmRules] = useState<CrmChannelRuleSet>(DEFAULT_CRM_CHANNEL_RULE_SET);
+  const [savedSnapshots, setSavedSnapshots] = useState({
+    delivery: DEFAULT_DELIVERY_RULE_SET,
+    serviceticket: DEFAULT_SERVICE_TICKET_RULE_SET,
+    crm: DEFAULT_CRM_CHANNEL_RULE_SET,
+  });
+  const [savedFlashKey, setSavedFlashKey] = useState<'all' | 'delivery' | 'serviceticket' | 'crm' | null>(null);
 
   const [dirtyMap, setDirtyMap] = useState({
     delivery: false,
     serviceticket: false,
     crm: false,
   });
+
+  const triggerSavedFlash = (key: 'all' | 'delivery' | 'serviceticket' | 'crm') => {
+    setSavedFlashKey(key);
+    window.setTimeout(() => {
+      setSavedFlashKey((cur) => (cur === key ? null : cur));
+    }, 1800);
+  };
 
   // 标签与快捷回复草稿输入
   const [newRiskTitle, setNewRiskTitle] = useState('');
@@ -234,6 +247,7 @@ export const DeliverySlaRulesTab: React.FC = () => {
         setDeliveryRules(del);
         setTicketRules(srv);
         setCrmRules(crm);
+        setSavedSnapshots({ delivery: del, serviceticket: srv, crm });
         setDirtyMap({ delivery: false, serviceticket: false, crm: false });
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -274,15 +288,21 @@ export const DeliverySlaRulesTab: React.FC = () => {
     try {
       if (key === 'delivery') {
         await saveAdminRuleSet('delivery', DELIVERY_RULE_STORAGE_KEY, deliveryRules);
+        setSavedSnapshots((prev) => ({ ...prev, delivery: deliveryRules }));
         setDirtyMap((prev) => ({ ...prev, delivery: false }));
+        triggerSavedFlash('delivery');
         pushToast('交付与测试规则已保存', 'success');
       } else if (key === 'serviceticket') {
         await saveAdminRuleSet('serviceticket', SERVICE_TICKET_RULE_STORAGE_KEY, ticketRules);
+        setSavedSnapshots((prev) => ({ ...prev, serviceticket: ticketRules }));
         setDirtyMap((prev) => ({ ...prev, serviceticket: false }));
+        triggerSavedFlash('serviceticket');
         pushToast('工单 SLA 规则已保存', 'success');
       } else {
         await saveAdminRuleSet('crm', CRM_RULE_STORAGE_KEY, crmRules);
+        setSavedSnapshots((prev) => ({ ...prev, crm: crmRules }));
         setDirtyMap((prev) => ({ ...prev, crm: false }));
+        triggerSavedFlash('crm');
         pushToast('客户与渠道规则已保存', 'success');
       }
     } catch (err) {
@@ -301,13 +321,23 @@ export const DeliverySlaRulesTab: React.FC = () => {
         saveAdminRuleSet('serviceticket', SERVICE_TICKET_RULE_STORAGE_KEY, ticketRules),
         saveAdminRuleSet('crm', CRM_RULE_STORAGE_KEY, crmRules),
       ]);
+      setSavedSnapshots({ delivery: deliveryRules, serviceticket: ticketRules, crm: crmRules });
       setDirtyMap({ delivery: false, serviceticket: false, crm: false });
+      triggerSavedFlash('all');
       pushToast('全部交付、工单与渠道规则已保存', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '保存失败，请稍后重试', 'error');
     } finally {
       setSavingKey(null);
     }
+  };
+
+  const handleRevertChanges = () => {
+    setDeliveryRules(savedSnapshots.delivery);
+    setTicketRules(savedSnapshots.serviceticket);
+    setCrmRules(savedSnapshots.crm);
+    setDirtyMap({ delivery: false, serviceticket: false, crm: false });
+    pushToast('已还原未保存的修改', 'info');
   };
 
   const handleResetDefaults = () => {
@@ -389,67 +419,16 @@ export const DeliverySlaRulesTab: React.FC = () => {
   const showCrm = section === 'all' || section === 'crm';
 
   return (
-    <div className="space-y-4">
-      <FilterToolbar className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-        <div className="min-w-0">
-          <SegmentedTabs
-            layoutId="delivery-sla-rule-section"
-            value={section}
-            onChange={(v) => setSection(v as SectionScope)}
-            options={[
-              { value: 'all', label: '全部规则' },
-              { value: 'delivery', label: 'PMP 交付与测试', count: deliveryRequiredCount + testRequiredCount },
-              { value: 'serviceticket', label: '400 与 MSP SLA', count: ticketRules.slaByPriority.length },
-              { value: 'crm', label: '客户与渠道', count: crmRules.channelRebateRates.length },
-            ]}
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <button
-            type="button"
-            disabled={loading || Boolean(savingKey)}
-            onClick={() => void loadAllRules()}
-            className="oa-btn-ghost h-8 px-2.5 text-xs disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>刷新</span>
-          </button>
-          <button
-            type="button"
-            disabled={loading || Boolean(savingKey)}
-            onClick={handleResetDefaults}
-            className="oa-btn-ghost h-8 px-2.5 text-xs disabled:opacity-50"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>恢复默认</span>
-          </button>
-          <button
-            type="button"
-            disabled={loading || Boolean(savingKey)}
-            onClick={() => void handleSaveAll()}
-            className="oa-btn-brand h-8 px-3 text-xs disabled:opacity-50"
-          >
-            {savingKey === 'all' ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Save className="h-3.5 w-3.5" />
-            )}
-            <span>{savingKey === 'all' ? '保存中...' : '保存全部'}</span>
-            {hasAnyDirty && savingKey !== 'all' && (
-              <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-amber-300" />
-            )}
-          </button>
-        </div>
-      </FilterToolbar>
-
-      <MetricBand cols={4} className="!px-0 !py-0">
+    <div className="pb-8">
+      <MetricBand cols={4}>
         <MetricTile
           label="KCP 必审级别"
           value={deliveryRules.kcpRequiredGrades.length ? deliveryRules.kcpRequiredGrades.join(' / ') : '未启用'}
           subLabel={`复核审批：${deliveryRules.requireReviewApprovalBeforePush ? '强制开启' : '可选'}`}
           icon={<ShieldCheck className="h-3.5 w-3.5" />}
           tone="brand"
+          active={section === 'delivery'}
+          onClick={() => setSection((cur) => (cur === 'delivery' ? 'all' : 'delivery'))}
         />
         <MetricTile
           label="紧急工单 SLA"
@@ -457,14 +436,18 @@ export const DeliverySlaRulesTab: React.FC = () => {
           subLabel={`解决时限 ${urgentSla?.resolveHours ?? 4} 小时`}
           icon={<Clock className="h-3.5 w-3.5" />}
           tone="rose"
+          active={section === 'serviceticket'}
+          onClick={() => setSection((cur) => (cur === 'serviceticket' ? 'all' : 'serviceticket'))}
         />
         <MetricTile
           label="维保临期提醒"
           value={ticketRules.warrantyNoticeDays}
           unit="天"
-          subLabel={`兜底：${ticketRules.defaultAssigneeName || '未指定'}`}
+          subLabel={`默认：${ticketRules.defaultAssigneeName || '未指定'}`}
           icon={<Headphones className="h-3.5 w-3.5" />}
           tone="teal"
+          active={section === 'serviceticket'}
+          onClick={() => setSection((cur) => (cur === 'serviceticket' ? 'all' : 'serviceticket'))}
         />
         <MetricTile
           label="线索回收周期"
@@ -473,15 +456,103 @@ export const DeliverySlaRulesTab: React.FC = () => {
           subLabel={`沉默 ${crmRules.customerSilenceDays}天 · 渠道 ${crmRules.channelInactiveWarnDays}天`}
           icon={<Users className="h-3.5 w-3.5" />}
           tone="emerald"
+          active={section === 'crm'}
+          onClick={() => setSection((cur) => (cur === 'crm' ? 'all' : 'crm'))}
         />
       </MetricBand>
 
-      {loading ? (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-[#DCE4F0] bg-white py-14 text-xs text-slate-500">
-          <Loader2 className="h-4 w-4 animate-spin text-[#2356D8]" />
-          <span>正在读取规则配置...</span>
+      <div className="space-y-4 px-3 sm:px-4 lg:px-6">
+        {/* 内嵌式轻量分组切换与操作栏（避免双层顶栏） */}
+        <div className="flex flex-col gap-2 rounded-xl border border-[#DCE4F0] bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] md:flex-row md:items-center md:justify-between">
+          <div className="min-w-0">
+            <SegmentedTabs
+              layoutId="delivery-sla-rule-section"
+              value={section}
+              onChange={(v) => setSection(v as SectionScope)}
+              options={[
+                { value: 'all', label: '全部规则' },
+                { value: 'delivery', label: '交付与测试', count: deliveryRequiredCount + testRequiredCount },
+                { value: 'serviceticket', label: '工单 SLA', count: ticketRules.slaByPriority.length },
+                { value: 'crm', label: '客户与渠道', count: crmRules.channelRebateRates.length },
+              ]}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+            {hasAnyDirty && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200">
+                有未保存修改
+              </span>
+            )}
+            {hasAnyDirty && (
+              <button
+                type="button"
+                disabled={loading || Boolean(savingKey)}
+                onClick={handleRevertChanges}
+                className="oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98] disabled:opacity-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>还原</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={loading || Boolean(savingKey)}
+              onClick={() => void loadAllRules()}
+              className="oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98] disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>刷新</span>
+            </button>
+            <button
+              type="button"
+              disabled={loading || Boolean(savingKey)}
+              onClick={handleResetDefaults}
+              className="oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98] disabled:opacity-50"
+            >
+              <span>默认预设</span>
+            </button>
+            <button
+              type="button"
+              disabled={loading || Boolean(savingKey)}
+              onClick={() => void handleSaveAll()}
+              className={`h-8 px-3 text-xs active:scale-[0.98] ${
+                savedFlashKey === 'all'
+                  ? 'inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 font-semibold text-[#0F8A5F]'
+                  : 'oa-btn-brand disabled:opacity-50'
+              }`}
+            >
+              {savingKey === 'all' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : savedFlashKey === 'all' ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <Save className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {savingKey === 'all' ? '保存中...' : savedFlashKey === 'all' ? '已保存' : '保存全部'}
+              </span>
+            </button>
+          </div>
         </div>
-      ) : (
+
+        {loading ? (
+          <div className="space-y-4" aria-busy="true" aria-label="规则配置加载中">
+            {[1, 2].map((i) => (
+              <div key={i} className="rounded-xl border border-[#DCE4F0] bg-white p-5">
+                <div className="mb-4 flex items-center justify-between">
+                  <span className="oa-skeleton h-4 w-36 rounded" />
+                  <span className="oa-skeleton h-7 w-24 rounded-lg" />
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <span className="oa-skeleton h-9 rounded-lg" />
+                  <span className="oa-skeleton h-9 rounded-lg" />
+                  <span className="oa-skeleton h-9 rounded-lg" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
         <div className="space-y-4">
           <AnimatePresence mode="popLayout">
             {showDelivery && (
@@ -497,21 +568,27 @@ export const DeliverySlaRulesTab: React.FC = () => {
                   title="PMP 交付与测试规则"
                   icon={<ClipboardCheck className="h-3.5 w-3.5" />}
                   tone="brand"
-                  badge={dirtyMap.delivery ? '待保存' : `交付 ${deliveryRequiredCount}/14 · 测试 ${testRequiredCount}/10`}
+                  badge={dirtyMap.delivery ? '未保存' : `交付 ${deliveryRequiredCount}/14 · 测试 ${testRequiredCount}/10`}
                   badgeTone={dirtyMap.delivery ? 'amber' : 'brand'}
                   extra={
                     <button
                       type="button"
                       disabled={Boolean(savingKey)}
                       onClick={() => void handleSaveOne('delivery')}
-                      className="oa-btn-brand h-7 px-2.5 text-[11.5px] disabled:opacity-50"
+                      className={`h-7 px-2.5 text-[11.5px] active:scale-[0.98] ${
+                        savedFlashKey === 'delivery'
+                          ? 'inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 font-semibold text-[#0F8A5F]'
+                          : 'oa-btn-brand disabled:opacity-50'
+                      }`}
                     >
                       {savingKey === 'delivery' ? (
                         <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : savedFlashKey === 'delivery' ? (
+                        <Check className="h-3 w-3" />
                       ) : (
                         <Save className="h-3 w-3" />
                       )}
-                      <span>保存交付规则</span>
+                      <span>{savedFlashKey === 'delivery' ? '已保存' : '保存交付规则'}</span>
                     </button>
                   }
                 >
@@ -555,26 +632,17 @@ export const DeliverySlaRulesTab: React.FC = () => {
                             进入「推送」阶段前须通过交付复核审批
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={deliveryRules.requireReviewApprovalBeforePush}
-                          onClick={() =>
+                        <SpringSwitch
+                          size="md"
+                          checked={deliveryRules.requireReviewApprovalBeforePush}
+                          onChange={(checked) =>
                             updateDelivery((prev) => ({
                               ...prev,
-                              requireReviewApprovalBeforePush: !prev.requireReviewApprovalBeforePush,
+                              requireReviewApprovalBeforePush: checked,
                             }))
                           }
-                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                            deliveryRules.requireReviewApprovalBeforePush ? 'bg-[#2356D8]' : 'bg-slate-300'
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-4.5 w-4.5 h-[18px] w-[18px] transform rounded-full bg-white shadow transition-transform ${
-                              deliveryRules.requireReviewApprovalBeforePush ? 'translate-x-[22px]' : 'translate-x-[3px]'
-                            }`}
-                          />
-                        </button>
+                          ariaLabel="复核前强制审批"
+                        />
                       </div>
                     </div>
 
@@ -769,21 +837,27 @@ export const DeliverySlaRulesTab: React.FC = () => {
                   title="400 与 MSP 工单 SLA 规则"
                   icon={<Headphones className="h-3.5 w-3.5" />}
                   tone="teal"
-                  badge={dirtyMap.serviceticket ? '待保存' : `快捷回复 ${ticketRules.quickReplies.length} 条`}
+                  badge={dirtyMap.serviceticket ? '未保存' : `快捷回复 ${ticketRules.quickReplies.length} 条`}
                   badgeTone={dirtyMap.serviceticket ? 'amber' : 'teal'}
                   extra={
                     <button
                       type="button"
                       disabled={Boolean(savingKey)}
                       onClick={() => void handleSaveOne('serviceticket')}
-                      className="oa-btn-brand h-7 px-2.5 text-[11.5px] disabled:opacity-50"
+                      className={`h-7 px-2.5 text-[11.5px] active:scale-[0.98] ${
+                        savedFlashKey === 'serviceticket'
+                          ? 'inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 font-semibold text-[#0F8A5F]'
+                          : 'oa-btn-brand disabled:opacity-50'
+                      }`}
                     >
                       {savingKey === 'serviceticket' ? (
                         <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : savedFlashKey === 'serviceticket' ? (
+                        <Check className="h-3 w-3" />
                       ) : (
                         <Save className="h-3 w-3" />
                       )}
-                      <span>保存 SLA 规则</span>
+                      <span>{savedFlashKey === 'serviceticket' ? '已保存' : '保存 SLA 规则'}</span>
                     </button>
                   }
                 >
@@ -862,11 +936,11 @@ export const DeliverySlaRulesTab: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* 默认兜底处理人 & 维保临期提醒天数 */}
+                    {/* 默认处理人 & 维保临期提醒天数 */}
                     <div className="grid grid-cols-1 gap-4 py-4 sm:grid-cols-2">
                       <div>
                         <label className="mb-1.5 block font-semibold text-slate-800">
-                          默认兜底处理人
+                          默认处理人
                         </label>
                         <select
                           value={ticketRules.defaultAssigneeId || ticketRules.defaultAssigneeName}
@@ -1110,21 +1184,27 @@ export const DeliverySlaRulesTab: React.FC = () => {
                   title="客户 / 线索与渠道规则"
                   icon={<Users className="h-3.5 w-3.5" />}
                   tone="emerald"
-                  badge={dirtyMap.crm ? '待保存' : `${crmRules.channelRebateRates.length} 级返点政策`}
+                  badge={dirtyMap.crm ? '未保存' : `${crmRules.channelRebateRates.length} 级返点政策`}
                   badgeTone={dirtyMap.crm ? 'amber' : 'emerald'}
                   extra={
                     <button
                       type="button"
                       disabled={Boolean(savingKey)}
                       onClick={() => void handleSaveOne('crm')}
-                      className="oa-btn-brand h-7 px-2.5 text-[11.5px] disabled:opacity-50"
+                      className={`h-7 px-2.5 text-[11.5px] active:scale-[0.98] ${
+                        savedFlashKey === 'crm'
+                          ? 'inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 font-semibold text-[#0F8A5F]'
+                          : 'oa-btn-brand disabled:opacity-50'
+                      }`}
                     >
                       {savingKey === 'crm' ? (
                         <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : savedFlashKey === 'crm' ? (
+                        <Check className="h-3 w-3" />
                       ) : (
                         <Save className="h-3 w-3" />
                       )}
-                      <span>保存渠道规则</span>
+                      <span>{savedFlashKey === 'crm' ? '已保存' : '保存渠道规则'}</span>
                     </button>
                   }
                 >
@@ -1304,7 +1384,8 @@ export const DeliverySlaRulesTab: React.FC = () => {
             )}
           </AnimatePresence>
         </div>
-      )}
+        )}
+      </div>
     </div>
   );
 };

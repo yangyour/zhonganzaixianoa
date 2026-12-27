@@ -212,19 +212,28 @@ export const EmployeeArchivePage: React.FC = () => {
   const [fVendors, setFVendors] = useState<string[]>([]);
   const [fParsedScores, setFParsedScores] = useState<CompetencyFiveScores | undefined>(undefined);
   const [certWarnDays, setCertWarnDays] = useState<number>(120);
+  const [certCriticalDays, setCertCriticalDays] = useState<number>(30);
+  const [probationMonthsDefault, setProbationMonthsDefault] = useState<number>(3);
 
   useEffect(() => {
     let active = true;
+    const applyRules = (parsed: Partial<HrRuleSet>) => {
+      if (!active) return;
+      if (Number.isFinite(Number(parsed.certExpiryWarnDays))) {
+        setCertWarnDays(Math.max(7, Number(parsed.certExpiryWarnDays)));
+      }
+      if (Number.isFinite(Number(parsed.certExpiryCriticalDays))) {
+        setCertCriticalDays(Math.max(3, Number(parsed.certExpiryCriticalDays)));
+      }
+      if (Number.isFinite(Number(parsed.probationMonthsDefault))) {
+        setProbationMonthsDefault(Math.max(1, Math.min(12, Number(parsed.probationMonthsDefault))));
+      }
+    };
     const loadHrCertRules = async () => {
       if (!isRemoteApiMode()) {
         try {
           const raw = localStorage.getItem('zhonganoa_hr_rules_v1');
-          if (raw) {
-            const parsed = JSON.parse(raw) as Partial<HrRuleSet>;
-            if (active && Number.isFinite(Number(parsed.certExpiryWarnDays))) {
-              setCertWarnDays(Math.max(7, Number(parsed.certExpiryWarnDays)));
-            }
-          }
+          if (raw) applyRules(JSON.parse(raw) as Partial<HrRuleSet>);
         } catch {
           // 忽略本地异常
         }
@@ -232,11 +241,9 @@ export const EmployeeArchivePage: React.FC = () => {
       }
       try {
         const res = await request<Partial<HrRuleSet>>('/rules/public/hr');
-        if (active && Number.isFinite(Number(res.data?.certExpiryWarnDays))) {
-          setCertWarnDays(Math.max(7, Number(res.data.certExpiryWarnDays)));
-        }
+        if (res.data) applyRules(res.data);
       } catch {
-        // 保持默认 120 天
+        // 保持默认规则
       }
     };
     void loadHrCertRules();
@@ -257,9 +264,10 @@ export const EmployeeArchivePage: React.FC = () => {
     };
   }, [newOpen, user?.isAdmin, employees]);
 
-  const inspectAlertCount = useMemo(() => {
+  const { inspectAlertCount, criticalCertCount } = useMemo(() => {
     const todayMs = new Date(`${getTodayStr()}T00:00:00`).getTime();
-    let count = 0;
+    let warn = 0;
+    let critical = 0;
     employees.forEach((emp) => {
       if (emp.status === '已离职') return;
       emp.certificates.forEach((cert) => {
@@ -267,11 +275,24 @@ export const EmployeeArchivePage: React.FC = () => {
         const expMs = new Date(`${cert.expireDate.slice(0, 10)}T00:00:00`).getTime();
         if (Number.isNaN(expMs)) return;
         const daysLeft = Math.ceil((expMs - todayMs) / 86_400_000);
-        if (daysLeft <= certWarnDays) count += 1;
+        if (daysLeft <= certWarnDays) warn += 1;
+        if (daysLeft <= certCriticalDays) critical += 1;
       });
     });
-    return count;
-  }, [employees, certWarnDays]);
+    return { inspectAlertCount: warn, criticalCertCount: critical };
+  }, [employees, certWarnDays, certCriticalDays]);
+
+  const getProbationDueLabel = (joinDate: string): { label: string; urgent: boolean } | null => {
+    const start = new Date(`${joinDate.slice(0, 10)}T00:00:00`);
+    if (Number.isNaN(start.getTime())) return null;
+    const due = new Date(start);
+    due.setMonth(due.getMonth() + probationMonthsDefault);
+    const todayMs = new Date(`${getTodayStr()}T00:00:00`).getTime();
+    const diffDays = Math.ceil((due.getTime() - todayMs) / 86_400_000);
+    if (diffDays <= 0) return { label: '已到期转正', urgent: true };
+    if (diffDays <= 30) return { label: `剩 ${diffDays} 天转正`, urgent: true };
+    return { label: `预计 ${due.toLocaleDateString('sv-SE').slice(5)} 转正`, urgent: false };
+  };
 
   const stats = useMemo(() => {
     const onJob = employees.filter((e) => e.status !== '已离职');
@@ -678,7 +699,7 @@ export const EmployeeArchivePage: React.FC = () => {
           value={stats.onJobCount}
           unit="人"
           badge={`试用 ${employees.filter((e) => e.status === '试用期').length} 人`}
-          subLabel={`正式 ${stats.onJobCount - employees.filter((e) => e.status === '试用期').length} 人`}
+          subLabel={`正式 ${stats.onJobCount - employees.filter((e) => e.status === '试用期').length} 人 · 试用 ${probationMonthsDefault} 个月`}
           icon={<UsersRound className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
@@ -687,10 +708,17 @@ export const EmployeeArchivePage: React.FC = () => {
           label="在档原厂认证"
           value={stats.vendorCertTotal}
           unit="张"
+          badge={inspectAlertCount > 0 ? `${inspectAlertCount} 项临期` : undefined}
+          badgeTone={criticalCertCount > 0 ? 'rose' : 'amber'}
           progress={stats.certCoverPct}
-          subLabel={`持证覆盖率 ${stats.certCoverPct}%`}
+          subLabel={
+            inspectAlertCount > 0
+              ? `${certWarnDays}天预警 · ${criticalCertCount > 0 ? `紧急 ${criticalCertCount} 项` : `持证率 ${stats.certCoverPct}%`}`
+              : `持证覆盖率 ${stats.certCoverPct}%`
+          }
           icon={<FileBadge2 className="h-3.5 w-3.5" />}
           tone="emerald"
+          onClick={() => setInspectOpen(true)}
         />
         <MetricTile
           label="本年荣誉表彰"
@@ -1035,7 +1063,23 @@ export const EmployeeArchivePage: React.FC = () => {
                         </div>
                       </td>
                       <td className={`whitespace-nowrap px-2 ${cellPy}`}>
-                        <StatusBadge value={emp.status} />
+                        <div className="flex flex-col items-start gap-1">
+                          <StatusBadge value={emp.status} />
+                          {emp.status === '试用期' &&
+                            (() => {
+                              const due = getProbationDueLabel(emp.joinDate);
+                              if (!due) return null;
+                              return (
+                                <span
+                                  className={`text-[10px] font-medium tabular-nums ${
+                                    due.urgent ? 'text-[#B45309]' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {due.label}
+                                </span>
+                              );
+                            })()}
+                        </div>
                       </td>
                       <td
                         className={`whitespace-nowrap pl-2 pr-4 text-right ${cellPy}`}
@@ -3339,12 +3383,42 @@ const MonthlyAttendanceCalendar: React.FC<{
 
 function HrSyncNotice({ retry }: { retry: () => void }) {
   const { syncStatus } = useHRStore();
+  if (syncStatus === 'error') {
+    return (
+      <PageShell>
+        <div role="status" className="mx-3 my-6 rounded-xl border border-[#E2E8F0] bg-white px-5 py-10 text-center sm:mx-4 lg:mx-6">
+          <div className="text-sm font-semibold text-slate-800">人事数据加载失败</div>
+          <div className="mt-1 text-xs text-slate-400">请检查网络连接后重试</div>
+          <button type="button" className="oa-btn-brand mt-4 h-8 text-xs active:scale-[0.98]" onClick={retry}>
+            重新加载
+          </button>
+        </div>
+      </PageShell>
+    );
+  }
   return (
-    <div role="status" className="flex items-center justify-center gap-3 p-8 text-sm text-slate-600">
-      {syncStatus === 'error' ? (
-        <>人事数据加载失败<button type="button" className="oa-btn-ghost" onClick={retry}>重新加载</button></>
-      ) : '正在加载人事数据…'}
-    </div>
+    <PageShell>
+      <div className="space-y-3 p-3 sm:p-4 lg:px-6" role="status" aria-busy="true">
+        <div className="h-12 animate-pulse rounded-xl border border-[#E2E8F0] bg-white" />
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-24 animate-pulse rounded-xl border border-[#E2E8F0] bg-white p-4">
+              <div className="h-3 w-20 rounded bg-slate-200/80" />
+              <div className="mt-3 h-6 w-24 rounded bg-slate-100" />
+            </div>
+          ))}
+        </div>
+        <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div key={i} className="flex items-center justify-between gap-4 border-b border-[#EDF2F7] px-4 py-3.5 last:border-b-0">
+              <div className="h-4 w-44 animate-pulse rounded bg-slate-200/75" />
+              <div className="h-4 w-28 animate-pulse rounded bg-slate-100" />
+              <div className="h-5 w-16 animate-pulse rounded-full bg-slate-100" />
+            </div>
+          ))}
+        </div>
+      </div>
+    </PageShell>
   );
 }
 
@@ -3373,6 +3447,60 @@ export const AttendancePage: React.FC = () => {
   const [selectedMonth, setSelectedMonth] = useState<string>(() => todayStr.slice(0, 7));
   const selectedYear = Number(selectedMonth.slice(0, 4)) || new Date().getFullYear();
   const [calendarDays, setCalendarDays] = useState<WorkCalendarDay[]>([]);
+  const [annualLeaveTiers, setAnnualLeaveTiers] = useState<Array<{ minYears: number; days: number }>>([
+    { minYears: 1, days: 5 },
+    { minYears: 10, days: 10 },
+    { minYears: 20, days: 15 },
+  ]);
+
+  useEffect(() => {
+    let active = true;
+    const loadHrLeaveRules = async () => {
+      if (!remote) {
+        try {
+          const raw = localStorage.getItem('zhonganoa_hr_rules_v1');
+          if (raw) {
+            const parsed = JSON.parse(raw) as Partial<HrRuleSet>;
+            if (active && Array.isArray(parsed.annualLeaveTiers) && parsed.annualLeaveTiers.length > 0) {
+              setAnnualLeaveTiers(parsed.annualLeaveTiers);
+            }
+          }
+        } catch {
+          // 忽略本地异常
+        }
+        return;
+      }
+      try {
+        const res = await request<Partial<HrRuleSet>>('/rules/public/hr');
+        if (active && Array.isArray(res.data?.annualLeaveTiers) && res.data.annualLeaveTiers.length > 0) {
+          setAnnualLeaveTiers(res.data.annualLeaveTiers);
+        }
+      } catch {
+        // 保持默认年假阶梯
+      }
+    };
+    void loadHrLeaveRules();
+    return () => {
+      active = false;
+    };
+  }, [remote]);
+
+  const annualLeaveTierHint = useMemo(() => {
+    const sorted = [...annualLeaveTiers].sort((a, b) => a.minYears - b.minYears);
+    return sorted.map((t) => `${t.minYears}年${t.days}天`).join(' / ');
+  }, [annualLeaveTiers]);
+
+  const currentUserAnnualEntitlement = useMemo(() => {
+    const selfEmp = employees.find(
+      (e) =>
+        (user?.id && e.id === user.id) ||
+        (user?.name && e.name === user.name)
+    );
+    if (!selfEmp) return null;
+    const sorted = [...annualLeaveTiers].sort((a, b) => b.minYears - a.minYears);
+    const matched = sorted.find((t) => selfEmp.workYears >= t.minYears);
+    return { workYears: selfEmp.workYears, days: matched?.days ?? 0 };
+  }, [employees, user?.id, user?.name, annualLeaveTiers]);
 
   useEffect(() => {
     let active = true;
@@ -3692,7 +3820,7 @@ export const AttendancePage: React.FC = () => {
               : '0'
           }
           unit="天"
-          subLabel="结转截止 2027-03-31"
+          subLabel={`年假规则：${annualLeaveTierHint}`}
           icon={<UsersRound className="h-3.5 w-3.5" />}
           tone="teal"
         />
@@ -4341,7 +4469,11 @@ export const AttendancePage: React.FC = () => {
             tone="cyan"
             icon={<AvatarChip name={user?.name || '王海洋'} size="sm" />}
             title={`${user?.name || '王海洋'} · ${rType}`}
-            detail={`${rStart} 至 ${rEnd} · 共 ${rDays} 天`}
+            detail={
+              rType === '年假' && currentUserAnnualEntitlement
+                ? `${rStart} 至 ${rEnd} · 共 ${rDays} 天（司龄 ${currentUserAnnualEntitlement.workYears} 年，年假标准 ${currentUserAnnualEntitlement.days} 天）`
+                : `${rStart} 至 ${rEnd} · 共 ${rDays} 天`
+            }
           />
 
           <FormField label="假勤与外勤类型" required>
@@ -4631,7 +4763,7 @@ export const CompensationPage: React.FC = () => {
             ) : (
               <EyeOff className="h-3.5 w-3.5 shrink-0" />
             )}
-            <span>{privacyMasked ? '显示' : '脱敏'}</span>
+            <span>{privacyMasked ? '显示' : '隐藏'}</span>
           </button>
           {hasCompManageAccess && (
             <>
@@ -4770,7 +4902,7 @@ export const CompensationPage: React.FC = () => {
               <>
                 <EyeOff className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                 <span>
-                  <span className="hidden xl:inline">金额</span>脱敏
+                  隐藏<span className="hidden xl:inline">金额</span>
                 </span>
               </>
             )}
@@ -4844,7 +4976,7 @@ export const CompensationPage: React.FC = () => {
               value={isMaskedSelf ? maskSalaryDisplay() : `¥${(totals.incentive / 10000).toFixed(2)}`}
               unit={isMaskedSelf ? undefined : '万'}
               badge={`占 ${Math.round((totals.incentive / Math.max(1, totals.base + totals.incentive)) * 100)}%`}
-              subLabel={isMaskedSelf ? '金额已脱敏' : `贡献激励 ¥${(totals.contrib / 10000).toFixed(2)}万`}
+              subLabel={isMaskedSelf ? '金额已隐藏' : `贡献激励 ¥${(totals.contrib / 10000).toFixed(2)}万`}
               icon={<TrendingUp className="h-3.5 w-3.5" />}
               tone="emerald"
             />

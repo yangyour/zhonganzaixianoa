@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowDown,
@@ -10,6 +11,7 @@ import {
   Edit3,
   Eye,
   History,
+  Loader2,
   Lock,
   Minus,
   Plus,
@@ -923,8 +925,9 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             type="button"
             disabled={!canSubmitCalib}
             onClick={handleSubmitCalibration}
-            className="oa-btn-brand h-9 justify-center disabled:cursor-not-allowed disabled:opacity-45 sm:col-span-3 sm:h-8"
+            className="oa-btn-brand h-9 justify-center active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 sm:col-span-3 sm:h-8"
           >
+            {savingCalib && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {savingCalib ? '提交中...' : '确认校准'}
           </button>
         </div>
@@ -1149,15 +1152,16 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 disabled={!canSave || !savedDraft || !recipients.length || dispatching || savingTpl}
                 title={!savedDraft ? '请先保存模板' : undefined}
                 onClick={handleBatchDispatch}
-                className="oa-btn-ghost h-9 shrink-0 text-xs disabled:cursor-not-allowed disabled:opacity-45 sm:h-8"
+                className="oa-btn-ghost h-9 shrink-0 text-xs active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 sm:h-8"
               >
+                {dispatching && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {dispatching ? '派发中...' : `派发 (${recipients.length}人)`}
               </button>
               <button
                 type="button"
                 disabled={!canManage || !activeTemplate || effectiveTemplates.length <= 1 || savingTpl || dispatching}
                 onClick={() => activeTemplate && setConfirmDeleteTpl(activeTemplate)}
-                className="oa-btn-ghost h-9 shrink-0 text-xs text-[#DC2626] hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40 sm:h-8"
+                className="oa-btn-ghost h-9 shrink-0 text-xs text-[#DC2626] hover:bg-rose-50 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 sm:h-8"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 删除模板
@@ -1166,9 +1170,9 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 type="button"
                 disabled={!canSave || savingTpl || dispatching}
                 onClick={handleSaveBuilder}
-                className="oa-btn-brand ml-auto h-9 shrink-0 whitespace-nowrap px-3.5 text-xs disabled:cursor-not-allowed disabled:opacity-45 sm:ml-0 sm:h-8"
+                className="oa-btn-brand ml-auto h-9 shrink-0 whitespace-nowrap px-3.5 text-xs active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 sm:ml-0 sm:h-8"
               >
-                <Save className="h-3.5 w-3.5" />
+                {savingTpl ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
                 {savingTpl ? '保存中...' : '保存模板'}
               </button>
             </div>
@@ -1189,18 +1193,54 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       </FilterToolbar>
 
       {/* 视图 1：行为自动取数考核台 */}
+      <AnimatePresence mode="wait">
       {activeTab === 'execute' && !hasResults && (
-        <EmptyState
-          title={current?.failed ? '考核记录加载失败'
-            : remote && !current && activeEvalTemplate && effectiveSelectedEmpId ? '加载中…' : '本周期暂无考核记录'}
-          action={current?.failed && (
-            <button type="button" className="oa-btn-ghost" onClick={() => setEvalRefreshNonce((n) => n + 1)}>
-              重试
-            </button>
+        <motion.div
+          key="kpi-exec-empty"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+        >
+          {remote && !current && activeEvalTemplate && effectiveSelectedEmpId ? (
+            <DataTableCard className="max-sm:mx-3">
+              <div className="space-y-3 p-4 sm:p-5" aria-busy="true">
+                <div className="flex items-center gap-4">
+                  <div className="h-14 w-14 animate-pulse rounded-full bg-slate-200/80" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-4 w-48 animate-pulse rounded bg-slate-200/80" />
+                    <div className="h-2.5 w-full animate-pulse rounded-full bg-slate-100" />
+                  </div>
+                </div>
+                {[0, 1, 2, 3].map((idx) => (
+                  <div key={idx} className="flex items-center justify-between gap-4 border-t border-[#EDF2F7] pt-3">
+                    <div className="h-4 w-1/3 animate-pulse rounded bg-slate-100" />
+                    <div className="h-4 w-16 animate-pulse rounded bg-slate-100" />
+                    <div className="h-6 w-20 animate-pulse rounded-lg bg-slate-100" />
+                  </div>
+                ))}
+              </div>
+            </DataTableCard>
+          ) : (
+            <EmptyState
+              title={current?.failed ? '考核记录加载失败' : '本周期暂无考核记录'}
+              action={current?.failed && (
+                <button type="button" className="oa-btn-ghost" onClick={() => setEvalRefreshNonce((n) => n + 1)}>
+                  重试
+                </button>
+              )}
+            />
           )}
-        />
+        </motion.div>
       )}
       {activeTab === 'execute' && hasResults && (
+        <motion.div
+          key="kpi-exec-table"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+        >
         <DataTableCard className="max-sm:mx-3">
           <div className="border-b border-[#EDF2F7] px-3.5 py-3.5 sm:px-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5">
@@ -1209,7 +1249,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                   value={Math.min(100, finalScore)}
                   size={52}
                   strokeWidth={5}
-                  color={finalScore >= 90 ? '#0F8A5F' : '#2356D8'}
+                  color={finalGradeBand.color || (finalScore >= 90 ? '#0F8A5F' : '#2356D8')}
                   label={finalScore.toFixed(0)}
                 />
                 <div className="text-xs">
@@ -1262,11 +1302,63 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 />
               </div>
             </div>
+
+            {/* KPI 评级色带与基线归零规则条 */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-slate-400">评级标准</span>
+                {[...kpiRules.gradeBands]
+                  .sort((a, b) => b.minScore - a.minScore)
+                  .map((band) => {
+                    const isCurrent = band.grade === finalGradeBand.grade;
+                    return (
+                      <span
+                        key={band.grade}
+                        style={
+                          isCurrent
+                            ? {
+                                color: band.color,
+                                backgroundColor: `${band.color}16`,
+                                borderColor: `${band.color}55`,
+                              }
+                            : undefined
+                        }
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 tabular-nums transition ${
+                          isCurrent
+                            ? 'font-bold'
+                            : 'border-[#E2E8F0] bg-[#FAFBFD] font-medium text-slate-500'
+                        }`}
+                      >
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: band.color }}
+                        />
+                        <span>{band.grade}</span>
+                        <span className="font-mono text-[10px] opacity-80">
+                          {band.minScore > 0 ? `≥${band.minScore}` : '<60'}
+                        </span>
+                      </span>
+                    );
+                  })}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums text-slate-500">
+                {kpiRules.enforceBaselineFloor && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 font-medium text-[#B45309] ring-1 ring-inset ring-amber-200/80">
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                    低于基线单项归零
+                  </span>
+                )}
+                <span>超额上限 {kpiRules.maxUncappedRatePct}%</span>
+              </div>
+            </div>
           </div>
 
           {/* 手机端 KPI 考核协议卡片流 (<768px) */}
           <div className="divide-y divide-[#EDF2F7] md:hidden">
-            {evalRows.map((row) => (
+            {evalRows.map((row) => {
+              const belowBaseline =
+                kpiRules.enforceBaselineFloor && row.item.baseline > 0 && row.actual < row.item.baseline;
+              return (
               <div key={row.def.code} className="space-y-2.5 px-3.5 py-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -1280,6 +1372,11 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                           封顶
                         </span>
                       )}
+                      {belowBaseline && (
+                        <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200">
+                          未达基线归零
+                        </span>
+                      )}
                     </div>
                     <div className="mt-1 flex items-center gap-1 text-[11px] text-[#1D46B8]">
                       <Zap className="h-3 w-3 shrink-0" />
@@ -1287,14 +1384,14 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                     </div>
                   </div>
                   <div className="shrink-0 text-right tabular-nums">
-                    <div className="text-base font-bold leading-none text-[#2356D8]">
+                    <div className={`text-base font-bold leading-none ${belowBaseline ? 'text-[#DC2626]' : 'text-[#2356D8]'}`}>
                       {row.score.toFixed(1)}
                     </div>
                     <div className="mt-0.5 text-[10px] text-slate-400">得分</div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 items-center gap-1.5 rounded-lg bg-[#F8FAFC] px-2.5 py-2 tabular-nums">
+                <div className="grid grid-cols-3 items-center gap-1.5 border-t border-[#EDF2F7] pt-2.5 tabular-nums">
                   <div className="min-w-0">
                     <div className="text-[10px] text-slate-400">权重</div>
                     <div className="mt-0.5 text-xs font-bold text-slate-800">{row.item.weight}%</div>
@@ -1327,18 +1424,19 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                     value={Math.min(100, row.rawRate)}
                     showLabel={false}
                     widthClass="flex-1"
-                    tone={row.rawRate >= 100 ? 'emerald' : row.rawRate >= 80 ? 'brand' : 'amber'}
+                    tone={belowBaseline ? 'rose' : row.rawRate >= 100 ? 'emerald' : row.rawRate >= 80 ? 'brand' : 'amber'}
                   />
                   <span
                     className={`shrink-0 text-xs font-bold tabular-nums ${
-                      row.rawRate >= 100 ? 'text-[#0F8A5F]' : 'text-slate-700'
+                      belowBaseline ? 'text-[#DC2626]' : row.rawRate >= 100 ? 'text-[#0F8A5F]' : 'text-slate-700'
                     }`}
                   >
                     {row.rawRate.toFixed(1)}%
                   </span>
                 </div>
               </div>
-            ))}
+              );
+            })}
             <div className="flex items-center justify-between gap-2 bg-[#F6F8FB] px-3.5 py-3 text-xs font-bold tabular-nums text-slate-900">
               <span>考核汇总 · {evalRows.length} 项（权重 {totalWeight}%）</span>
               <span className="inline-flex items-center gap-1.5 text-sm text-[#2356D8]">
@@ -1371,7 +1469,10 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 </tr>
               </thead>
               <tbody>
-                {evalRows.map((row) => (
+                {evalRows.map((row) => {
+                  const belowBaseline =
+                    kpiRules.enforceBaselineFloor && row.item.baseline > 0 && row.actual < row.item.baseline;
+                  return (
                   <tr key={row.def.code} className="oa-row">
                     <td className="max-w-[300px] pl-4 pr-2 py-2.5">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -1384,6 +1485,11 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                             封顶
                           </span>
                         )}
+                        {belowBaseline && (
+                          <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200">
+                            未达基线归零
+                          </span>
+                        )}
                       </div>
                       <div className="mt-0.5 flex items-center gap-1 text-[10.5px] text-[#1D46B8]">
                         <Zap className="h-3 w-3 shrink-0" />
@@ -1394,7 +1500,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                       {row.item.weight}%
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-slate-600">
-                      <span className="text-slate-400">
+                      <span className={belowBaseline ? 'font-semibold text-[#DC2626]' : 'text-slate-400'}>
                         {row.item.baseline}
                         {row.def.unit === '%' ? '%' : ''}
                       </span>{' '}
@@ -1409,7 +1515,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                         type="button"
                         onClick={() => openEvidenceDrawer(row)}
                         title="查看行为实绩原始明细"
-                        className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 py-1 font-bold tabular-nums text-[#1D46B8] transition hover:bg-[#2356D8] hover:text-white"
+                        className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 py-1 font-bold tabular-nums text-[#1D46B8] transition hover:bg-[#2356D8] hover:text-white active:scale-[0.98]"
                       >
                         <Lock className="h-2.5 w-2.5 shrink-0 opacity-75" />
                         <span>
@@ -1425,22 +1531,27 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                           value={Math.min(100, row.rawRate)}
                           showLabel={false}
                           widthClass="w-12"
-                          tone={row.rawRate >= 100 ? 'emerald' : row.rawRate >= 80 ? 'brand' : 'amber'}
+                          tone={belowBaseline ? 'rose' : row.rawRate >= 100 ? 'emerald' : row.rawRate >= 80 ? 'brand' : 'amber'}
                         />
                         <span
-                          className={`w-11 text-right font-semibold tabular-nums ${
-                            row.rawRate >= 100 ? 'text-[#0F8A5F]' : 'text-slate-700'
+                          className={`w-12 text-right font-semibold tabular-nums ${
+                            belowBaseline ? 'text-[#DC2626]' : row.rawRate >= 100 ? 'text-[#0F8A5F]' : 'text-slate-700'
                           }`}
                         >
                           {row.rawRate.toFixed(1)}%
                         </span>
                       </div>
                     </td>
-                    <td className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right text-sm font-bold tabular-nums text-[#2356D8]">
+                    <td
+                      className={`whitespace-nowrap pl-2 pr-4 py-2.5 text-right text-sm font-bold tabular-nums ${
+                        belowBaseline ? 'text-[#DC2626]' : 'text-[#2356D8]'
+                      }`}
+                    >
                       {row.score.toFixed(1)}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
               <tfoot>
                 <tr className="border-t border-[#DCE3EE] bg-[#F6F8FB]">
@@ -1475,11 +1586,19 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             </table>
           </div>
         </DataTableCard>
+        </motion.div>
       )}
 
       {/* 视图 2：考核模板配置 */}
       {activeTab === 'builder' && (
-        <div className="grid grid-cols-1 gap-4 px-3 pb-6 pt-3 sm:px-4 lg:grid-cols-12 lg:px-6">
+        <motion.div
+          key="kpi-builder"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className="grid grid-cols-1 gap-4 px-3 pb-6 pt-3 sm:px-4 lg:grid-cols-12 lg:px-6"
+        >
           <SurfaceCard
             title="1. 选择考核指标"
             badge={`已选 ${tplDraft.items.length} 项`}
@@ -1980,12 +2099,19 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               </div>
             </div>
           </SurfaceCard>
-        </div>
+        </motion.div>
       )}
 
       {/* 视图 3：标准 KPI 指标库 */}
       {activeTab === 'library' && (
-        <div className="space-y-3 px-3 pb-6 pt-3 sm:px-4 lg:px-6">
+        <motion.div
+          key="kpi-library"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className="space-y-3 px-3 pb-6 pt-3 sm:px-4 lg:px-6"
+        >
           <div className="flex flex-wrap gap-1.5 pb-0.5">
             {(['全部', ...KPI_CATEGORIES] as const).map((cat) => (
               <button
@@ -2066,8 +2192,9 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 );
               })}
           </div>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* 右侧实绩明细抽屉：展示行为实绩原始明细与主管校准 */}
       <Drawer
@@ -2172,7 +2299,17 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               }
             >
               {drillMetric.loading ? (
-                <div className="px-4 py-8 text-center text-slate-400">正在加载实绩明细...</div>
+                <div className="divide-y divide-[#EDF2F7] px-4" aria-busy="true">
+                  {[0, 1, 2].map((idx) => (
+                    <div key={idx} className="flex items-center justify-between gap-3 py-3">
+                      <div className="flex-1 space-y-1.5">
+                        <div className="h-3.5 w-3/5 animate-pulse rounded bg-slate-200/80" />
+                        <div className="h-3 w-24 animate-pulse rounded bg-slate-100" />
+                      </div>
+                      <div className="h-6 w-16 animate-pulse rounded-lg bg-slate-100" />
+                    </div>
+                  ))}
+                </div>
               ) : drillMetric.failed ? (
                 <div className="px-4 py-8 text-center text-slate-600">
                   <span>实绩明细加载失败</span>

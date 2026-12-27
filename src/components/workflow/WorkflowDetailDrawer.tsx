@@ -576,10 +576,20 @@ export const WorkflowDetailDrawer: React.FC = () => {
           <div className="flex w-full items-center justify-end gap-2 text-xs text-slate-600">
             {detailFailed ? (
               <>
-                流程详情加载失败
-                <button type="button" className="oa-btn-ghost" onClick={() => setRetry((n) => n + 1)}>重试</button>
+                <span>流程详情加载失败</span>
+                <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => setRetry((n) => n + 1)}>
+                  重试
+                </button>
               </>
-            ) : '加载中…'}
+            ) : (
+              <div className="flex w-full items-center justify-between gap-3">
+                <span className="oa-skeleton h-8 flex-1 rounded-lg" />
+                <div className="flex items-center gap-2">
+                  <span className="oa-skeleton h-8 w-16 rounded-lg" />
+                  <span className="oa-skeleton h-8 w-20 rounded-lg" />
+                </div>
+              </div>
+            )}
           </div>
         ) : task && isPending ? (
           <div className="flex w-full flex-col gap-2 pb-[env(safe-area-inset-bottom)] sm:gap-2.5 sm:pb-0">
@@ -719,13 +729,14 @@ export const WorkflowDetailDrawer: React.FC = () => {
                     key={phrase}
                     type="button"
                     onClick={() => setComment(active ? '' : phrase)}
-                    className={`shrink-0 whitespace-nowrap rounded-[7px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] border px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.98] ${
                       active
                         ? 'border-[#93B4FD] bg-gradient-to-r from-[#EFF6FF] to-[#EEF2FF] text-[#1D46B8] shadow-[inset_0_1px_0_#fff]'
                         : 'border-[#D8E0EB] bg-white text-slate-600 hover:border-[#93B4FD] hover:bg-[#F5F8FF] hover:text-[#1D46B8]'
                     }`}
                   >
-                    {phrase}
+                    {active && <Check className="h-3 w-3 shrink-0 text-[#2356D8]" />}
+                    <span>{phrase}</span>
                   </button>
                 );
               })}
@@ -783,7 +794,13 @@ export const WorkflowDetailDrawer: React.FC = () => {
                 <input
                   value={comment}
                   onChange={(e) => setComment(e.target.value)}
-                  placeholder="填写审批意见（选填）"
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && activePanel === 'none' && !isBusy) {
+                      e.preventDefault();
+                      void triggerCeremonialApprove();
+                    }
+                  }}
+                  placeholder="填写审批意见（选填，Ctrl+Enter 同意）"
                   className="oa-input min-w-[220px] flex-1 py-1.5 text-xs"
                 />
                 <div className="flex flex-wrap items-center gap-2">
@@ -1206,8 +1223,16 @@ export const WorkflowDetailDrawer: React.FC = () => {
             </div>
 
             <div className="p-3.5 sm:p-5">
+              <AnimatePresence mode="wait" initial={false}>
               {mainTab === 'form' && (
-                <div className="space-y-6">
+                <motion.div
+                  key="wf-tab-form"
+                  initial={{ opacity: 0, y: 5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  className="space-y-6"
+                >
                   {/* 《项目价格审批》损益决策头部 */}
                   {task.templateName.includes('价格审批') &&
                     (API_MODE !== 'remote' || pricing) && (
@@ -1407,7 +1432,9 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
                         {subTab === 'credit' && (
                           <div className="divide-y divide-[#EDF2F7] text-xs">
-                            {safePaymentPlan.map((plan) => (
+                            {safePaymentPlan.length === 0 ? (
+                              <div className="py-6 text-center text-xs text-slate-400">暂无账期计划</div>
+                            ) : safePaymentPlan.map((plan) => (
                               <div
                                 key={plan.stage}
                                 className="flex flex-col gap-1.5 py-3 sm:flex-row sm:items-center sm:justify-between"
@@ -1459,7 +1486,9 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
                         {subTab === 'delivery' && (
                           <div className="divide-y divide-[#EDF2F7] text-xs">
-                            {safeAttachments.map((att) => (
+                            {safeAttachments.length === 0 ? (
+                              <div className="py-6 text-center text-xs text-slate-400">暂无合同附件</div>
+                            ) : safeAttachments.map((att) => (
                               <div key={att.name} className="flex items-center justify-between py-2.5">
                                 <div className="flex min-w-0 items-center gap-2.5">
                                   <Paperclip className="h-3.5 w-3.5 shrink-0 text-slate-400" />
@@ -1513,50 +1542,102 @@ export const WorkflowDetailDrawer: React.FC = () => {
                       )}
                     </div>
                   )}
-                </div>
+                </motion.div>
               )}
 
-              {mainTab === 'track' &&
-                (safeNodes.length > 0 ? (
-                  <WorkflowFlowchart nodes={safeNodes} logs={safeLogs} />
-                ) : detailLoading ? (
-                  <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-400">
-                    <Loader2 className="h-4 w-4 animate-spin text-[#2356D8]" />
-                    正在加载流程节点...
-                  </div>
-                ) : (
-                  <div className="py-10 text-center text-xs text-slate-400">暂无流程节点信息</div>
-                ))}
+              {mainTab === 'track' && (
+                <motion.div
+                  key="wf-tab-track"
+                  initial={{ opacity: 0, y: 5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  {safeNodes.length > 0 ? (
+                    <WorkflowFlowchart nodes={safeNodes} logs={safeLogs} />
+                  ) : detailLoading ? (
+                    <div className="space-y-3 py-4">
+                      {[1, 2, 3].map((step) => (
+                        <div key={step} className="flex items-center gap-3">
+                          <span className="oa-skeleton h-7 w-7 shrink-0 rounded-full" />
+                          <div className="flex-1 space-y-1.5">
+                            <span className="oa-skeleton block h-3.5 w-36 rounded" />
+                            <span className="oa-skeleton block h-3 w-52 rounded" />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="py-10 text-center text-xs text-slate-400">暂无流程节点信息</div>
+                  )}
+                </motion.div>
+              )}
 
               {mainTab === 'logs' && (
-                <div className="space-y-4">
+                <motion.div
+                  key="wf-tab-logs"
+                  initial={{ opacity: 0, y: 5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  className="space-y-4"
+                >
                   {detailLoading && safeLogs.length === 0 ? (
-                    <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-400">
-                      <Loader2 className="h-4 w-4 animate-spin text-[#2356D8]" />
-                      正在加载审批记录...
+                    <div className="space-y-4 py-2">
+                      {[1, 2, 3].map((row) => (
+                        <div key={row} className="flex items-start gap-3">
+                          <span className="oa-skeleton h-6 w-6 shrink-0 rounded-full" />
+                          <div className="flex-1 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="oa-skeleton h-3.5 w-40 rounded" />
+                              <span className="oa-skeleton h-3 w-24 rounded" />
+                            </div>
+                            <span className="oa-skeleton block h-3 w-4/5 rounded" />
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   ) : safeLogs.length === 0 ? (
                     <div className="py-10 text-center text-xs text-slate-400">暂无审批记录</div>
                   ) : (
-                    <div className="relative space-y-5 pl-5 before:absolute before:bottom-2 before:left-[5px] before:top-2 before:w-px before:bg-[#DCE3EE]">
-                      {safeLogs.map((log) => (
-                        <div key={log.id} className="relative text-xs">
-                          <span className="absolute -left-[20px] top-1 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#2356D8]" />
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span className="font-semibold text-slate-900">{log.operator}</span>
-                              <span className="text-slate-400">{log.nodeName}</span>
-                              <StatusBadge value={log.action} />
+                    <div className="relative space-y-4 pl-5 before:absolute before:bottom-2 before:left-[5px] before:top-2 before:w-px before:bg-[#DCE3EE]">
+                      {safeLogs.map((log) => {
+                        const act = String(log.action || '');
+                        const dotCls =
+                          act.includes('同意') || act.includes('通过') || act.includes('归档') || act.includes('放行')
+                            ? 'bg-[#0F8A5F]'
+                            : act.includes('驳回') || act.includes('退回') || act.includes('作废')
+                            ? 'bg-[#DC2626]'
+                            : act.includes('催办') || act.includes('撤回')
+                            ? 'bg-[#D97706]'
+                            : 'bg-[#2356D8]';
+                        return (
+                          <div key={log.id} className="relative text-xs">
+                            <span
+                              className={`absolute -left-[20px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(15,23,42,0.08)] ${dotCls}`}
+                            />
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <AvatarChip name={log.operator} size="sm" />
+                                <span className="font-semibold text-slate-900">{log.operator}</span>
+                                <span className="text-slate-400">{log.nodeName}</span>
+                                <StatusBadge value={log.action} />
+                              </div>
+                              <span className="tabular-nums text-[11px] text-slate-400">{log.timestamp}</span>
                             </div>
-                            <span className="tabular-nums text-[11px] text-slate-400">{log.timestamp}</span>
+                            {log.comment && (
+                              <p className="mt-1.5 border-l-2 border-[#DCE4F0] pl-2.5 leading-relaxed text-slate-600">
+                                {log.comment}
+                              </p>
+                            )}
                           </div>
-                          <p className="mt-1 leading-relaxed text-slate-600">{log.comment}</p>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
-                </div>
+                </motion.div>
               )}
+              </AnimatePresence>
             </div>
           </DrawerSection>
         </div>

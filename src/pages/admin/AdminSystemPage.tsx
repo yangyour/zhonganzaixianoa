@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   DatePicker,
   InputNumber,
@@ -92,6 +93,7 @@ import {
   FilterToolbar,
   MetricBand,
   MetricTile,
+  PageSkeleton,
   SearchPillInput,
   SegmentedTabs,
   SurfaceCard,
@@ -367,6 +369,7 @@ export const AdminSystemPage: React.FC = () => {
     name: string;
     secret: string;
   } | null>(null);
+  const [secretCopied, setSecretCopied] = useState(false);
 
   /* ------------------ 审计日志 & 登录日志 ------------------ */
   const [logTab, setLogTab] = useState<'audit' | 'login'>('audit');
@@ -997,11 +1000,14 @@ export const AdminSystemPage: React.FC = () => {
       setNcName('');
       setNcRedirect('https://');
       setNcRemark('');
-      if (res.oneTimeSecret) setRevealedSecretModal({
-        clientId: res.client.clientId,
-        name: res.client.name,
-        secret: res.oneTimeSecret,
-      });
+      if (res.oneTimeSecret) {
+        setSecretCopied(false);
+        setRevealedSecretModal({
+          clientId: res.client.clientId,
+          name: res.client.name,
+          secret: res.oneTimeSecret,
+        });
+      }
       pushToast(res.oneTimeSecret ? '客户端已创建' : '客户端已创建，重置密钥后可复制', 'success');
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '创建客户端失败', 'error');
@@ -1015,11 +1021,14 @@ export const AdminSystemPage: React.FC = () => {
       const res = await rotateOAuthClientSecret(client.id);
       if (!res.oneTimeSecret) throw new Error('未获取新密钥，请重试');
       setOauthClients((prev) => prev.map((c) => (c.id === client.id ? res.client : c)));
-      if (res.oneTimeSecret) setRevealedSecretModal({
-        clientId: res.client.clientId,
-        name: res.client.name,
-        secret: res.oneTimeSecret,
-      });
+      if (res.oneTimeSecret) {
+        setSecretCopied(false);
+        setRevealedSecretModal({
+          clientId: res.client.clientId,
+          name: res.client.name,
+          secret: res.oneTimeSecret,
+        });
+      }
       pushToast('已重置客户端密钥', 'success');
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '重置失败', 'error');
@@ -1836,6 +1845,7 @@ export const AdminSystemPage: React.FC = () => {
         {sub === 'ai-agents' && <AiAgentConfigPanel />}
 
         {/* 1. 常规设置 */}
+        {sub === 'common-setting' && !settings && <PageSkeleton variant="cards" />}
         {sub === 'common-setting' && settings && (
           <div>
             <FilterToolbar>
@@ -2211,6 +2221,7 @@ export const AdminSystemPage: React.FC = () => {
 
         {/* 3. 通知与存储 */}
         {sub === 'integration-setting-external' && <ExternalConfigPage />}
+        {sub === 'integration-setting' && !settings && <PageSkeleton variant="cards" />}
         {sub === 'integration-setting' && settings && (
           <div>
             <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2.5">
@@ -2328,6 +2339,14 @@ export const AdminSystemPage: React.FC = () => {
                     : '通知通道开关'
                 }
               >
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={intTab}
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  >
                 {intTab === 'storage' && (
                   <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                     <div>
@@ -2605,6 +2624,8 @@ export const AdminSystemPage: React.FC = () => {
                     ))}
                   </div>
                 )}
+                  </motion.div>
+                </AnimatePresence>
               </SurfaceCard>
             </div>
           </div>
@@ -3093,53 +3114,63 @@ export const AdminSystemPage: React.FC = () => {
                 )}
               </div>
 
-              {mobileLogFilterOpen && (
-                <div className="grid w-full grid-cols-1 gap-2 border-t border-[#EDF2F7] pt-2">
-                  <DatePicker.RangePicker
-                    className="w-full"
-                    allowClear
-                    value={dateRangeVal}
-                    placeholder={['开始日期', '结束日期']}
-                    onChange={(dates, strings) => {
-                      setAuditPage(1);
-                      setAuditMobilePage(1);
-                      setLoginMobilePage(1);
-                      setDateRangeVal(dates);
-                      setDateRangeStr([strings[0] || '', strings[1] || '']);
-                    }}
-                  />
-                  {logTab === 'audit' ? (
-                    <Select
-                      allowClear
-                      placeholder="按业务模块筛选"
-                      value={auditModuleFilter}
-                      onChange={(v) => {
-                        setAuditPage(1);
-                        setAuditMobilePage(1);
-                        setAuditModuleFilter(v);
-                      }}
-                      className="w-full"
-                      options={auditModuleOptions}
-                    />
-                  ) : (
-                    <Select
-                      allowClear
-                      placeholder="按登录入口筛选"
-                      value={loginSourceFilter}
-                      onChange={(v) => {
-                        setLoginMobilePage(1);
-                        setLoginSourceFilter(v);
-                      }}
-                      className="w-full"
-                      options={[
-                        { value: 'PC门户', label: 'PC门户' },
-                        { value: '移动端', label: '移动端' },
-                        { value: '管理后台', label: '管理后台' },
-                      ]}
-                    />
-                  )}
-                </div>
-              )}
+              <AnimatePresence initial={false}>
+                {mobileLogFilterOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="w-full overflow-hidden"
+                  >
+                    <div className="grid w-full grid-cols-1 gap-2 border-t border-[#EDF2F7] pt-2">
+                      <DatePicker.RangePicker
+                        className="w-full"
+                        allowClear
+                        value={dateRangeVal}
+                        placeholder={['开始日期', '结束日期']}
+                        onChange={(dates, strings) => {
+                          setAuditPage(1);
+                          setAuditMobilePage(1);
+                          setLoginMobilePage(1);
+                          setDateRangeVal(dates);
+                          setDateRangeStr([strings[0] || '', strings[1] || '']);
+                        }}
+                      />
+                      {logTab === 'audit' ? (
+                        <Select
+                          allowClear
+                          placeholder="按业务模块筛选"
+                          value={auditModuleFilter}
+                          onChange={(v) => {
+                            setAuditPage(1);
+                            setAuditMobilePage(1);
+                            setAuditModuleFilter(v);
+                          }}
+                          className="w-full"
+                          options={auditModuleOptions}
+                        />
+                      ) : (
+                        <Select
+                          allowClear
+                          placeholder="按登录入口筛选"
+                          value={loginSourceFilter}
+                          onChange={(v) => {
+                            setLoginMobilePage(1);
+                            setLoginSourceFilter(v);
+                          }}
+                          className="w-full"
+                          options={[
+                            { value: 'PC门户', label: 'PC门户' },
+                            { value: '移动端', label: '移动端' },
+                            { value: '管理后台', label: '管理后台' },
+                          ]}
+                        />
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </FilterToolbar>
 
             {/* 平板与桌面端工具条 */}
@@ -3435,6 +3466,7 @@ export const AdminSystemPage: React.FC = () => {
         )}
 
         {/* 7. 运行信息 & 阿里云隔离组件健康面板 */}
+        {sub === 'license' && !runtime && runtimeLoading && <PageSkeleton variant="cards" />}
         {sub === 'license' && !runtime && !runtimeLoading && (
           <FilterToolbar>
             <button type="button" className="oa-btn-ghost text-xs" onClick={() => void loadRuntime()}>重新检测</button>
@@ -3894,6 +3926,10 @@ export const AdminSystemPage: React.FC = () => {
                             <input
                               value={editItemCode}
                               onChange={(e) => setEditItemCode(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') void handleSaveEditEntry(entry.id);
+                                if (e.key === 'Escape') setEditingItemId(null);
+                              }}
                               className="oa-input py-1 font-mono text-xs"
                             />
                           ) : (
@@ -3911,6 +3947,10 @@ export const AdminSystemPage: React.FC = () => {
                             <input
                               value={editItemLabel}
                               onChange={(e) => setEditItemLabel(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') void handleSaveEditEntry(entry.id);
+                                if (e.key === 'Escape') setEditingItemId(null);
+                              }}
                               className="oa-input py-1 text-xs"
                             />
                           ) : (
@@ -4193,15 +4233,16 @@ export const AdminSystemPage: React.FC = () => {
               title="防篡改哈希链"
               icon={<ShieldCheck className="h-3.5 w-3.5" />}
               tone={auditDetail.hashVerified ? 'emerald' : 'rose'}
+              noPadding
             >
-              <div className="space-y-2.5">
-                <div className="rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] px-3 py-2">
+              <div className="divide-y divide-[#EDF2F7]">
+                <div className="bg-[#FAFBFD]/60 px-4 py-3">
                   <div className="flex items-center justify-between text-[11px] text-slate-400">
                     <span>前序哈希</span>
                     <button
                       type="button"
                       onClick={() => copyText(auditDetail.prevHash, '前序哈希')}
-                      className="inline-flex items-center gap-1 hover:text-[#2356D8]"
+                      className="inline-flex items-center gap-1 transition hover:text-[#2356D8]"
                     >
                       <Copy className="h-3 w-3" />
                       复制
@@ -4211,13 +4252,13 @@ export const AdminSystemPage: React.FC = () => {
                     {auditDetail.prevHash}
                   </div>
                 </div>
-                <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-3 py-2">
+                <div className="bg-emerald-50/30 px-4 py-3">
                   <div className="flex items-center justify-between text-[11px] text-[#0F8A5F]">
                     <span>当前哈希 · #{auditDetail.seqNo}</span>
                     <button
                       type="button"
                       onClick={() => copyText(auditDetail.currHash, '当前哈希')}
-                      className="inline-flex items-center gap-1 hover:text-emerald-900"
+                      className="inline-flex items-center gap-1 transition hover:text-emerald-900"
                     >
                       <Copy className="h-3 w-3" />
                       复制
@@ -4476,27 +4517,38 @@ export const AdminSystemPage: React.FC = () => {
       >
         {revealedSecretModal && (
           <div className="space-y-3 text-xs">
-            <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-amber-900">
-              请复制新密钥，关闭后无法再次获取。
+            <div className="rounded-lg bg-amber-50/90 px-3.5 py-2.5 text-amber-900 ring-1 ring-inset ring-amber-200/80">
+              请立即复制保存新密钥，关闭后无法再次获取。
             </div>
-            <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3.5">
-              <div className="text-[11px] text-slate-400">Client ID</div>
-              <div className="mt-1 font-mono font-semibold text-slate-900">
-                {revealedSecretModal.clientId}
+            <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+              <div className="px-3.5 py-2.5">
+                <div className="text-[11px] text-slate-400">Client ID</div>
+                <div className="mt-1 font-mono font-semibold text-slate-900">
+                  {revealedSecretModal.clientId}
+                </div>
               </div>
-              <div className="mt-3 flex items-center justify-between text-[11px] text-slate-400">
-                <span>客户端密钥</span>
+              <div className="flex items-center justify-between gap-3 bg-[#FAFBFD] px-3.5 py-2.5">
+                <div className="min-w-0">
+                  <div className="text-[11px] text-slate-400">客户端密钥</div>
+                  <div className="mt-1 font-mono text-xs font-semibold tracking-wider text-[#1D46B8]">
+                    ••••••••••••••••
+                  </div>
+                </div>
                 <button
                   type="button"
-                  onClick={() => copyText(revealedSecretModal.secret, '客户端密钥')}
-                  className="inline-flex items-center gap-1 font-medium text-[#2356D8] hover:underline"
+                  onClick={() => {
+                    void copyText(revealedSecretModal.secret, '客户端密钥');
+                    setSecretCopied(true);
+                  }}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition active:scale-[0.98] ${
+                    secretCopied
+                      ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200'
+                      : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] hover:bg-[#DCE7FE]'
+                  }`}
                 >
-                  <Copy className="h-3 w-3" />
-                  复制密钥
+                  {secretCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  <span>{secretCopied ? '已复制' : '复制密钥'}</span>
                 </button>
-              </div>
-              <div className="mt-1 break-all rounded-md border border-[#C7D8FE] bg-white px-2.5 py-2 font-mono text-xs font-semibold text-[#1D46B8]">
-                ••••••••
               </div>
             </div>
           </div>

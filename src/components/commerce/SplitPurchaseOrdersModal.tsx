@@ -1,5 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Building2, CheckCircle2, ChevronDown, CreditCard, Layers, ShoppingCart } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  AlertCircle,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  CreditCard,
+  Layers,
+  Loader2,
+  RotateCcw,
+  ShoppingCart,
+} from 'lucide-react';
 import { Modal } from '@/components/common/Modal';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { listSuppliers, type SupplierMasterRecord } from '@/services/api/assetChannel.api';
@@ -12,6 +23,8 @@ import {
   type SplitPurchaseResult,
 } from '@/services/api/commerceUpgrade.api';
 import type { HubRow } from '@/types/oa';
+
+const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 interface SplitPurchaseOrdersModalProps {
   open: boolean;
@@ -28,8 +41,16 @@ interface RowAllocation {
   unitCost: number;
 }
 
+const fmtMoney = (v: number) =>
+  `¥${v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> = ({
-  open, contract, remoteItems, operatorName, onClose, onSplitted,
+  open,
+  contract,
+  remoteItems,
+  operatorName,
+  onClose,
+  onSplitted,
 }) => {
   const [suppliers, setSuppliers] = useState<SupplierMasterRecord[]>([]);
   const [loadingSuppliers, setLoadingSuppliers] = useState(false);
@@ -49,9 +70,15 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
     setLoadingSuppliers(true);
     setError('');
     void listSuppliers({ status: '启用' }, controller.signal)
-      .then((res) => { if (!controller.signal.aborted) setSuppliers(res.items); })
-      .catch(() => { if (!controller.signal.aborted) setError('供应商档案加载失败'); })
-      .finally(() => { if (!controller.signal.aborted) setLoadingSuppliers(false); });
+      .then((res) => {
+        if (!controller.signal.aborted) setSuppliers(res.items);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError('供应商档案加载失败');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingSuppliers(false);
+      });
     return () => controller.abort();
   }, [open]);
 
@@ -61,8 +88,9 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
     lineItems.forEach((item) => {
       const remain = Math.max(0, item.qty - item.purchasedQty);
       const matched =
-        suppliers.find((s) => s.brandLines.some((b) => b.toLowerCase() === item.brand.toLowerCase())) ||
-        suppliers[0];
+        suppliers.find((s) =>
+          s.brandLines.some((b) => b.toLowerCase() === item.brand.toLowerCase())
+        ) || suppliers[0];
       next[item.id] = {
         supplierId: matched?.id || '',
         qty: remain,
@@ -74,12 +102,43 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
 
   const supplierMap = useMemo(() => new Map(suppliers.map((s) => [s.id, s])), [suppliers]);
 
+  const allocationSummary = useMemo(() => {
+    let totalRemaining = 0;
+    let totalAllocated = 0;
+    let missingSupplierRows = 0;
+    let missingCostRows = 0;
+
+    lineItems.forEach((line) => {
+      const remain = Math.max(0, line.qty - line.purchasedQty);
+      totalRemaining += remain;
+      if (remain <= 0) return;
+      const alloc = allocMap[line.id];
+      const safeQty = Math.min(remain, Math.max(0, Math.round(alloc?.qty || 0)));
+      totalAllocated += safeQty;
+      if (safeQty > 0) {
+        if (!alloc?.supplierId) missingSupplierRows += 1;
+        if ((Number(alloc?.unitCost) || 0) <= 0) missingCostRows += 1;
+      }
+    });
+
+    return {
+      totalRemaining,
+      totalAllocated,
+      unallocated: Math.max(0, totalRemaining - totalAllocated),
+      missingSupplierRows,
+      missingCostRows,
+    };
+  }, [lineItems, allocMap]);
+
   const groupedPreview = useMemo(() => {
-    const groups = new Map<string, {
-      supplier: SupplierMasterRecord;
-      items: Array<{ line: SalesContractLineItem; qty: number; unitCost: number }>;
-      subtotal: number;
-    }>();
+    const groups = new Map<
+      string,
+      {
+        supplier: SupplierMasterRecord;
+        items: Array<{ line: SalesContractLineItem; qty: number; unitCost: number }>;
+        subtotal: number;
+      }
+    >();
     lineItems.forEach((line) => {
       const alloc = allocMap[line.id];
       const remain = Math.max(0, line.qty - line.purchasedQty);
@@ -101,9 +160,33 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
     [groupedPreview]
   );
 
+  const handleFillAllRemaining = () => {
+    setError('');
+    setAllocMap((prev) => {
+      const next = { ...prev };
+      lineItems.forEach((item) => {
+        const remain = Math.max(0, item.qty - item.purchasedQty);
+        const cur = next[item.id] || { supplierId: suppliers[0]?.id || '', qty: 0, unitCost: item.costPrice ?? 0 };
+        next[item.id] = { ...cur, qty: remain };
+      });
+      return next;
+    });
+  };
+
+  const handleClearAllQty = () => {
+    setError('');
+    setAllocMap((prev) => {
+      const next = { ...prev };
+      lineItems.forEach((item) => {
+        if (next[item.id]) next[item.id] = { ...next[item.id], qty: 0 };
+      });
+      return next;
+    });
+  };
+
   const handleSubmit = async () => {
     if (!contract || groupedPreview.length === 0 || busy) return;
-    if (groupedPreview.some(g => g.items.some(it => it.unitCost <= 0))) {
+    if (groupedPreview.some((g) => g.items.some((it) => it.unitCost <= 0))) {
       setError('请填写采购单价');
       return;
     }
@@ -115,63 +198,168 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
         supplierName: g.supplier.name,
         expiryDate: groupExpiry[g.supplier.id] || undefined,
         items: g.items.map((it) => ({
-          salesItemId: it.line.id, qty: it.qty, unitCost: it.unitCost,
-          productName: it.line.productName, brand: it.line.brand,
+          salesItemId: it.line.id,
+          qty: it.qty,
+          unitCost: it.unitCost,
+          productName: it.line.productName,
+          brand: it.line.brand,
         })),
       }));
       const res = await splitContractToPurchases(contract.id, {
-        groups, contractCode: contract.code, contractTitle: contract.title,
-        owner: operatorName, idempotencyKey: generateIdempotencyKey('split-po'),
+        groups,
+        contractCode: contract.code,
+        contractTitle: contract.title,
+        owner: operatorName,
+        idempotencyKey: generateIdempotencyKey('split-po'),
       });
       onSplitted(res.data);
     } catch (err) {
       setError(err instanceof Error ? err.message : '拆单采购提交失败，请稍后重试');
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   };
 
   const updateRow = (id: string, patch: Partial<RowAllocation>) => {
+    setError('');
     setAllocMap((prev) => ({
       ...prev,
       [id]: { ...(prev[id] || { supplierId: '', qty: 0, unitCost: 0 }), ...patch },
     }));
   };
 
+  const allDone = allocationSummary.totalRemaining === 0;
+
   return (
     <Modal
       open={open && Boolean(contract)}
-      onClose={() => { if (!busy) onClose(); }}
-      title="拆单下发背靠背采购"
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      title="拆单下发采购"
       subtitle={contract ? `${contract.code} · ${contract.customer}` : undefined}
       icon={<Layers className="h-4 w-4" />}
       maxWidthClass="max-w-4xl"
-      footerLeft={groupedPreview.length > 0 ? (
-        <span className="text-xs font-medium text-slate-600 tabular-nums">
-          预计拆分 <strong className="text-[#2356D8]">{groupedPreview.length}</strong> 张采购单 · 合计{' '}
-          <strong className="text-slate-900">¥{totalOrderAmount.toLocaleString('zh-CN')}</strong>
-        </span>
-      ) : null}
+      footerLeft={
+        groupedPreview.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs font-medium text-slate-600 tabular-nums">
+            <span>
+              生成 <strong className="text-[#2356D8]">{groupedPreview.length}</strong> 张采购单
+            </span>
+            <span className="text-slate-300">·</span>
+            <span>
+              合计 <strong className="text-slate-900">{fmtMoney(totalOrderAmount)}</strong>
+            </span>
+          </div>
+        ) : (
+          <span className="text-xs text-slate-400">选择供应商并填写数量与单价后生成采购单</span>
+        )
+      }
       footer={
         <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
-          <button type="button" disabled={busy} onClick={onClose} className="oa-btn-ghost min-h-[38px] flex-1 justify-center text-xs sm:min-h-0 sm:flex-none">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+            className="oa-btn-ghost min-h-[38px] flex-1 justify-center text-xs active:scale-[0.98] sm:min-h-0 sm:flex-none"
+          >
             取消
           </button>
-          <button type="button" disabled={busy || groupedPreview.length === 0} onClick={handleSubmit} className="oa-btn-brand min-h-[38px] flex-1 justify-center text-xs sm:min-h-0 sm:flex-none">
-            <ShoppingCart className="h-3.5 w-3.5" />
-            {busy ? '正在拆单...' : `一键生成 ${groupedPreview.length || 0} 张采购审批单`}
+          <button
+            type="button"
+            disabled={
+              busy ||
+              groupedPreview.length === 0 ||
+              allocationSummary.missingCostRows > 0 ||
+              allocationSummary.missingSupplierRows > 0
+            }
+            onClick={handleSubmit}
+            className="oa-btn-brand min-h-[38px] flex-1 justify-center text-xs active:scale-[0.98] sm:min-h-0 sm:flex-none"
+          >
+            {busy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <ShoppingCart className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {busy ? '拆单提交中' : `生成 ${groupedPreview.length || 0} 张采购审批单`}
+            </span>
           </button>
         </div>
       }
     >
       <div className="space-y-4 text-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[660px] border-collapse text-left">
+        {/* 顶部待采分配状态条 */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#F8FAFD] px-3.5 py-2.5 ring-1 ring-[#E2E8F0]">
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 tabular-nums">
+            <span className="text-slate-500">
+              待采总数{' '}
+              <strong className="font-semibold text-slate-900">
+                {allocationSummary.totalRemaining}
+              </strong>
+            </span>
+            <span className="text-slate-300">|</span>
+            <span className="text-slate-500">
+              本次分配{' '}
+              <strong className="font-semibold text-[#2356D8]">
+                {allocationSummary.totalAllocated}
+              </strong>
+            </span>
+            {allDone ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
+                <CheckCircle2 className="h-3 w-3" />
+                已全量下发采购
+              </span>
+            ) : allocationSummary.unallocated === 0 ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
+                <CheckCircle2 className="h-3 w-3" />
+                全量覆盖
+              </span>
+            ) : (
+              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-amber-200/80">
+                尚余 {allocationSummary.unallocated} 件未分配
+              </span>
+            )}
+          </div>
+
+          {!allDone && (
+            <div className="flex items-center gap-1.5">
+              {allocationSummary.unallocated > 0 && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleFillAllRemaining}
+                  className="rounded-md bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#DCE7FE] active:scale-[0.98]"
+                >
+                  全部填满
+                </button>
+              )}
+              {allocationSummary.totalAllocated > 0 && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleClearAllQty}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-slate-200/60 hover:text-slate-800"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  清零
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 商品行分配区：桌面/平板表格视图 */}
+        <div className="hidden overflow-x-auto md:block">
+          <table className="w-full min-w-[720px] border-collapse text-left">
             <thead>
               <tr className="border-b border-[#E2E8F0] text-[11px] font-semibold text-slate-500">
                 <th className="py-2 pr-3">品牌与明细</th>
-                <th className="py-2 px-2 text-right">总数 / 已采 / 待采</th>
-                <th className="py-2 px-2">指定供应商（带出收款账户）</th>
-                <th className="py-2 px-2 text-right">本次采购</th>
-                <th className="py-2 pl-2 text-right">采购单价（元）</th>
+                <th className="px-2 py-2 text-right">总数 / 已采 / 待采</th>
+                <th className="px-2 py-2">指定供应商</th>
+                <th className="w-24 px-2 py-2 text-right">本次采购</th>
+                <th className="w-28 px-2 py-2 text-right">采购单价（元）</th>
+                <th className="w-28 py-2 pl-2 text-right">行小计</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EDF2F7]">
@@ -179,70 +367,109 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
                 const remain = Math.max(0, item.qty - item.purchasedQty);
                 const alloc = allocMap[item.id] || { supplierId: '', qty: 0, unitCost: 0 };
                 const sup = supplierMap.get(alloc.supplierId);
+                const rowSubtotal = Math.round((alloc.qty || 0) * (alloc.unitCost || 0) * 100) / 100;
+                const needSupplier = remain > 0 && alloc.qty > 0 && !alloc.supplierId;
+                const needCost = remain > 0 && alloc.qty > 0 && alloc.unitCost <= 0;
+
                 return (
                   <tr key={item.id} className="align-top">
                     <td className="py-2.5 pr-3">
-                      <div className="flex items-center gap-2">
-                        <VendorLogo brand={item.brand} size="xs" variant="tile" />
+                      <div className="flex items-start gap-2">
+                        <VendorLogo brand={item.brand} size="xs" variant="tile" className="mt-0.5 shrink-0" />
                         <div className="min-w-0">
                           <div className="font-semibold text-slate-900">{item.productName}</div>
-                          {item.model && <div className="font-mono text-[11px] text-slate-400">{item.model}</div>}
+                          {item.model && (
+                            <div className="mt-0.5 font-mono text-[11px] text-slate-400">
+                              {item.model}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </td>
-                    <td className="py-2.5 px-2 text-right tabular-nums">
+                    <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">
                       <span className="text-slate-700">{item.qty}</span>
                       <span className="mx-1 text-slate-300">/</span>
                       <span className="text-[#0F8A5F]">{item.purchasedQty}</span>
                       <span className="mx-1 text-slate-300">/</span>
-                      <span className={remain > 0 ? 'font-bold text-[#2356D8]' : 'text-slate-400'}>{remain}</span>
-                      <span className="ml-0.5 text-[10.5px] text-slate-400">{item.unit || '台'}</span>
+                      <span className={remain > 0 ? 'font-bold text-[#2356D8]' : 'text-slate-400'}>
+                        {remain}
+                      </span>
+                      <span className="ml-0.5 text-[10.5px] text-slate-400">
+                        {item.unit || '台'}
+                      </span>
                     </td>
-                    <td className="py-2.5 px-2">
+                    <td className="px-2 py-2.5">
                       {remain === 0 ? (
                         <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F8A5F]">
-                          <CheckCircle2 className="h-3.5 w-3.5" />已全部采购
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          已全部采购
                         </span>
+                      ) : loadingSuppliers ? (
+                        <span className="oa-skeleton block h-8 w-full rounded-lg" />
                       ) : (
                         <div className="space-y-1">
-                          <div className="relative">
-                            <select
-                              disabled={loadingSuppliers || busy}
-                              value={alloc.supplierId}
-                              onChange={(e) => updateRow(item.id, { supplierId: e.target.value })}
-                              className="oa-input h-8 appearance-none pr-7 text-xs"
-                            >
-                              <option value="">选择供应商</option>
-                              {suppliers.map((s) => (
-                                <option key={s.id} value={s.id}>{s.name}（{s.tier}）</option>
-                              ))}
-                            </select>
-                            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                          </div>
+                          <select
+                            aria-label={`${item.productName} 供应商`}
+                            disabled={busy}
+                            value={alloc.supplierId}
+                            onChange={(e) => updateRow(item.id, { supplierId: e.target.value })}
+                            className={`oa-input h-8 text-xs ${
+                              needSupplier ? 'border-[#D97706] ring-1 ring-amber-200' : ''
+                            }`}
+                          >
+                            <option value="">选择供应商</option>
+                            {suppliers.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name}（{s.tier}）
+                              </option>
+                            ))}
+                          </select>
                           {sup && (
                             <div className="flex items-center gap-1.5 text-[10.5px] text-slate-500">
                               <CreditCard className="h-3 w-3 shrink-0 text-slate-400" />
-                              <span className="truncate">{sup.bank} · <span className="font-mono tabular-nums">{sup.account}</span></span>
+                              <span className="truncate">
+                                {sup.bank} ·{' '}
+                                <span className="font-mono tabular-nums">{sup.account}</span>
+                              </span>
                             </div>
                           )}
                         </div>
                       )}
                     </td>
-                    <td className="py-2.5 px-2 text-right">
+                    <td className="px-2 py-2.5 text-right">
                       <input
-                        type="number" min={0} max={remain} disabled={remain === 0 || busy}
+                        type="number"
+                        min={0}
+                        max={remain}
+                        disabled={remain === 0 || busy}
                         value={alloc.qty}
-                        onChange={(e) => updateRow(item.id, { qty: Math.min(remain, Math.max(0, Number(e.target.value) || 0)) })}
+                        onChange={(e) =>
+                          updateRow(item.id, {
+                            qty: Math.min(remain, Math.max(0, Math.round(Number(e.target.value) || 0))),
+                          })
+                        }
                         className="oa-input h-8 w-20 text-right text-xs tabular-nums"
                       />
                     </td>
-                    <td className="py-2.5 pl-2 text-right">
+                    <td className="px-2 py-2.5 text-right">
                       <input
-                        type="number" min={0} step="0.01" disabled={remain === 0 || busy}
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        disabled={remain === 0 || busy}
                         value={alloc.unitCost}
-                        onChange={(e) => updateRow(item.id, { unitCost: Math.max(0, Number(e.target.value) || 0) })}
-                        className="oa-input h-8 w-28 text-right text-xs tabular-nums"
+                        onChange={(e) =>
+                          updateRow(item.id, {
+                            unitCost: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className={`oa-input h-8 w-28 text-right text-xs tabular-nums ${
+                          needCost ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-[#DC2626]/15' : ''
+                        }`}
                       />
+                    </td>
+                    <td className="whitespace-nowrap py-2.5 pl-2 text-right font-semibold tabular-nums text-slate-900">
+                      {alloc.qty > 0 ? fmtMoney(rowSubtotal) : <span className="text-slate-300">—</span>}
                     </td>
                   </tr>
                 );
@@ -251,50 +478,192 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
           </table>
         </div>
 
-        {groupedPreview.length > 0 && (
-          <div className="border-t border-[#E2E8F0] pt-3">
-            <div className="mb-2 flex items-center justify-between text-[11.5px] font-semibold text-slate-700">
-              <span>按供应商拆单预览（共 {groupedPreview.length} 张采购单）</span>
-              <span className="font-normal text-slate-400">可为每张采购单单独设置付款到期日</span>
-            </div>
-            <div className="divide-y divide-[#EDF2F7]">
-              {groupedPreview.map((g, idx) => (
-                <div key={g.supplier.id} className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-bold text-[#1D46B8] tabular-nums">
-                        采购单 #{idx + 1}
-                      </span>
-                      <Building2 className="h-3.5 w-3.5 text-slate-400" />
-                      <span className="font-semibold text-slate-900">{g.supplier.name}</span>
-                      <span className="text-[11px] text-slate-400">{g.supplier.paymentTerm}</span>
-                    </div>
-                    <div className="text-[11px] text-slate-500">
-                      {g.supplier.bank} · <span className="font-mono tabular-nums">{g.supplier.account}</span> · {g.items.length} 项明细（共 {g.items.reduce((s, it) => s + it.qty, 0)} 件）
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-3">
-                    <input
-                      type="date"
-                      aria-label={`${g.supplier.name} 付款到期日`}
-                      value={groupExpiry[g.supplier.id] || ''}
-                      onChange={(e) => setGroupExpiry((prev) => ({ ...prev, [g.supplier.id]: e.target.value }))}
-                      className="oa-input h-8 w-36 text-xs tabular-nums"
-                    />
-                    <div className="w-28 text-right font-bold tabular-nums text-slate-900">
-                      ¥{g.subtotal.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        {/* 商品行分配区：手机端单层分割视图（零横向溢出） */}
+        <div className="divide-y divide-[#EDF2F7] md:hidden">
+          {lineItems.map((item) => {
+            const remain = Math.max(0, item.qty - item.purchasedQty);
+            const alloc = allocMap[item.id] || { supplierId: '', qty: 0, unitCost: 0 };
+            const rowSubtotal = Math.round((alloc.qty || 0) * (alloc.unitCost || 0) * 100) / 100;
+            const needCost = remain > 0 && alloc.qty > 0 && alloc.unitCost <= 0;
 
-        {error && (
-          <div role="alert" className="flex items-center gap-2 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
+            return (
+              <div key={item.id} className="space-y-2.5 py-3 first:pt-0">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-start gap-2">
+                    <VendorLogo brand={item.brand} size="xs" variant="tile" className="mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-900">{item.productName}</div>
+                      <div className="mt-0.5 text-[11px] tabular-nums text-slate-500">
+                        总 {item.qty} · 已采 {item.purchasedQty} ·{' '}
+                        <strong className={remain > 0 ? 'text-[#2356D8]' : 'text-slate-400'}>
+                          待采 {remain}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+                  {alloc.qty > 0 && (
+                    <span className="shrink-0 font-bold tabular-nums text-slate-900">
+                      {fmtMoney(rowSubtotal)}
+                    </span>
+                  )}
+                </div>
+
+                {remain === 0 ? (
+                  <div className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F8A5F]">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    已全部采购
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <select
+                      aria-label={`${item.productName} 供应商`}
+                      disabled={loadingSuppliers || busy}
+                      value={alloc.supplierId}
+                      onChange={(e) => updateRow(item.id, { supplierId: e.target.value })}
+                      className="oa-input h-9 text-xs"
+                    >
+                      <option value="">选择供应商</option>
+                      {suppliers.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}（{s.tier}）
+                        </option>
+                      ))}
+                    </select>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block">
+                        <span className="text-[11px] text-slate-500">本次采购数</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={remain}
+                          disabled={busy}
+                          value={alloc.qty}
+                          onChange={(e) =>
+                            updateRow(item.id, {
+                              qty: Math.min(remain, Math.max(0, Math.round(Number(e.target.value) || 0))),
+                            })
+                          }
+                          className="oa-input mt-1 h-9 text-right text-xs tabular-nums"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-[11px] text-slate-500">采购单价（元）</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          disabled={busy}
+                          value={alloc.unitCost}
+                          onChange={(e) =>
+                            updateRow(item.id, {
+                              unitCost: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className={`oa-input mt-1 h-9 text-right text-xs tabular-nums ${
+                            needCost ? 'border-[#DC2626]' : ''
+                          }`}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* 按供应商自动合并的采购单预览 */}
+        <AnimatePresence initial={false}>
+          {groupedPreview.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.2, ease: EASE_OUT }}
+              className="border-t border-[#E2E8F0] pt-3.5"
+            >
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                <span className="font-semibold text-slate-800">
+                  按供应商合并预览（{groupedPreview.length} 张采购单）
+                </span>
+                <span className="text-[11px] text-slate-400">可单独设定付款到期日</span>
+              </div>
+
+              <div className="divide-y divide-[#EDF2F7]">
+                <AnimatePresence initial={false}>
+                  {groupedPreview.map((g, idx) => (
+                    <motion.div
+                      key={g.supplier.id}
+                      layout
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={{ duration: 0.18, ease: EASE_OUT }}
+                      className="flex flex-col gap-2.5 py-3 first:pt-1.5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums text-[#1D46B8]">
+                            采购单 #{idx + 1}
+                          </span>
+                          <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="truncate font-semibold text-slate-900">
+                            {g.supplier.name}
+                          </span>
+                          <span className="rounded-full bg-[#F3F6FA] px-2 py-px text-[10.5px] font-medium text-slate-500">
+                            {g.supplier.paymentTerm}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                          <span>
+                            {g.supplier.bank} ·{' '}
+                            <span className="font-mono tabular-nums">{g.supplier.account}</span>
+                          </span>
+                          <span className="text-slate-300">·</span>
+                          <span className="tabular-nums">
+                            {g.items.length} 项（共 {g.items.reduce((s, it) => s + it.qty, 0)} 件）
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 sm:justify-end">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
+                          <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                          <input
+                            type="date"
+                            aria-label={`${g.supplier.name} 付款到期日`}
+                            value={groupExpiry[g.supplier.id] || ''}
+                            onChange={(e) =>
+                              setGroupExpiry((prev) => ({
+                                ...prev,
+                                [g.supplier.id]: e.target.value,
+                              }))
+                            }
+                            className="oa-input h-8 w-36 text-xs tabular-nums"
+                          />
+                        </label>
+                        <div className="min-w-[100px] text-right text-[13px] font-bold tabular-nums text-slate-900">
+                          {fmtMoney(g.subtotal)}
+                        </div>
+                      </div>
+                    </motion.div>
+                  ))}
+                </AnimatePresence>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* 校验与错误提示 */}
+        {(error || allocationSummary.missingCostRows > 0) && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200"
+          >
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span>{error}</span>
+            <span>
+              {error || `尚有 ${allocationSummary.missingCostRows} 项已分配明细未填采购单价`}
+            </span>
           </div>
         )}
       </div>
