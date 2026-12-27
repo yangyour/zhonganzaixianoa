@@ -1,5 +1,5 @@
 import React, { Suspense, useEffect } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { OAStoreProvider, useOAStore } from '@/store/OAStoreContext';
 import { HRStoreProvider } from '@/store/HRStoreContext';
 import { ArtisanSvgDefs } from '@/components/common/ArtisanIcons';
@@ -53,6 +53,12 @@ const CompensationPage = lazyNamed(() => import('@/pages/hr/HrCoreOperationsPage
 const HrPerformancePage = lazyNamed(() => import('@/pages/hr/HrPerformanceAndCompetencyPages'), 'HrPerformancePage');
 const CompetencyAssessPage = lazyNamed(() => import('@/pages/hr/HrPerformanceAndCompetencyPages'), 'CompetencyAssessPage');
 const TalentReviewPortraitPage = lazyNamed(() => import('@/pages/hr/TalentReviewPortraitPage'), 'TalentReviewPortraitPage');
+
+const AuthenticatedHRScope: React.FC = () => (
+  <HRStoreProvider>
+    <Outlet />
+  </HRStoreProvider>
+);
 
 const ProtectedShell: React.FC = () => {
   const { user } = useOAStore();
@@ -114,15 +120,15 @@ export const App: React.FC = () => {
     <AntdThemeProvider>
     <ArtisanSvgDefs />
     <ErrorBoundary>
-      <OAStoreProvider>
-        <HRStoreProvider>
-          <BrowserRouter>
+      <BrowserRouter>
+        <OAStoreProvider>
           <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route path="/login" element={<LoginPage />} />
-              <Route path="/screen/command" element={<ProtectedScreen />} />
+              <Route element={<AuthenticatedHRScope />}>
+                <Route path="/screen/command" element={<ProtectedScreen />} />
 
-              <Route element={<ProtectedShell />}>
+                <Route element={<ProtectedShell />}>
                 <Route index element={<Navigate to="/application/synergy/enterprisePortal" replace />} />
 
                 {/* 1. 流程中心 (8视图 + 发起流程) */}
@@ -453,11 +459,11 @@ export const App: React.FC = () => {
                 <Route path="system/:sub" element={<AdminSystemPage />} />
                 <Route path="*" element={<Navigate to="/admin/organization/orguser" replace />} />
               </Route>
+              </Route>
             </Routes>
           </Suspense>
-          </BrowserRouter>
-        </HRStoreProvider>
-      </OAStoreProvider>
+        </OAStoreProvider>
+      </BrowserRouter>
     </ErrorBoundary>
     </AntdThemeProvider>
   );
