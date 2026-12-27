@@ -68,7 +68,7 @@ def test_group4_sales_contract(page, login, base_url):
     expect(field).to_have_value("")
     choose(dialog.get_by_label("合同客户"))
     field.fill(title)
-    total = dialog.get_by_label("合同总额")
+    total = dialog.get_by_label("合同金额")
     for invalid in ("0", "-1", "10.001", "1e15"):
         total.fill(invalid)
         expect(button(dialog, "提交审批")).to_be_disabled()
@@ -118,7 +118,7 @@ def test_group4_purchase_contract(page, login, base_url):
     field.fill(title)
     supplier = dialog.locator("select").filter(has_text="请选择供应商")
     choose(supplier)
-    dialog.get_by_label("采购金额").fill("8.09")
+    dialog.get_by_label("采购合同金额").fill("8.09")
     expect(button(dialog, "提交审批")).to_be_disabled()
     choose(dialog.get_by_label("关联销售合同"))
     # Seeded contracts all belong to sales staff. Admin cannot sign on their behalf.
@@ -209,22 +209,22 @@ def test_group4_finance(page, login, base_url, purchase, invoice):
 
 def check_loan(page, drawer, path):
     button(drawer, "借测记录").click()
-    expect(drawer.get_by_text("暂无借测记录")).to_be_visible()
-    button(drawer, "新增").click()
-    button(drawer, "保存").click()
+    expect(drawer.get_by_text("暂无借测样机或临时授权记录")).to_be_visible()
+    button(drawer, "登记设备").click()
+    button(drawer, "保存台账").click()
     expect(page.get_by_text("请填写序列号或授权码及到期日")).to_be_visible()
     sn = "POC-" + uuid4().hex[:10]
-    drawer.get_by_label("样机序列号").fill(sn)
-    drawer.get_by_label("到期日").fill("2030-01-01")
+    drawer.locator("input[aria-label=样机序列号]:visible").fill(sn)
+    drawer.locator("input[aria-label=到期日]:visible").fill("2030-01-01")
     for returned in (False, True):
         if returned:
-            drawer.get_by_label("已归还").check()
+            drawer.get_by_role("checkbox", name="已归还").check()
         with page.expect_response(lambda r: r.url.endswith(path + "poc-loans") and r.request.method == "PUT") as saved:
-            button(drawer, "保存").click()
+            button(drawer, "保存台账").click()
         loan, = data(saved.value)["pocLoanItems"]
         assert loan["returned"] == returned and loan["snCode"] == sn
         button(drawer, "验收与评价").click()
-        expect(drawer.get_by_label("样机序列号")).to_have_count(0)
+        expect(drawer.locator("input[aria-label=样机序列号]:visible")).to_have_count(0)
         with page.expect_response(lambda r: r.url.endswith(path + "poc-loans") and r.request.method == "GET") as read:
             button(drawer, "借测记录").click()
         assert data(read.value)["pocLoanItems"] == [loan]
@@ -263,8 +263,8 @@ def customer_action(page, drawer, base_url, *, sign=False):
                 public.mouse.move(x + 100, y + 15, steps=12)
                 public.mouse.up()
                 if clear:
-                    button(public, "清除重写").click()
-                    expect(public.get_by_text("请在此处手写签名")).to_be_visible()
+                    button(public, "重写").click()
+                    expect(public.get_by_text("请在此区域手写签名")).to_be_visible()
             with public.expect_response(lambda r: "/public/portal/" in r.url and r.request.method == "POST") as signed:
                 submit.click()
             assert signed.value.status == 503
@@ -278,7 +278,7 @@ def customer_action(page, drawer, base_url, *, sign=False):
         expect(public.get_by_text("请填写确认人姓名")).to_be_visible()
         public.get_by_placeholder("请输入真实姓名").fill("隔离评价")
         button(public, "响应速度 1 分").click()
-        expect(public.get_by_text("4.2 / 5.0")).to_be_visible()
+        expect(public.get_by_text("4.2", exact=True)).to_be_visible()
         with public.expect_response(lambda r: "/public/portal/" in r.url and r.request.method == "POST") as rated:
             submit.dblclick()
         assert data(rated.value)["avgScore"] == 4.2
@@ -587,7 +587,7 @@ def test_group4_stock_order(page, login, base_url):
         expect(button(drawer, "登记入库")).to_be_disabled()
         button(drawer, "出库单").click()
         sn = "UNKNOWN-" + uuid4().hex[:10]
-        field = drawer.get_by_placeholder(re.compile("粘贴出库设备 SN"))
+        field = drawer.get_by_placeholder(re.compile("出库设备 SN"))
         if stage == "待入库":
             expect(field).to_be_disabled()
             expect(button(drawer, "登记出库")).to_be_disabled()
@@ -611,10 +611,10 @@ def test_group4_stock_order(page, login, base_url):
         button(page.locator("tbody tr").filter(has_text=doc["title"]), "履约").click()
         drawer = page.get_by_role("dialog", name=doc["title"])
         button(drawer, "入库单" if inbound else "出库单").click()
-        field = drawer.get_by_placeholder(re.compile("请用扫码枪" if inbound else "粘贴出库设备 SN"))
+        field = drawer.get_by_placeholder(re.compile("请用扫码枪" if inbound else "出库设备 SN"))
         field.fill(",".join(batch + [batch[0].lower()]))
         field.press("Enter")
-        expect(drawer.get_by_text(re.compile("已自动拦截重复 SN"))).to_be_visible()
+        expect(drawer.get_by_text(re.compile("已跳过重复 SN"))).to_be_visible()
         with page.expect_response(lambda r: r.url.endswith(f"/{kind}-orders")) as saved:
             button(drawer, "登记入库" if inbound else "登记出库").dblclick()
         record = data(saved.value)["record"]

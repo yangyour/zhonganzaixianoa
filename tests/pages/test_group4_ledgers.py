@@ -33,7 +33,7 @@ def test_group4_finance_entry(page, login, base_url, code, action, endpoint, hea
     login(page, "admin")
     workspace(page, base_url, code)
     with page.expect_response(api("commerce/" + endpoint)) as loaded:
-        button(page, "切回采购合同看板" if code == "lx_pay_orders" else "切回销售合同看板").click()
+        button(page, "采购合同看板" if code == "lx_pay_orders" else "销售合同看板").click()
         if action == "进项开票":
             button(page, "切换至进项开票").click()
     docs = data(loaded.value)["items"]
@@ -50,14 +50,14 @@ def test_group4_finance_entry(page, login, base_url, code, action, endpoint, hea
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
     button(page, "返回财务工作台").click()
-    expect(button(page, "登记/导入水单")).to_be_visible()
+    expect(button(page, "登记水单")).to_be_visible()
 
 
 def test_group4_finance_recovery(page, login, base_url):
     login(page, "admin")
     workspace(page, base_url, "lx_receipt_check_list")
     with page.expect_response(api("commerce/sales-contracts")) as loaded:
-        button(page, "切回销售合同看板").click()
+        button(page, "销售合同看板").click()
     assert data(loaded.value)["items"]
     search = page.get_by_placeholder("合同号、采购单号、客户")
     with page.expect_response(api("commerce/sales-contracts")) as empty:
@@ -83,8 +83,8 @@ def test_group4_finance_restricted(page, login, base_url):
     reads = []
     page.on("request", lambda r: reads.append(r.method) if "/commerce/purchase-orders" in r.url else None)
     page.goto(base_url + FINANCE + "lx_pay_orders")
-    expect(page.get_by_text("应收账龄分布", exact=True)).to_be_visible()
-    expect(button(page, "切回采购合同看板")).to_have_count(0)
+    expect(page.get_by_text("应收未收总额", exact=True)).to_be_visible()
+    expect(button(page, "采购合同看板")).to_have_count(0)
     assert not reads
     evidence(page, "ledger-denied")
 
@@ -132,7 +132,7 @@ def directory(page, base_url):
 
 
 def archive_row(page, client):
-    page.get_by_placeholder("搜企业名 / 信用代码 / 归属人").fill(client["name"])
+    page.get_by_placeholder("搜企业 / 归属人").fill(client["name"])
     row = page.locator("tr").filter(has_text=client["name"])
     expect(row).to_be_visible()
     return row
@@ -277,7 +277,7 @@ def test_group4_bank_lost_ack(page, login, base_url):
     sale = next(r for r in sales if r["status"] == "履约中" and r["amount"] - r["receivedAmount"] > 1)
     workspace(page, base_url, "lx_receipt_check_list")
     marker = "G4-" + uuid4().hex[:12]
-    button(page, "登记/导入水单").click()
+    button(page, "登记水单").click()
     dialog = page.get_by_role("dialog")
     dialog.get_by_placeholder("留空自动生成").fill(marker)
     dialog.get_by_placeholder("如：深圳华强智造集团有限公司").fill(sale["customer"])
