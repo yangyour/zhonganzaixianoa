@@ -69,6 +69,7 @@ export function PriceVoucherInput({ file, disabled, onChange, onError }: InputPr
 export function PriceVoucherCell({ line }: { line: QuotedPayment }) {
   const { approvalId, paymentId, vendorApprovalNo } = line;
   const [saved, setSaved] = useState<{ voucher?: PriceVoucher }>();
+  const [validUntil, setValidUntil] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState('');
@@ -85,7 +86,7 @@ export function PriceVoucherCell({ line }: { line: QuotedPayment }) {
     setBusy(true);
     setError('');
     try {
-      setSaved(await uploadPriceVoucher(approvalId, paymentId, file));
+      setSaved(await uploadPriceVoucher(approvalId, paymentId, file, validUntil));
     } catch (err) {
       setError(err instanceof Error ? err.message : '批文上传失败');
     } finally {
@@ -143,9 +144,11 @@ export function PriceVoucherCell({ line }: { line: QuotedPayment }) {
         </div>
       ) : saved ? <span className="text-xs text-[#0F8A5F]">已上传</span> : line.canUploadVoucher && paymentId && approvalId ? (
         <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:justify-end">
+          <label className="text-xs text-slate-600">有效至 <input className="oa-input h-8 tabular-nums" type="date" value={validUntil} onChange={e => setValidUntil(e.target.value)} /></label>
           <PriceVoucherInput disabled={busy} onChange={upload} onError={setError} />
         </div>
       ) : !vendorApprovalNo ? '—' : null}
+      {saved?.voucher?.validUntil && <span className="text-xs tabular-nums">有效至 {saved.voucher.validUntil}</span>}
       {error && <span className="max-w-full whitespace-normal text-xs text-[#DC2626] sm:max-w-44" role="alert">{error}</span>}
       {preview && voucher && (
         <Modal open title={voucher.name} onClose={() => setPreview('')} maxWidthClass="max-w-4xl">

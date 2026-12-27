@@ -20,8 +20,8 @@ import {
 } from 'lucide-react';
 import { useOAStore } from '@/store/OAStoreContext';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useOrgDirectory } from '@/hooks/useOrgDirectory';
 import { useViewport } from '@/hooks/useViewport';
-import { ORG_EMPLOYEES } from '@/mock/businessData';
 import { VENDOR_REGISTRY, VendorLogo } from '@/components/common/VendorLogo';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { DuoExportDocIcon, DuoImportCloudIcon, DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
@@ -103,10 +103,7 @@ const AssetLedger: React.FC = () => {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
 
-  const activeEmployees = useMemo(
-    () => ORG_EMPLOYEES.filter((e) => e.status !== '已离职'),
-    []
-  );
+  const { activeStaff } = useOrgDirectory();
 
   const [ownerCustomer, setOwnerCustomer] = useState(remote ? '' : visibleCustomers[0]?.name || '');
   const [nextOwner, setNextOwner] = useState('');
@@ -1234,9 +1231,9 @@ const AssetLedger: React.FC = () => {
               onChange={setNextOwner}
               className="w-full"
               optionFilterProp="label"
-              options={activeEmployees.map((emp) => ({
+              options={activeStaff.map((emp) => ({
                 value: emp.name,
-                label: `${emp.name}（${emp.dept}）`,
+                label: `${emp.name}（${emp.deptName || emp.deptId}）`,
               }))}
             />
           </div>

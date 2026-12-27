@@ -148,6 +148,16 @@ export const LoginPage: React.FC = () => {
   const [activePillarIdx, setActivePillarIdx] = useState(0);
   const [pillarHovered, setPillarHovered] = useState(false);
   const showcaseRef = useRef<HTMLDivElement | null>(null);
+  const redirectTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current !== null) {
+        window.clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleShowcaseMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = showcaseRef.current;
@@ -221,8 +231,12 @@ export const LoginPage: React.FC = () => {
         login(trimmedUser, password);
       }
       setLoginSuccess(true);
-      window.setTimeout(() => {
-        navigate('/application/synergy/enterprisePortal');
+      if (redirectTimerRef.current !== null) {
+        window.clearTimeout(redirectTimerRef.current);
+      }
+      redirectTimerRef.current = window.setTimeout(() => {
+        redirectTimerRef.current = null;
+        navigate('/application/synergy/enterprisePortal', { replace: true });
       }, 160);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '账号或密码错误，请核对后重新输入';

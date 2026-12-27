@@ -241,6 +241,29 @@ func TestUpgradePostgres(t *testing.T) {
 	// 两张采购单先后出库，第一张不能解锁整单的到货款。
 	exec(`UPDATE com_purchase_orders SET status='待入库' WHERE contract_id='sc10-2';
  UPDATE wf_instances SET status='APPROVED' WHERE related_biz_id IN (SELECT id FROM com_purchase_orders WHERE contract_id='sc10-2')`)
+	t.Run("CompleteDelivery", func(t *testing.T) {
+		tx := db.Begin()
+		if tx.Error != nil {
+			t.Fatal(tx.Error)
+		}
+		defer tx.Rollback()
+		for _, id := range []string{"sc10-1", "sc10-4", "sc10-2"} {
+			var customer string
+			if err := tx.Raw("SELECT customer_id FROM com_sales_contracts WHERE id=?", id).Row().Scan(&customer); err != nil {
+				t.Fatal(err)
+			}
+			err := CompleteDelivery(tx, deps, id, customer)
+			stock := id == "sc10-2"
+			if (stock && err != ErrDeliveryStock) || (!stock && err != nil) {
+				t.Fatalf("%s: %v", id, err)
+			}
+			var delivered, unlocked bool
+			if err := tx.Raw(`SELECT c.delivered_at IS NOT NULL, m.triggered_at IS NOT NULL AND m.status='triggered_due' AND m.due_date IS NOT NULL
+ FROM com_sales_contracts c JOIN com_contract_payment_milestones m ON m.contract_id=c.id WHERE c.id=? AND m.trigger_event='on_pmp_final'`, id).Row().Scan(&delivered, &unlocked); err != nil || delivered == stock || unlocked == stock {
+				t.Fatalf("%s: delivered=%v unlocked=%v err=%v", id, delivered, unlocked, err)
+			}
+		}
+	})
 	var poIDs []string
 	if err := db.Table("com_purchase_orders").Where("contract_id='sc10-2'").Order("id").Pluck("id", &poIDs).Error; err != nil {
 		t.Fatal(err)
@@ -285,6 +308,16 @@ func TestUpgradePostgres(t *testing.T) {
 	}
 	check("SELECT count(*) FROM ast_customer_assets WHERE dongle_no='D01' AND license_key='test' AND seat_count=50 AND sn_code=''", "1")
 	check("SELECT status FROM com_contract_payment_milestones WHERE contract_id='sc10-4' AND seq_no=2", "triggered_due")
+	var licenseCustomer string
+	if err := db.Raw("SELECT customer_id FROM com_sales_contracts WHERE id='sc10-4'").Row().Scan(&licenseCustomer); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := db.Transaction(func(tx *gorm.DB) error { return CompleteDelivery(tx, deps, "sc10-4", licenseCustomer) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("SELECT status FROM com_contract_payment_milestones WHERE contract_id='sc10-4' AND seq_no=3", "triggered_due")
 	call("POST", "/finance/bank-pool", `{"items":[{"bankFlowNo":"P1","payerName":"付款人","bankAccountName":"公户","tradeDate":"2026-12-01","totalAmount":150}]}`, 200)
 	var id string
 	if err := db.Raw("SELECT id FROM fin_bank_receipt_pool WHERE bank_flow_no='P1'").Row().Scan(&id); err != nil {

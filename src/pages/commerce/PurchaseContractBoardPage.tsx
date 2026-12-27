@@ -1,5 +1,7 @@
 import { VerificationHistory } from '@/components/commerce/VerificationHistory';
 import { ContractApprovalModal } from '@/components/commerce/ContractApprovalModal';
+import { SnBarcodeScannerInput } from '@/components/commerce/SnBarcodeScannerInput';
+import { listSuppliers, type SupplierMasterRecord } from '@/services/api/assetChannel.api';
 import { purchaseApproved, type SalesContractFulfillmentAggregate, generateIdempotencyKey, registerReturn } from '@/services/api/commerce.api';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -220,6 +222,7 @@ export const PurchaseContractBoardPage: React.FC<{
     [getVisibleHubRows]
   );
   const [remotePurchases, setRemotePurchases] = useState<HubRow[] | null>(null);
+  const [supplierMaster, setSupplierMaster] = useState<SupplierMasterRecord[]>([]);
   const [approval, setApproval] = useState<{ purchase: boolean; sale?: HubRow } | null>(null);
   const [saving, setSaving] = useState(false);
   const [reloadSeq, setReloadSeq] = useState(0);
@@ -230,6 +233,16 @@ export const PurchaseContractBoardPage: React.FC<{
   const storePurchasesRef = useRef(storePurchases);
   storePurchasesRef.current = storePurchases;
   const currentUserId = user?.id ?? '';
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void listSuppliers({ status: '启用' }, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setSupplierMaster(res.items);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     if (API_MODE !== 'remote') return;
@@ -285,12 +298,12 @@ export const PurchaseContractBoardPage: React.FC<{
 
   // 入库单表单
   const [warehouse, setWarehouse] = useState<string>(WAREHOUSE_OPTIONS[0]);
-  const [snInput, setSnInput] = useState('');
+  const [inboundSns, setInboundSns] = useState<string[]>([]);
   const [inboundWarrantyYears, setInboundWarrantyYears] = useState<number>(3);
   const [inboundRemark, setInboundRemark] = useState('');
 
   // 出库 / 退还表单
-  const [outSnInput, setOutSnInput] = useState('');
+  const [outboundSns, setOutboundSns] = useState<string[]>([]);
   const [outWarrantyYears, setOutWarrantyYears] = useState<number>(3);
   const [outRemark, setOutRemark] = useState('');
   const [returnAmount, setReturnAmount] = useState('');
@@ -457,9 +470,7 @@ export const PurchaseContractBoardPage: React.FC<{
   }, [activeRow, invAmount, activeInvoiced]);
 
   const launchPurchaseWorkflow = () => {
-    if (API_MODE === 'remote') return setApproval({ purchase: true });
-    const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === 'wf_purchase_contract') || WORKFLOW_TEMPLATES[0];
-    openStartWorkflow(tpl);
+    setApproval({ purchase: true });
   };
 
   const openPurchaseDrawer = (row: HubRow) => {
@@ -473,9 +484,9 @@ export const PurchaseContractBoardPage: React.FC<{
     setInvTaxRate('13');
     setInvCode('');
     setInvRemark('');
-    setSnInput('');
+    setInboundSns([]);
     setInboundRemark('');
-    setOutSnInput('');
+    setOutboundSns([]);
     setOutRemark('');
     setReturnAmount('');
     setReturnRemark('');
@@ -576,7 +587,10 @@ export const PurchaseContractBoardPage: React.FC<{
 
   const handleSubmitInbound = async () => {
     if (!activeRow) return;
-    const codes = parseSnCodes(snInput);
+    if (inboundSns.length === 0) {
+      pushToast('请扫码或录入至少一条设备 SN 码', 'warning');
+      return;
+    }
     setSaving(true);
     try {
       const res = await createInboundOrder({
@@ -587,7 +601,7 @@ export const PurchaseContractBoardPage: React.FC<{
         brand: activeRow.brand,
         productName: activeRow.title,
         warehouse,
-        snCodes: codes,
+        snCodes: inboundSns,
         warrantyYears: inboundWarrantyYears,
         remark: inboundRemark,
         operator: user?.name,
@@ -599,7 +613,7 @@ export const PurchaseContractBoardPage: React.FC<{
         snCodes: res.data.record.snCodes,
         remark: `${res.data.record.remark} · 质保 ${inboundWarrantyYears} 年`,
       });
-      setSnInput('');
+      setInboundSns([]);
       setInboundRemark('');
       if (API_MODE === 'remote') {
         pushToast('已登记', 'success');
@@ -614,7 +628,10 @@ export const PurchaseContractBoardPage: React.FC<{
 
   const handleSubmitOutbound = async () => {
     if (!activeRow) return;
-    const codes = parseSnCodes(outSnInput);
+    if (outboundSns.length === 0) {
+      pushToast('请扫码或录入至少一条出库设备 SN 码', 'warning');
+      return;
+    }
     setSaving(true);
     try {
       const res = await createOutboundWithSn({
@@ -624,7 +641,7 @@ export const PurchaseContractBoardPage: React.FC<{
         customerName: linkedSales?.customer || activeRow.customer,
         brand: activeRow.brand,
         productName: activeRow.title,
-        snCodes: codes,
+        snCodes: outboundSns,
         warrantyYears: outWarrantyYears,
         remark: outRemark || '采购转销售调拨出库',
         operator: user?.name,
@@ -636,14 +653,14 @@ export const PurchaseContractBoardPage: React.FC<{
         snCodes: res.data.record.snCodes,
         remark: res.data.record.remark,
       });
-      if (codes.length > 0) {
+      if (outboundSns.length > 0) {
         if (API_MODE !== 'remote') res.data.syncedAssets.forEach((asset, idx) => {
           window.setTimeout(() => {
             addCustomerAsset(asset);
           }, idx * 8);
         });
       }
-      setOutSnInput('');
+      setOutboundSns([]);
       setOutRemark('');
       if (API_MODE === 'remote') {
         pushToast('已登记', 'success');
@@ -1644,6 +1661,27 @@ export const PurchaseContractBoardPage: React.FC<{
                               ),
                             },
                             { label: '上游供应商', value: activeRow.customer, spanFullMobile: true },
+                            ...(() => {
+                              const matchedSup = supplierMaster.find(
+                                (s) =>
+                                  s.name === activeRow.customer ||
+                                  activeRow.customer.includes(s.name) ||
+                                  s.name.includes(activeRow.customer)
+                              );
+                              return matchedSup
+                                ? [
+                                    {
+                                      label: '供应商对公账户',
+                                      value: (
+                                        <span className="font-mono text-[11.5px] tabular-nums">
+                                          {matchedSup.bank} · {matchedSup.account}
+                                        </span>
+                                      ),
+                                      spanFullMobile: true,
+                                    },
+                                  ]
+                                : [];
+                            })(),
                             {
                               label: '关联销售合同',
                               value: linkedSales
@@ -1964,6 +2002,13 @@ export const PurchaseContractBoardPage: React.FC<{
                               维保期至 {inboundWarrantyPreview}
                             </span>
                           </div>
+                          <SnBarcodeScannerInput
+                            contractId={activeRow.id}
+                            value={inboundSns}
+                            onChange={setInboundSns}
+                            disabled={saving || (API_MODE === 'remote' && activeRow.status !== '待入库')}
+                            compact
+                          />
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                             <div className="relative sm:col-span-3">
                               <select
@@ -1979,13 +2024,7 @@ export const PurchaseContractBoardPage: React.FC<{
                               </select>
                               <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                             </div>
-                            <input
-                              value={snInput}
-                              onChange={(e) => setSnInput(e.target.value)}
-                              placeholder="设备 SN 码，多个以逗号分隔"
-                              className="oa-input h-10 py-1 font-mono text-[13px] sm:col-span-5 sm:h-8 sm:text-xs"
-                            />
-                            <div className="relative sm:col-span-2">
+                            <div className="relative sm:col-span-3">
                               <select
                                 value={inboundWarrantyYears}
                                 onChange={(e) => setInboundWarrantyYears(Number(e.target.value))}
@@ -1999,21 +2038,21 @@ export const PurchaseContractBoardPage: React.FC<{
                               </select>
                               <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                             </div>
+                            <input
+                              value={inboundRemark}
+                              onChange={(e) => setInboundRemark(e.target.value)}
+                              placeholder="库位 / 验货备注（选填）"
+                              className="oa-input h-10 py-1 text-[13px] sm:col-span-4 sm:h-8 sm:text-xs"
+                            />
                             <button
                               type="button"
-                              disabled={saving || !snInput.trim() || (API_MODE === 'remote' && activeRow.status !== '待入库')}
+                              disabled={saving || inboundSns.length === 0 || (API_MODE === 'remote' && activeRow.status !== '待入库')}
                               onClick={handleSubmitInbound}
                               className="oa-btn-brand h-10 justify-center sm:col-span-2 sm:h-8"
                             >
                               登记入库
                             </button>
                           </div>
-                          <input
-                            value={inboundRemark}
-                            onChange={(e) => setInboundRemark(e.target.value)}
-                            placeholder="库位 / 验货备注（选填）"
-                            className="oa-input h-10 py-1 text-[13px] sm:h-8 sm:text-xs"
-                          />
 
                           <div className="space-y-2 border-t border-[#EDF2F7] pt-3 sm:space-y-0 sm:divide-y sm:divide-[#EDF2F7] sm:pt-0">
                             {inboundRecs.length === 0 ? (
@@ -2054,14 +2093,16 @@ export const PurchaseContractBoardPage: React.FC<{
 
                       {detailTab === 'outbound' && (
                         <div className="space-y-3.5">
+                          <SnBarcodeScannerInput
+                            contractId={activeRow.id}
+                            value={outboundSns}
+                            onChange={setOutboundSns}
+                            disabled={saving || (API_MODE === 'remote' && activeRow.status !== '待出库')}
+                            compact
+                            placeholder="扫码枪连续扫码或粘贴出库设备 SN 码"
+                          />
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                            <input
-                              value={outSnInput}
-                              onChange={(e) => setOutSnInput(e.target.value)}
-                              placeholder="出库设备 SN 码，多个以逗号分隔"
-                              className="oa-input h-10 py-1 font-mono text-[13px] sm:col-span-4 sm:h-8 sm:text-xs"
-                            />
-                            <div className="relative sm:col-span-2">
+                            <div className="relative sm:col-span-3">
                               <select
                                 value={outWarrantyYears}
                                 onChange={(e) => setOutWarrantyYears(Number(e.target.value))}
@@ -2079,11 +2120,11 @@ export const PurchaseContractBoardPage: React.FC<{
                               value={outRemark}
                               onChange={(e) => setOutRemark(e.target.value)}
                               placeholder="调拨发运说明 / 物流单号"
-                              className="oa-input h-10 py-1 text-[13px] sm:col-span-4 sm:h-8 sm:text-xs"
+                              className="oa-input h-10 py-1 text-[13px] sm:col-span-7 sm:h-8 sm:text-xs"
                             />
                             <button
                               type="button"
-                              disabled={saving || !outSnInput.trim() || (API_MODE === 'remote' && activeRow.status !== '待出库')}
+                              disabled={saving || outboundSns.length === 0 || (API_MODE === 'remote' && activeRow.status !== '待出库')}
                               onClick={handleSubmitOutbound}
                               className="oa-btn-brand h-10 justify-center sm:col-span-2 sm:h-8"
                             >

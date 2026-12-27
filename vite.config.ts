@@ -13,15 +13,19 @@ export default defineConfig({
     chunkSizeWarningLimit: 700,
     rollupOptions: {
       output: {
+        onlyExplicitManualChunks: true,
         manualChunks(id) {
-          if (id.includes('node_modules')) {
-            if (id.includes('echarts') || id.includes('zrender')) return 'echarts-vendor';
-            if (id.includes('framer-motion')) return 'motion-vendor';
-            if (id.includes('lucide-react')) return 'icons-vendor';
-            if (id.includes('react-router') || id.includes('react-dom') || id.includes('/react/')) {
-              return 'react-vendor';
-            }
-          }
+          const normalizedId = id.replace(/\\/g, '/');
+          if (normalizedId.includes('commonjsHelpers')) return 'vendor-helpers';
+          // pnpm 目录名包含 peer 依赖，按最后一级 node_modules 判断包归属。
+          const pkg = normalizedId.split('/node_modules/').pop()?.split('/')[0];
+          if (!pkg || !normalizedId.includes('/node_modules/')) return;
+          if (['react', 'react-dom', 'react-router', 'react-router-dom', 'scheduler'].includes(pkg)) return 'react-vendor';
+          if (pkg === '@rc-component' || pkg === '@ant-design' || pkg.startsWith('rc-')) return 'rc-vendor';
+          if (pkg === 'antd') return 'antd-vendor';
+          if (pkg === 'echarts' || pkg === 'zrender') return 'echarts-vendor';
+          if (pkg === 'framer-motion') return 'motion-vendor';
+          if (pkg === 'lucide-react') return 'icons-vendor';
         },
       },
     },

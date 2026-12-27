@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { listScopedCustomers } from '@/services/api/customer.api';
 import { listCustomerGroupedAssets } from '@/services/api/assetChannel.api';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -324,7 +325,12 @@ export const ServiceTicketHubPage: React.FC = () => {
 
   // 视图与筛选状态
   const [viewTab, setViewTab] = useState<ViewTab>('400');
-  const [keyword, setKeyword] = useState('');
+  const [searchParams] = useSearchParams();
+  const [keyword, setKeyword] = useState(searchParams.get('q') || '');
+  useEffect(() => {
+    const query = searchParams.get('q');
+    if (query !== null) setKeyword(query);
+  }, [searchParams]);
   const [statusFilter400, setStatusFilter400] = useState<'全部' | '处理中' | '已完成'>('全部');
   const [sourceFilter400, setSourceFilter400] = useState<string>('全部');
   const [mspStatusFilter, setMspStatusFilter] = useState<'全部' | MspSyncedTicket['status']>('全部');
@@ -2911,7 +2917,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                                   : 'border border-[#D2DCE9] bg-white text-slate-400'
                               }`}
                             >
-                              {isDone ? '✓' : idx + 1}
+                              {isDone ? <CheckCircle2 className="h-3.5 w-3.5" /> : idx + 1}
                             </span>
                             <span
                               className={`mt-1.5 truncate text-[10.5px] leading-none ${

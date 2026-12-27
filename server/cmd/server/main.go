@@ -110,7 +110,9 @@ func newRouter(deps *shared.Deps) (*gin.Engine, error) {
 	r := gin.New()
 	r.Use(gin.Recovery())
 	if gin.Mode() != gin.TestMode {
-		r.Use(gin.Logger())
+		r.Use(gin.LoggerWithConfig(gin.LoggerConfig{Skip: func(c *gin.Context) bool {
+			return c.FullPath() == "/api/v1/public/portal/:token"
+		}}))
 	}
 
 	v1 := r.Group("/api/v1")
@@ -161,6 +163,7 @@ func newRouter(deps *shared.Deps) (*gin.Engine, error) {
 
 	// Wave 3 Delivery / 400+MSP / Renewal+20-Vendors / BI+KPI+Screen / Light HR + AI RAG + ERP Outbox
 	delivery.RegisterRoutes(authed, deps)
+	delivery.RegisterPublicPortalRoutes(public, authed, deps)
 	serviceticket.RegisterRoutesWithWebhooks(authed, public, deps)
 	operation.RegisterRoutes(authed, deps)
 	analytics.RegisterRoutes(authed, deps)

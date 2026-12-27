@@ -101,10 +101,15 @@ func CompleteDelivery(tx *gorm.DB, deps *shared.Deps, id, customer string) error
 		return ErrDeliveryApproval
 	}
 	if s.DeliveredAt != nil {
-		return nil
+		// 授权交付会先写入交付时间，后续终验仍需解锁验收款。
+		return UnlockMilestonesByEvent(tx, id, "on_pmp_final")
 	}
 	f := module{deps}.flags(tx.Statement.Context)
-	if f.purchase {
+	mode, err := saleMode(tx, id)
+	if err != nil {
+		return err
+	}
+	if f.purchase && mode != "pure_service" && mode != "software_license" {
 		var counts struct {
 			Code    string
 			Pending int64
@@ -128,6 +133,9 @@ func CompleteDelivery(tx *gorm.DB, deps *shared.Deps, id, customer string) error
 	}
 	now := time.Now()
 	s.DeliveredAt = &now
-	s.advance(f)
-	return tx.Table("com_sales_contracts").Where("id=?", id).Updates(map[string]any{"delivered_at": now, "fulfillment_node": s.FulfillmentNode, "progress_pct": s.ProgressPct, "status": s.Status}).Error
+	s.advanceMode(f, mode)
+	if err := tx.Table("com_sales_contracts").Where("id=?", id).Updates(map[string]any{"delivered_at": now, "fulfillment_node": s.FulfillmentNode, "progress_pct": s.ProgressPct, "status": s.Status}).Error; err != nil {
+		return err
+	}
+	return UnlockMilestonesByEvent(tx, id, "on_pmp_final")
 }

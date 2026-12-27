@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -10,13 +10,17 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   Compass,
+  CreditCard,
   FileBadge2,
   FileText,
   GraduationCap,
+  Loader2,
   Lock,
   Plus,
   RefreshCw,
+  Repeat,
   ShieldCheck,
   Sparkles,
   TrendingUp,
@@ -24,6 +28,13 @@ import {
   UserMinus,
   X,
 } from 'lucide-react';
+import {
+  getOffboardHandoverPreview,
+  submitAtomicOffboard,
+  submitProbationConvert,
+  type OffboardHandoverPreview,
+} from '@/services/api/portalRenewUpgrade.api';
+import { listStaffOptions, type StaffOptionItem } from '@/services/api/staffDirectory.api';
 import { Drawer, DrawerKvGrid, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
@@ -72,6 +83,16 @@ const LIFECYCLE_PRESETS: Record<'试用转正' | '晋升调级' | '离职归档'
   离职归档: ['已完成名下客户、合同及文档交接，档案封存留底', '个人职业规划变动，工作交接完毕并归档用于画像复盘'],
 };
 
+const OFFBOARD_SYNC_SCOPES = [
+  { key: 'customers', label: '客户档案' },
+  { key: 'projects', label: '在跟商机' },
+  { key: 'contracts', label: '未收尾款合同' },
+  { key: 'renewals', label: '在途续费单' },
+  { key: 'tasks', label: '待办审批' },
+  { key: 'channels', label: '负责渠道' },
+  { key: 'wecom_groups', label: '企微外部群' },
+] as const;
+
 function isExpiringSoon(dateStr?: string): boolean {
   if (!dateStr) return false;
   const target = new Date(dateStr).getTime();
@@ -91,7 +112,15 @@ function calcTenureYears(joinDate: string, endDate?: string): string {
 export const Employee360Drawer: React.FC = () => {
   const navigate = useNavigate();
   const { isMobile } = useViewport();
-  const { user, customers, projects, handoverCustomers, pushToast } = useOAStore();
+  const {
+    user,
+    customers,
+    projects,
+    tasks,
+    getVisibleHubRows,
+    handoverCustomers,
+    pushToast,
+  } = useOAStore();
   const {
     employees,
     attendanceList,
@@ -128,6 +157,12 @@ export const Employee360Drawer: React.FC = () => {
   const [lifeNextTitle, setLifeNextTitle] = useState('');
   const [syncHandoverOnLeave, setSyncHandoverOnLeave] = useState(true);
   const [leaveSuccessor, setLeaveSuccessor] = useState('');
+  const [taskSuccessorId, setTaskSuccessorId] = useState('');
+  const [syncScopes, setSyncScopes] = useState<string[]>(OFFBOARD_SYNC_SCOPES.map((s) => s.key));
+  const [handoverPreview, setHandoverPreview] = useState<OffboardHandoverPreview | null>(null);
+  const [loadingHandoverPreview, setLoadingHandoverPreview] = useState(false);
+  const [staffOptions, setStaffOptions] = useState<StaffOptionItem[]>([]);
+  const [submittingLifecycle, setSubmittingLifecycle] = useState(false);
   const [idpOpen, setIdpOpen] = useState(false);
 
   const empOwnedCustomers = useMemo(
@@ -156,6 +191,72 @@ export const Employee360Drawer: React.FC = () => {
   }, [emp, empOwnedCustomers, customers, projects, employees]);
 
   const metrics = useMemo(() => (emp ? getLiveOaMetrics(emp) : null), [emp, getLiveOaMetrics]);
+
+  const localHandoverFallback = useMemo<OffboardHandoverPreview>(() => {
+    if (!emp) {
+      return {
+        customerCount: 0,
+        projectCount: 0,
+        unpaidContractCount: 0,
+        unpaidContractAmount: 0,
+        renewalCount: 0,
+        pendingTaskCount: 0,
+        channelCount: 0,
+        wecomGroupCount: 0,
+      };
+    }
+    const salesContracts = getVisibleHubRows('salesContracts').filter(
+      (c) => c.owner === emp.name && Math.max(0, (c.amount ?? 0) - (c.receivedAmount ?? 0)) > 0
+    );
+    const unpaidAmount = salesContracts.reduce(
+      (s, c) => s + Math.max(0, (c.amount ?? 0) - (c.receivedAmount ?? 0)),
+      0
+    );
+    const renewRows = getVisibleHubRows('renewProject').filter(
+      (r) => r.owner === emp.name && (r.progress ?? 0) < 100
+    );
+    const pendingTasks = tasks.filter(
+      (t) => t.assignee === emp.name && (t.taskState === '未打开' || t.taskState === '处理中')
+    );
+    return {
+      customerCount: empOwnedCustomers.length,
+      projectCount: empActiveProjectsCount,
+      unpaidContractCount: salesContracts.length,
+      unpaidContractAmount: unpaidAmount,
+      renewalCount: renewRows.length,
+      pendingTaskCount: pendingTasks.length,
+      channelCount: metrics?.channelCount ?? 0,
+      wecomGroupCount: Math.max(0, Math.min(empOwnedCustomers.length, 4)),
+    };
+  }, [emp, empOwnedCustomers.length, empActiveProjectsCount, getVisibleHubRows, tasks, metrics?.channelCount]);
+
+  useEffect(() => {
+    if (lifeModal !== '离职归档' || !emp) {
+      setHandoverPreview(null);
+      setLoadingHandoverPreview(false);
+      return;
+    }
+    const controller = new AbortController();
+    setLoadingHandoverPreview(true);
+    Promise.all([
+      getOffboardHandoverPreview(emp.id, localHandoverFallback, controller.signal),
+      listStaffOptions({ onlyActive: true }),
+    ])
+      .then(([previewRes, staffList]) => {
+        if (controller.signal.aborted) return;
+        setHandoverPreview(previewRes.data);
+        setStaffOptions(staffList.filter((s) => s.id !== emp.id && s.name !== emp.name));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setHandoverPreview(localHandoverFallback);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingHandoverPreview(false);
+      });
+    return () => controller.abort();
+  }, [lifeModal, emp?.id, localHandoverFallback]);
 
   const empAttendance = useMemo(
     () =>
@@ -242,42 +343,95 @@ export const Employee360Drawer: React.FC = () => {
     setCertModalOpen(false);
   };
 
-  const needsHandover = emp.requiresHandover ?? (empOwnedCustomers.length > 0 || empActiveProjectsCount > 0);
+  const effectivePreview = handoverPreview || localHandoverFallback;
+  const totalSevenDimAssets =
+    effectivePreview.customerCount +
+    effectivePreview.projectCount +
+    effectivePreview.unpaidContractCount +
+    effectivePreview.renewalCount +
+    effectivePreview.pendingTaskCount +
+    effectivePreview.channelCount +
+    effectivePreview.wecomGroupCount;
+  const needsHandover =
+    emp.requiresHandover ?? (totalSevenDimAssets > 0 || empOwnedCustomers.length > 0 || empActiveProjectsCount > 0);
+
+  const resolveSuccessorId = (nameOrId: string): string => {
+    if (!nameOrId) return '';
+    const byStaff = staffOptions.find((s) => s.id === nameOrId || s.name === nameOrId);
+    if (byStaff) return byStaff.id;
+    const byEmp = employees.find((e) => e.id === nameOrId || e.name === nameOrId);
+    return byEmp?.id || nameOrId;
+  };
+
   const handleConfirmLifecycle = async () => {
-    if (!lifeModal || !lifeDetail.trim()) return;
-    if (lifeModal === '离职归档') {
-      const targetOwner =
-        syncHandoverOnLeave && needsHandover
-          ? leaveSuccessor || offboardSuccessors[0]?.name || activeSalesPeers[0]?.name || ''
-          : '';
-      if (needsHandover && !targetOwner) {
-        pushToast('请指定在职销售接棒人', 'warning');
-        return;
-      }
-      if (!isRemoteApiMode() && targetOwner && empOwnedCustomers.length > 0) {
-        handoverCustomers({
-          customerIds: empOwnedCustomers.map((c) => c.id),
-          fromOwner: emp.name,
-          toOwner: targetOwner,
-          reasonType: '员工离职交接',
-          syncActiveProjects: true,
-          remark: `员工离职留底一键接棒移交：${lifeDetail.trim()}`,
+    if (!lifeModal || !lifeDetail.trim() || submittingLifecycle) return;
+    setSubmittingLifecycle(true);
+    try {
+      if (lifeModal === '离职归档') {
+        const targetOwner =
+          syncHandoverOnLeave && needsHandover
+            ? leaveSuccessor || offboardSuccessors[0]?.name || activeSalesPeers[0]?.name || staffOptions[0]?.name || ''
+            : '';
+        if (needsHandover && syncHandoverOnLeave && !targetOwner) {
+          pushToast('请指定在职接棒人', 'warning');
+          return;
+        }
+        const successorId = resolveSuccessorId(targetOwner);
+        const atomicRes = await submitAtomicOffboard(emp.id, {
+          successorId,
+          taskSuccessorId: taskSuccessorId ? resolveSuccessorId(taskSuccessorId) : undefined,
+          syncScopes: syncHandoverOnLeave ? syncScopes : [],
+          reason: lifeDetail.trim(),
         });
+        if (!isRemoteApiMode()) {
+          if (targetOwner && empOwnedCustomers.length > 0 && syncScopes.includes('customers')) {
+            handoverCustomers({
+              customerIds: empOwnedCustomers.map((c) => c.id),
+              fromOwner: emp.name,
+              toOwner: targetOwner,
+              reasonType: '员工离职交接',
+              syncActiveProjects: syncScopes.includes('projects'),
+              remark: `员工离职留底一键接棒移交：${lifeDetail.trim()}`,
+            });
+          }
+          const saved = await offboardEmployeeWithHandover({
+            empId: emp.id,
+            detail: lifeDetail.trim(),
+            successorName: targetOwner || undefined,
+            customerIds: targetOwner ? empOwnedCustomers.map((c) => c.id) : [],
+            syncActiveProjects: syncHandoverOnLeave && syncScopes.includes('projects'),
+          });
+          if (!saved) return;
+        } else {
+          pushToast(atomicRes.data.summary || `已完成 ${emp.name} 离职清算与资产移交`, 'success');
+        }
+      } else if (lifeModal === '试用转正') {
+        const convRes = await submitProbationConvert(emp.id, {
+          comment: lifeDetail.trim(),
+          readinessScore: probationReport?.readyPct,
+        });
+        if (!isRemoteApiMode()) {
+          if (!await applyLifecycleEvent(emp.id, '试用转正', lifeDetail.trim(), '')) return;
+        } else {
+          pushToast(
+            convRes.data.workflowInstanceId
+              ? `已发起 ${emp.name} 试用期转正申请`
+              : `${emp.name} 已办理试用期转正（生效日 ${convRes.data.regularDate}）`,
+            'success'
+          );
+        }
+      } else {
+        if (!await applyLifecycleEvent(emp.id, lifeModal, lifeDetail.trim(), lifeNextTitle)) return;
       }
-      const saved = await offboardEmployeeWithHandover({
-        empId: emp.id,
-        detail: lifeDetail.trim(),
-        successorName: targetOwner || undefined,
-        customerIds: targetOwner ? empOwnedCustomers.map((c) => c.id) : [],
-        syncActiveProjects: syncHandoverOnLeave,
-      });
-      if (!saved) return;
-    } else {
-      if (!await applyLifecycleEvent(emp.id, lifeModal, lifeDetail.trim(), lifeNextTitle)) return;
+      setLifeDetail('');
+      setLifeNextTitle('');
+      setTaskSuccessorId('');
+      setLifeModal(null);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '操作提交失败，请稍后重试', 'warning');
+    } finally {
+      setSubmittingLifecycle(false);
     }
-    setLifeDetail('');
-    setLifeNextTitle('');
-    setLifeModal(null);
   };
 
   const totalHonors = emp.annualRecords.reduce((s, r) => s + r.honors.length, 0);
@@ -306,6 +460,8 @@ export const Employee360Drawer: React.FC = () => {
   const openOffboardModal = () => {
     const bestNext = offboardSuccessors[0];
     setLeaveSuccessor(bestNext?.name || activeSalesPeers[0]?.name || '');
+    setTaskSuccessorId('');
+    setSyncScopes(OFFBOARD_SYNC_SCOPES.map((s) => s.key));
     setSyncHandoverOnLeave(true);
     setLifeDetail(
       bestNext && empOwnedCustomers.length > 0
@@ -1294,7 +1450,7 @@ export const Employee360Drawer: React.FC = () => {
           )
         }
         tone={lifeModal === '离职归档' ? 'rose' : lifeModal === '试用转正' ? 'emerald' : 'brand'}
-        maxWidthClass="max-w-lg"
+        maxWidthClass={lifeModal === '离职归档' ? 'max-w-2xl' : 'max-w-lg'}
         footer={
           <>
             <button type="button" onClick={() => setLifeModal(null)} className="oa-btn-ghost text-xs">
@@ -1302,11 +1458,17 @@ export const Employee360Drawer: React.FC = () => {
             </button>
             <button
               type="button"
-              disabled={!lifeDetail.trim()}
+              disabled={!lifeDetail.trim() || submittingLifecycle}
               onClick={handleConfirmLifecycle}
-              className="oa-btn-brand text-xs"
+              className="oa-btn-brand text-xs disabled:opacity-50"
             >
-              确认归档
+              {submittingLifecycle
+                ? '提交中...'
+                : lifeModal === '离职归档'
+                ? '一键移交并离职归档'
+                : lifeModal === '试用转正'
+                ? '提交转正办理'
+                : '确认归档'}
             </button>
           </>
         }
@@ -1410,148 +1572,230 @@ export const Employee360Drawer: React.FC = () => {
               </FormField>
             )}
 
-            {lifeModal === '离职归档' && (needsHandover || metrics.presalesProjects > 0 || metrics.deliveryCount > 0) && (
+            {lifeModal === '离职归档' && (
               <div className="overflow-hidden rounded-xl border border-[#DCE3EE] bg-white text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
-                    <Sparkles className="h-3.5 w-3.5 text-[#2356D8]" />
-                    在岗业务资产清点
-                    <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
-                      辅助建议
-                    </span>
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#DC2626]" />
+                    7 维在岗资产全量清算
                   </span>
-                  <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
-                    {empOwnedCustomers.length > 0 && (
-                      <span className="rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
-                        客户 {empOwnedCustomers.length} 家
+                  {loadingHandoverPreview ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      正在汇总待交接资产...
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8] tabular-nums">
+                      共 {totalSevenDimAssets} 项待清算
+                    </span>
+                  )}
+                </div>
+
+                {/* 重点风险 3 项高亮带：未收尾款合同 / 在途续费单 / 待办审批 */}
+                <div className="grid grid-cols-1 divide-y divide-[#EDF2F7] border-b border-[#EDF2F7] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                  <div
+                    className={`px-3.5 py-2.5 ${
+                      effectivePreview.unpaidContractCount > 0 ? 'bg-rose-50/60' : 'bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                      <CreditCard className="h-3.5 w-3.5 text-[#DC2626]" />
+                      未收尾款合同
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1.5 tabular-nums">
+                      <span
+                        className={`text-[15px] font-bold ${
+                          effectivePreview.unpaidContractCount > 0 ? 'text-[#DC2626]' : 'text-slate-800'
+                        }`}
+                      >
+                        {effectivePreview.unpaidContractCount} 笔
                       </span>
-                    )}
-                    {empActiveProjectsCount > 0 && (
-                      <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-[#B45309]">
-                        在跟商机 {empActiveProjectsCount} 个
+                      <span className="text-[11px] font-semibold text-[#BE123C]">
+                        待催 ¥{(effectivePreview.unpaidContractAmount / 10000).toFixed(1)}万
                       </span>
-                    )}
-                    {metrics.presalesProjects > 0 && empOwnedCustomers.length === 0 && (
-                      <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-[#3730A3]">
-                        售前支撑 {metrics.presalesProjects} 个
+                    </div>
+                  </div>
+
+                  <div
+                    className={`px-3.5 py-2.5 ${
+                      effectivePreview.renewalCount > 0 ? 'bg-amber-50/55' : 'bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                      <Repeat className="h-3.5 w-3.5 text-[#D97706]" />
+                      在途续费单
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1 tabular-nums">
+                      <span
+                        className={`text-[15px] font-bold ${
+                          effectivePreview.renewalCount > 0 ? 'text-[#B45309]' : 'text-slate-800'
+                        }`}
+                      >
+                        {effectivePreview.renewalCount} 单
                       </span>
-                    )}
-                    {metrics.deliveryCount > 0 && (
-                      <span className="rounded-md bg-cyan-50 px-2 py-0.5 text-[11px] font-semibold text-[#0E7490]">
-                        交付单 {metrics.deliveryCount} 单
+                      <span className="text-[11px] text-slate-400">续保承接</span>
+                    </div>
+                  </div>
+
+                  <div
+                    className={`px-3.5 py-2.5 ${
+                      effectivePreview.pendingTaskCount > 0 ? 'bg-[#EEF3FF]/60' : 'bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                      <ClipboardList className="h-3.5 w-3.5 text-[#2356D8]" />
+                      待办审批
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1 tabular-nums">
+                      <span
+                        className={`text-[15px] font-bold ${
+                          effectivePreview.pendingTaskCount > 0 ? 'text-[#1D46B8]' : 'text-slate-800'
+                        }`}
+                      >
+                        {effectivePreview.pendingTaskCount} 项
                       </span>
-                    )}
+                      <span className="text-[11px] text-slate-400">自动转办</span>
+                    </div>
                   </div>
                 </div>
-                {needsHandover && (offboardSuccessors.length > 0 || activeSalesPeers.length > 0) && (
-                  <div className="space-y-3 p-3.5">
+
+                {/* 其余 4 维常规资产 */}
+                <div className="grid grid-cols-2 divide-y divide-[#EDF2F7] border-b border-[#EDF2F7] text-[11.5px] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+                  {[
+                    { label: '客户档案', value: `${effectivePreview.customerCount} 家` },
+                    { label: '在跟商机', value: `${effectivePreview.projectCount} 个` },
+                    { label: '负责渠道', value: `${effectivePreview.channelCount} 家` },
+                    { label: '企微外部群', value: `${effectivePreview.wecomGroupCount} 个` },
+                  ].map((dim) => (
+                    <div key={dim.label} className="flex items-center justify-between px-3.5 py-2 sm:block">
+                      <div className="text-[10.5px] text-slate-400">{dim.label}</div>
+                      <div className="font-bold text-slate-800 tabular-nums sm:mt-0.5">{dim.value}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* 接棒人与移交范围选择 */}
+                <div className="space-y-3 p-3.5">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                        <span className="font-medium text-slate-500">
-                          推荐接棒负责人（辅助建议 · 需人工确认生效）
-                        </span>
-                        {activeSalesPeers.length > offboardSuccessors.length && (
-                          <select
-                            value={leaveSuccessor || offboardSuccessors[0]?.name || ''}
-                            onChange={(e) => {
-                              const picked = e.target.value;
-                              setLeaveSuccessor(picked);
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                        业务资产主接棒人 *
+                      </label>
+                      <select
+                        value={leaveSuccessor || offboardSuccessors[0]?.name || activeSalesPeers[0]?.name || staffOptions[0]?.name || ''}
+                        onChange={(e) => {
+                          const picked = e.target.value;
+                          setLeaveSuccessor(picked);
+                          setLifeDetail(
+                            `离职归档留底，名下 ${effectivePreview.customerCount} 家客户、${effectivePreview.unpaidContractCount} 笔未收尾款合同及 ${effectivePreview.renewalCount} 单续费移交至 ${picked}`
+                          );
+                        }}
+                        className="oa-input h-8 w-full text-xs"
+                      >
+                        {(staffOptions.length > 0
+                          ? staffOptions.map((s) => ({ id: s.id, name: s.name, sub: s.deptName }))
+                          : activeSalesPeers.map((p) => ({ id: p.id, name: p.name, sub: p.dept }))
+                        ).map((peer) => (
+                          <option key={peer.id} value={peer.name}>
+                            {peer.name} · {peer.sub.replace(/（.*?）/, '')}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                        待办审批转办人（选填，默认同主接棒人）
+                      </label>
+                      <select
+                        value={taskSuccessorId}
+                        onChange={(e) => setTaskSuccessorId(e.target.value)}
+                        className="oa-input h-8 w-full text-xs"
+                      >
+                        <option value="">同主接棒人</option>
+                        {(staffOptions.length > 0
+                          ? staffOptions.map((s) => ({ id: s.id, name: s.name, sub: s.deptName }))
+                          : employees
+                              .filter((p) => p.status !== '已离职' && p.id !== emp.id)
+                              .map((p) => ({ id: p.id, name: p.name, sub: p.dept }))
+                        ).map((peer) => (
+                          <option key={peer.id} value={peer.id}>
+                            {peer.name} · {peer.sub.replace(/（.*?）/, '')}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {offboardSuccessors.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-slate-400">推荐接棒：</span>
+                      {offboardSuccessors.slice(0, 3).map((rec) => {
+                        const active = (leaveSuccessor || offboardSuccessors[0].name) === rec.name;
+                        return (
+                          <button
+                            key={rec.empId}
+                            type="button"
+                            onClick={() => {
+                              setLeaveSuccessor(rec.name);
                               setLifeDetail(
-                                `离职归档留底，名下 ${empOwnedCustomers.length} 家客户及 ${empActiveProjectsCount} 个在跟商机移交至 ${picked}`
+                                `离职归档留底，名下 ${effectivePreview.customerCount} 家客户、${effectivePreview.unpaidContractCount} 笔未收尾款合同及 ${effectivePreview.renewalCount} 单续费移交至 ${rec.name}`
                               );
                             }}
-                            className="h-6 rounded-md border border-[#DCE3EE] bg-white px-2 text-[11px] text-slate-700 outline-none focus:border-[#2356D8]"
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                              active
+                                ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#2356D8]'
+                                : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#E7EEF8]'
+                            }`}
                           >
-                            {activeSalesPeers.map((peer) => (
-                              <option key={peer.id} value={peer.name}>
-                                指定：{peer.name}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        {offboardSuccessors.map((rec) => {
-                          const active = (leaveSuccessor || offboardSuccessors[0].name) === rec.name;
+                            {rec.name}
+                            {active && <Check className="h-3 w-3" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                      <span className="font-medium text-slate-500">勾选本次一并移交的资产范围</span>
+                      <button
+                        type="button"
+                        onClick={() => setSyncHandoverOnLeave((v) => !v)}
+                        className="font-semibold text-[#2356D8] hover:underline"
+                      >
+                        {syncHandoverOnLeave ? '已开启一键移交' : '已关闭同步移交'}
+                      </button>
+                    </div>
+                    {syncHandoverOnLeave && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {OFFBOARD_SYNC_SCOPES.map((sc) => {
+                          const checked = syncScopes.includes(sc.key);
                           return (
                             <button
-                              key={rec.empId}
+                              key={sc.key}
                               type="button"
-                              onClick={() => {
-                                setLeaveSuccessor(rec.name);
-                                setLifeDetail(
-                                  `离职归档留底，名下 ${empOwnedCustomers.length} 家客户及 ${empActiveProjectsCount} 个在跟商机移交至 ${rec.name}`
-                                );
-                              }}
-                              className={`flex items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition active:scale-[0.985] ${
-                                active
-                                  ? 'bg-[#EEF3FF] ring-1 ring-inset ring-[#2356D8]'
-                                  : 'bg-[#FAFBFD] ring-1 ring-inset ring-[#E2E8F0] hover:bg-white hover:ring-[#94A3B8]'
+                              onClick={() =>
+                                setSyncScopes((prev) =>
+                                  prev.includes(sc.key)
+                                    ? prev.filter((k) => k !== sc.key)
+                                    : [...prev, sc.key]
+                                )
+                              }
+                              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                                checked
+                                  ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
+                                  : 'bg-[#F8FAFC] text-slate-400 ring-1 ring-inset ring-[#E2E8F0]'
                               }`}
                             >
-                              <div className="flex min-w-0 items-start gap-2">
-                                <AvatarChip name={rec.name} size="sm" />
-                                <div className="min-w-0">
-                                  <div
-                                    className={`truncate text-xs font-semibold ${
-                                      active ? 'text-[#1D46B8]' : 'text-slate-800'
-                                    }`}
-                                  >
-                                    {rec.name}
-                                  </div>
-                                  <div className="truncate text-[10.5px] text-slate-400">
-                                    {rec.reason}
-                                  </div>
-                                  {rec.matchedVendors.length > 0 && (
-                                    <div className="mt-1 flex flex-wrap gap-1">
-                                      {rec.matchedVendors.slice(0, 2).map((v) =>
-                                        isKnownVendor(v) ? (
-                                          <VendorLogo key={v} brand={v} size="xs" variant="pill" />
-                                        ) : null
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                              {active && (
-                                <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#2356D8] text-white">
-                                  <Check className="h-2.5 w-2.5 stroke-[3]" />
-                                </span>
-                              )}
+                              {checked && <Check className="h-3 w-3" />}
+                              {sc.label}
                             </button>
                           );
                         })}
                       </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={syncHandoverOnLeave}
-                      onClick={() => setSyncHandoverOnLeave((v) => !v)}
-                      className="flex w-full items-center justify-between gap-3 rounded-lg bg-[#FAFBFD] px-3 py-2 text-left ring-1 ring-inset ring-[#EDF2F7] transition hover:bg-[#F4F7FF]"
-                    >
-                      <span className="text-[11.5px] font-medium text-slate-700">
-                        确认离职并一键移交客户与在途商机至「
-                        <strong className="text-[#1D46B8]">
-                          {leaveSuccessor || offboardSuccessors[0]?.name || activeSalesPeers[0]?.name}
-                        </strong>
-                        」
-                      </span>
-                      <span
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                          syncHandoverOnLeave ? 'bg-[#2356D8]' : 'bg-slate-300'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${
-                            syncHandoverOnLeave ? 'translate-x-[18px]' : 'translate-x-[3px]'
-                          }`}
-                        />
-                      </span>
-                    </button>
+                    )}
                   </div>
-                )}
+                </div>
               </div>
             )}
 

@@ -227,6 +227,7 @@ export async function login(
     try {
       const res = await request<Record<string, unknown>>(GO_API_ENDPOINTS.auth.login, {
         method: 'POST',
+        skipAuth: true,
         body: JSON.stringify({ username: trimmedUser, password }),
       });
       const data = res.data || {};
@@ -337,6 +338,7 @@ export async function changePassword(
         payload = null;
       }
 
+      if (getAuthToken()?.trim() !== token) throw new DOMException('账号已切换', 'AbortError');
       if (response.status === 401) {
         setAuthToken(null);
         window.dispatchEvent(new CustomEvent('oa:auth-expired'));

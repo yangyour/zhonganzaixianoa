@@ -6,15 +6,47 @@ import {
   ArrowRight,
   Building2,
   CornerDownLeft,
+  FileSignature,
   FolderKanban,
   GitPullRequestArrow,
   LayoutGrid,
+  LifeBuoy,
+  Loader2,
   Search,
   Settings,
   X,
 } from 'lucide-react';
 import { getAllFlatRoutes } from '@/config/navigation';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { API_MODE, request } from '@/services/http';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
+
+export interface GlobalPaletteSearchResult {
+  customers: Array<{ id: string; code: string; name: string; tier: string; salesOwner: string }>;
+  projects: Array<{
+    id: string;
+    code: string;
+    name: string;
+    customerName: string;
+    winStatus: string;
+    expectedAmount: number;
+    stage: string;
+  }>;
+  contracts: Array<{
+    id: string;
+    contractNo: string;
+    title: string;
+    customerName: string;
+    totalAmount: number;
+  }>;
+  tickets: Array<{
+    id: string;
+    ticketNo: string;
+    title: string;
+    customerName: string;
+    status: string;
+  }>;
+}
 
 const ADMIN_ROUTES = [
   { key: 'adm-orguser', label: '部门与成员', path: '/admin/organization/orguser', appName: '管理后台' },
@@ -30,11 +62,11 @@ const ADMIN_ROUTES = [
 
 interface PaletteActionItem {
   id: string;
-  section: '页面' | '发起流程' | '客户' | '项目' | '管理后台';
+  section: '页面' | '发起流程' | '客户' | '项目' | '合同' | '400 工单' | '管理后台';
   title: string;
   subtitle?: string;
   rightText?: string;
-  icon: 'page' | 'workflow' | 'customer' | 'project' | 'admin';
+  icon: 'page' | 'workflow' | 'customer' | 'project' | 'contract' | 'ticket' | 'admin';
   onSelect: () => void;
 }
 
@@ -45,16 +77,23 @@ export const CommandPalette: React.FC = () => {
     setCommandOpen,
     visibleCustomers,
     visibleProjects,
+    getVisibleHubRows,
     editionConfig,
     isFeatureEnabled,
     getCurrentDisabledMenus,
     openStartWorkflow,
   } = useOAStore();
   const [query, setQuery] = useState('');
+  const debouncedQuery = useDebouncedValue(query.trim(), 180);
+  const [remoteResult, setRemoteResult] = useState<GlobalPaletteSearchResult | null>(null);
+  const [remoteLoading, setRemoteLoading] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const navigate = useNavigate();
+
+  const localContracts = useMemo(() => getVisibleHubRows('salesContracts'), [getVisibleHubRows]);
+  const localTickets = useMemo(() => getVisibleHubRows('serviceManage'), [getVisibleHubRows]);
 
   const disabledMenus = useMemo(() => getCurrentDisabledMenus(), [getCurrentDisabledMenus]);
   const allRoutes = useMemo(
@@ -84,12 +123,57 @@ export const CommandPalette: React.FC = () => {
   }, [commandOpen, setCommandOpen]);
 
   useEffect(() => {
-    if (!commandOpen) return;
+    if (!commandOpen) {
+      setRemoteResult(null);
+      setRemoteLoading(false);
+      return;
+    }
     setQuery('');
+    setRemoteResult(null);
+    setRemoteLoading(false);
     setActiveIndex(0);
     const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
     return () => window.clearTimeout(timer);
   }, [commandOpen]);
+
+  useEffect(() => {
+    if (!commandOpen || API_MODE !== 'remote') {
+      setRemoteResult(null);
+      setRemoteLoading(false);
+      return;
+    }
+    if (!debouncedQuery) {
+      setRemoteResult(null);
+      setRemoteLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setRemoteLoading(true);
+    void request<GlobalPaletteSearchResult>(
+      `/search/palette?q=${encodeURIComponent(debouncedQuery)}&limit=5`,
+      { signal: controller.signal }
+    )
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const data = res.data;
+        setRemoteResult({
+          customers: Array.isArray(data?.customers) ? data.customers : [],
+          projects: Array.isArray(data?.projects) ? data.projects : [],
+          contracts: Array.isArray(data?.contracts) ? data.contracts : [],
+          tickets: Array.isArray(data?.tickets) ? data.tickets : [],
+        });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setRemoteResult(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setRemoteLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [commandOpen, debouncedQuery, user?.id]);
 
   const q = query.trim().toLowerCase();
 
@@ -143,44 +227,178 @@ export const CommandPalette: React.FC = () => {
     });
 
     if (q) {
-      visibleCustomers
-        .filter((c) => c.name.toLowerCase().includes(q) || c.salesOwner.toLowerCase().includes(q))
-        .slice(0, 3)
-        .forEach((c) => {
-          list.push({
-            id: `cus-${c.id}`,
-            section: '客户',
-            title: c.name,
-            subtitle: c.tier,
-            rightText: c.salesOwner,
-            icon: 'customer',
-            onSelect: () => {
-              const target = isFeatureEnabled('basics.customerOp')
-                ? `/application/basics/CustomerOperationManage?q=${encodeURIComponent(c.name)}`
-                : `/application/basics/application-list/lx_client_info?q=${encodeURIComponent(c.name)}`;
-              navigate(target);
-              setCommandOpen(false);
-            },
-          });
-        });
+      const resolveCustomerPath = (name: string) =>
+        isFeatureEnabled('basics.customerOp')
+          ? `/application/basics/CustomerOperationManage?q=${encodeURIComponent(name)}`
+          : `/application/basics/clientArchive?q=${encodeURIComponent(name)}`;
 
-      visibleProjects
-        .filter((p) => p.name.toLowerCase().includes(q) || p.customerName.toLowerCase().includes(q))
-        .slice(0, 3)
-        .forEach((p) => {
-          list.push({
-            id: `prj-${p.id}`,
-            section: '项目',
-            title: p.name,
-            subtitle: p.winStatus,
-            rightText: `¥${(p.expectedAmount / 10000).toFixed(1)}万`,
-            icon: 'project',
-            onSelect: () => {
-              navigate(`/application/sales/projectManage?q=${encodeURIComponent(p.name)}`);
-              setCommandOpen(false);
-            },
+      if (API_MODE === 'remote' && remoteResult) {
+        if (isFeatureEnabled('basics.customer')) {
+          remoteResult.customers.slice(0, 5).forEach((c) => {
+            list.push({
+              id: `cus-${c.id}`,
+              section: '客户',
+              title: c.name,
+              subtitle: [c.tier, c.code].filter(Boolean).join(' · ') || undefined,
+              rightText: c.salesOwner || undefined,
+              icon: 'customer',
+              onSelect: () => {
+                navigate(resolveCustomerPath(c.name));
+                setCommandOpen(false);
+              },
+            });
           });
-        });
+        }
+
+        if (isFeatureEnabled('sales.projects')) {
+          remoteResult.projects.slice(0, 5).forEach((p) => {
+            list.push({
+              id: `prj-${p.id}`,
+              section: '项目',
+              title: p.name,
+              subtitle: [p.customerName, p.winStatus || p.stage].filter(Boolean).join(' · ') || undefined,
+              rightText: Number.isFinite(p.expectedAmount)
+                ? `¥${(p.expectedAmount / 10000).toFixed(1)}万`
+                : p.stage || undefined,
+              icon: 'project',
+              onSelect: () => {
+                navigate(`/application/sales/projectManage?q=${encodeURIComponent(p.name)}`);
+                setCommandOpen(false);
+              },
+            });
+          });
+        }
+
+        if (isFeatureEnabled('commerce.salesContract')) {
+          remoteResult.contracts.slice(0, 5).forEach((ct) => {
+            list.push({
+              id: `ctr-${ct.id}`,
+              section: '合同',
+              title: ct.title || ct.contractNo,
+              subtitle: [ct.customerName, ct.contractNo].filter(Boolean).join(' · ') || undefined,
+              rightText: Number.isFinite(ct.totalAmount)
+                ? `¥${(ct.totalAmount / 10000).toFixed(1)}万`
+                : undefined,
+              icon: 'contract',
+              onSelect: () => {
+                navigate(
+                  `/application/commerce/contractsOverview?q=${encodeURIComponent(ct.contractNo || ct.title)}`
+                );
+                setCommandOpen(false);
+              },
+            });
+          });
+        }
+
+        if (isFeatureEnabled('consign.ticket400')) {
+          remoteResult.tickets.slice(0, 5).forEach((tk) => {
+            list.push({
+              id: `tkt-${tk.id}`,
+              section: '400 工单',
+              title: tk.title || tk.ticketNo,
+              subtitle: [tk.customerName, tk.ticketNo].filter(Boolean).join(' · ') || undefined,
+              rightText: tk.status || undefined,
+              icon: 'ticket',
+              onSelect: () => {
+                navigate(
+                  `/application/consign/serviceManagementOverview?q=${encodeURIComponent(tk.ticketNo || tk.title)}`
+                );
+                setCommandOpen(false);
+              },
+            });
+          });
+        }
+      } else {
+        visibleCustomers
+          .filter((c) => c.name.toLowerCase().includes(q) || c.salesOwner.toLowerCase().includes(q))
+          .slice(0, 3)
+          .forEach((c) => {
+            list.push({
+              id: `cus-${c.id}`,
+              section: '客户',
+              title: c.name,
+              subtitle: c.tier,
+              rightText: c.salesOwner,
+              icon: 'customer',
+              onSelect: () => {
+                navigate(resolveCustomerPath(c.name));
+                setCommandOpen(false);
+              },
+            });
+          });
+
+        visibleProjects
+          .filter((p) => p.name.toLowerCase().includes(q) || p.customerName.toLowerCase().includes(q))
+          .slice(0, 3)
+          .forEach((p) => {
+            list.push({
+              id: `prj-${p.id}`,
+              section: '项目',
+              title: p.name,
+              subtitle: p.winStatus,
+              rightText: `¥${(p.expectedAmount / 10000).toFixed(1)}万`,
+              icon: 'project',
+              onSelect: () => {
+                navigate(`/application/sales/projectManage?q=${encodeURIComponent(p.name)}`);
+                setCommandOpen(false);
+              },
+            });
+          });
+
+        if (isFeatureEnabled('commerce.salesContract')) {
+          localContracts
+            .filter(
+              (ct) =>
+                ct.title.toLowerCase().includes(q) ||
+                ct.code.toLowerCase().includes(q) ||
+                (ct.customer && ct.customer.toLowerCase().includes(q))
+            )
+            .slice(0, 3)
+            .forEach((ct) => {
+              list.push({
+                id: `ctr-${ct.id}`,
+                section: '合同',
+                title: ct.title,
+                subtitle: [ct.customer, ct.code].filter(Boolean).join(' · ') || undefined,
+                rightText: ct.amount ? `¥${(ct.amount / 10000).toFixed(1)}万` : undefined,
+                icon: 'contract',
+                onSelect: () => {
+                  navigate(
+                    `/application/commerce/contractsOverview?q=${encodeURIComponent(ct.code || ct.title)}`
+                  );
+                  setCommandOpen(false);
+                },
+              });
+            });
+        }
+
+        if (isFeatureEnabled('consign.ticket400')) {
+          localTickets
+            .filter(
+              (tk) =>
+                tk.title.toLowerCase().includes(q) ||
+                tk.code.toLowerCase().includes(q) ||
+                (tk.customer && tk.customer.toLowerCase().includes(q))
+            )
+            .slice(0, 3)
+            .forEach((tk) => {
+              list.push({
+                id: `tkt-${tk.id}`,
+                section: '400 工单',
+                title: tk.title,
+                subtitle: [tk.customer, tk.code].filter(Boolean).join(' · ') || undefined,
+                rightText: tk.status,
+                icon: 'ticket',
+                onSelect: () => {
+                  navigate(
+                    `/application/consign/serviceManagementOverview?q=${encodeURIComponent(tk.code || tk.title)}`
+                  );
+                  setCommandOpen(false);
+                },
+              });
+            });
+        }
+      }
     }
 
     if (user?.isAdmin) {
@@ -210,9 +428,12 @@ export const CommandPalette: React.FC = () => {
     activeTemplates,
     allRoutes,
     isFeatureEnabled,
+    localContracts,
+    localTickets,
     navigate,
     openStartWorkflow,
     q,
+    remoteResult,
     setCommandOpen,
     user?.isAdmin,
     visibleCustomers,
@@ -293,6 +514,30 @@ export const CommandPalette: React.FC = () => {
             <FolderKanban className="h-3.5 w-3.5" />
           </span>
         );
+      case 'contract':
+        return (
+          <span
+            className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] transition ${
+              active
+                ? 'bg-gradient-to-br from-[#2356D8] to-[#4338CA] text-white shadow-[0_2px_6px_rgba(35,86,216,0.34),inset_0_1px_0_rgba(255,255,255,0.32)]'
+                : 'border border-[#C7D8FE] bg-gradient-to-br from-[#F5F8FF] to-[#E6EEFF] text-[#1D46B8] shadow-[inset_0_1px_0_#FFFFFF]'
+            }`}
+          >
+            <FileSignature className="h-3.5 w-3.5" />
+          </span>
+        );
+      case 'ticket':
+        return (
+          <span
+            className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] transition ${
+              active
+                ? 'bg-gradient-to-br from-[#06B6D4] to-[#0E7490] text-white shadow-[0_2px_6px_rgba(14,116,144,0.34),inset_0_1px_0_rgba(255,255,255,0.32)]'
+                : 'border border-[#96DFF2] bg-gradient-to-br from-[#ECFEFF] to-[#CFFAFE] text-[#0E7490] shadow-[inset_0_1px_0_#FFFFFF]'
+            }`}
+          >
+            <LifeBuoy className="h-3.5 w-3.5" />
+          </span>
+        );
       case 'admin':
         return (
           <span
@@ -352,9 +597,12 @@ export const CommandPalette: React.FC = () => {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={handleInputKeyDown}
-                placeholder="前往页面、发起流程，或搜索客户与项目..."
+                placeholder="搜索页面、流程、客户、项目、合同或工单..."
                 className="min-w-0 flex-1 bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-400"
               />
+              {remoteLoading && (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#2356D8]" aria-label="检索中" />
+              )}
               {query && (
                 <button
                   type="button"

@@ -36,6 +36,17 @@ import { BulletBar, RingGauge } from '@/components/ui/DataVizKit';
 import { AvatarChip, FormattedMetricValue, SearchPillInput, SegmentedTabs } from '@/components/ui/StripeKit';
 import { AmountCell, CodeChip } from '@/components/ui/TableKit';
 import { ProjectAnalysisView } from '@/components/crm/ProjectAnalysisView';
+import { QuoteBomImporterAndDiff } from '@/components/crm/QuoteBomImporterAndDiff';
+import { ProjectBiddingDepositCard } from '@/components/crm/ProjectBiddingDepositCard';
+import {
+  InlineCaseRecommendCard,
+  WinCaseIngestCheckbox,
+} from '@/components/ai/InlineCaseRecommendCard';
+import {
+  getProjectExpenseBudgetSummary,
+  ingestWinCase,
+  type ProjectExpenseBudgetSummary,
+} from '@/services/api/salesUpgrade.api';
 import {
   MethodologyConfigDrawer,
   type MethodologyTabKey,
@@ -867,6 +878,34 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     return () => ctrl.abort();
   }, [baseProject?.id]);
 
+  useEffect(() => {
+    if (!baseProject?.id) {
+      setExpenseMarginSummary(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    const relatedExpTotal = (genericData.lx_expense_account || [])
+      .filter(
+        (ex) =>
+          String(ex.projectName || ex.title || '').includes(baseProject.name.slice(0, 4)) ||
+          String(ex.customer || '') === baseProject.customerName
+      )
+      .reduce((sum, ex) => sum + Number(ex.amount || 0), 0);
+    void getProjectExpenseBudgetSummary(
+      baseProject.id,
+      {
+        expectedAmount: baseProject.expectedAmount,
+        actualReimbursedTotal: relatedExpTotal,
+      },
+      ctrl.signal
+    ).then((summary) => {
+      if (!ctrl.signal.aborted) setExpenseMarginSummary(summary);
+    }).catch(() => {
+      if (!ctrl.signal.aborted) setExpenseMarginSummary(null);
+    });
+    return () => ctrl.abort();
+  }, [baseProject?.id, baseProject?.expectedAmount, baseProject?.name, baseProject?.customerName]);
+
   const [topTab, setTopTab] = useState<TopDetailTab>('info');
   const [linkageSubTab, setLinkageSubTab] = useState<LinkageSubTab>('contract');
   const [inspectStage, setInspectStage] = useState<Exclude<ProjectStageName, '丢单/取消'> | null>(null);
@@ -927,6 +966,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
 
   // 报价单搜索
   const [quoteSearch, setQuoteSearch] = useState('');
+  const [expenseMarginSummary, setExpenseMarginSummary] =
+    useState<ProjectExpenseBudgetSummary | null>(null);
+  const [ingestWinToKb, setIngestWinToKb] = useState(true);
 
   // 赢单/丢单总结草稿
   const [closingDraft, setClosingDraft] = useState<ProjectClosingSummary>({
@@ -1732,6 +1774,41 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     } else {
       pushToast('结项总结已保存', 'success');
     }
+    if (res.data.summary.result === 'win' && ingestWinToKb) {
+      void ingestWinCase({
+        projectId: project.id,
+        projectName: project.name,
+        customerIndustry: matchedCustomer?.industry1,
+        brand: project.brand,
+        amountWan:
+          res.data.summary.actualSignAmountWan ??
+          Math.round((project.expectedAmount / 10000) * 10) / 10,
+        summary: res.data.summary.remark || project.strategyPlan || '顺利完成签约结项',
+        items: project.items,
+        desensitize: true,
+      }).then(() => {
+        pushToast('已脱敏沉淀至实战经验库', 'success');
+      });
+    }
+  };
+
+  const handleApplyBomItems = (
+    nextItems: EquipmentLineItem[],
+    mode: 'replace' | 'append',
+    sourceLabel: string
+  ) => {
+    const merged = mode === 'append' ? [...(project.items || []), ...nextItems] : nextItems;
+    const patch: Partial<ProjectRecord> = { items: merged };
+    setLocalOverrides((prev) => ({
+      ...prev,
+      [project.id]: { ...(prev[project.id] || {}), ...patch },
+    }));
+    onProjectPatched?.(project.id, patch);
+    if (isStoreProject) {
+      updateProject(project.id, patch);
+    }
+    setShowQuoteItems(true);
+    pushToast(`已导入 ${nextItems.length} 项设备清单（${sourceLabel}）`, 'success');
   };
 
   const launchPriceApproval = () => {
@@ -2466,7 +2543,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 : 'bg-slate-200/80 text-slate-600'
                             }`}
                           >
-                            {isPassed ? '✓' : idx + 1} · {st.groupLabel}
+                            {isPassed ? <Check className="inline h-3 w-3" /> : idx + 1} · {st.groupLabel}
                           </span>
                           <span className="font-mono text-[10px] font-semibold tabular-nums text-slate-400">
                             {st.winRate}%
@@ -3839,6 +3916,61 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   </div>
                 </div>
 
+                {expenseMarginSummary && (
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#EDF2F7] bg-[#F7F9FC] px-3 py-2 text-[11px] tabular-nums">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="font-semibold text-slate-700">
+                        核准预估毛利{' '}
+                        <strong className="text-[#2356D8]">
+                          {expenseMarginSummary.approvedGrossMarginPct.toFixed(1)}%
+                        </strong>
+                      </span>
+                      <span className="text-slate-300">vs</span>
+                      <span className="font-semibold text-slate-700">
+                        扣实报费用真实净毛利{' '}
+                        <strong
+                          className={
+                            expenseMarginSummary.realizedNetMarginPct >=
+                            expenseMarginSummary.approvedGrossMarginPct - 3
+                              ? 'text-[#0F8A5F]'
+                              : 'text-[#DC2626]'
+                          }
+                        >
+                          {expenseMarginSummary.realizedNetMarginPct.toFixed(1)}%
+                        </strong>
+                      </span>
+                      <span className="text-slate-500">
+                        实报 ¥{expenseMarginSummary.actualReimbursedTotal.toLocaleString('zh-CN')} / 预算 ¥
+                        {expenseMarginSummary.approvedExpenseBudget.toLocaleString('zh-CN')}
+                      </span>
+                    </div>
+                    <div className="flex min-w-[140px] flex-1 items-center gap-2 sm:max-w-[220px]">
+                      <div className="relative h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+                        <div
+                          className="absolute inset-y-0 left-0 rounded-full bg-[#C7D8FE]"
+                          style={{
+                            width: `${Math.min(100, Math.max(0, (expenseMarginSummary.approvedGrossMarginPct / 40) * 100))}%`,
+                          }}
+                        />
+                        <div
+                          className={`absolute inset-y-0 left-0 rounded-full transition-all duration-300 ${
+                            expenseMarginSummary.realizedNetMarginPct >=
+                            expenseMarginSummary.approvedGrossMarginPct - 3
+                              ? 'bg-[#0F8A5F]'
+                              : 'bg-[#DC2626]'
+                          }`}
+                          style={{
+                            width: `${Math.min(100, Math.max(0, (expenseMarginSummary.realizedNetMarginPct / 40) * 100))}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="shrink-0 text-[10.5px] font-semibold text-slate-500">
+                        费耗 {expenseMarginSummary.budgetUsagePct.toFixed(0)}%
+                      </span>
+                    </div>
+                  </div>
+                )}
+
                 {/* 手机端报价单卡片列表 */}
                 <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#EDF2F7] md:hidden">
                   {filteredQuotes.length === 0 ? (
@@ -3949,7 +4081,41 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     </table>
                   </div>
                 )}
+
+                <QuoteBomImporterAndDiff
+                  projectId={project.id}
+                  brand={project.brand}
+                  currentItems={project.items || []}
+                  allProjects={remoteProjects || projects}
+                  currentUserName={user?.name}
+                  disabled={isClosed}
+                  onApplyBom={handleApplyBomItems}
+                  onNotify={(msg, tone) => pushToast(msg, tone || 'info')}
+                />
               </div>)}
+
+              <ProjectBiddingDepositCard
+                projectId={project.id}
+                projectCode={project.code}
+                projectName={project.name}
+                customerName={project.customerName}
+                brand={project.brand}
+                expectedAmount={project.expectedAmount}
+                items={project.items}
+                onNotify={(msg, tone) => pushToast(msg, tone || 'info')}
+              />
+
+              <InlineCaseRecommendCard
+                projectId={project.id}
+                brand={project.brand}
+                industry={matchedCustomer?.industry1}
+                projectName={project.name}
+                onApplyBom={
+                  isClosed
+                    ? undefined
+                    : (bomItems, caseTitle) => handleApplyBomItems(bomItems, 'replace', caseTitle)
+                }
+              />
 
               {/* 7. 赢单 / 丢单总结（对齐图 6 区块 4） */}
               <fieldset disabled={savingClosing || Boolean(project.closingSummary)} className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
@@ -4091,6 +4257,15 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       className="oa-input bg-white"
                     />
                   </div>
+                  {closingDraft.result === 'win' && (
+                    <div className="pt-1">
+                      <WinCaseIngestCheckbox
+                        checked={ingestWinToKb}
+                        disabled={savingClosing || Boolean(project.closingSummary)}
+                        onChange={setIngestWinToKb}
+                      />
+                    </div>
+                  )}
                 </div>
               </fieldset>
 

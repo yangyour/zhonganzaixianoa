@@ -29,7 +29,7 @@ func (m *Module) savedViews(c *gin.Context) {
 			return
 		}
 	} else {
-		v.PageCode = c.Query("pageCode")
+		v.PageCode = c.DefaultQuery("pageCode", c.Query("module"))
 	}
 	v.PageCode = strings.TrimSpace(v.PageCode)
 	if v.PageCode == "" || utf8.RuneCountInString(v.PageCode) > 128 {

@@ -4,12 +4,14 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
+  Clock,
   Eye,
   FileImage,
   Gift,
   Lock,
   Percent,
   ShieldAlert,
+  TrendingDown,
   TrendingUp,
   Upload,
   Wallet,
@@ -28,6 +30,13 @@ import {
   type PriceTaxMode,
 } from '@/services/api/pricing.api';
 import { API_MODE } from '@/services/http';
+import {
+  diffCalendarDays,
+  fetchHistoricalPriceAnchors,
+  resolvePriceAnchor,
+  type HistoricalPriceAnchor,
+} from '@/services/api/salesUpgrade.api';
+import { getTodayStr } from '@/utils/date';
 import type { EquipmentLineItem, PriceApprovalFinancials, PurchasePaymentLine } from '@/types/oa';
 
 export { calculatePriceFinancials, summarizePriceApprovals, DEFAULT_MARGIN_REDLINE };
@@ -62,6 +71,22 @@ function formatWan(amount: number): string {
 function formatCurrency(amount: number): string {
   const sign = amount < 0 ? '-' : '';
   return `${sign}¥${Math.abs(amount).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
+}
+
+type VoucherDateAwareLine = PurchasePaymentLine & {
+  validUntil?: string;
+  voucher?: { validUntil?: string };
+};
+
+function resolveVoucherValidUntil(line: PurchasePaymentLine, index: number): string | undefined {
+  const typed = line as VoucherDateAwareLine;
+  const explicit = typed.validUntil || typed.voucher?.validUntil;
+  if (explicit) return explicit.slice(0, 10);
+  if (API_MODE === 'remote') return undefined;
+  const today = getTodayStr();
+  const [y, m, d] = today.split('-').map(Number);
+  const offsetDays = line.isSpecialPurchase ? (index % 2 === 0 ? 4 : 16) : 28;
+  return getTodayStr(new Date(y, (m || 1) - 1, (d || 1) + offsetDays));
 }
 
 export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProps> = (props) => {
@@ -99,6 +124,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
   const [uploadedVouchers, setUploadedVouchers] = useState<
     Record<string, { name: string; previewUrl?: string }>
   >({});
+  const [priceAnchors, setPriceAnchors] = useState<Record<string, HistoricalPriceAnchor>>({});
   const masked = props.masked || (API_MODE === 'remote' && !props.backendIncl);
   const showLineCosts = !masked && (API_MODE !== 'remote' || Boolean(props.items?.every(it => Number.isFinite(it.costPrice))));
 
@@ -223,6 +249,45 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
   const taxBasisLabel = taxMode === 'incl' ? '含税' : '不含税';
   const hasSalesCycle = Boolean(meta.salesPaymentCycle && meta.salesPaymentCycle !== '—' && meta.salesPaymentCycle !== '-');
   const hasPurchaseCycle = Boolean(calc.primaryPurchaseCycle && calc.primaryPurchaseCycle !== '—' && calc.primaryPurchaseCycle !== '-');
+
+  const anchorQueryItems = useMemo(
+    () =>
+      calc.lineResults.map((line) => ({
+        brand: line.item.brand || '',
+        model: line.item.model || '',
+        productName: line.item.productName || '',
+      })),
+    [calc.lineResults]
+  );
+
+  useEffect(() => {
+    if (masked || anchorQueryItems.length === 0) {
+      setPriceAnchors({});
+      return;
+    }
+    const controller = new AbortController();
+    void fetchHistoricalPriceAnchors(anchorQueryItems, controller.signal).then((anchors) => {
+      if (!controller.signal.aborted) setPriceAnchors(anchors);
+    });
+    return () => controller.abort();
+  }, [masked, anchorQueryItems]);
+
+  const getLineAnchorInfo = (line: (typeof calc.lineResults)[number]) => {
+    if (masked) return { anchor: undefined, belowFloorPct: 0 };
+    const anchor = resolvePriceAnchor(priceAnchors, {
+      brand: line.item.brand || '',
+      model: line.item.model || '',
+      productName: line.item.productName || '',
+    });
+    if (!anchor || line.isGift || line.salesUnitPrice <= 0 || anchor.minUnitPrice <= 0) {
+      return { anchor, belowFloorPct: 0 };
+    }
+    const belowFloorPct =
+      line.salesUnitPrice < anchor.minUnitPrice
+        ? Math.round(((anchor.minUnitPrice - line.salesUnitPrice) / anchor.minUnitPrice) * 1000) / 10
+        : 0;
+    return { anchor, belowFloorPct };
+  };
 
   return (
     <div className="space-y-3 text-xs sm:space-y-4">
@@ -624,6 +689,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
               <div className="divide-y divide-[#EDF2F7] md:hidden">
                 {calc.lineResults.map((line, idx) => {
                   const it = line.item;
+                  const { anchor, belowFloorPct } = getLineAnchorInfo(line);
                   return (
                     <div
                       key={line.id}
@@ -645,6 +711,18 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                                 赠送
                               </span>
                             )}
+                            {belowFloorPct > 0 && (
+                              <span
+                                className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                  belowFloorPct >= 5
+                                    ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                                    : 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
+                                }`}
+                              >
+                                <TrendingDown className="h-2.5 w-2.5" />
+                                低于历史底价 {belowFloorPct.toFixed(1)}%
+                              </span>
+                            )}
                           </div>
                           <div className="mt-1 text-[12.5px] font-semibold leading-snug text-slate-900">
                             {it.productName}
@@ -654,6 +732,12 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                             {it.spec && <span>· {it.spec}</span>}
                             <span className="whitespace-nowrap">· {line.taxRate}%税</span>
                           </div>
+                          {anchor && (
+                            <div className="mt-1 text-[10.5px] tabular-nums text-slate-500">
+                              近12月均价 {formatCurrency(anchor.avgUnitPrice)} · 历史底价{' '}
+                              {formatCurrency(anchor.minUnitPrice)}
+                            </div>
+                          )}
                         </div>
                         {showLineCosts && (
                           <div className="shrink-0 text-right tabular-nums">
@@ -738,6 +822,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                   <tbody>
                     {calc.lineResults.map((line, idx) => {
                       const it = line.item;
+                      const { anchor, belowFloorPct } = getLineAnchorInfo(line);
                       return (
                         <tr
                           key={line.id}
@@ -768,6 +853,22 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                             <div className="mt-0.5 text-[10.5px] leading-snug text-slate-400">
                               {it.model} · {it.spec}
                             </div>
+                            {anchor && (
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] tabular-nums text-slate-500">
+                                <span>
+                                  近12月均价{' '}
+                                  <strong className="font-medium text-slate-700">
+                                    {formatCurrency(anchor.avgUnitPrice)}
+                                  </strong>
+                                </span>
+                                <span>
+                                  历史底价{' '}
+                                  <strong className="font-medium text-slate-700">
+                                    {formatCurrency(anchor.minUnitPrice)}
+                                  </strong>
+                                </span>
+                              </div>
+                            )}
                           </td>
                           <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-700">
                             {line.qty} {it.unit}
@@ -784,7 +885,21 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                             {line.isGift ? (
                               <span className="font-medium text-[#B45309]">¥0</span>
                             ) : (
-                              formatCurrency(line.salesUnitPrice)
+                              <div className="flex flex-col items-end gap-0.5">
+                                <span>{formatCurrency(line.salesUnitPrice)}</span>
+                                {belowFloorPct > 0 && (
+                                  <span
+                                    className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                      belowFloorPct >= 5
+                                        ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                                        : 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
+                                    }`}
+                                  >
+                                    <TrendingDown className="h-2.5 w-2.5" />
+                                    低于历史底价 {belowFloorPct.toFixed(1)}%
+                                  </span>
+                                )}
+                              </div>
                             )}
                           </td>
                           <td className="whitespace-nowrap px-1.5 py-2 text-right font-semibold tabular-nums text-[#1D46B8]">
@@ -860,7 +975,10 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
               >
                 {/* 手机端上游采购与批复扁平列表 */}
                 <div className="divide-y divide-[#EDF2F7] md:hidden">
-                  {bundle.purchaseLines.map((pl) => (
+                  {bundle.purchaseLines.map((pl, plIdx) => {
+                    const validUntil = resolveVoucherValidUntil(pl, plIdx);
+                    const daysLeft = validUntil ? diffCalendarDays(validUntil) : null;
+                    return (
                     <div key={pl.id} className="space-y-2 px-3.5 py-3">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
@@ -877,6 +995,27 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                               </span>
                             )}
                           </div>
+                          {validUntil && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] tabular-nums text-slate-500">
+                              <span>批文有效至 {validUntil}</span>
+                              {daysLeft !== null && daysLeft <= 7 && (
+                                <span
+                                  className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                                    daysLeft <= 0
+                                      ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                                      : 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
+                                  }`}
+                                >
+                                  <Clock className="h-2.5 w-2.5" />
+                                  {daysLeft < 0
+                                    ? `已过期 ${Math.abs(daysLeft)} 天`
+                                    : daysLeft === 0
+                                    ? '今日到期'
+                                    : `剩 ${daysLeft} 天到期`}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <div className="shrink-0">
                           {API_MODE === 'remote' ? (
@@ -919,7 +1058,8 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                         </div>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* 平板与桌面端完整表格 */}
@@ -932,11 +1072,14 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                         <th className="hidden whitespace-nowrap px-2 py-2 lg:table-cell">采购账期</th>
                         <th className="whitespace-nowrap px-2 py-2 text-right">采购折扣</th>
                         <th className="whitespace-nowrap px-2 py-2 text-right">采购金额</th>
-                        <th className="whitespace-nowrap py-2 pl-2 pr-3 text-right">原厂批复</th>
+                        <th className="whitespace-nowrap py-2 pl-2 pr-3 text-right">原厂批复 / 有效期</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {bundle.purchaseLines.map((pl) => (
+                      {bundle.purchaseLines.map((pl, plIdx) => {
+                        const validUntil = resolveVoucherValidUntil(pl, plIdx);
+                        const daysLeft = validUntil ? diffCalendarDays(validUntil) : null;
+                        return (
                         <tr key={pl.id} className="oa-row">
                           <td className="py-2.5 pl-4 pr-2.5 font-semibold text-slate-900">
                             <div>{pl.supplierName}</div>
@@ -968,18 +1111,42 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                             {Number.isFinite(pl.purchaseAmount) ? formatCurrency(pl.purchaseAmount) : '—'}
                           </td>
                           <td className="whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right">
-                            {API_MODE === 'remote' ? <PriceVoucherCell line={pl} /> : (
-                            <button
-                              type="button"
-                              onClick={() => setPreviewLine(pl)}
-                              className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white"
-                            >
-                              <Eye className="h-3 w-3" />
-                              {pl.vendorApprovalNo || '查看凭证'}
-                            </button>)}
+                            <div className="flex flex-col items-end gap-1">
+                              {API_MODE === 'remote' ? <PriceVoucherCell line={pl} /> : (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewLine(pl)}
+                                className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white"
+                              >
+                                <Eye className="h-3 w-3" />
+                                {pl.vendorApprovalNo || '查看凭证'}
+                              </button>)}
+                              {validUntil && (
+                                <div className="flex items-center justify-end gap-1.5 text-[10.5px] tabular-nums text-slate-500">
+                                  <span>有效至 {validUntil}</span>
+                                  {daysLeft !== null && daysLeft <= 7 && (
+                                    <span
+                                      className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                                        daysLeft <= 0
+                                          ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                                          : 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
+                                      }`}
+                                    >
+                                      <Clock className="h-2.5 w-2.5" />
+                                      {daysLeft < 0
+                                        ? `已过期 ${Math.abs(daysLeft)} 天`
+                                        : daysLeft === 0
+                                        ? '今日到期'
+                                        : `剩 ${daysLeft} 天到期`}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1095,7 +1262,8 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                           <strong className="tabular-nums text-[#2356D8]">
                             {previewLine.purchaseDiscountRate.toFixed(1)}%
                           </strong>{' '}
-                          供货，下单编号 {previewLine.customOrderNo || 'PO-202612'}，有效期至 2027-01-31。
+                          供货，下单编号 {previewLine.customOrderNo || 'PO-202612'}，有效期至{' '}
+                          {resolveVoucherValidUntil(previewLine, 0) || '—'}。
                         </div>
                       </div>
                       <div className="pointer-events-none absolute bottom-3 right-4 -rotate-6 rounded border-2 border-[#0F8A5F]/70 px-2 py-0.5 text-[10px] font-bold tracking-wider text-[#0F8A5F]">

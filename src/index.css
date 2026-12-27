@@ -60,6 +60,7 @@
   }
 }
 
+body, input, select, textarea, button,
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
@@ -1965,23 +1966,35 @@
   }
 }
 
-/* 企业级 A4 规范打印样式：自动隐藏导航/遮罩/按钮，解锁滚动并防止单据断行 */
+/* 企业级 A4 规范打印样式：自动隐藏导航/遮罩/按钮，表格跨页保留表头并防止单据断行 */
 @media print {
   @page {
     size: A4 portrait;
     margin: 12mm;
   }
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
   html,
   body,
-  #root {
+  #root,
+  .oa-dvh-screen,
+  .oa-min-dvh-screen {
     height: auto !important;
+    min-height: auto !important;
     overflow: visible !important;
     background: #ffffff !important;
     color: #0f172a !important;
   }
   header,
   aside,
+  nav,
+  footer,
   .no-print,
+  .oa-print-hide,
+  .oa-glass-tabbar,
+  button:not(.print-keep),
   [data-overlay-backdrop='true'] {
     display: none !important;
   }
@@ -1991,16 +2004,33 @@
     height: auto !important;
     max-height: none !important;
     max-width: none !important;
+    width: 100% !important;
     overflow: visible !important;
     box-shadow: none !important;
     border: none !important;
   }
+  table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+  }
+  thead,
   .oa-table thead {
-    display: table-header-group;
+    display: table-header-group !important;
     position: static !important;
   }
+  tfoot,
+  .oa-table tfoot {
+    display: table-footer-group !important;
+  }
+  tr,
   .oa-table tr,
-  .ax-card {
-    break-inside: avoid;
+  .ax-card,
+  .print-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  .print-page-break {
+    break-before: page !important;
+    page-break-before: always !important;
   }
 }

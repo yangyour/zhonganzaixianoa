@@ -1364,6 +1364,7 @@ async function requestCustomerJson<T>(
       signal: controller.signal,
     });
 
+    if (getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
     if (response.status === 401) {
       setAuthToken(null);
       window.dispatchEvent(new CustomEvent('oa:auth-expired'));
@@ -1656,7 +1657,32 @@ export async function promoteToIronTriangle(
   }
 }
 
+export interface PublicSeaPolicy {
+  tier: string;
+  enabled: boolean;
+  maxUnfollowedDays: number;
+  warnBeforeDays: number;
+  cooldownDays: number;
+}
+
+async function publicSeaPolicies(items?: PublicSeaPolicy[], signal?: AbortSignal) {
+  return (await request<PublicSeaPolicy[]>('/admin/crm/public-sea-policies',
+    items ? { method: 'PUT', body: JSON.stringify({ items }), signal } : { signal })).data;
+}
+
+async function listPublicSea(signal: AbortSignal): Promise<RemoteCustomerRecord[]> {
+  type SeaRow = Pick<CustomerDirectoryItem, 'id' | 'code' | 'name' | 'tier' | 'unfollowedDays'> & { industry: string };
+  const { data } = await request<SeaRow[]>('/customers/public-sea', { signal });
+  return data.map(row => directoryItemToCustomerRecord({
+    ...row, industry1: row.industry, creditCode: '', salesOwner: '公海', salesDept: '',
+    ownerManager: '', ownerResigned: false, activeStatus: '低活跃', activityLabel: '公海',
+    canViewDetail: false, masked: true,
+  }));
+}
+
 export const customerApi = {
+  publicSeaPolicies,
+  listPublicSea,
   searchCustomerDirectory,
   checkCustomerDuplicate,
   listScopedCustomers,

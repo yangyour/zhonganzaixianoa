@@ -1,3 +1,4 @@
+import { checkLeadCollision } from '@/services/api/salesUpgrade.api';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Input, Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -5,11 +6,14 @@ import {
   AlertTriangle,
   Building2,
   CheckCircle2,
+  ChevronDown,
+  ClipboardPaste,
   FileText,
   Loader2,
   Plus,
   SearchCheck,
   Send,
+  Sparkles,
   Trash2,
   UploadCloud,
   Users,
@@ -30,6 +34,7 @@ import {
   registerCustomerCreditCode,
   type QixinBusinessInfo,
 } from '@/services/api/customer.api';
+import { parseLicenseText } from '@/services/api/financeWorkspace.api';
 import { getTodayStr } from '@/utils/date';
 import type { CustomerClaimRequest, CustomerRecord } from '@/types/oa';
 
@@ -99,6 +104,9 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
     text: string;
   } | null>(null);
   const [qixinLoading, setQixinLoading] = useState(false);
+  const [licensePasteOpen, setLicensePasteOpen] = useState(false);
+  const [licenseRawText, setLicenseRawText] = useState('');
+  const [licenseParsing, setLicenseParsing] = useState(false);
 
   const [isListed, setIsListed] = useState<'是' | '否' | undefined>(isRemoteApiMode() ? undefined : '是');
   const [source, setSource] = useState(sourceOptions[0] || '原厂生态协同');
@@ -195,6 +203,19 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
     [name, creditCode, collisionPool]
   );
 
+  const [similar, setSimilar] = useState<Awaited<ReturnType<typeof checkLeadCollision>>>([]);
+  useEffect(() => {
+    setSimilar([]);
+    if (!open || !isRemoteApiMode() || name.trim().length < 2 || collision) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void checkLeadCollision(name.trim(), normalizeCreditCode(creditCode), controller.signal)
+        .then(rows => { if (!controller.signal.aborted) setSimilar(rows); })
+        .catch(() => { /* 没有线索查看权限时仍保留客户名录精确查重。 */ });
+    }, 350);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [open, name, creditCode, Boolean(collision)]);
+
   const collisionOwnerEmp = !isRemoteApiMode() && collision ? empMap.get(collision.customer.salesOwner) : undefined;
   const collisionOwner = collision?.customer as (CustomerRecord & { ownerId?: string; ownerResigned?: boolean; followStatus?: string }) | undefined;
   const collisionIsMine = !!collisionOwner && (isRemoteApiMode()
@@ -241,6 +262,8 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
     setCreditCode('');
     setQixinMeta(null);
     setQixinFeedback(null);
+    setLicensePasteOpen(false);
+    setLicenseRawText('');
     setAddress('');
     if (isRemoteApiMode()) {
       setScale('');
@@ -325,6 +348,42 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
       }
     } finally {
       if (!controller.signal.aborted) setQixinLoading(false);
+    }
+  };
+
+  const handleParseLicenseText = async () => {
+    if (!licenseRawText.trim()) {
+      pushToast('请先粘贴企业工商或营业执照文本', 'warning');
+      return;
+    }
+    setLicenseParsing(true);
+    try {
+      const res = await parseLicenseText(licenseRawText);
+      const info = res.data;
+      if (!info.name && !info.creditCode && !info.address) {
+        pushToast('未提取到企业名称或信用代码，请核对粘贴内容', 'warning');
+        return;
+      }
+      if (info.name) setName(info.name);
+      if (info.shortName) setShortName(info.shortName);
+      if (info.creditCode) setCreditCode(normalizeCreditCode(info.creditCode));
+      if (info.address) setAddress(info.address);
+      if (info.industry1 && INDUSTRY_OPTIONS.includes(info.industry1)) setIndustry1(info.industry1);
+      if (info.scale && SCALE_OPTIONS.includes(info.scale)) setScale(info.scale);
+      setQixinMeta({
+        name: info.name,
+        creditCode: info.creditCode,
+        address: info.address,
+        legalRepresentative: info.legalRep || undefined,
+        registeredCapital: info.registeredCapital || undefined,
+        establishedDate: info.establishedDate || undefined,
+      });
+      setQixinFeedback({ type: 'success', text: '已从粘贴文本识别并回填工商资料' });
+      setLicensePasteOpen(false);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '识别工商文本失败', 'error');
+    } finally {
+      setLicenseParsing(false);
     }
   };
 
@@ -572,23 +631,89 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -4 }}
                     transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                    className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/75 px-3 py-1.5 text-[11.5px] text-amber-800"
+                    className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/75 px-3 py-1.5 text-[11.5px] text-amber-800"
                   >
                     <span className="inline-flex items-center gap-1.5 font-medium">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
                       <span>{qixinFeedback.text}</span>
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setQixinFeedback(null)}
-                      aria-label="关闭提示"
-                      className="shrink-0 text-amber-600 transition hover:text-amber-900"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setLicensePasteOpen(true)}
+                        className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#EEF3FF]"
+                      >
+                        粘贴文本识别
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQixinFeedback(null)}
+                        aria-label="关闭提示"
+                        className="shrink-0 text-amber-600 transition hover:text-amber-900"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </motion.div>
                 )}
               </AnimatePresence>
+
+              {/* 零依赖折叠工商/执照文本一键识别 */}
+              <div className="mt-2">
+                <button
+                  type="button"
+                  onClick={() => setLicensePasteOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#2356D8] transition hover:text-[#1B44B0]"
+                >
+                  <ClipboardPaste className="h-3.5 w-3.5" />
+                  <span>粘贴工商/执照文本一键识别</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${licensePasteOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                <AnimatePresence initial={false}>
+                  {licensePasteOpen && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className="overflow-hidden"
+                    >
+                      <div className="mt-2 space-y-2 rounded-xl border border-[#DCE3EE] bg-[#F7F9FC] p-3">
+                        <Input.TextArea
+                          rows={3}
+                          value={licenseRawText}
+                          onChange={(e) => setLicenseRawText(e.target.value)}
+                          placeholder="粘贴企查查/天眼查/营业执照文本（含企业全称、18位信用代码、住所、法定代表人等）"
+                        />
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setLicenseRawText('')}
+                            className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+                          >
+                            清空
+                          </button>
+                          <button
+                            type="button"
+                            disabled={licenseParsing || !licenseRawText.trim()}
+                            onClick={() => void handleParseLicenseText()}
+                            className="oa-btn-brand h-7 px-3 text-[11px] disabled:opacity-45"
+                          >
+                            {licenseParsing ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3 w-3" />
+                            )}
+                            <span>{licenseParsing ? '识别中...' : '一键识别并回填'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             </div>
 
             <div>
@@ -649,6 +774,13 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               />
             </div>
 
+            {!collision && similar.length > 0 && (
+              <div className="space-y-1 border-t border-[#EDF2F7] py-2 text-xs text-amber-700">
+                {similar.slice(0, 3).map(hit => <div key={hit.type + hit.id}>
+                  可能重复 · {hit.companyName}{hit.ownerName && ` · ${hit.ownerName}`}
+                </div>)}
+              </div>
+            )}
             {/* 唯一信用代码 / 名称防撞单提示与划转引导 */}
             {collision && (
               <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs sm:col-span-2 lg:col-span-3">

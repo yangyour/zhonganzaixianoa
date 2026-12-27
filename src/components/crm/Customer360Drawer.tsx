@@ -9,13 +9,22 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
+  FileDown,
   FileText,
+  HeartPulse,
   Plus,
+  ReceiptText,
   ShieldAlert,
   Star,
   Target,
   Trash2,
 } from 'lucide-react';
+import {
+  computeCustomerHealth,
+  downloadAnnualServiceReportPdf,
+  extractCustomerTaxBilling,
+} from '@/services/api/portalRenewUpgrade.api';
 import type { EChartsOption } from 'echarts';
 import { Drawer } from '@/components/common/Drawer';
 import {
@@ -189,6 +198,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
   const [ironPreSalesDraft, setIronPreSalesDraft] = useState('');
   const [ironAfterSalesDraft, setIronAfterSalesDraft] = useState('');
   const [ironNoteDraft, setIronNoteDraft] = useState(ADMISSION_OPTIONS[0].value);
+  const [downloadingAnnualReport, setDownloadingAnnualReport] = useState(false);
 
   const storeCustomer: CustomerRecord | null = useMemo(
     () => customers.find((c) => c.id === customerId) || null,
@@ -952,6 +962,46 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
   };
 
   const customerCodeDisplay = customer.code || customer.id.toUpperCase();
+  const healthInfo = computeCustomerHealth(customer, {
+    activeRenewalUrgentCount: relatedRenewals.filter((r) => (r.daysToExpiry ?? 99) <= 30).length,
+  });
+  const taxBilling = extractCustomerTaxBilling(customer, creditCode);
+
+  const handleDownloadAnnualReport = async () => {
+    if (downloadingAnnualReport) return;
+    setDownloadingAnnualReport(true);
+    try {
+      const res = await downloadAnnualServiceReportPdf(customer.id, {
+        customerName: customer.name,
+        customerCode: customerCodeDisplay,
+        salesOwner: customer.salesOwner,
+        tier: tierLabel,
+        healthScore: healthInfo.score,
+        serviceCount: summary.serviceCount,
+        serviceHours: summary.serviceHours,
+        assetCount: relatedAssets.length,
+      });
+      pushToast(`已生成并下载《${res.data.filename}》`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '年度服务报告生成失败', 'warning');
+    } finally {
+      setDownloadingAnnualReport(false);
+    }
+  };
+
+  const handleCopyBillingInfo = () => {
+    const lines = [
+      `企业名称：${customer.name}`,
+      `纳税人识别号：${taxBilling.taxNo || '待补充'}`,
+      `开户银行：${taxBilling.bankName || '待补充'}`,
+      `银行账号：${taxBilling.bankAccount || '待补充'}`,
+      `开票电话：${taxBilling.billingPhone || '待补充'}`,
+      `开票地址：${taxBilling.billingAddress || '待补充'}`,
+      `收票邮箱：${taxBilling.invoiceEmail || '待补充'}`,
+    ];
+    navigator.clipboard?.writeText(lines.join('\n')).catch(() => {});
+    pushToast('已复制全部财税开票资料', 'info');
+  };
 
   return (
     <>
@@ -975,6 +1025,15 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
         headerExtra={
           isDesktop ? (
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={downloadingAnnualReport}
+                onClick={handleDownloadAnnualReport}
+                className="oa-btn-ghost h-7 px-2.5 text-[11px] disabled:opacity-50"
+              >
+                <FileDown className="h-3.5 w-3.5 text-[#2356D8]" />
+                {downloadingAnnualReport ? '生成中...' : '生成年度服务报告'}
+              </button>
               {canDispatchService && (
                 <button
                   type="button"
@@ -1061,6 +1120,18 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                   </span>
                 )}
                 <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ring-1 ring-inset ${
+                    healthInfo.tone === 'emerald'
+                      ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
+                      : healthInfo.tone === 'amber'
+                      ? 'bg-amber-50 text-[#B45309] ring-amber-200'
+                      : 'bg-rose-50 text-[#DC2626] ring-rose-200'
+                  }`}
+                >
+                  <HeartPulse className="h-3 w-3" />
+                  健康度 {healthInfo.score} · {healthInfo.level}
+                </span>
+                <span
                   className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
                     (customer.unfollowedDays || 0) > 15
                       ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
@@ -1085,8 +1156,17 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
             </div>
 
             {/* 手机与平板竖屏（<1024px）快捷动作条：避免挤占抽屉顶栏标题空间 */}
-            {!isDesktop && (canDispatchService || ironTriangleEnabled || erpEnabled) && (
+            {!isDesktop && (
               <div className="flex flex-wrap items-center gap-1.5 border-t border-[#EDF2F7] pt-2.5">
+                <button
+                  type="button"
+                  disabled={downloadingAnnualReport}
+                  onClick={handleDownloadAnnualReport}
+                  className="oa-btn-ghost h-8 px-2.5 text-xs disabled:opacity-50"
+                >
+                  <FileDown className="h-3.5 w-3.5 text-[#2356D8]" />
+                  {downloadingAnnualReport ? '生成中...' : '年度服务报告'}
+                </button>
                 {canDispatchService && (
                   <button
                     type="button"
@@ -1405,6 +1485,114 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                           </div>
                           <div className="mt-0.5 break-words text-slate-700 sm:mt-0 sm:inline">
                             {customer.address || '—'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* 客户健康度评分（0~100）与财税开票资料双卡 */}
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+                        <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 sm:p-4 md:col-span-5">
+                          <div className="flex items-center justify-between gap-2 border-b border-[#EDF2F7] pb-2.5">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                              <HeartPulse className="h-3.5 w-3.5 text-[#2356D8]" />
+                              客户健康度
+                            </span>
+                            <div className="flex items-baseline gap-1.5 tabular-nums">
+                              <span
+                                className={`text-lg font-bold leading-none ${
+                                  healthInfo.tone === 'emerald'
+                                    ? 'text-[#0F8A5F]'
+                                    : healthInfo.tone === 'amber'
+                                    ? 'text-[#D97706]'
+                                    : 'text-[#DC2626]'
+                                }`}
+                              >
+                                {healthInfo.score}
+                              </span>
+                              <span className="text-[11px] text-slate-400">/ 100</span>
+                            </div>
+                          </div>
+                          <div className="mt-3 space-y-2.5">
+                            {healthInfo.factors.map((f) => {
+                              const pct = Math.round((f.score / f.max) * 100);
+                              return (
+                                <div key={f.label} className="space-y-1">
+                                  <div className="flex items-center justify-between text-[11px]">
+                                    <span className="font-medium text-slate-700">{f.label}</span>
+                                    <span className="tabular-nums text-slate-500">
+                                      {f.note} · <strong className="text-slate-800">{f.score}/{f.max}</strong>
+                                    </span>
+                                  </div>
+                                  <div className="h-1.5 overflow-hidden rounded-full bg-[#EDF2F7]">
+                                    <div
+                                      className={`h-full rounded-full transition-all ${
+                                        pct >= 80
+                                          ? 'bg-[#0F8A5F]'
+                                          : pct >= 55
+                                          ? 'bg-[#2356D8]'
+                                          : 'bg-[#D97706]'
+                                      }`}
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 sm:p-4 md:col-span-7">
+                          <div className="flex items-center justify-between gap-2 border-b border-[#EDF2F7] pb-2.5">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                              <ReceiptText className="h-3.5 w-3.5 text-[#2356D8]" />
+                              财税开票资料
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleCopyBillingInfo}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#2356D8] transition hover:bg-[#EEF3FF]"
+                            >
+                              <Copy className="h-3 w-3" />
+                              一键复制
+                            </button>
+                          </div>
+                          <div className="mt-2.5 grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-2">
+                            <div className="min-w-0">
+                              <div className="text-[11px] text-slate-400">纳税人识别号</div>
+                              <div className="mt-0.5 break-all font-mono font-medium text-slate-800 tabular-nums">
+                                {taxBilling.taxNo || '待补充'}
+                              </div>
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[11px] text-slate-400">开户银行</div>
+                              <div className="mt-0.5 truncate font-medium text-slate-800">
+                                {taxBilling.bankName || '待补充'}
+                              </div>
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[11px] text-slate-400">银行账号</div>
+                              <div className="mt-0.5 break-all font-mono font-medium text-slate-800 tabular-nums">
+                                {taxBilling.bankAccount || '待补充'}
+                              </div>
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[11px] text-slate-400">开票电话</div>
+                              <div className="mt-0.5 font-mono font-medium text-slate-800 tabular-nums">
+                                {taxBilling.billingPhone || '待补充'}
+                              </div>
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[11px] text-slate-400">收票邮箱</div>
+                              <div className="mt-0.5 truncate font-mono text-slate-700">
+                                {taxBilling.invoiceEmail || '待补充'}
+                              </div>
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[11px] text-slate-400">开票地址</div>
+                              <div className="mt-0.5 truncate text-slate-700" title={taxBilling.billingAddress}>
+                                {taxBilling.billingAddress || '待补充'}
+                              </div>
+                            </div>
                           </div>
                         </div>
                       </div>

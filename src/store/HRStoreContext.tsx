@@ -10,7 +10,7 @@ import {
   calcAvgCompetency,
 } from '@/mock/hrSeedData';
 import { isRemoteApiMode } from '@/services/api/auth.api';
-import { getAuthToken } from '@/services/http';
+import { getAuthToken, request } from '@/services/http';
 import {
   canManageCompensation,
   canViewEmployeeSalary,
@@ -87,6 +87,17 @@ export interface EmployeeLiveOaMetrics {
   onsiteDays: number;
   contributionPoints: number;
   competencyComposite: number;
+}
+
+interface RemoteEmployeeOaMetric {
+  clientCount: number;
+  channelCount: number;
+  projectCount: number;
+  signedWan: number;
+  presalesProjects: number;
+  deliveryCount: number;
+  ticketCount: number;
+  onsiteDays: number;
 }
 
 interface HRStoreValue extends HrPersistedState {
@@ -277,6 +288,8 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [drawerEmpId, setDrawerEmpId] = useState<string | null>(null);
   const [serverCanManageCompensation, setServerCanManageCompensation] = useState<boolean | null>(null);
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
+  const [remoteOaMetrics, setRemoteOaMetrics] = useState<Record<string, RemoteEmployeeOaMetric>>({});
+  const oaMetricsAbortRef = useRef<AbortController | null>(null);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -294,6 +307,36 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   );
 
   const hrEnabled = editionReady && isFeatureEnabled('hr.core');
+  const fetchRemoteOaMetrics = useCallback(() => {
+    if (!isRemoteApiMode() || !hrEnabled || !user?.id || !hasValidRemoteAuthToken() || isLoginRoute()) {
+      oaMetricsAbortRef.current?.abort();
+      oaMetricsAbortRef.current = null;
+      setRemoteOaMetrics({});
+      return;
+    }
+    oaMetricsAbortRef.current?.abort();
+    const controller = new AbortController();
+    oaMetricsAbortRef.current = controller;
+    void request<Record<string, RemoteEmployeeOaMetric>>('/hr/employees/oa-metrics', {
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const data = res.data;
+        if (data && typeof data === 'object' && !Array.isArray(data)) {
+          setRemoteOaMetrics(data);
+        }
+      })
+      .catch(() => {
+        // 接口未就绪或 404 时平滑降级，零报错
+      })
+      .finally(() => {
+        if (oaMetricsAbortRef.current === controller) {
+          oaMetricsAbortRef.current = null;
+        }
+      });
+  }, [hrEnabled, user?.id]);
+
   const refreshHrView = useCallback(
     (_view: HrViewKey, force = false) => {
       if (!isRemoteApiMode() || !hrEnabled || !user?.id || !hasValidRemoteAuthToken() || isLoginRoute()) return;
@@ -302,6 +345,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       const controller = new AbortController();
       activeSyncAbortRef.current = controller;
       setSyncStatus('loading');
+      fetchRemoteOaMetrics();
       void hrApi.bootstrapHrState(undefined, controller.signal, user)
         .then((res) => {
           if (controller.signal.aborted) return;
@@ -323,7 +367,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           if (activeSyncAbortRef.current === controller) activeSyncAbortRef.current = null;
         });
     },
-    [user, hrEnabled]
+    [user, hrEnabled, fetchRemoteOaMetrics]
   );
 
   useEffect(() => {
@@ -332,6 +376,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       setServerCanManageCompensation(null);
       setCurrentUserRole(null);
       setDrawerEmpId(null);
+      setRemoteOaMetrics({});
       setSyncStatus(editionReady ? 'ready' : 'loading');
       return;
     }
@@ -339,6 +384,8 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     return () => {
       activeSyncAbortRef.current?.abort();
       activeSyncAbortRef.current = null;
+      oaMetricsAbortRef.current?.abort();
+      oaMetricsAbortRef.current = null;
     };
   }, [refreshHrView, hrEnabled, editionReady]);
 
@@ -381,6 +428,34 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
   const getLiveOaMetrics = useCallback(
     (emp: HrEmployeeArchive): EmployeeLiveOaMetrics => {
+      const contributionPoints = emp.contributions
+        .filter((r) => r.year === new Date().getFullYear())
+        .reduce((s, c) => s + c.points, 0);
+      const avgFive = calcAvgCompetency(emp.competencyScores);
+      const bonusFromContrib = Math.min(8, Math.round(contributionPoints / 10));
+      const competencyComposite = Math.min(99, avgFive + bonusFromContrib);
+
+      const remoteMetric = isRemoteApiMode()
+        ? remoteOaMetrics[emp.id] ??
+          (emp.username ? remoteOaMetrics[emp.username] : undefined) ??
+          remoteOaMetrics[emp.name]
+        : undefined;
+
+      if (remoteMetric) {
+        return {
+          clientCount: Number(remoteMetric.clientCount) || 0,
+          channelCount: Number(remoteMetric.channelCount) || 0,
+          projectCount: Number(remoteMetric.projectCount) || 0,
+          signedWan: Number((Number(remoteMetric.signedWan) || 0).toFixed(1)),
+          presalesProjects: Number(remoteMetric.presalesProjects) || 0,
+          deliveryCount: Number(remoteMetric.deliveryCount) || 0,
+          ticketCount: Number(remoteMetric.ticketCount) || 0,
+          onsiteDays: Number(remoteMetric.onsiteDays) || 0,
+          contributionPoints,
+          competencyComposite,
+        };
+      }
+
       const n = emp.name;
       const clientCount = customers.filter(
         (c) => c.salesOwner === n || c.preSalesOwner === n || c.afterSalesOwner === n
@@ -415,11 +490,6 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           ? 14
           : 3;
 
-      const contributionPoints = emp.contributions.filter((r) => r.year === new Date().getFullYear()).reduce((s, c) => s + c.points, 0);
-      const avgFive = calcAvgCompetency(emp.competencyScores);
-      const bonusFromContrib = Math.min(8, Math.round(contributionPoints / 10));
-      const competencyComposite = Math.min(99, avgFive + bonusFromContrib);
-
       return {
         clientCount,
         channelCount,
@@ -433,7 +503,18 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         competencyComposite,
       };
     },
-    [customers, channels, projects, salesContracts, deliveries, tickets400, mspTickets, dailyReports, state.attendanceList]
+    [
+      remoteOaMetrics,
+      customers,
+      channels,
+      projects,
+      salesContracts,
+      deliveries,
+      tickets400,
+      mspTickets,
+      dailyReports,
+      state.attendanceList,
+    ]
   );
 
   const addEmployee = useCallback(

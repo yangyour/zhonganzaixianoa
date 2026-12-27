@@ -114,6 +114,7 @@ export interface EquipmentLineItem {
 }
 
 export interface PurchasePaymentLine {
+  validUntil?: string;
   id: string;
   supplierName: string;
   supplierContact: string;

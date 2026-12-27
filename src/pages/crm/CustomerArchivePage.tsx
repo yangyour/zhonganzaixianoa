@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Input, Select, Switch, Tooltip } from 'antd';
@@ -8,6 +9,7 @@ import {
   Check,
   Clock,
   Eye,
+  HeartPulse,
   History,
   Lock,
   Plus,
@@ -19,6 +21,10 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import {
+  claimPublicSeaCustomer,
+  computeCustomerHealth,
+} from '@/services/api/portalRenewUpgrade.api';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
@@ -82,6 +88,8 @@ type ArchiveClaim = Omit<CustomerClaimRequest, 'status'> & {
   canReview?: boolean;
 };
 
+type ArchiveScopeTab = CustomerDirectoryScope | 'publicSea';
+
 export const CustomerArchivePage: React.FC = () => {
   const { user } = useOAStore();
   // 切换账号时一并清除申请、审批意见和未提交的交接选择。
@@ -115,11 +123,17 @@ const CustomerArchiveContent: React.FC = () => {
       user?.role?.includes('总监')
   );
 
-  const [scopeTab, setScopeTab] = useState<CustomerDirectoryScope>('all');
+  const [scopeTab, setScopeTab] = useState<ArchiveScopeTab>('all');
+  const [claimingCustomerId, setClaimingCustomerId] = useState<string | null>(null);
   const [deptFilter, setDeptFilter] = useState<string>('全部部门');
   const [ownerFilter, setOwnerFilter] = useState<string>('全部负责人');
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
-  const [keyword, setKeyword] = useState('');
+  const [searchParams] = useSearchParams();
+  const [keyword, setKeyword] = useState(searchParams.get('q') || '');
+  useEffect(() => {
+    const query = searchParams.get('q');
+    if (query !== null) setKeyword(query);
+  }, [searchParams]);
   const debouncedKeyword = useDebouncedValue(keyword, 220);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const archiveAdvFilterCount =
@@ -304,9 +318,29 @@ const CustomerArchiveContent: React.FC = () => {
     return () => controller.abort();
   }, [user?.id, meName, reloadSeq, canViewRecord]);
 
+  const [seaRows, setSeaRows] = useState<RemoteCustomerRecord[]>([]);
+  useEffect(() => {
+    if (!remote) return;
+    const controller = new AbortController();
+    void customerApi.listPublicSea(controller.signal).then(rows => {
+      if (!controller.signal.aborted) setSeaRows(rows);
+    }).catch(() => {
+      if (!controller.signal.aborted) {
+        setSeaRows([]);
+        pushToast('公海客户读取失败', 'warning');
+      }
+    });
+    return () => controller.abort();
+  }, [remote, reloadSeq]);
+  const seaIds = useMemo(() => new Set(seaRows.map(row => row.id)), [seaRows]);
+
   // remote 模式下按筛选条件实时调用 GET /api/v1/customers/directory
   useEffect(() => {
     const controller = new AbortController();
+    if (scopeTab === 'publicSea') {
+      setRemoteFilteredRows(null);
+      return;
+    }
     void customerApi
       .searchCustomerDirectory(
         {
@@ -371,6 +405,15 @@ const CustomerArchiveContent: React.FC = () => {
     c.followStatus === '待跟进' ||
     isResignedOwner(c.salesOwner);
 
+  const isPublicSeaCustomer = (c: RemoteCustomerRecord) =>
+    remote ? seaIds.has(c.id) : !c.salesOwner ||
+    c.salesOwner === '未分配' ||
+    c.salesOwner === '公海' ||
+    isResignedOwner(c.salesOwner) ||
+    (c.unfollowedDays ?? 0) >= 45 ||
+    c.lifecycleStatus === '沉默' ||
+    c.lifecycleStatus === '流失';
+
   const canViewArchiveCustomer = (c: RemoteCustomerRecord): boolean => {
     if (remote) return remoteScopedIds?.has(c.id) ?? false;
     if (user?.isAdmin) return true;
@@ -430,16 +473,22 @@ const CustomerArchiveContent: React.FC = () => {
     const mine = archiveCustomers.filter((c) => owned(c)).length;
     const others = archiveCustomers.filter((c) => !owned(c)).length;
     const needHandover = archiveCustomers.filter((c) => isDormant(c)).length;
+    const publicSea = remote ? seaRows.length : archiveCustomers.filter((c) => isPublicSeaCustomer(c)).length;
     const pendingClaims = effectiveClaimRequests.filter((r) => r.status === '待审批').length;
-    return { total: archiveCustomers.length, mine, others, needHandover, pendingClaims };
-  }, [archiveCustomers, meName, effectiveClaimRequests, empMap]);
+    return { total: archiveCustomers.length, mine, others, needHandover, publicSea, pendingClaims };
+  }, [archiveCustomers, meName, effectiveClaimRequests, empMap, seaRows]);
 
   const filtered = useMemo(() => {
+    if (remote && scopeTab === 'publicSea') {
+      const query = keyword.trim().toLowerCase();
+      return seaRows.filter(c => `${c.name} ${c.code} ${c.industry1}`.toLowerCase().includes(query));
+    }
     const kw = keyword.trim().toLowerCase();
     const localFiltered = archiveCustomers.filter((c) => {
       if (scopeTab === 'mine' && !owned(c)) return false;
       if (scopeTab === 'others' && owned(c)) return false;
       if (scopeTab === 'pendingHandover' && !isDormant(c)) return false;
+      if (scopeTab === 'publicSea' && !isPublicSeaCustomer(c)) return false;
 
       if (deptFilter !== '全部部门' && getCustomerDept(c) !== deptFilter) return false;
       if (ownerFilter !== '全部负责人' && c.salesOwner !== ownerFilter) return false;
@@ -457,6 +506,9 @@ const CustomerArchiveContent: React.FC = () => {
     });
 
     if (remoteFilteredRows !== null) {
+      if (scopeTab === 'publicSea') {
+        return remoteFilteredRows.filter((c) => isPublicSeaCustomer(c));
+      }
       // 若用户输入尚在防抖中或按负责人/沉默态筛选，确保结果与真实库实时一致
       if (keyword.trim() !== debouncedKeyword.trim()) {
         return localFiltered;
@@ -473,6 +525,7 @@ const CustomerArchiveContent: React.FC = () => {
   }, [
     archiveCustomers,
     remoteFilteredRows,
+    seaRows,
     scopeTab,
     meName,
     deptFilter,
@@ -493,6 +546,37 @@ const CustomerArchiveContent: React.FC = () => {
     setClaimTarget(c);
     setClaimReasonType(isResignedOwner(c.salesOwner) ? '原负责人长期未跟进' : '已有关键人关系');
     setClaimDesc('');
+  };
+
+  const handleOneClickPublicSeaClaim = async (c: RemoteCustomerRecord) => {
+    if (claimingCustomerId) return;
+    if (!meName) {
+      pushToast('未获取到当前登录人信息', 'warning');
+      return;
+    }
+    setClaimingCustomerId(c.id);
+    try {
+      const res = await claimPublicSeaCustomer(c.id, meName);
+      if (!remote) {
+        handoverCustomers({
+          customerIds: [c.id],
+          fromOwner: c.salesOwner || '公海',
+          toOwner: meName,
+          reasonType: '主管统筹调整',
+          syncActiveProjects: true,
+          remark: '公海客户池一键认领',
+        });
+      }
+      pushToast(
+        res.message || `已认领「${c.shortName || c.name}」至本人名下`,
+        'success'
+      );
+      setReloadSeq((n) => n + 1);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '认领失败，请稍后重试', 'warning');
+    } finally {
+      setClaimingCustomerId(null);
+    }
   };
 
   const openHandoverForSingle = (c: CustomerRecord) => {
@@ -908,17 +992,18 @@ const CustomerArchiveContent: React.FC = () => {
         </div>
 
         {/* 手机端第二行：归属范围等宽铺满 */}
-        <div className="flex md:hidden">
+        <div className="flex overflow-x-auto no-scrollbar md:hidden">
           <SegmentedTabs
             layoutId="cus-archive-scope-m"
             value={scopeTab}
-            onChange={(v) => setScopeTab(v as CustomerDirectoryScope)}
-            className="w-full justify-between !flex-nowrap [&>button]:flex-1 [&>button]:!px-1.5"
+            onChange={(v) => setScopeTab(v as ArchiveScopeTab)}
+            className="w-max min-w-full justify-between !flex-nowrap [&>button]:flex-1 [&>button]:!px-1.5"
             options={[
               { value: 'all', label: '全公司', count: stats.total },
               { value: 'mine', label: '我负责', count: stats.mine },
               { value: 'others', label: '他人', count: stats.others },
               { value: 'pendingHandover', label: '待交接', count: stats.needHandover },
+              { value: 'publicSea', label: '公海池', count: stats.publicSea },
             ]}
           />
         </div>
@@ -1013,13 +1098,14 @@ const CustomerArchiveContent: React.FC = () => {
           <SegmentedTabs
             layoutId="cus-archive-scope"
             value={scopeTab}
-            onChange={(v) => setScopeTab(v as CustomerDirectoryScope)}
+            onChange={(v) => setScopeTab(v as ArchiveScopeTab)}
             className="!flex-nowrap [&>button]:!px-1.5 xl:[&>button]:!px-2"
             options={[
               { value: 'all', label: '全公司', count: stats.total },
               { value: 'mine', label: '我负责', count: stats.mine },
               { value: 'others', label: '他人', count: stats.others },
               { value: 'pendingHandover', label: '待交接', count: stats.needHandover },
+              { value: 'publicSea', label: '公海池', count: stats.publicSea },
             ]}
           />
           <Select
@@ -1179,6 +1265,8 @@ const CustomerArchiveContent: React.FC = () => {
                   ).length;
               const pendingReq = pendingClaimMap.get(c.id);
               const isSelected = selectedIds.includes(c.id);
+              const health = computeCustomerHealth(c);
+              const inPublicSea = isPublicSeaCustomer(c);
 
               return (
                 <div
@@ -1217,6 +1305,20 @@ const CustomerArchiveContent: React.FC = () => {
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-400">
                           {canViewDetail && c.isIronTriangle && <IronTriangleBadge compact />}
                           {canViewDetail && c.isMspClient && <MspBadge compact />}
+                          {(canViewDetail || inPublicSea) && (
+                            <span
+                              className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                health.tone === 'emerald'
+                                  ? 'bg-emerald-50 text-[#0F8A5F]'
+                                  : health.tone === 'amber'
+                                  ? 'bg-amber-50 text-[#B45309]'
+                                  : 'bg-rose-50 text-[#DC2626]'
+                              }`}
+                            >
+                              <HeartPulse className="h-2.5 w-2.5" />
+                              {health.score}
+                            </span>
+                          )}
                           {(() => {
                             const masked = maskCreditCode(creditCode, canViewDetail);
                             return masked && masked !== '—' && masked !== '-' ? (
@@ -1320,7 +1422,17 @@ const CustomerArchiveContent: React.FC = () => {
                           360°
                         </button>
                       )}
-                      {pendingReq ? (
+                      {inPublicSea && !isMine ? (
+                        <button
+                          type="button"
+                          disabled={claimingCustomerId === c.id}
+                          onClick={() => void handleOneClickPublicSeaClaim(c)}
+                          className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#2356D8] px-2.5 text-[11.5px] font-semibold text-white active:bg-[#1B44B0] disabled:opacity-50"
+                        >
+                          <UserCheck className="h-3.5 w-3.5" />
+                          {claimingCustomerId === c.id ? '认领中...' : '一键认领'}
+                        </button>
+                      ) : pendingReq ? (
                         <button
                           type="button"
                           onClick={() => {
@@ -1415,6 +1527,8 @@ const CustomerArchiveContent: React.FC = () => {
                         (p) => p.customerName === c.name && p.projectStatus === '跟单中'
                       ).length;
                   const pendingReq = pendingClaimMap.get(c.id);
+                  const health = computeCustomerHealth(c);
+                  const inPublicSea = isPublicSeaCustomer(c);
 
                   return (
                     <tr
@@ -1498,21 +1612,39 @@ const CustomerArchiveContent: React.FC = () => {
                       </td>
 
                       <td className="hidden whitespace-nowrap px-2 py-2.5 lg:table-cell">
-                        {resigned ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200">
-                            <UserMinus className="h-3 w-3" />
-                            待交接
-                          </span>
-                        ) : unfollowed >= 30 ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#B45309] ring-1 ring-inset ring-amber-200">
-                            <Clock className="h-3 w-3" />
-                            沉默 {unfollowed}天
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200">
-                            {c.activeStatus || '活跃跟进'}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          {resigned ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200">
+                              <UserMinus className="h-3 w-3" />
+                              待交接
+                            </span>
+                          ) : unfollowed >= 30 ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#B45309] ring-1 ring-inset ring-amber-200">
+                              <Clock className="h-3 w-3" />
+                              沉默 {unfollowed}天
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200">
+                              {c.activeStatus || '活跃跟进'}
+                            </span>
+                          )}
+                          {(canViewDetail || inPublicSea) && (
+                            <Tooltip title={`客户健康度 ${health.score}/100（${health.level}）`}>
+                              <span
+                                className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums ring-1 ring-inset ${
+                                  health.tone === 'emerald'
+                                    ? 'bg-emerald-50/70 text-[#0F8A5F] ring-emerald-200/80'
+                                    : health.tone === 'amber'
+                                    ? 'bg-amber-50/70 text-[#B45309] ring-amber-200/80'
+                                    : 'bg-rose-50/70 text-[#DC2626] ring-rose-200/80'
+                                }`}
+                              >
+                                <HeartPulse className="h-2.5 w-2.5" />
+                                {health.score}
+                              </span>
+                            </Tooltip>
+                          )}
+                        </div>
                       </td>
 
                       <td className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell">
@@ -1583,7 +1715,17 @@ const CustomerArchiveContent: React.FC = () => {
                             </button>
                           )}
 
-                          {pendingReq ? (
+                          {inPublicSea && !isMine ? (
+                            <button
+                              type="button"
+                              disabled={claimingCustomerId === c.id}
+                              onClick={() => void handleOneClickPublicSeaClaim(c)}
+                              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#2356D8] px-2.5 text-[11px] font-semibold text-white transition hover:bg-[#1B44B0] disabled:opacity-50"
+                            >
+                              <UserCheck className="h-3 w-3 shrink-0" />
+                              <span>{claimingCustomerId === c.id ? '认领中...' : '一键认领'}</span>
+                            </button>
+                          ) : pendingReq ? (
                             <button
                               type="button"
                               onClick={() => {

@@ -1,0 +1,1305 @@
+import { INITIAL_CUSTOMER_ASSETS } from '@/mock/enhancedSeedData';
+import {
+  COMMERCE_API_ENDPOINTS,
+  computeWarrantyEndDate,
+  createPurchaseOrder,
+  generateIdempotencyKey,
+  normalizePurchaseOrderRow,
+  parseSnCodes,
+  type ApiCallResult,
+} from '@/services/api/commerce.api';
+import { API_MODE, downloadBlob, getAuthToken, API_BASE_URL, request } from '@/services/http';
+import type { ContractExecRecord, CustomerAssetItem, HubRow } from '@/types/oa';
+import { getNowMinuteStr, getTodayStr } from '@/utils/date';
+
+export type FulfillmentMode =
+  | 'warehouse'
+  | 'direct_ship'
+  | 'software_license'
+  | 'pure_service';
+
+export type ContractTemplateMode = 'standard' | 'party_a_custom';
+export type ClausePreset = 'hardware' | 'software' | 'service';
+
+export type MilestoneTriggerEvent =
+  | 'on_sign'
+  | 'on_full_outbound'
+  | 'on_pmp_initial'
+  | 'on_pmp_final'
+  | 'on_warranty_end';
+
+export type MilestoneStatus =
+  | 'pending_trigger'
+  | 'triggered_due'
+  | 'overdue'
+  | 'settled';
+
+export interface LegalChecklistState {
+  liabilityCap: boolean;
+  ipOwnership: boolean;
+  paymentTerms: boolean;
+  disputeJurisdiction: boolean;
+}
+
+export interface SalesContractLineItem {
+  id: string;
+  brand: string;
+  productId?: string;
+  productName: string;
+  model?: string;
+  spec?: string;
+  unit?: string;
+  qty: number;
+  unitPrice: number;
+  costPrice?: number;
+  taxRate?: number;
+  warrantyMonths?: number;
+  purchasedQty: number;
+  deliveredQty: number;
+}
+
+export interface DirectShipPayload {
+  purchaseOrderId?: string;
+  vendorDeliveryNo: string;
+  snCodes?: string[];
+  warrantyYears: number;
+  remark?: string;
+  idempotencyKey?: string;
+  customerName?: string;
+  contractCode?: string;
+  brand?: string;
+  productName?: string;
+  operator?: string;
+}
+
+export interface DirectShipResult {
+  record: ContractExecRecord;
+  vendorDeliveryNo: string;
+  warrantyYears: number;
+  serviceStart: string;
+  serviceEnd: string;
+  syncedAssets: Omit<CustomerAssetItem, 'id'>[];
+}
+
+export interface LicenseDeliverPayload {
+  brand: string;
+  productName: string;
+  licenseKey: string;
+  dongleNo?: string;
+  seatCount: number;
+  serviceStart: string;
+  warrantyYears: number;
+  remark?: string;
+  idempotencyKey?: string;
+  customerName?: string;
+  contractCode?: string;
+  operator?: string;
+}
+
+export interface LicenseDeliverResult {
+  record: ContractExecRecord;
+  licenseKey: string;
+  dongleNo?: string;
+  seatCount: number;
+  serviceStart: string;
+  serviceEnd: string;
+  syncedAsset: Omit<CustomerAssetItem, 'id'>;
+}
+
+export interface ValidateOutboundSnsPayload {
+  contractId: string;
+  snCodes: string[];
+}
+
+export interface ValidateOutboundSnsResult {
+  valid: string[];
+  duplicatesInBatch: string[];
+  alreadyInAssets: string[];
+}
+
+export interface SplitPurchaseGroupItemInput {
+  salesItemId: string;
+  qty: number;
+  unitCost: number;
+  productName?: string;
+  brand?: string;
+}
+
+export interface SplitPurchaseGroupInput {
+  supplierId: string;
+  supplierName?: string;
+  expiryDate?: string;
+  items: SplitPurchaseGroupItemInput[];
+}
+
+export interface SplitPurchasePayload {
+  groups: SplitPurchaseGroupInput[];
+  idempotencyKey?: string;
+  contractCode?: string;
+  contractTitle?: string;
+  owner?: string;
+}
+
+export interface SplitPurchaseResult {
+  createdOrders: HubRow[];
+  updatedItems: SalesContractLineItem[];
+}
+
+export interface CountersignedArchiveResult {
+  contractId: string;
+  fileKey: string;
+  fileName: string;
+  uploadedAt: string;
+  legalChecklist: LegalChecklistState;
+  previewUrl?: string;
+}
+
+export interface ContractMilestoneItem {
+  id: string;
+  contractId: string;
+  seqNo: number;
+  stageName: string;
+  ratioPct: number;
+  plannedAmount: number;
+  triggerEvent: MilestoneTriggerEvent;
+  graceDays: number;
+  triggeredAt?: string;
+  dueDate?: string;
+  verifiedAmount: number;
+  status: MilestoneStatus;
+  updatedAt?: string;
+}
+
+export interface SaveMilestoneItemInput {
+  seqNo: number;
+  stageName: string;
+  ratioPct: number;
+  plannedAmount: number;
+  triggerEvent: MilestoneTriggerEvent;
+  graceDays: number;
+}
+
+export interface ContractUpgradeProfile {
+  fulfillmentMode: FulfillmentMode;
+  contractTemplateMode: ContractTemplateMode;
+  clausePreset: ClausePreset;
+  legalChecklist: LegalChecklistState;
+  countersignedPdfKey?: string;
+  countersignedFileName?: string;
+  countersignedUploadedAt?: string;
+  lineItems?: SalesContractLineItem[];
+  directShipRecords?: ContractExecRecord[];
+  licenseRecords?: ContractExecRecord[];
+  splitOrders?: HubRow[];
+}
+
+export const FULFILLMENT_MODE_META: Record<
+  FulfillmentMode,
+  { label: string; shortLabel: string; badgeTone: string }
+> = {
+  warehouse: {
+    label: '硬件实物仓配',
+    shortLabel: '硬件仓配',
+    badgeTone: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]',
+  },
+  direct_ship: {
+    label: '原厂总代直发',
+    shortLabel: '原厂直发',
+    badgeTone: 'bg-cyan-50 text-[#0E7490] ring-cyan-200',
+  },
+  software_license: {
+    label: '软件授权 / 云订阅',
+    shortLabel: '软件授权',
+    badgeTone: 'bg-indigo-50 text-[#4338CA] ring-indigo-200',
+  },
+  pure_service: {
+    label: '纯自研技服',
+    shortLabel: '纯技服',
+    badgeTone: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200',
+  },
+};
+
+export const MILESTONE_TRIGGER_LABELS: Record<MilestoneTriggerEvent, string> = {
+  on_sign: '签约生效',
+  on_full_outbound: '全部出库/直发',
+  on_pmp_initial: '项目初验',
+  on_pmp_final: '项目终验',
+  on_warranty_end: '质保到期',
+};
+
+export const DEFAULT_LEGAL_CHECKLIST: LegalChecklistState = {
+  liabilityCap: false,
+  ipOwnership: false,
+  paymentTerms: false,
+  disputeJurisdiction: false,
+};
+
+export const COMMERCE_UPGRADE_ENDPOINTS = {
+  directShip: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/direct-ship`,
+  licenseDeliver: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/license-deliver`,
+  validateSns: '/commerce/outbound/validate-sns',
+  splitPurchases: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/split-purchases`,
+  customArchive: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/custom-archive`,
+  customArchiveDownload: (id: string) =>
+    `/commerce/sales-contracts/${encodeURIComponent(id)}/custom-archive/download`,
+  milestones: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/milestones`,
+  triggerMilestone: (id: string, seq: number) =>
+    `/commerce/sales-contracts/${encodeURIComponent(id)}/milestones/${seq}/trigger`,
+} as const;
+
+const PROFILE_STORAGE_KEY = 'zhonganoa_contract_upgrade_profiles_v1';
+const MILESTONE_STORAGE_KEY = 'zhonganoa_contract_milestones_v1';
+const RECORDED_SN_STORAGE_KEY = 'zhonganoa_recorded_sns_v1';
+const mockPdfBlobs = new Map<string, { blob: Blob; fileName: string }>();
+
+function readJsonMap<T>(key: string): Record<string, T> {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, T>;
+  } catch {
+    return {};
+  }
+}
+
+function writeJsonMap<T>(key: string, data: Record<string, T>): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(data));
+  } catch {
+    // 忽略受限环境存储异常
+  }
+}
+
+function readRecordedSns(): Set<string> {
+  const set = new Set<string>(
+    INITIAL_CUSTOMER_ASSETS.map((a) => a.snCode.trim().toUpperCase()).filter(Boolean)
+  );
+  try {
+    const raw = localStorage.getItem(RECORDED_SN_STORAGE_KEY);
+    if (raw) {
+      const list = JSON.parse(raw) as string[];
+      list.forEach((s) => set.add(s.trim().toUpperCase()));
+    }
+  } catch {
+    // ignore
+  }
+  return set;
+}
+
+export function rememberRecordedSns(sns: string[]): void {
+  if (!sns.length) return;
+  try {
+    const raw = localStorage.getItem(RECORDED_SN_STORAGE_KEY);
+    const prev = raw ? (JSON.parse(raw) as string[]) : [];
+    const next = Array.from(new Set([...prev, ...sns.map((s) => s.trim().toUpperCase())]));
+    localStorage.setItem(RECORDED_SN_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+}
+
+export function addDaysToIso(dateStr: string, days: number): string {
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr : getTodayStr();
+  const [y, m, d] = base.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function diffDaysFromToday(targetDate?: string): number | null {
+  if (!targetDate || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) return null;
+  const [ty, tm, td] = targetDate.split('-').map(Number);
+  const [ny, nm, nd] = getTodayStr().split('-').map(Number);
+  const tMs = new Date(ty, tm - 1, td).getTime();
+  const nMs = new Date(ny, nm - 1, nd).getTime();
+  return Math.round((tMs - nMs) / 86400000);
+}
+
+/** 按比例精确到分（0.01元）切分金额，确保分期金额之和 100% 等于总额 */
+export function splitAmountByRatiosCents(totalAmount: number, ratios: number[]): number[] {
+  const safeTotalCents = Math.max(0, Math.round((Number(totalAmount) || 0) * 100));
+  if (ratios.length === 0) return [];
+  const results: number[] = [];
+  let allocated = 0;
+  for (let i = 0; i < ratios.length; i += 1) {
+    if (i === ratios.length - 1) {
+      results.push(Math.max(0, safeTotalCents - allocated) / 100);
+    } else {
+      const cents = Math.round((safeTotalCents * ratios[i]) / 100);
+      allocated += cents;
+      results.push(cents / 100);
+    }
+  }
+  return results;
+}
+
+export type MilestonePresetKey = 'full_term' | 'split_5_5' | 'split_3_6_1' | 'split_3_4_2_1';
+
+export const MILESTONE_PRESETS: Array<{
+  key: MilestonePresetKey;
+  label: string;
+  stages: Array<{
+    stageName: string;
+    ratioPct: number;
+    triggerEvent: MilestoneTriggerEvent;
+    graceDays: number;
+  }>;
+}> = [
+  {
+    key: 'full_term',
+    label: '全款账期',
+    stages: [{ stageName: '全款账期结算', ratioPct: 100, triggerEvent: 'on_full_outbound', graceDays: 30 }],
+  },
+  {
+    key: 'split_5_5',
+    label: '5-5 首尾款',
+    stages: [
+      { stageName: '签约预付款', ratioPct: 50, triggerEvent: 'on_sign', graceDays: 7 },
+      { stageName: '终验尾款', ratioPct: 50, triggerEvent: 'on_pmp_final', graceDays: 15 },
+    ],
+  },
+  {
+    key: 'split_3_6_1',
+    label: '3-6-1 标准三期',
+    stages: [
+      { stageName: '签约预付款', ratioPct: 30, triggerEvent: 'on_sign', graceDays: 7 },
+      { stageName: '到货交付款', ratioPct: 60, triggerEvent: 'on_full_outbound', graceDays: 15 },
+      { stageName: '质保尾款', ratioPct: 10, triggerEvent: 'on_warranty_end', graceDays: 30 },
+    ],
+  },
+  {
+    key: 'split_3_4_2_1',
+    label: '3-4-2-1 集成四期',
+    stages: [
+      { stageName: '签约预付款', ratioPct: 30, triggerEvent: 'on_sign', graceDays: 7 },
+      { stageName: '到货进度款', ratioPct: 40, triggerEvent: 'on_full_outbound', graceDays: 15 },
+      { stageName: '终验结算款', ratioPct: 20, triggerEvent: 'on_pmp_final', graceDays: 15 },
+      { stageName: '质保尾款', ratioPct: 10, triggerEvent: 'on_warranty_end', graceDays: 30 },
+    ],
+  },
+];
+
+export function buildMilestonePresetItems(
+  presetKey: MilestonePresetKey,
+  totalAmount: number,
+  paymentTermDays?: number
+): SaveMilestoneItemInput[] {
+  const preset = MILESTONE_PRESETS.find((p) => p.key === presetKey) || MILESTONE_PRESETS[3];
+  const amounts = splitAmountByRatiosCents(
+    totalAmount,
+    preset.stages.map((s) => s.ratioPct)
+  );
+  return preset.stages.map((s, idx) => ({
+    seqNo: idx + 1,
+    stageName: s.stageName,
+    ratioPct: s.ratioPct,
+    plannedAmount: amounts[idx] ?? 0,
+    triggerEvent: s.triggerEvent,
+    graceDays:
+      presetKey === 'full_term' && paymentTermDays && paymentTermDays > 0
+        ? paymentTermDays
+        : s.graceDays,
+  }));
+}
+
+export function inferFulfillmentMode(contract: HubRow | null | undefined): FulfillmentMode {
+  if (!contract) return 'warehouse';
+  const ext = contract as HubRow & { fulfillmentMode?: string; fulfillment_mode?: string };
+  const raw = ext.fulfillmentMode || ext.fulfillment_mode;
+  if (raw === 'warehouse' || raw === 'direct_ship' || raw === 'software_license' || raw === 'pure_service') {
+    return raw;
+  }
+  const text = `${contract.title || ''} ${contract.extra || ''} ${contract.serviceType || ''}`;
+  if (/授权|订阅|License|SaaS|云服务|IP-guard/i.test(text)) return 'software_license';
+  if (/直发|原厂直送|总代直发/i.test(text)) return 'direct_ship';
+  if (/纯技服|安全运维|渗透测试|重保|驻场服务|年度维保/i.test(text) && !/防火墙|交换机|硬件|设备/.test(text)) {
+    return 'pure_service';
+  }
+  return 'warehouse';
+}
+
+export function resolveContractProfile(contract: HubRow | null | undefined): ContractUpgradeProfile {
+  const fallbackMode = inferFulfillmentMode(contract);
+  const ext = contract as (HubRow & {
+    contractTemplateMode?: ContractTemplateMode;
+    clausePreset?: ClausePreset;
+    countersignedPdfKey?: string;
+    legalChecklist?: Partial<LegalChecklistState>;
+  }) | null | undefined;
+  const saved = API_MODE !== 'remote' && contract?.id ? readJsonMap<Partial<ContractUpgradeProfile>>(PROFILE_STORAGE_KEY)[contract.id] : undefined;
+  return {
+    fulfillmentMode: saved?.fulfillmentMode || fallbackMode,
+    contractTemplateMode: saved?.contractTemplateMode || ext?.contractTemplateMode || 'standard',
+    clausePreset:
+      saved?.clausePreset ||
+      ext?.clausePreset ||
+      (fallbackMode === 'software_license'
+        ? 'software'
+        : fallbackMode === 'pure_service'
+        ? 'service'
+        : 'hardware'),
+    legalChecklist: {
+      ...DEFAULT_LEGAL_CHECKLIST,
+      ...(ext?.legalChecklist || {}),
+      ...(saved?.legalChecklist || {}),
+    },
+    countersignedPdfKey: saved?.countersignedPdfKey || ext?.countersignedPdfKey,
+    countersignedFileName: saved?.countersignedFileName,
+    countersignedUploadedAt: saved?.countersignedUploadedAt,
+    lineItems: saved?.lineItems,
+    directShipRecords: saved?.directShipRecords || [],
+    licenseRecords: saved?.licenseRecords || [],
+    splitOrders: saved?.splitOrders || [],
+  };
+}
+
+export function saveContractProfile(
+  contractId: string,
+  patch: Partial<ContractUpgradeProfile>
+): ContractUpgradeProfile {
+  const map = readJsonMap<ContractUpgradeProfile>(PROFILE_STORAGE_KEY);
+  const prev = map[contractId] || {
+    fulfillmentMode: 'warehouse' as FulfillmentMode,
+    contractTemplateMode: 'standard' as ContractTemplateMode,
+    clausePreset: 'hardware' as ClausePreset,
+    legalChecklist: { ...DEFAULT_LEGAL_CHECKLIST },
+  };
+  const next: ContractUpgradeProfile = {
+    ...prev,
+    ...patch,
+    legalChecklist: {
+      ...prev.legalChecklist,
+      ...(patch.legalChecklist || {}),
+    },
+  };
+  map[contractId] = next;
+  writeJsonMap(PROFILE_STORAGE_KEY, map);
+  return next;
+}
+
+/** 构造销售合同明细行（优先用后端明细或本地保存明细，否则按合同主信息推导可拆单明细） */
+export function deriveContractLineItems(
+  contract: HubRow,
+  remoteItems?: Array<Record<string, unknown>>
+): SalesContractLineItem[] {
+  const profile = resolveContractProfile(contract);
+  if (profile.lineItems && profile.lineItems.length > 0) {
+    return profile.lineItems;
+  }
+  if (remoteItems && remoteItems.length > 0) {
+    return remoteItems.map((it, idx) => {
+      const qty = Math.max(1, Number(it.quantity ?? it.qty) || 1);
+      const unitPrice = Math.max(0, Number(it.unitPrice ?? it.unit_price) || 0);
+      const costPrice = Number(it.costPrice ?? it.cost_price ?? 0);
+      return {
+        id: String(it.id || `${contract.id}-item-${idx + 1}`),
+        brand: String(it.brand || contract.brand || '深信服'),
+        productId: it.productId ? String(it.productId) : undefined,
+        productName: String(it.productName ?? it.product_name ?? `${contract.title} 明细 ${idx + 1}`),
+        model: it.model ? String(it.model) : undefined,
+        spec: it.spec ? String(it.spec) : undefined,
+        unit: String(it.unit || '台'),
+        qty,
+        unitPrice,
+        costPrice,
+        purchasedQty: Math.max(0, Number(it.purchasedQty ?? it.purchased_qty) || 0),
+        deliveredQty: Math.max(0, Number(it.deliveredQty ?? it.delivered_qty) || 0),
+      };
+    });
+  }
+
+  if (API_MODE === 'remote') return [];
+  const total = Math.max(10000, Number(contract.amount) || 100000);
+  const primaryBrand = contract.brand || '深信服';
+  const secondaryBrand = primaryBrand === '华为' ? '深信服' : '华为';
+  const mainCost = Math.round(total * 0.45 * 100) / 100;
+  const subCost = Math.round(total * 0.24 * 100) / 100;
+  return [
+    {
+      id: `${contract.id}-line-1`,
+      brand: primaryBrand,
+      productName: `${primaryBrand} 核心安全网关设备`,
+      model: primaryBrand === '华为' ? 'USG6635E' : 'AF-1000-FH',
+      unit: '台',
+      qty: 2,
+      unitPrice: Math.round((total * 0.65) / 2),
+      costPrice: Math.round((mainCost / 2) * 100) / 100,
+      purchasedQty: contract.linkedPurchaseCode ? 1 : 0,
+      deliveredQty: 0,
+    },
+    {
+      id: `${contract.id}-line-2`,
+      brand: secondaryBrand,
+      productName: `${secondaryBrand} 汇聚交换与终端组件`,
+      model: secondaryBrand === '华为' ? 'S5735-L48T4X' : 'aTrust-200',
+      unit: '套',
+      qty: 3,
+      unitPrice: Math.round((total * 0.35) / 3),
+      costPrice: Math.round((subCost / 3) * 100) / 100,
+      purchasedQty: 0,
+      deliveredQty: 0,
+    },
+  ];
+}
+
+function normalizeMilestoneItem(raw: Record<string, unknown>, contractId: string, idx: number): ContractMilestoneItem {
+  const plannedAmount = Number(raw.plannedAmount ?? raw.planned_amount ?? 0);
+  const verifiedAmount = Number(raw.verifiedAmount ?? raw.verified_amount ?? 0);
+  const dueDate = raw.dueDate || raw.due_date ? String(raw.dueDate ?? raw.due_date).slice(0, 10) : undefined;
+  const triggeredAt =
+    raw.triggeredAt || raw.triggered_at ? String(raw.triggeredAt ?? raw.triggered_at).slice(0, 10) : undefined;
+  let status = String(raw.status || '') as MilestoneStatus;
+  if (!['pending_trigger', 'triggered_due', 'overdue', 'settled'].includes(status)) {
+    if (plannedAmount > 0 && verifiedAmount >= plannedAmount - 0.005) {
+      status = 'settled';
+    } else if (!triggeredAt) {
+      status = 'pending_trigger';
+    } else {
+      const rem = diffDaysFromToday(dueDate);
+      status = rem !== null && rem < 0 ? 'overdue' : 'triggered_due';
+    }
+  }
+  return {
+    id: String(raw.id || `${contractId}-ms-${idx + 1}`),
+    contractId: String(raw.contractId ?? raw.contract_id ?? contractId),
+    seqNo: Number(raw.seqNo ?? raw.seq_no ?? idx + 1),
+    stageName: String(raw.stageName ?? raw.stage_name ?? `第 ${idx + 1} 期`),
+    ratioPct: Number(raw.ratioPct ?? raw.ratio_pct ?? 0),
+    plannedAmount,
+    triggerEvent: (raw.triggerEvent ?? raw.trigger_event ?? 'on_sign') as MilestoneTriggerEvent,
+    graceDays: Number(raw.graceDays ?? raw.grace_days ?? 7),
+    triggeredAt,
+    dueDate,
+    verifiedAmount,
+    status,
+    updatedAt: raw.updatedAt ? String(raw.updatedAt) : undefined,
+  };
+}
+
+function reconcileMockMilestones(
+  items: ContractMilestoneItem[],
+  receivedAmount = 0
+): ContractMilestoneItem[] {
+  let remainingCents = Math.max(0, Math.round(receivedAmount * 100));
+  return items.map((item) => {
+    const plannedCents = Math.max(0, Math.round(item.plannedAmount * 100));
+    const verifiedCents = Math.min(plannedCents, remainingCents);
+    remainingCents = Math.max(0, remainingCents - verifiedCents);
+    const verifiedAmount = verifiedCents / 100;
+    let status: MilestoneStatus = 'pending_trigger';
+    if (plannedCents > 0 && verifiedCents >= plannedCents) {
+      status = 'settled';
+    } else if (item.triggeredAt || item.triggerEvent === 'on_sign') {
+      const triggeredAt = item.triggeredAt || getTodayStr();
+      const dueDate = item.dueDate || addDaysToIso(triggeredAt, item.graceDays);
+      const diff = diffDaysFromToday(dueDate);
+      status = diff !== null && diff < 0 ? 'overdue' : 'triggered_due';
+      return { ...item, triggeredAt, dueDate, verifiedAmount, status };
+    }
+    return { ...item, verifiedAmount, status };
+  });
+}
+
+/* ============================================================================
+ * 1. 四态履约交付 API（原厂直发 / 软件授权 / 出库 SN 批量校验）
+ * ========================================================================== */
+
+export async function directShipContract(
+  contractId: string,
+  payload: DirectShipPayload
+): Promise<ApiCallResult<DirectShipResult>> {
+  const key = payload.idempotencyKey || generateIdempotencyKey('dship');
+  const today = getTodayStr();
+  const warrantyYears = Math.max(1, Math.min(10, Math.round(Number(payload.warrantyYears) || 3)));
+  const serviceEnd = computeWarrantyEndDate(today, warrantyYears);
+  const snCodes = (payload.snCodes || []).map((s) => s.trim()).filter(Boolean);
+
+  if (API_MODE === 'remote') {
+    const res = await request<Record<string, unknown>>(
+      COMMERCE_UPGRADE_ENDPOINTS.directShip(contractId),
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': key },
+        body: JSON.stringify({
+          purchaseOrderId: payload.purchaseOrderId || undefined,
+          vendorDeliveryNo: payload.vendorDeliveryNo.trim(),
+          snCodes: snCodes.length ? snCodes : undefined,
+          warrantyYears,
+          remark: payload.remark?.trim() || undefined,
+          idempotencyKey: key,
+        }),
+      }
+    );
+    const data = res.data || {};
+    const record: ContractExecRecord = (data.record as ContractExecRecord) || {
+      id: String(data.id || `ds-${Date.now()}`),
+      kind: 'outbound',
+      code: String(data.docNo || `ZF-${Date.now().toString().slice(-6)}`),
+      date: today,
+      snCodes,
+      remark: `原厂直发 · 送货单 ${payload.vendorDeliveryNo.trim()} · 维保 ${warrantyYears} 年`,
+      operator: payload.operator || '系统操作',
+    };
+    return {
+      data: {
+        record,
+        vendorDeliveryNo: payload.vendorDeliveryNo.trim(),
+        warrantyYears,
+        serviceStart: today,
+        serviceEnd,
+        syncedAssets: (data.syncedAssets as Omit<CustomerAssetItem, 'id'>[]) || [],
+      },
+      source: 'remote',
+    };
+  }
+
+  const record: ContractExecRecord = {
+    id: `ds-${Date.now()}`,
+    kind: 'outbound',
+    code: `ZF-${Date.now().toString().slice(-6)}`,
+    date: today,
+    snCodes: snCodes.length ? snCodes : undefined,
+    remark: [
+      '原厂总代直发签收',
+      `送货单 ${payload.vendorDeliveryNo.trim()}`,
+      `维保 ${warrantyYears} 年（至 ${serviceEnd}）`,
+      payload.remark?.trim() || '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    operator: payload.operator || '林婉晴',
+  };
+  const syncedAssets: Omit<CustomerAssetItem, 'id'>[] = snCodes.map((sn) => ({
+    customerName: payload.customerName || '客户单位',
+    brand: payload.brand || '华为',
+    productName: (payload.productName || payload.contractCode || '原厂直发设备').slice(0, 28),
+    spec: `原厂直发 · ${warrantyYears}年质保`,
+    snCode: sn,
+    gatewayId: `DS-${sn.slice(-6)}`,
+    qty: 1,
+    serviceStart: today,
+    serviceEnd,
+    contractCode: payload.contractCode || '',
+    status: '在使用',
+  }));
+  rememberRecordedSns(snCodes);
+  const prof = resolveContractProfile({ id: contractId } as HubRow);
+  saveContractProfile(contractId, {
+    fulfillmentMode: 'direct_ship',
+    directShipRecords: [record, ...(prof.directShipRecords || [])],
+  });
+  return {
+    data: {
+      record,
+      vendorDeliveryNo: payload.vendorDeliveryNo.trim(),
+      warrantyYears,
+      serviceStart: today,
+      serviceEnd,
+      syncedAssets,
+    },
+    source: 'mock',
+  };
+}
+
+export async function deliverSoftwareLicense(
+  contractId: string,
+  payload: LicenseDeliverPayload
+): Promise<ApiCallResult<LicenseDeliverResult>> {
+  const key = payload.idempotencyKey || generateIdempotencyKey('lic');
+  const serviceStart = payload.serviceStart || getTodayStr();
+  const warrantyYears = Math.max(1, Math.min(10, Math.round(Number(payload.warrantyYears) || 1)));
+  const serviceEnd = computeWarrantyEndDate(serviceStart, warrantyYears);
+  const seatCount = Math.max(1, Math.round(Number(payload.seatCount) || 1));
+
+  if (API_MODE === 'remote') {
+    const res = await request<Record<string, unknown>>(
+      COMMERCE_UPGRADE_ENDPOINTS.licenseDeliver(contractId),
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': key },
+        body: JSON.stringify({
+          brand: payload.brand.trim(),
+          productName: payload.productName.trim(),
+          licenseKey: payload.licenseKey.trim(),
+          dongleNo: payload.dongleNo?.trim() || undefined,
+          seatCount,
+          serviceStart,
+          warrantyYears,
+          remark: payload.remark?.trim() || undefined,
+          idempotencyKey: key,
+        }),
+      }
+    );
+    const data = res.data || {};
+    const record: ContractExecRecord = (data.record as ContractExecRecord) || {
+      id: String(data.id || `lic-${Date.now()}`),
+      kind: 'outbound',
+      code: String(data.docNo || `LIC-${Date.now().toString().slice(-6)}`),
+      date: serviceStart,
+      snCodes: [payload.licenseKey.trim()],
+      remark: `软件授权交付 · ${payload.brand} ${payload.productName} · ${seatCount} 点 · 至 ${serviceEnd}`,
+      operator: payload.operator || '系统操作',
+    };
+    const syncedAsset: Omit<CustomerAssetItem, 'id'> = (data.syncedAsset as Omit<CustomerAssetItem, 'id'>) || {
+      customerName: payload.customerName || '客户单位',
+      brand: payload.brand.trim(),
+      productName: payload.productName.trim(),
+      spec: `软件授权 ${seatCount} 点${payload.dongleNo ? ` · 加密狗 ${payload.dongleNo}` : ''}`,
+      snCode: payload.licenseKey.trim(),
+      gatewayId: payload.dongleNo?.trim() || `LIC-${payload.licenseKey.trim().slice(-6)}`,
+      qty: seatCount,
+      serviceStart,
+      serviceEnd,
+      contractCode: payload.contractCode || contractId,
+      status: '在使用',
+    };
+    return {
+      data: {
+        record,
+        licenseKey: payload.licenseKey.trim(),
+        dongleNo: payload.dongleNo?.trim(),
+        seatCount,
+        serviceStart,
+        serviceEnd,
+        syncedAsset,
+      },
+      source: 'remote',
+    };
+  }
+
+  const record: ContractExecRecord = {
+    id: `lic-${Date.now()}`,
+    kind: 'outbound',
+    code: `LIC-${Date.now().toString().slice(-6)}`,
+    date: serviceStart,
+    snCodes: [payload.licenseKey.trim(), ...(payload.dongleNo?.trim() ? [`DONGLE:${payload.dongleNo.trim()}`] : [])],
+    remark: [
+      `软件授权交付 · ${payload.brand.trim()} ${payload.productName.trim()}`,
+      `${seatCount} 终端点`,
+      `有效期 ${serviceStart} ~ ${serviceEnd}`,
+      payload.dongleNo?.trim() ? `加密狗 ${payload.dongleNo.trim()}` : '',
+      payload.remark?.trim() || '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    operator: payload.operator || '林婉晴',
+  };
+  const syncedAsset: Omit<CustomerAssetItem, 'id'> = {
+    customerName: payload.customerName || '客户单位',
+    brand: payload.brand.trim(),
+    productName: payload.productName.trim(),
+    spec: `软件授权 ${seatCount} 点${payload.dongleNo?.trim() ? ` · 加密狗 ${payload.dongleNo.trim()}` : ''}`,
+    snCode: payload.licenseKey.trim(),
+    gatewayId: payload.dongleNo?.trim() || `LIC-${payload.licenseKey.trim().slice(-6)}`,
+    qty: seatCount,
+    serviceStart,
+    serviceEnd,
+    contractCode: payload.contractCode || '',
+    status: '在使用',
+  };
+  rememberRecordedSns([payload.licenseKey.trim()]);
+  const prof = resolveContractProfile({ id: contractId } as HubRow);
+  saveContractProfile(contractId, {
+    fulfillmentMode: 'software_license',
+    licenseRecords: [record, ...(prof.licenseRecords || [])],
+  });
+  return {
+    data: {
+      record,
+      licenseKey: payload.licenseKey.trim(),
+      dongleNo: payload.dongleNo?.trim(),
+      seatCount,
+      serviceStart,
+      serviceEnd,
+      syncedAsset,
+    },
+    source: 'mock',
+  };
+}
+
+export async function validateOutboundSns(
+  payload: ValidateOutboundSnsPayload,
+  signal?: AbortSignal
+): Promise<ApiCallResult<ValidateOutboundSnsResult>> {
+  const cleaned = payload.snCodes.map((s) => s.trim()).filter(Boolean);
+  if (cleaned.length === 0) {
+    return {
+      data: { valid: [], duplicatesInBatch: [], alreadyInAssets: [] },
+      source: API_MODE === 'remote' ? 'remote' : 'mock',
+    };
+  }
+
+  if (API_MODE === 'remote') {
+    const res = await request<ValidateOutboundSnsResult>(COMMERCE_UPGRADE_ENDPOINTS.validateSns, {
+      method: 'POST',
+      signal,
+      body: JSON.stringify({ contractId: payload.contractId, snCodes: cleaned }),
+    });
+    return {
+      data: {
+        valid: res.data?.valid || [],
+        duplicatesInBatch: res.data?.duplicatesInBatch || [],
+        alreadyInAssets: res.data?.alreadyInAssets || [],
+      },
+      source: 'remote',
+    };
+  }
+
+  const seen = new Set<string>();
+  const duplicatesInBatch: string[] = [];
+  const uniqueBatch: string[] = [];
+  cleaned.forEach((sn) => {
+    const upper = sn.toUpperCase();
+    if (seen.has(upper)) {
+      if (!duplicatesInBatch.includes(sn)) duplicatesInBatch.push(sn);
+    } else {
+      seen.add(upper);
+      uniqueBatch.push(sn);
+    }
+  });
+  const assetSet = readRecordedSns();
+  const alreadyInAssets: string[] = [];
+  const valid: string[] = [];
+  uniqueBatch.forEach((sn) => {
+    if (assetSet.has(sn.toUpperCase())) {
+      alreadyInAssets.push(sn);
+    } else {
+      valid.push(sn);
+    }
+  });
+  return {
+    data: { valid, duplicatesInBatch, alreadyInAssets },
+    source: 'mock',
+  };
+}
+
+/* ============================================================================
+ * 2. 1 销拆 N 采（按供应商分组拆出背靠背采购审批单）
+ * ========================================================================== */
+
+export async function splitContractToPurchases(
+  contractId: string,
+  payload: SplitPurchasePayload
+): Promise<ApiCallResult<SplitPurchaseResult>> {
+  const key = payload.idempotencyKey || generateIdempotencyKey('split-po');
+  if (API_MODE === 'remote') {
+    const res = await request<Record<string, unknown>>(
+      COMMERCE_UPGRADE_ENDPOINTS.splitPurchases(contractId),
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': key },
+        body: JSON.stringify({
+          groups: payload.groups.map((g) => ({
+            supplierId: g.supplierId,
+            expiryDate: g.expiryDate || undefined,
+            items: g.items.map((it) => ({
+              salesItemId: it.salesItemId,
+              qty: it.qty,
+              unitCost: it.unitCost,
+            })),
+          })),
+          idempotencyKey: key,
+        }),
+      }
+    );
+    const rawOrders = Array.isArray(res.data?.createdOrders) ? res.data.createdOrders : Array.isArray(res.data)
+      ? res.data
+      : Array.isArray(res.data?.purchaseOrders)
+      ? (res.data.purchaseOrders as unknown[])
+      : Array.isArray(res.data?.orders)
+      ? (res.data.orders as unknown[])
+      : [];
+    return {
+      data: {
+        createdOrders: rawOrders.map((r) => normalizePurchaseOrderRow(r)),
+        updatedItems: Array.isArray(res.data?.updatedItems) ? res.data.updatedItems : [],
+      },
+      source: 'remote',
+    };
+  }
+
+  const today = getTodayStr();
+  const ym = today.slice(0, 7).replace('-', '');
+  const prof = resolveContractProfile({ id: contractId } as HubRow);
+  const currentItems = prof.lineItems || [];
+  const nextItems = currentItems.map((it) => ({ ...it }));
+  const createdOrders: HubRow[] = payload.groups.map((g, idx) => {
+    const amount = g.items.reduce((sum, it) => sum + Math.round(it.qty * it.unitCost * 100), 0) / 100;
+    const brands = Array.from(new Set(g.items.map((i) => i.brand).filter(Boolean))) as string[];
+    g.items.forEach((it) => {
+      const target = nextItems.find((row) => row.id === it.salesItemId);
+      if (target) target.purchasedQty = Math.min(target.qty, target.purchasedQty + it.qty);
+    });
+    return {
+      id: `pc-split-${Date.now()}-${idx + 1}`,
+      code: `CGHT-${ym}-${String(Math.floor(Math.random() * 8000 + 1000) + idx)}`,
+      title: `${payload.contractTitle || payload.contractCode || '销售合同'} · 拆单采购(${idx + 1})`,
+      customer: g.supplierName || g.supplierId,
+      brand: brands[0] || '深信服',
+      owner: payload.owner || '王海燕',
+      amount,
+      receivedAmount: 0,
+      invoiceAmount: 0,
+      status: '待入库',
+      progress: 35,
+      date: today,
+      expiryDate: g.expiryDate || undefined,
+      linkedContractCode: payload.contractCode,
+      erpSynced: false,
+      financeSynced: false,
+      extra: `拆单采购 · 共 ${g.items.reduce((s, i) => s + i.qty, 0)} 件`,
+    };
+  });
+
+  saveContractProfile(contractId, {
+    lineItems: nextItems.length ? nextItems : undefined,
+    splitOrders: [...createdOrders, ...(prof.splitOrders || [])],
+  });
+  return {
+    data: { createdOrders, updatedItems: nextItems },
+    source: 'mock',
+  };
+}
+
+/* ============================================================================
+ * 3. 甲方非标双章定稿 PDF 上传与下载预览
+ * ========================================================================== */
+
+function createMinimalMockPdfBlob(contractId: string, fileName: string): Blob {
+  const safeTitle = `${contractId} ${fileName}`.replace(/[^\x20-\x7E]/g, '_');
+  const content = `%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n4 0 obj << /Length 84 >> stream\nBT /F1 14 Tf 50 760 Td (Countersigned Contract Archive: ${safeTitle}) Tj ET\nendstream endobj\n5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\nxref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000375 00000 n \ntrailer << /Size 6 /Root 1 0 R >>\nstartxref\n445\n%%EOF`;
+  return new Blob([content], { type: 'application/pdf' });
+}
+
+export async function uploadCountersignedPdf(
+  contractId: string,
+  file: File,
+  legalChecklist: LegalChecklistState
+): Promise<ApiCallResult<CountersignedArchiveResult>> {
+  if (!file.size || file.size > 25 * 1024 * 1024) throw new Error('请上传 25 MB 以内的非空 PDF');
+  if (!file.name.toLowerCase().endsWith('.pdf')) {
+    throw new Error('请上传 PDF 格式的双章定稿合同文件');
+  }
+  const uploadedAt = getNowMinuteStr();
+
+  if (API_MODE === 'remote') {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('legalChecklist', JSON.stringify(legalChecklist));
+    const res = await request<Record<string, unknown>>(
+      COMMERCE_UPGRADE_ENDPOINTS.customArchive(contractId),
+      {
+        method: 'POST',
+        body: fd,
+      }
+    );
+    const data = res.data || {};
+    const fileKey = String(data.countersignedPdfKey ?? data.fileKey ?? `custom/${contractId}/${file.name}`);
+    return {
+      data: {
+        contractId,
+        fileKey,
+        fileName: String(data.fileName || file.name),
+        uploadedAt: String(data.uploadedAt || uploadedAt),
+        legalChecklist,
+      },
+      source: 'remote',
+    };
+  }
+
+  mockPdfBlobs.set(contractId, { blob: file, fileName: file.name });
+  const fileKey = `mock/custom-archives/${contractId}/${file.name}`;
+  saveContractProfile(contractId, {
+    contractTemplateMode: 'party_a_custom',
+    legalChecklist,
+    countersignedPdfKey: fileKey,
+    countersignedFileName: file.name,
+    countersignedUploadedAt: uploadedAt,
+  });
+  return {
+    data: {
+      contractId,
+      fileKey,
+      fileName: file.name,
+      uploadedAt,
+      legalChecklist,
+    },
+    source: 'mock',
+  };
+}
+
+export async function downloadCountersignedPdf(
+  contractId: string,
+  fileName = '甲方非标双章定稿合同.pdf'
+): Promise<void> {
+  if (API_MODE === 'remote') {
+    await downloadBlob(COMMERCE_UPGRADE_ENDPOINTS.customArchiveDownload(contractId), fileName);
+    return;
+  }
+  const saved = mockPdfBlobs.get(contractId);
+  const blob = saved?.blob || createMinimalMockPdfBlob(contractId, fileName);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = saved?.fileName || fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export async function openCountersignedPdfPreview(contractId: string): Promise<string> {
+  if (API_MODE === 'remote') {
+    const token = getAuthToken();
+    const res = await fetch(`${API_BASE_URL}${COMMERCE_UPGRADE_ENDPOINTS.customArchiveDownload(contractId)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`预览加载失败 (${res.status})`);
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  }
+  const saved = mockPdfBlobs.get(contractId);
+  const blob = saved?.blob || createMinimalMockPdfBlob(contractId, '双章定稿合同.pdf');
+  return URL.createObjectURL(blob);
+}
+
+/* ============================================================================
+ * 4. 多期收款里程碑（3-4-2-1 精确到分 + 手动触发旁路）
+ * ========================================================================== */
+
+export async function getContractMilestones(
+  contractId: string,
+  options?: { totalAmount?: number; receivedAmount?: number; contractDate?: string; paymentTermDays?: number },
+  signal?: AbortSignal
+): Promise<ApiCallResult<ContractMilestoneItem[]>> {
+  if (API_MODE === 'remote') {
+    const res = await request<unknown>(COMMERCE_UPGRADE_ENDPOINTS.milestones(contractId), {
+      method: 'GET',
+      signal,
+    });
+    const list = Array.isArray(res.data)
+      ? res.data
+      : res.data && typeof res.data === 'object' && Array.isArray((res.data as Record<string, unknown>).items)
+      ? ((res.data as Record<string, unknown>).items as unknown[])
+      : [];
+    return {
+      data: list.map((it, idx) => normalizeMilestoneItem((it || {}) as Record<string, unknown>, contractId, idx)),
+      source: 'remote',
+    };
+  }
+
+  const map = readJsonMap<ContractMilestoneItem[]>(MILESTONE_STORAGE_KEY);
+  let items = map[contractId];
+  if (!items || items.length === 0) {
+    const presetItems = buildMilestonePresetItems(
+      'split_3_4_2_1',
+      options?.totalAmount ?? 100000,
+      options?.paymentTermDays
+    );
+    const signDate = options?.contractDate && /^\d{4}-\d{2}-\d{2}$/.test(options.contractDate)
+      ? options.contractDate
+      : getTodayStr();
+    items = presetItems.map((p) => {
+      const triggered = p.triggerEvent === 'on_sign';
+      const dueDate = triggered ? addDaysToIso(signDate, p.graceDays) : undefined;
+      return {
+        id: `${contractId}-ms-${p.seqNo}`,
+        contractId,
+        ...p,
+        triggeredAt: triggered ? signDate : undefined,
+        dueDate,
+        verifiedAmount: 0,
+        status: triggered ? 'triggered_due' : 'pending_trigger',
+      };
+    });
+  }
+  const reconciled = reconcileMockMilestones(items, options?.receivedAmount ?? 0);
+  return { data: reconciled, source: 'mock' };
+}
+
+export async function saveContractMilestones(
+  contractId: string,
+  items: SaveMilestoneItemInput[],
+  options?: { receivedAmount?: number; contractDate?: string }
+): Promise<ApiCallResult<ContractMilestoneItem[]>> {
+  if (API_MODE === 'remote') {
+    const res = await request<unknown>(COMMERCE_UPGRADE_ENDPOINTS.milestones(contractId), {
+      method: 'PUT',
+      body: JSON.stringify({ items }),
+    });
+    const list = Array.isArray(res.data)
+      ? res.data
+      : res.data && typeof res.data === 'object' && Array.isArray((res.data as Record<string, unknown>).items)
+      ? ((res.data as Record<string, unknown>).items as unknown[])
+      : [];
+    return {
+      data: list.map((it, idx) => normalizeMilestoneItem((it || {}) as Record<string, unknown>, contractId, idx)),
+      source: 'remote',
+    };
+  }
+
+  const map = readJsonMap<ContractMilestoneItem[]>(MILESTONE_STORAGE_KEY);
+  const existing = map[contractId] || [];
+  const signDate = options?.contractDate && /^\d{4}-\d{2}-\d{2}$/.test(options.contractDate)
+    ? options.contractDate
+    : getTodayStr();
+
+  const built: ContractMilestoneItem[] = items.map((item, idx) => {
+    const prev = existing.find((e) => e.seqNo === item.seqNo);
+    const triggeredAt =
+      prev?.triggeredAt || (item.triggerEvent === 'on_sign' ? signDate : undefined);
+    const dueDate = triggeredAt ? addDaysToIso(triggeredAt, item.graceDays) : undefined;
+    return {
+      id: prev?.id || `${contractId}-ms-${idx + 1}`,
+      contractId,
+      seqNo: idx + 1,
+      stageName: item.stageName.trim() || `第 ${idx + 1} 期`,
+      ratioPct: item.ratioPct,
+      plannedAmount: item.plannedAmount,
+      triggerEvent: item.triggerEvent,
+      graceDays: Math.max(0, Math.round(item.graceDays)),
+      triggeredAt,
+      dueDate,
+      verifiedAmount: 0,
+      status: triggeredAt ? 'triggered_due' : 'pending_trigger',
+      updatedAt: getNowMinuteStr(),
+    };
+  });
+  const reconciled = reconcileMockMilestones(built, options?.receivedAmount ?? 0);
+  map[contractId] = reconciled;
+  writeJsonMap(MILESTONE_STORAGE_KEY, map);
+  return { data: reconciled, source: 'mock' };
+}
+
+export async function manualTriggerMilestone(
+  contractId: string,
+  seqNo: number,
+  options?: { totalAmount?: number; receivedAmount?: number; contractDate?: string }
+): Promise<ApiCallResult<ContractMilestoneItem>> {
+  if (API_MODE === 'remote') {
+    const res = await request<Record<string, unknown>>(
+      COMMERCE_UPGRADE_ENDPOINTS.triggerMilestone(contractId, seqNo),
+      { method: 'POST', body: JSON.stringify({}) }
+    );
+    return {
+      data: normalizeMilestoneItem((res.data || {}) as Record<string, unknown>, contractId, seqNo - 1),
+      source: 'remote',
+    };
+  }
+
+  const current = (await getContractMilestones(contractId, options)).data;
+  const today = getTodayStr();
+  const next = current.map((item) => {
+    if (item.seqNo !== seqNo) return item;
+    const dueDate = addDaysToIso(today, item.graceDays);
+    return {
+      ...item,
+      triggeredAt: today,
+      dueDate,
+      status: (item.verifiedAmount >= item.plannedAmount - 0.005 ? 'settled' : 'triggered_due') as MilestoneStatus,
+      updatedAt: getNowMinuteStr(),
+    };
+  });
+  const reconciled = reconcileMockMilestones(next, options?.receivedAmount ?? 0);
+  const map = readJsonMap<ContractMilestoneItem[]>(MILESTONE_STORAGE_KEY);
+  map[contractId] = reconciled;
+  writeJsonMap(MILESTONE_STORAGE_KEY, map);
+  const updated = reconciled.find((i) => i.seqNo === seqNo) || reconciled[0];
+  return { data: updated, source: 'mock' };
+}
+
+/* ============================================================================
+ * 5. 升级版新建销售/采购合同提交封装（兼容 mock | remote）
+ * ========================================================================== */
+
+export interface UpgradedSalesContractPayload {
+  title: string;
+  customerId: string;
+  customerName?: string;
+  amount: number;
+  brand: string;
+  businessType: string;
+  paymentTermDays: number;
+  fulfillmentMode: FulfillmentMode;
+  contractTemplateMode: ContractTemplateMode;
+  clausePreset: ClausePreset;
+  items: SalesContractLineItem[];
+  idempotencyKey: string;
+}
+
+export async function submitUpgradedSalesContract(
+  payload: UpgradedSalesContractPayload
+): Promise<{ id: string; code: string }> {
+  if (API_MODE === 'remote') {
+    const res = await request<{ id?: string; code?: string; workflowId?: string }>(
+      COMMERCE_API_ENDPOINTS.salesContracts,
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': payload.idempotencyKey },
+        body: JSON.stringify({
+          title: payload.title,
+          customerId: payload.customerId,
+          amount: payload.amount,
+          brand: payload.brand,
+          businessType: payload.businessType,
+          paymentTermDays: payload.paymentTermDays,
+          fulfillmentMode: payload.fulfillmentMode,
+          contractTemplateMode: payload.contractTemplateMode,
+          clausePreset: payload.clausePreset,
+          items: payload.items.map((it) => ({
+            brand: it.brand,
+            productName: it.productName,
+            model: it.model,
+            unit: it.unit || '台',
+            quantity: it.qty,
+            unitPrice: it.unitPrice,
+            costPrice: it.costPrice,
+          })),
+          idempotencyKey: payload.idempotencyKey,
+        }),
+      }
+    );
+    if (!res.data?.id || !res.data.workflowId) throw new Error('未收到审批单号，请刷新核对');
+    return { id: res.data.id, code: res.data.code || res.data.id };
+  }
+
+  const today = getTodayStr();
+  const id = `sc-up-${Date.now()}`;
+  const code = `XSHT-${today.slice(0, 7).replace('-', '')}-${String(Math.floor(Math.random() * 8900 + 1000))}`;
+  saveContractProfile(id, {
+    fulfillmentMode: payload.fulfillmentMode,
+    contractTemplateMode: payload.contractTemplateMode,
+    clausePreset: payload.clausePreset,
+    lineItems: payload.items,
+  });
+  return { id, code };
+}
+
+export interface UpgradedPurchaseOrderPayload {
+  title: string;
+  supplierId?: string;
+  supplierName: string;
+  brand: string;
+  amount: number;
+  linkedContractCode?: string;
+  expiryDate?: string;
+  idempotencyKey: string;
+}
+
+export async function createUpgradedPurchaseOrder(
+  payload: UpgradedPurchaseOrderPayload
+): Promise<ApiCallResult<HubRow>> {
+  return createPurchaseOrder({
+    title: payload.title,
+    supplierName: payload.supplierName,
+    brand: payload.brand,
+    amount: payload.amount,
+    linkedContractCode: payload.linkedContractCode,
+    expiryDate: payload.expiryDate,
+    idempotencyKey: payload.idempotencyKey,
+  });
+}
+
+export { parseSnCodes };

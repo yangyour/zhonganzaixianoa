@@ -15,6 +15,7 @@ import { LoginPage } from '@/pages/LoginPage';
 import { EDITION_PACKAGES, FEATURE_META_LIST, type FeatureKey } from '@/config/editions';
 import { lazyNamed } from '@/utils/lazyRetry';
 
+const CustomerCollaborationPage = lazyNamed(() => import('@/pages/public/CustomerCollaborationPage'), 'CustomerCollaborationPage');
 const AppShell = lazyNamed(() => import('@/components/layout/AppShell'), 'AppShell');
 const AdminShell = lazyNamed(() => import('@/components/layout/AdminShell'), 'AdminShell');
 const WorkflowCenterPage = lazyNamed(() => import('@/pages/workflow/WorkflowCenterPage'), 'WorkflowCenterPage');
@@ -121,9 +122,10 @@ export const App: React.FC = () => {
     <ArtisanSvgDefs />
     <ErrorBoundary>
       <BrowserRouter>
-        <OAStoreProvider>
           <Suspense fallback={<RouteFallback />}>
             <Routes>
+              <Route path="/p/:token" element={<CustomerCollaborationPage />} />
+              <Route element={<OAStoreProvider><Outlet /></OAStoreProvider>}>
               <Route path="/login" element={<LoginPage />} />
               <Route element={<AuthenticatedHRScope />}>
                 <Route path="/screen/command" element={<ProtectedScreen />} />
@@ -460,9 +462,9 @@ export const App: React.FC = () => {
                 <Route path="*" element={<Navigate to="/admin/organization/orguser" replace />} />
               </Route>
               </Route>
+              </Route>
             </Routes>
           </Suspense>
-        </OAStoreProvider>
       </BrowserRouter>
     </ErrorBoundary>
     </AntdThemeProvider>

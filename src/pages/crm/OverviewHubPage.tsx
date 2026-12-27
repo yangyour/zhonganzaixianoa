@@ -2924,6 +2924,8 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                     </label>
                     {API_MODE === 'remote' && hasPermission('field:unmaskAmount') && (
                       <div className="flex min-w-0 items-center gap-2 sm:order-last sm:col-span-2 md:col-span-4">
+                        {row.scan && <label className="text-xs text-slate-600">有效至 <input type="date" className="oa-input h-8 tabular-nums"
+                          value={row.validUntil || ''} onChange={e => updatePayment(row.id, { validUntil: e.target.value })} /></label>}
                         <PriceVoucherInput
                           file={row.scan}
                           disabled={priceCreateSubmitting}

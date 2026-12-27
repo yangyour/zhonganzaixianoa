@@ -15,7 +15,9 @@ import {
   ClipboardList,
   Clock3,
   MessageSquareText,
+  Mic,
   Plus,
+  ReceiptText,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -49,6 +51,13 @@ import {
   type RemoteMatrixGroup,
   type WorkPlanRecord,
 } from '@/services/api/dailyReport.api';
+import { useStaffDirectory } from '@/services/api/staffDirectory.api';
+import {
+  submitEnhancedDailyReport,
+  submitEnhancedWorkPlan,
+} from '@/services/api/financeWorkspace.api';
+import { ReimburseFromReportsDrawer } from '@/components/synergy/ReimburseFromReportsDrawer';
+import { FieldQuickMemoDrawer } from '@/components/synergy/FieldQuickMemoDrawer';
 import { API_MODE } from '@/services/http';
 import { getTodayStr, getMonthCalendarDays } from '@/utils/date';
 
@@ -1453,6 +1462,8 @@ const ReportStatusBadge: React.FC<{ value: NaturalReportStatus }> = ({ value }) 
 export const WorkReportDashboardPage: React.FC = () => {
   const {
     visibleDailyReports,
+    visibleCustomers,
+    visibleProjects,
     addDailyReport,
     reviewDailyReport,
     toggleDailyReportStatus,
@@ -1461,6 +1472,7 @@ export const WorkReportDashboardPage: React.FC = () => {
     canViewRecord,
     pushToast,
   } = useOAStore();
+  const { staff: staffDirectory } = useStaffDirectory(true);
 
   const { isMobile } = useViewport();
   const [viewMode, setViewMode] = useState<'matrix' | 'plan'>('matrix');
@@ -1492,12 +1504,18 @@ export const WorkReportDashboardPage: React.FC = () => {
   const [workMode, setWorkMode] = useState<DailyReportRow['workMode']>('现场上门');
   const [createStatus, setCreateStatus] = useState<DailyReportRow['status']>('已闭环');
   const [customerShort, setCustomerShort] = useState(remote ? '' : '华强智造');
+  const [createCustomerId, setCreateCustomerId] = useState<string | undefined>(undefined);
+  const [createProjectId, setCreateProjectId] = useState<string | undefined>(undefined);
   const [plan, setPlan] = useState('');
   const [result, setResult] = useState('');
+
+  const [quickMemoOpen, setQuickMemoOpen] = useState(false);
+  const [reimburseOpen, setReimburseOpen] = useState(false);
 
   const [planCreateOpen, setPlanCreateOpen] = useState(false);
   const [newPlanTitle, setNewPlanTitle] = useState('');
   const [newPlanProgress, setNewPlanProgress] = useState(30);
+  const [newPlanCollaboratorIds, setNewPlanCollaboratorIds] = useState<string[]>([]);
 
   const [reviewTarget, setReviewTarget] = useState<DailyReportRow | null>(null);
   const [reviewDraft, setReviewDraft] = useState('');
@@ -1845,7 +1863,20 @@ export const WorkReportDashboardPage: React.FC = () => {
 
     await save(async () => {
       if (remote) {
-        const { data } = await dailyReportApi.createDailyReport(payload);
+        const data =
+          createCustomerId || createProjectId
+            ? await submitEnhancedDailyReport({
+                date: payload.date,
+                workType: payload.workType,
+                workMode: payload.workMode,
+                customerId: createCustomerId,
+                projectId: createProjectId,
+                customerShort: payload.customerShort,
+                plan: payload.plan,
+                result: payload.result,
+                status: payload.status,
+              })
+            : (await dailyReportApi.createDailyReport(payload)).data;
         setRemoteReports((prev) => [data, ...(prev ?? [])]);
         pushToast('日报已提交', 'success');
       } else {
@@ -1859,6 +1890,8 @@ export const WorkReportDashboardPage: React.FC = () => {
       setPlan('');
       setResult('');
       setCustomerShort('');
+      setCreateCustomerId(undefined);
+      setCreateProjectId(undefined);
       setCreateStatus('已闭环');
       setCreateOpen(false);
     }, '日报提交失败，请重试');
@@ -1870,18 +1903,48 @@ export const WorkReportDashboardPage: React.FC = () => {
       return;
     }
     await save(async () => {
-      const res = await dailyReportApi.createWorkPlan({
-        title: newPlanTitle.trim(),
-        owner: user?.name || '王海洋',
-        dept: user?.department || '销售一部（政企与制造）',
-        progress: newPlanProgress,
-        targetMonth: selectedMonth,
-      });
-      setWorkPlans((prev) => [res.data, ...prev]);
+      let createdPlan: WorkPlanRecord;
+      if (remote && newPlanCollaboratorIds.length > 0) {
+        const raw = await submitEnhancedWorkPlan({
+          title: newPlanTitle.trim(),
+          owner: user?.name || '王海洋',
+          dept: user?.department || '销售一部（政企与制造）',
+          progress: newPlanProgress,
+          targetMonth: selectedMonth,
+          collaboratorIds: newPlanCollaboratorIds,
+        });
+        createdPlan = {
+          id: raw.id,
+          docNo: raw.docNo || raw.id,
+          title: raw.title,
+          owner: raw.owner,
+          dept: raw.dept,
+          progress: raw.progress,
+          status: raw.status || (raw.progress >= 100 ? '已完成' : '跟进中'),
+          createdAt: (raw.createdAt || getTodayStr()).slice(0, 10),
+          targetMonth: raw.targetMonth || selectedMonth,
+        };
+      } else {
+        const res = await dailyReportApi.createWorkPlan({
+          title: newPlanTitle.trim(),
+          owner: user?.name || '王海洋',
+          dept: user?.department || '销售一部（政企与制造）',
+          progress: newPlanProgress,
+          targetMonth: selectedMonth,
+        });
+        createdPlan = res.data;
+      }
+      setWorkPlans((prev) => [createdPlan, ...prev]);
       setNewPlanTitle('');
       setNewPlanProgress(30);
+      setNewPlanCollaboratorIds([]);
       setPlanCreateOpen(false);
-      pushToast('工作计划已新增', 'success');
+      pushToast(
+        newPlanCollaboratorIds.length > 0
+          ? `工作计划已新增（已协同 ${newPlanCollaboratorIds.length} 人）`
+          : '工作计划已新增',
+        'success'
+      );
       setSelectedDept('全部部门');
       setSelectedOwner('全部成员');
     }, '计划保存失败，请重试');
@@ -1937,7 +2000,23 @@ export const WorkReportDashboardPage: React.FC = () => {
             ]}
           />
 
-          <div className="flex shrink-0 items-center gap-2 xl:hidden">
+          <div className="flex shrink-0 items-center gap-1.5 xl:hidden">
+            <button
+              type="button"
+              onClick={() => setQuickMemoOpen(true)}
+              className="oa-btn-subtle min-h-[36px] px-2.5 text-xs"
+            >
+              <Mic className="h-3.5 w-3.5 text-[#2356D8]" />
+              <span>外勤速记</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setReimburseOpen(true)}
+              className="oa-btn-ghost hidden min-h-[36px] px-2.5 text-xs sm:inline-flex"
+            >
+              <ReceiptText className="h-3.5 w-3.5 text-[#0F8A5F]" />
+              <span>外勤转报销</span>
+            </button>
             {viewMode === 'plan' ? (
               <button
                 type="button"
@@ -2004,24 +2083,34 @@ export const WorkReportDashboardPage: React.FC = () => {
             </button>
           </div>
 
-          {/* 手机端折叠筛选开关 */}
-          <button
-            type="button"
-            onClick={() => setMobileFilterOpen((v) => !v)}
-            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition md:hidden ${
-              mobileFilterOpen || activeFilterCount > 0
-                ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]'
-                : 'border-[#DCE3EE] bg-white text-slate-600'
-            }`}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>部门/成员</span>
-            {activeFilterCount > 0 && (
-              <span className="rounded-full bg-[#2356D8] px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums text-white">
-                {activeFilterCount}
-              </span>
-            )}
-          </button>
+          {/* 手机端折叠筛选开关 + 外勤转报销快捷入口 */}
+          <div className="flex items-center gap-1.5 md:hidden">
+            <button
+              type="button"
+              onClick={() => setReimburseOpen(true)}
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-xs font-medium text-slate-600"
+            >
+              <ReceiptText className="h-3.5 w-3.5 text-[#0F8A5F]" />
+              <span>转报销</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileFilterOpen((v) => !v)}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition ${
+                mobileFilterOpen || activeFilterCount > 0
+                  ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]'
+                  : 'border-[#DCE3EE] bg-white text-slate-600'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>部门/成员</span>
+              {activeFilterCount > 0 && (
+                <span className="rounded-full bg-[#2356D8] px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums text-white">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+          </div>
 
           {/* 平板/桌面端常驻部门与成员选择 */}
           <div className="hidden items-center gap-2 md:flex">
@@ -2094,8 +2183,24 @@ export const WorkReportDashboardPage: React.FC = () => {
           )}
         </AnimatePresence>
 
-        {/* 宽屏桌面端右侧新增按钮 */}
+        {/* 宽屏桌面端右侧操作按钮组 */}
         <div className="hidden shrink-0 items-center gap-2 xl:flex">
+          <button
+            type="button"
+            onClick={() => setQuickMemoOpen(true)}
+            className="oa-btn-subtle h-8 px-2.5 text-xs"
+          >
+            <Mic className="h-3.5 w-3.5 text-[#2356D8]" />
+            <span>外勤速记</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setReimburseOpen(true)}
+            className="oa-btn-ghost h-8 px-2.5 text-xs"
+          >
+            <ReceiptText className="h-3.5 w-3.5 text-[#0F8A5F]" />
+            <span>外勤转报销</span>
+          </button>
           {viewMode === 'plan' ? (
             <button
               type="button"
@@ -3278,7 +3383,60 @@ export const WorkReportDashboardPage: React.FC = () => {
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">关联客户简称</label>
+                <label className="mb-1.5 block font-medium text-slate-600">关联客户</label>
+                <Select
+                  showSearch
+                  allowClear
+                  optionFilterProp="label"
+                  className="w-full"
+                  placeholder="选择客户或下方手动输入简称"
+                  value={createCustomerId}
+                  onChange={(val) => {
+                    setCreateCustomerId(val);
+                    const hit = visibleCustomers.find((c) => c.id === val);
+                    if (hit) {
+                      setCustomerShort(hit.shortName || hit.name);
+                      setCreateProjectId(undefined);
+                    }
+                  }}
+                  options={visibleCustomers.map((c) => ({
+                    value: c.id,
+                    label: `${c.shortName || c.name} · ${c.name}`,
+                  }))}
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block font-medium text-slate-600">关联商机/项目</label>
+                <Select
+                  showSearch
+                  allowClear
+                  optionFilterProp="label"
+                  className="w-full"
+                  placeholder="选填，关联跟进项目"
+                  value={createProjectId}
+                  onChange={(val) => {
+                    setCreateProjectId(val);
+                    const hit = visibleProjects.find((p) => p.id === val);
+                    if (hit && !createCustomerId) {
+                      const matchedCust = visibleCustomers.find((c) => c.name === hit.customerName);
+                      if (matchedCust) setCreateCustomerId(matchedCust.id);
+                      setCustomerShort(matchedCust?.shortName || hit.customerName);
+                    }
+                  }}
+                  options={visibleProjects
+                    .filter((p) => {
+                      if (!createCustomerId) return true;
+                      const c = visibleCustomers.find((it) => it.id === createCustomerId);
+                      return !c || p.customerName === c.name;
+                    })
+                    .map((p) => ({
+                      value: p.id,
+                      label: `${p.code} · ${p.name}`,
+                    }))}
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block font-medium text-slate-600">客户简称 / 事项名</label>
                 <input
                   value={customerShort}
                   onChange={(e) => setCustomerShort(e.target.value)}
@@ -3359,6 +3517,23 @@ export const WorkReportDashboardPage: React.FC = () => {
             />
           </div>
           <div>
+            <label className="mb-1.5 block font-medium text-slate-600">协同人（选填）</label>
+            <Select
+              mode="multiple"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              className="w-full"
+              placeholder="选择参与协同的同事"
+              value={newPlanCollaboratorIds}
+              onChange={(vals) => setNewPlanCollaboratorIds(vals)}
+              options={staffDirectory.map((s) => ({
+                value: s.id,
+                label: `${s.name} · ${s.deptName.split('（')[0]}`,
+              }))}
+            />
+          </div>
+          <div>
             <label className="mb-1.5 block font-medium text-slate-600">
               初始进度（{newPlanProgress}%）
             </label>
@@ -3374,6 +3549,28 @@ export const WorkReportDashboardPage: React.FC = () => {
           </div>
         </div>
       </Modal>
+
+      {/* 外勤 15 秒速记抽屉 */}
+      <FieldQuickMemoDrawer
+        open={quickMemoOpen}
+        onClose={() => setQuickMemoOpen(false)}
+        defaultDate={`${selectedMonth}-${String(activeFillDay).padStart(2, '0')}`}
+        onCommitted={(created) => {
+          if (remote) {
+            setRetry((n) => n + 1);
+          } else if (created) {
+            setSelectedCell({ owner: created.owner, day: created.day });
+            setSelectedDay(null);
+          }
+        }}
+      />
+
+      {/* 外勤日报一键转报销抽屉 */}
+      <ReimburseFromReportsDrawer
+        open={reimburseOpen}
+        onClose={() => setReimburseOpen(false)}
+        month={selectedMonth}
+      />
     </PageShell>
   );
 };

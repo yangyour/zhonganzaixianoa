@@ -23,15 +23,16 @@ export function setAuthToken(token: string | null) {
 
 export interface HttpRequestOptions extends RequestInit {
   timeoutMs?: number;
+  skipAuth?: boolean;
 }
 
 export async function request<T>(
   path: string,
   options: HttpRequestOptions = {}
 ): Promise<ApiResponse<T>> {
-  const { timeoutMs = 15000, signal: externalSignal, ...fetchOpts } = options;
+  const { timeoutMs = 15000, signal: externalSignal, skipAuth = false, ...fetchOpts } = options;
   externalSignal?.throwIfAborted();
-  const token = getAuthToken();
+  const token = skipAuth ? null : getAuthToken();
   const isFormData = typeof FormData !== 'undefined' && fetchOpts.body instanceof FormData;
   const headers: HeadersInit = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
@@ -52,19 +53,54 @@ export async function request<T>(
     });
 
     // A late response for the previous account must never sign out or populate the next account.
-    if (getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
+    if (!skipAuth && getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
     if (response.status === 401) {
+      if (skipAuth) {
+        let message = '';
+        try {
+          const errBody = (await response.json()) as Partial<ApiResponse<T>>;
+          if (typeof errBody?.message === 'string') message = errBody.message.trim();
+        } catch {
+          // ignore non-json 401 body
+        }
+        throw new Error(message || '账号或密码错误，请核对后重新输入');
+      }
       setAuthToken(null);
       window.dispatchEvent(new CustomEvent('oa:auth-expired'));
       throw new Error('登录状态已过期，请重新登录');
     }
 
     if (!response.ok) {
+      let message = '';
+      try {
+        const errBody = (await response.json()) as Partial<ApiResponse<T>> & {
+          error?: unknown;
+          msg?: unknown;
+        };
+        if (typeof errBody?.message === 'string' && errBody.message.trim()) {
+          message = errBody.message.trim();
+        } else if (typeof errBody?.msg === 'string' && errBody.msg.trim()) {
+          message = errBody.msg.trim();
+        } else if (typeof errBody?.error === 'string' && errBody.error.trim()) {
+          message = errBody.error.trim();
+        }
+      } catch {
+        // ignore non-json error body
+      }
+      if (message) {
+        throw new Error(message);
+      }
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        throw new Error('服务暂时繁忙，请稍后重试');
+      }
+      if (response.status === 403) {
+        throw new Error('当前账号无权执行该操作');
+      }
       throw new Error(`接口请求失败 (${response.status})`);
     }
 
     const payload = (await response.json()) as ApiResponse<T>;
-    if (getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
+    if (!skipAuth && getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
     if (payload.code !== 0) {
       throw new Error(payload.message || '业务请求异常');
     }
@@ -80,7 +116,25 @@ export async function downloadBlob(path: string, filename: string): Promise<void
   const response = await fetch(`${API_BASE_URL}${path}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
-  if (!response.ok) throw new Error(`下载失败 (${response.status})`);
+  if (!response.ok) {
+    let message = '';
+    try {
+      const errBody = (await response.json()) as { message?: unknown };
+      if (typeof errBody?.message === 'string' && errBody.message.trim()) {
+        message = errBody.message.trim();
+      }
+    } catch {
+      // ignore non-json error body
+    }
+    if (message) throw new Error(message);
+    if (response.status === 502 || response.status === 503 || response.status === 504) {
+      throw new Error('服务暂时繁忙，请稍后重试');
+    }
+    if (response.status === 403) {
+      throw new Error('当前账号无权执行该操作');
+    }
+    throw new Error(`下载失败 (${response.status})`);
+  }
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -116,6 +170,9 @@ export const GO_API_ENDPOINTS = {
   customers: '/customers',
   projects: '/sales/projects',
   contracts: '/commerce/sales-contracts',
+  searchPalette: '/search/palette',
+  savedViews: '/user-preferences/saved-views',
+  hrOaMetrics: '/hr/employees/oa-metrics',
   analytics: '/analytics',
   admin: '/admin',
 } as const;

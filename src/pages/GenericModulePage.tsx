@@ -27,6 +27,7 @@ import { SalesTargetBoardPage } from '@/pages/analytics/SalesTargetBoardPage';
 import { KaClientTargetPage } from '@/pages/analytics/KaClientTargetPage';
 import { SalesContractBoardPage } from '@/pages/commerce/SalesContractBoardPage';
 import { PurchaseContractBoardPage } from '@/pages/commerce/PurchaseContractBoardPage';
+import { FinanceWorkspacePage, type FinanceWorkspaceTab } from '@/pages/commerce/FinanceWorkspacePage';
 import { CustomerAssetLedgerPage } from '@/pages/crm/CustomerAssetLedgerPage';
 import { ExternalConfigPage } from '@/pages/admin/ExternalConfigPage';
 
@@ -674,7 +675,13 @@ const RemoteGenericLedgerPage: React.FC<RemoteGenericLedgerPageProps> = ({ code,
   );
 };
 
-function FinanceContracts({ code }: { code: string }) {
+const FINANCE_WORKSPACE_TAB_MAP: Record<string, FinanceWorkspaceTab> = {
+  lx_receipt_check_list: 'bank-pool',
+  lx_pay_orders: 'ar-aging',
+  lx_invoice_list: 'invoices',
+};
+
+function FinanceContracts({ code, onBackToWorkspace }: { code: string; onBackToWorkspace?: () => void }) {
   const { hasPermission, isFeatureEnabled } = useOAStore();
   const sales = isFeatureEnabled('commerce.salesContract');
   const purchase = isFeatureEnabled('commerce.purchase') && hasPermission('field:unmaskAmount');
@@ -695,7 +702,55 @@ function FinanceContracts({ code }: { code: string }) {
     financeTab: invoice ? 'invoice' as const : 'payment' as const,
     onSwitchInvoice: invoice && sales && purchase ? () => setInputInvoice(current => !current) : undefined,
   };
-  return usePurchase ? <PurchaseContractBoardPage {...props} /> : <SalesContractBoardPage {...props} />;
+  return (
+    <div>
+      {onBackToWorkspace && (
+        <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F3F6FA] px-4 py-1.5 text-xs lg:px-6">
+          <span className="text-slate-500">当前视图：{usePurchase ? '采购合同付款/进项看板' : '销售合同回款/销项看板'}</span>
+          <button type="button" onClick={onBackToWorkspace} className="oa-btn-subtle h-7 px-2.5 text-[11px]">
+            <ArrowRightLeft className="h-3 w-3 text-[#2356D8]" />
+            <span>返回财务工作台</span>
+          </button>
+        </div>
+      )}
+      {usePurchase ? <PurchaseContractBoardPage {...props} /> : <SalesContractBoardPage {...props} />}
+    </div>
+  );
+}
+
+function FinanceWorkspaceHost({ code }: { code: string }) {
+  const { hasPermission, isFeatureEnabled } = useOAStore();
+  const [showContracts, setShowContracts] = useState(false);
+  const sales = isFeatureEnabled('commerce.salesContract');
+  const purchase = isFeatureEnabled('commerce.purchase') && hasPermission('field:unmaskAmount');
+  const canViewCurrent = code === 'lx_pay_orders' ? purchase || sales : sales || purchase;
+
+  if (!canViewCurrent) {
+    return (
+      <ForbiddenPage
+        fullScreen={false}
+        roleAttr="alert"
+        title="当前账号无法查看该财务工作台"
+        description="您当前未获授该财务台账的查看权限，请联系系统管理员开通。"
+      />
+    );
+  }
+
+  if (showContracts) {
+    return <FinanceContracts code={code} onBackToWorkspace={() => setShowContracts(false)} />;
+  }
+
+  const defaultTab = FINANCE_WORKSPACE_TAB_MAP[code] || 'bank-pool';
+  const contractBoardLabel = code === 'lx_pay_orders' ? '采购合同看板' : '销售合同看板';
+  const canOpenContracts = code === 'lx_pay_orders' ? purchase : sales || purchase;
+
+  return (
+    <FinanceWorkspacePage
+      defaultTab={defaultTab}
+      contractBoardLabel={contractBoardLabel}
+      onSwitchToContracts={canOpenContracts ? () => setShowContracts(true) : undefined}
+    />
+  );
 }
 
 export const GenericModulePage: React.FC = () => {
@@ -733,8 +788,8 @@ export const GenericModulePage: React.FC = () => {
     );
   }
 
-  if (API_MODE === 'remote' && ['lx_receipt_check_list', 'lx_pay_orders', 'lx_invoice_list'].includes(code)) {
-    return <FinanceContracts key={`${user?.id}:${code}`} code={code} />;
+  if (['lx_receipt_check_list', 'lx_pay_orders', 'lx_invoice_list'].includes(code)) {
+    return <FinanceWorkspaceHost key={`${user?.id}:${code}`} code={code} />;
   }
 
   // 专属增强业务页分派

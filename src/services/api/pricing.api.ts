@@ -385,6 +385,7 @@ export interface BackendPriceItemDTO {
 }
 
 export interface PriceVoucher {
+  validUntil?: string;
   name: string;
   size: number;
   contentType: 'application/pdf' | 'image/png' | 'image/jpeg';
@@ -1779,9 +1780,10 @@ async function requestPricingJson<T>(
 const voucherPath = (approvalId: string, paymentId: string) =>
   PRICING_API_ENDPOINTS.detail(approvalId) + '/payments/' + encodeURIComponent(paymentId) + '/voucher';
 
-export async function uploadPriceVoucher(approvalId: string, paymentId: string, file: File) {
+export async function uploadPriceVoucher(approvalId: string, paymentId: string, file: File, validUntil?: string) {
   const body = new FormData();
   body.append('file', file);
+  if (validUntil) body.append('validUntil', validUntil);
   const { data } = await requestPricingJson<{
     approvalId: string; paymentId: string; uploaded: boolean; voucher?: PriceVoucher;
   }>(voucherPath(approvalId, paymentId), { method: 'POST', body, timeoutMs: 60000 });
@@ -2034,6 +2036,7 @@ export async function createPriceApproval(
       purchaseDiscountRate: formatBackendRate(line.purchaseDiscountRate, 0),
       isSpecialPurchase: Boolean(line.isSpecialPurchase),
       vendorApprovalNo: line.vendorApprovalNo?.trim() || '',
+      validUntil: line.scan ? line.validUntil : undefined,
     })),
   });
 

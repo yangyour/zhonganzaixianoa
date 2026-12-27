@@ -22,4 +22,6 @@ func (m module) registerUpgrade(auth, core, ai, public *gin.RouterGroup) {
 	finance.POST("/:id/sync-payroll", privileged, m.feature("hr.core"), m.syncPayroll)
 	ai.POST("/knowledge/ingest-case", m.ingestCase)
 	ai.POST("/knowledge/recommend", m.recommendCases)
+	ai.GET("/cases/recommend", m.recommendCases)
+	ai.POST("/cases/index", m.ingestCase)
 }

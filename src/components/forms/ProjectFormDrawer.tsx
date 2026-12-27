@@ -1,17 +1,76 @@
 import { API_MODE } from '@/services/http';
 import { listScopedCustomers } from '@/services/api/customer.api';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Briefcase, Package, Plus, RotateCcw, Sparkles, Trash2, Upload, Users } from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { VendorLogo, isKnownVendor } from '@/components/common/VendorLogo';
 import { IronTriangleGlyph } from '@/components/common/VisualBadges';
+import { formatDraftSavedAt, useFormDraft } from '@/hooks/useFormDraft';
+import { useOrgDirectory } from '@/hooks/useOrgDirectory';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
-import { ORG_EMPLOYEES } from '@/mock/businessData';
 import { calculateEquipmentTotal, createProject as createProjectApi } from '@/services/api/salesProject.api';
 import { getTodayStr } from '@/utils/date';
 import type { CustomerRecord, EquipmentLineItem, IronTriangleAdmissionType, ProjectRecord } from '@/types/oa';
 import { recommendIronTriangleTeam } from '@/utils/hrAiEngine';
+
+interface ProjectFormDraftState {
+  customerName: string;
+  brand: string;
+  projectName: string;
+  isCustomProjectName: boolean;
+  operationMode: 'standard' | 'ironTriangle';
+  admissionType: IronTriangleAdmissionType;
+  isKeyProject: boolean;
+  promoteKaPool: boolean;
+  projectType: '自产' | '过单';
+  followMode: '主导项目' | '选型报价' | '配合跟进';
+  winStatus: '必签' | '可控' | '参与';
+  riskType: ProjectRecord['riskType'] | '';
+  expectedSignDate: string;
+  driver: string;
+  salesOwner: string;
+  preSalesOwner: string;
+  afterSalesOwner: string;
+  proposalFileName: string;
+  items: EquipmentLineItem[];
+}
+
+function createInitialEquipmentItems(defaultBrand: string): EquipmentLineItem[] {
+  if (API_MODE === 'remote') {
+    return [
+      {
+        id: 'item-1',
+        brand: defaultBrand,
+        productName: '',
+        invoiceName: '安全与网络设备',
+        model: '',
+        spec: '',
+        unit: '套',
+        qty: 1,
+        unitPrice: 0,
+        taxRate: 13,
+        isStrategic: true,
+      },
+    ];
+  }
+  return [
+    {
+      id: 'item-1',
+      brand: '深信服',
+      productName: '下一代应用防火墙 AF-2000',
+      invoiceName: '网络安全设备',
+      model: 'AF-2000-FH2130B',
+      spec: '双电源/万兆光口*8/含3年维保',
+      unit: '台',
+      qty: 2,
+      costPrice: 112000,
+      unitPrice: 168000,
+      taxRate: 13,
+      isStrategic: true,
+    },
+  ];
+}
 
 interface ProjectFormDrawerProps {
   open: boolean;
@@ -45,6 +104,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
     user,
   } = useOAStore();
   const { employees, attendanceList } = useHRStore();
+  const { salesStaff, preSalesStaff, deliveryStaff } = useOrgDirectory();
   const deliveries = useMemo(() => getVisibleHubRows('projectDelivery'), [getVisibleHubRows]);
 
   const hrCoreEnabled = isFeatureEnabled('hr.core');
@@ -92,38 +152,149 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
   const [riskError, setRiskError] = useState('');
   const [expectedSignDate, setExpectedSignDate] = useState(getDefaultExpectedSignDate);
   const [driver, setDriver] = useState('等保合规与核心扩容');
-  const [salesOwner, setSalesOwner] = useState(firstCustomer?.salesOwner || user?.name || '向望俊');
-  const [preSalesOwner, setPreSalesOwner] = useState(firstCustomer?.preSalesOwner || '李嘉豪');
-  const [afterSalesOwner, setAfterSalesOwner] = useState(firstCustomer?.afterSalesOwner || '何志伟');
+  const [salesOwner, setSalesOwner] = useState(
+    firstCustomer?.salesOwner || user?.name || (API_MODE === 'remote' ? '' : '向望俊')
+  );
+  const [preSalesOwner, setPreSalesOwner] = useState(
+    firstCustomer?.preSalesOwner || (API_MODE === 'remote' ? '' : '李嘉豪')
+  );
+  const [afterSalesOwner, setAfterSalesOwner] = useState(
+    firstCustomer?.afterSalesOwner || (API_MODE === 'remote' ? '' : '何志伟')
+  );
   const [proposalFileName, setProposalFileName] = useState('');
   const [keepAfterSubmit, setKeepAfterSubmit] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const [items, setItems] = useState<EquipmentLineItem[]>([
-    {
-      id: 'item-1',
-      brand: '深信服',
-      productName: '下一代应用防火墙 AF-2000',
-      invoiceName: '网络安全设备',
-      model: 'AF-2000-FH2130B',
-      spec: '双电源/万兆光口*8/含3年维保',
-      unit: '台',
-      qty: 2,
-      costPrice: 112000,
-      unitPrice: 168000,
-      taxRate: 13,
-      isStrategic: true,
-    },
+  const [items, setItems] = useState<EquipmentLineItem[]>(() => createInitialEquipmentItems('深信服'));
+
+  const formDirtyRef = useRef(false);
+  const {
+    draftSavedAt,
+    promptVisible: draftPromptVisible,
+    saveDraft,
+    saveDraftNow,
+    restoreDraft,
+    clearDraft,
+    dismissPrompt,
+  } = useFormDraft<ProjectFormDraftState>({
+    formKey: 'project_create',
+    accountKey: user?.id || user?.username || 'guest',
+    enabled: open,
+    debounceMs: 650,
+  });
+
+  const buildDraftSnapshot = (): ProjectFormDraftState => ({
+    customerName,
+    brand,
+    projectName,
+    isCustomProjectName,
+    operationMode,
+    admissionType,
+    isKeyProject,
+    promoteKaPool,
+    projectType,
+    followMode,
+    winStatus,
+    riskType,
+    expectedSignDate,
+    driver,
+    salesOwner,
+    preSalesOwner,
+    afterSalesOwner,
+    proposalFileName,
+    items,
+  });
+
+  useEffect(() => {
+    if (!open) {
+      formDirtyRef.current = false;
+      return;
+    }
+    if (!formDirtyRef.current) return;
+    saveDraft({
+      customerName,
+      brand,
+      projectName,
+      isCustomProjectName,
+      operationMode,
+      admissionType,
+      isKeyProject,
+      promoteKaPool,
+      projectType,
+      followMode,
+      winStatus,
+      riskType,
+      expectedSignDate,
+      driver,
+      salesOwner,
+      preSalesOwner,
+      afterSalesOwner,
+      proposalFileName,
+      items,
+    });
+  }, [
+    open,
+    customerName,
+    brand,
+    projectName,
+    isCustomProjectName,
+    operationMode,
+    admissionType,
+    isKeyProject,
+    promoteKaPool,
+    projectType,
+    followMode,
+    winStatus,
+    riskType,
+    expectedSignDate,
+    driver,
+    salesOwner,
+    preSalesOwner,
+    afterSalesOwner,
+    proposalFileName,
+    items,
+    saveDraft,
   ]);
+
+  const handleRestoreDraft = () => {
+    const draft = restoreDraft();
+    if (!draft) return;
+    formDirtyRef.current = false;
+    setCustomerName(draft.customerName || '');
+    setBrand(draft.brand || '深信服');
+    setProjectName(draft.projectName || '');
+    setIsCustomProjectName(Boolean(draft.isCustomProjectName));
+    setOperationMode(draft.operationMode === 'ironTriangle' ? 'ironTriangle' : 'standard');
+    setAdmissionType(draft.admissionType || 'KA客户主导');
+    setIsKeyProject(Boolean(draft.isKeyProject));
+    setPromoteKaPool(draft.promoteKaPool !== false);
+    setProjectType(draft.projectType === '过单' ? '过单' : '自产');
+    setFollowMode(draft.followMode || '主导项目');
+    setWinStatus(draft.winStatus || '可控');
+    setRiskType(draft.riskType || '');
+    setExpectedSignDate(draft.expectedSignDate || getDefaultExpectedSignDate());
+    setDriver(draft.driver || '等保合规与核心扩容');
+    setSalesOwner(draft.salesOwner || '');
+    setPreSalesOwner(draft.preSalesOwner || '');
+    setAfterSalesOwner(draft.afterSalesOwner || '');
+    setProposalFileName(draft.proposalFileName || '');
+    setItems(
+      Array.isArray(draft.items) && draft.items.length > 0
+        ? draft.items
+        : createInitialEquipmentItems(draft.brand || '深信服')
+    );
+    setRiskError('');
+    pushToast('已恢复暂存草稿', 'success');
+  };
 
   useEffect(() => {
     if (!open) return;
     setRiskError('');
     if (!customerName && firstCustomer) {
       setCustomerName(firstCustomer.name);
-      setSalesOwner(firstCustomer.salesOwner || user?.name || '向望俊');
-      setPreSalesOwner(firstCustomer.preSalesOwner || '李嘉豪');
-      setAfterSalesOwner(firstCustomer.afterSalesOwner || '何志伟');
+      setSalesOwner(firstCustomer.salesOwner || user?.name || (API_MODE === 'remote' ? '' : '向望俊'));
+      setPreSalesOwner(firstCustomer.preSalesOwner || (API_MODE === 'remote' ? '' : '李嘉豪'));
+      setAfterSalesOwner(firstCustomer.afterSalesOwner || (API_MODE === 'remote' ? '' : '何志伟'));
       if (!isCustomProjectName) {
         setProjectName(buildStandardProjectName(firstCustomer, firstCustomer.name, brand));
       }
@@ -153,12 +324,13 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
 
   // 选客户自动带出销售/售前/交付负责人与标准项目命名
   const handleCustomerChange = (nextCusName: string) => {
+    formDirtyRef.current = true;
     setCustomerName(nextCusName);
     const matched = customers.find((c) => c.name === nextCusName);
     if (matched) {
-      setSalesOwner(matched.salesOwner || user?.name || '向望俊');
-      setPreSalesOwner(matched.preSalesOwner || '李嘉豪');
-      setAfterSalesOwner(matched.afterSalesOwner || '何志伟');
+      setSalesOwner(matched.salesOwner || user?.name || (API_MODE === 'remote' ? '' : '向望俊'));
+      setPreSalesOwner(matched.preSalesOwner || (API_MODE === 'remote' ? '' : '李嘉豪'));
+      setAfterSalesOwner(matched.afterSalesOwner || (API_MODE === 'remote' ? '' : '何志伟'));
       if (!isCustomProjectName) {
         setProjectName(buildStandardProjectName(matched, matched.name, brand));
       }
@@ -173,6 +345,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
   };
 
   const handleBrandChange = (nextBrand: string) => {
+    formDirtyRef.current = true;
     setBrand(nextBrand);
     const matched = customers.find((c) => c.name === customerName);
     if (!isCustomProjectName) {
@@ -184,6 +357,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
   };
 
   const handleModeChange = (mode: 'standard' | 'ironTriangle') => {
+    formDirtyRef.current = true;
     setOperationMode(mode);
     if (mode === 'ironTriangle') {
       setIsKeyProject(true);
@@ -191,6 +365,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
   };
 
   const addItemRow = () => {
+    formDirtyRef.current = true;
     setItems((prev) => [
       ...prev,
       {
@@ -227,7 +402,8 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
     }
 
     if (isDraft) {
-      pushToast(`草稿「${autoName}」已暂存`, 'info');
+      saveDraftNow(buildDraftSnapshot());
+      pushToast(`草稿「${autoName || '未命名项目'}」已暂存`, 'info');
       onClose();
       return;
     }
@@ -273,8 +449,8 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
       expectedSignDate,
       expectedAmount: totalAmount,
       salesOwner: salesOwner.trim(),
-      preSalesOwner: preSalesOwner.trim() || '李嘉豪',
-      afterSalesOwner: afterSalesOwner.trim() || '何志伟',
+      preSalesOwner: preSalesOwner.trim() || (API_MODE === 'remote' ? '' : '李嘉豪'),
+      afterSalesOwner: afterSalesOwner.trim() || (API_MODE === 'remote' ? '' : '何志伟'),
       stage: '需求挖掘',
       source: '主动拓展',
       loanStatus: '无借测',
@@ -343,14 +519,23 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
         });
       }
 
+      clearDraft();
+      formDirtyRef.current = false;
+
       if (!continueCreate) {
         setRiskType('');
         setIsCustomProjectName(false);
+        if (API_MODE === 'remote') {
+          setItems(createInitialEquipmentItems(brand));
+        }
         onClose();
       } else if (!keepAfterSubmit) {
         setRiskType('');
         setIsCustomProjectName(false);
         setProjectName(buildStandardProjectName(matchedCus, customerName, brand));
+        if (API_MODE === 'remote') {
+          setItems(createInitialEquipmentItems(brand));
+        }
       }
     } finally {
       setSubmitting(false);
@@ -416,7 +601,50 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
         </div>
       }
     >
-      <div className="space-y-5 text-xs">
+      <div
+        className="space-y-5 text-xs"
+        onChangeCapture={() => {
+          formDirtyRef.current = true;
+        }}
+      >
+        {draftPromptVisible && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/75 px-3.5 py-2 text-xs text-[#1D46B8]">
+            <span>
+              存在上次暂存草稿
+              {draftSavedAt ? (
+                <span className="ml-1.5 tabular-nums text-slate-500">
+                  （{formatDraftSavedAt(draftSavedAt)}）
+                </span>
+              ) : null}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleRestoreDraft}
+                className="rounded-lg bg-[#2356D8] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#1B44B0]"
+              >
+                恢复草稿
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearDraft();
+                  pushToast('已清除暂存草稿', 'info');
+                }}
+                className="rounded-lg border border-[#C7D8FE] bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:text-slate-900"
+              >
+                清除
+              </button>
+              <button
+                type="button"
+                onClick={dismissPrompt}
+                className="px-1.5 py-1 text-[11px] text-slate-400 transition hover:text-slate-600"
+              >
+                忽略
+              </button>
+            </div>
+          </div>
+        )}
         {/* 普通项目 vs 重点项目（铁三角）分流 */}
         {ironTriangleEnabled && (
           <div className="space-y-2.5">
@@ -704,7 +932,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                 className="oa-input h-8 text-xs"
               />
               <datalist id="oa-sales-owners">
-                {ORG_EMPLOYEES.filter((e) => e.dept.includes('销售') || e.role.includes('管理员')).map((e) => (
+                {salesStaff.map((e) => (
                   <option key={e.id} value={e.name} />
                 ))}
               </datalist>
@@ -720,7 +948,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                 className="oa-input h-8 text-xs"
               />
               <datalist id="oa-presales-owners">
-                {ORG_EMPLOYEES.filter((e) => e.dept.includes('售前')).map((e) => (
+                {preSalesStaff.map((e) => (
                   <option key={e.id} value={e.name} />
                 ))}
               </datalist>
@@ -736,14 +964,8 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                 className="oa-input h-8 text-xs"
               />
               <datalist id="oa-delivery-owners">
-                {Array.from(
-                  new Set([
-                    ...ORG_EMPLOYEES.filter((e) => e.dept.includes('交付')).map((e) => e.name),
-                    '孙立峰',
-                    '陈小龙',
-                  ])
-                ).map((name) => (
-                  <option key={name} value={name} />
+                {deliveryStaff.map((e) => (
+                  <option key={e.id} value={e.name} />
                 ))}
               </datalist>
             </div>

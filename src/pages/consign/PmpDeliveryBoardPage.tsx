@@ -85,6 +85,8 @@ import {
   type PmpRiskLevel,
   type PmpStepName,
 } from '@/services/api/delivery.api';
+import { QrMatrixSvg } from '@/components/common/QrMatrixSvg';
+import { createPublicPortalToken, pocLoans, type PocLoan } from '@/services/api/portalRenewUpgrade.api';
 import { API_MODE } from '@/services/http';
 import { useViewport } from '@/hooks/useViewport';
 import { useHRStore } from '@/store/HRStoreContext';
@@ -97,7 +99,7 @@ interface PmpDeliveryBoardPageProps {
   hub: PmpHubType;
 }
 
-type DrawerTabKey = 'checklist' | 'handover' | 'kickoff' | 'review';
+type DrawerTabKey = 'checklist' | 'handover' | 'kickoff' | 'review' | 'loans';
 type ChecklistFilterMode = 'all' | 'pending' | 'done';
 
 const PHASE_GROUPS: readonly { phase: '1.启动' | '2.执行' | '3.收尾'; label: string }[] = [
@@ -290,6 +292,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
 
   // 切换 hub（项目交付 / POC 测试）时重置状态
   useEffect(() => {
+    setQrReviewOpen(false);
     setActiveId(null);
     setServiceMode('全部');
     setStageTab('全部');
@@ -1509,6 +1512,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
       <Drawer
         open={Boolean(activeRow)}
         onClose={() => {
+          setQrReviewOpen(false);
           setActiveId(null);
           if (remote) setRevision(n => n + 1);
         }}
@@ -2136,6 +2140,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                     ...(showHandoverTab ? [{ value: 'handover', label: '三方交接' }] : []),
                     { value: 'kickoff', label: `启动会与干系人 (${stakeholders.length})` },
                     { value: 'review', label: '验收与评价' },
+                    ...(!isDelivery ? [{ value: 'loans', label: '借测记录' }] : []),
                   ]}
                 />
               </div>
@@ -2148,6 +2153,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                   exit={{ opacity: 0, y: -4 }}
                   transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                 >
+                  {!isDelivery && drawerTab === 'loans' && <PocLoans key={activeRow.id} id={activeRow.id} />}
                   {/* 页签一：执行清单与风险 */}
                   {drawerTab === 'checklist' && (
                     <div className="space-y-4">
@@ -3200,12 +3206,11 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              hidden={remote}
                               onClick={() => setQrReviewOpen(true)}
                               className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#2356D8] ring-1 ring-[#C7D8FE] transition hover:bg-[#EEF3FF]"
                             >
                               <QrCode className="h-3 w-3" />
-                              <span>扫码评价</span>
+                              <span>扫码签字与评价</span>
                             </button>
                             <StarRatingChip
                               score={draftAvgScore}
@@ -3289,24 +3294,12 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
         </fieldset>
       </Modal>
 
-      {/* 客户扫码评价弹窗 */}
-      <Modal
-        open={qrReviewOpen}
-        onClose={() => setQrReviewOpen(false)}
-        title="客户扫码评价"
-        subtitle={activeRow ? `${activeRow.customer} · ${activeRow.code}` : ''}
-        maxWidthClass="max-w-sm"
-      >
-        <div className="space-y-3 text-center text-xs">
-          <div className="mx-auto flex h-44 w-44 flex-col items-center justify-center rounded-2xl border border-[#C7D8FE] bg-[#F8FAFF] p-4 text-[#2356D8]">
-            <QrCode className="h-24 w-24 stroke-[1.5]" />
-            <div className="mt-2 font-mono text-[10.5px] font-bold text-slate-800">
-              {activeRow?.code}
-            </div>
-          </div>
-          <p className="text-slate-500">客户微信扫码提交五维评分</p>
-        </div>
-      </Modal>
+      {activeRow && (
+        <Modal open={qrReviewOpen} onClose={() => setQrReviewOpen(false)}
+          title="客户扫码" subtitle={activeRow.code} maxWidthClass="max-w-sm">
+          {qrReviewOpen && <PortalCode key={activeRow.id} row={activeRow} />}
+        </Modal>
+      )}
 
       {/* 上报交付风险弹窗 */}
       <Modal
@@ -3383,3 +3376,125 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
     </PageShell>
   );
 };
+
+
+type PmpScene = 'pmp_accept' | 'pmp_review';
+
+function PortalCode({ row }: { row: HubRow }) {
+  const { pushToast } = useOAStore();
+  const [scene, setScene] = useState<PmpScene>(row.status === '收尾' ? 'pmp_accept' : 'pmp_review');
+  const [revision, setRevision] = useState(0);
+  const [url, setUrl] = useState('');
+  const [error, setError] = useState('');
+  const accepting = scene === 'pmp_accept';
+  const available = API_MODE !== 'remote' || (accepting
+    ? row.status === '收尾' && !row.pmpChecks?.acceptanceSigned
+    : ['评价', '完成'].includes(row.status) && !row.pmpReviewScore);
+
+  useEffect(() => {
+    if (!available) return;
+    let cancelled = false;
+    // 延至本轮挂载稳定，避免严格模式二次签发。
+    const timer = window.setTimeout(() => {
+      void createPublicPortalToken({ scene, bizId: row.id, bizNo: row.code, customerName: row.customer })
+        .then(({ data }) => {
+          if (!data.token) throw new Error('未生成链接，请重试');
+          if (!cancelled) setUrl(`${window.location.origin}/p/${data.token}`);
+        })
+        .catch(e => { if (!cancelled) setError(e.message || '生成失败，请重试'); });
+    }, 0);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [scene, revision, available, row.id, row.code, row.customer]);
+
+  function refresh(next: PmpScene) {
+    setUrl('');
+    setError('');
+    setScene(next);
+    setRevision(v => v + 1);
+  }
+
+  const link = useRef<HTMLInputElement>(null);
+  async function copy() {
+    try {
+      if (navigator.clipboard) await navigator.clipboard.writeText(url);
+      else {
+        link.current?.select();
+        if (!document.execCommand('copy')) throw new Error();
+      }
+      pushToast('链接已复制', 'success');
+    } catch {
+      link.current?.select();
+      pushToast('请长按链接复制', 'warning');
+    }
+  }
+
+  return <div className="flex flex-col items-center gap-3 text-xs">
+    <SegmentedTabs layoutId="pmp-portal" value={scene} options={[
+      { value: 'pmp_accept', label: '验收签字码' }, { value: 'pmp_review', label: '满意度评价码' },
+    ]} onChange={v => { if (v !== scene) refresh(v as PmpScene); }} />
+    <div role="status" className="flex min-h-52 items-center text-slate-600">
+      {!available ? (accepting ? '仅收尾阶段待签字的项目可签发' : '进入评价阶段后可邀请客户评分，每单限一次')
+        : url ? <QrMatrixSvg value={url} size={208} /> : error || '正在生成二维码…'}
+    </div>
+    {available && url && <input ref={link} readOnly aria-label="客户链接" value={url}
+      onFocus={e => e.target.select()} className="w-full rounded-lg bg-slate-50 p-2 text-slate-600" />}
+    {available && <div className="flex gap-2">
+      <ActionPill disabled={!url && !error} onClick={() => refresh(scene)}>{error ? '重试' : '刷新重签'}</ActionPill>
+      <ActionPill disabled={!url} onClick={copy}>复制链接</ActionPill>
+    </div>}
+  </div>;
+}
+
+function PocLoans({ id }: { id: string }) {
+  const { pushToast } = useOAStore();
+  const [items, setItems] = useState<PocLoan[]>();
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setError('');
+    void pocLoans(id, undefined, controller.signal).then(setItems).catch(e => {
+      if (!controller.signal.aborted) setError(e.message || '读取失败');
+    });
+    return () => controller.abort();
+  }, [id, retry]);
+
+  if (!items) return <div className="py-4 text-sm text-slate-600">{error || '正在读取借测记录…'}
+    {error && <ActionPill onClick={() => setRetry(v => v + 1)}>重试</ActionPill>}</div>;
+  const update = (i: number, patch: Partial<PocLoan>) =>
+    setItems(items.map((item, k) => k === i ? { ...item, ...patch } : item));
+  const save = async () => {
+    if (items.some(item => !item.expiryDate || !(item.snCode?.trim() || item.licenseKey?.trim()))) {
+      pushToast('请填写序列号或授权码及到期日', 'warning');
+      return;
+    }
+    setSaving(true);
+    try {
+      setItems(await pocLoans(id, items));
+      pushToast('借测记录已保存', 'success');
+    } catch (e) {
+      pushToast(e instanceof Error ? e.message : '保存失败', 'error');
+    } finally { setSaving(false); }
+  };
+  const input = 'min-w-0 rounded-lg border border-slate-200 px-2 py-1.5 focus:border-[#2356D8]';
+  return <fieldset disabled={saving} className="divide-y divide-[#EDF2F7] text-xs tabular-nums">
+    <div className="flex items-center justify-between py-2">
+      <span>样机与临时授权</span>
+      <div className="flex gap-2">
+        <ActionPill disabled={items.length >= 100} onClick={() => setItems([...items, { expiryDate: '', returned: false }])}>新增</ActionPill>
+        <ActionPill onClick={save}>{saving ? '保存中…' : '保存'}</ActionPill>
+      </div>
+    </div>
+    {!items.length && <div className="py-4 text-slate-500">暂无借测记录</div>}
+    {items.map((item, i) => <div key={i} className="grid grid-cols-2 items-center gap-2 py-3 sm:grid-cols-[1fr_1fr_auto_auto]">
+      <input className={input} placeholder="样机序列号" aria-label="样机序列号" value={item.snCode || ''} onChange={e => update(i, { snCode: e.target.value })} />
+      <input className={input} placeholder="临时授权码" aria-label="临时授权码" value={item.licenseKey || ''} onChange={e => update(i, { licenseKey: e.target.value })} />
+      <input className={input} type="date" aria-label="到期日" value={item.expiryDate} onChange={e => update(i, { expiryDate: e.target.value })} />
+      <div className="flex items-center justify-between gap-3">
+        <label className="flex items-center gap-1"><input type="checkbox" checked={item.returned} onChange={e => update(i, { returned: e.target.checked })} />已归还</label>
+        <button type="button" className="text-red-600" onClick={() => setItems(items.filter((_, k) => k !== i))}>移除</button>
+      </div>
+    </div>)}
+  </fieldset>;
+}

@@ -17,6 +17,7 @@ func (m *Module) registerUpgrades(authed, daily *gin.RouterGroup) {
 	global.GET("/search/palette", m.palette)
 	views := global.Group("/user-preferences/saved-views")
 	views.GET("", m.savedViews)
+	global.GET("/user/saved-views", m.savedViews)
 	views.POST("", m.savedViews)
 	views.DELETE("/:id", m.deleteView)
 	daily.POST("/field-memo/extract", m.extractMemo)

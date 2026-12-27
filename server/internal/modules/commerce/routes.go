@@ -56,4 +56,6 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	finance.POST("/payment-verifications", require("commerce.purchase"), deps.Perm.RequireAction("field", "unmaskAmount"), action("commerce.payment", "verify"), m.book("付款核销"))
 	finance.POST("/invoices", action("commerce.invoice", "issue"), m.book("开票"))
 	m.upgradeRoutes(sales, purchase, finance)
+	authed.GET("/commerce/finance/ar-aging", require("commerce.finance"), m.aging)
+	authed.GET("/commerce/bank-pool", require("commerce.finance"), action("commerce.receivable", "verify"), m.bankList)
 }

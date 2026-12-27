@@ -404,6 +404,7 @@ export async function remoteJsonRequest<T>(
       parsed = null;
     }
 
+    if (getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
     if (response.status === 401) {
       setAuthToken(null);
       window.dispatchEvent(new CustomEvent('oa:auth-expired'));

@@ -134,6 +134,10 @@ func (h handler) issuePortal(c *gin.Context) {
 	if !bind(c, &in) {
 		return
 	}
+	// 对外接受 PMP 评价场景名，存储沿用 060 的评价类型。
+	if in.Scene == "pmp_review" {
+		in.Scene = "csat_review"
+	}
 	feature, action := portalFeature(in.Scene)
 	if feature == "" || in.BizID == "" {
 		response.BadRequest(c, "请选择关联单据")

@@ -29,6 +29,7 @@ import { DuoCloudCheckIcon, DuoPlusStarIcon, DuoSlidersIcon } from '@/components
 import { Modal } from '@/components/common/Modal';
 import { ProjectFormDrawer } from '@/components/forms/ProjectFormDrawer';
 import { ProjectLifecycleDrawer } from '@/components/crm/ProjectLifecycleDrawer';
+import { WeeklyPipelineDeltaView } from '@/components/crm/WeeklyPipelineDeltaView';
 import { Customer360Drawer } from '@/components/crm/Customer360Drawer';
 import { MethodologyConfigDrawer } from '@/components/crm/MethodologyConfigPanel';
 import {
@@ -150,6 +151,7 @@ export const SalesProjectBoardPage: React.FC = () => {
   const [reportTab, setReportTab] = useState<'all' | 'over30' | 'over14' | 'iron'>('all');
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [mobileCockpitOpen, setMobileCockpitOpen] = useState(false);
+  const [weeklyReviewMode, setWeeklyReviewMode] = useState(false);
 
   // 12 维组合穿透筛选状态
   const [deptFilter, setDeptFilter] = useState(searchParams.get('dept') || '全部');
@@ -1348,6 +1350,18 @@ export const SalesProjectBoardPage: React.FC = () => {
             </button>
             <button
               type="button"
+              onClick={() => setWeeklyReviewMode((v) => !v)}
+              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition ${
+                weeklyReviewMode
+                  ? 'bg-[#2356D8] text-white shadow-sm'
+                  : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE]'
+              }`}
+            >
+              <CalendarClock className="h-3 w-3" />
+              周例会复盘
+            </button>
+            <button
+              type="button"
               onClick={() => setMonthlyReportOpen(true)}
               className="oa-btn-ghost h-8 shrink-0 px-2.5 text-[11px]"
             >
@@ -1441,6 +1455,18 @@ export const SalesProjectBoardPage: React.FC = () => {
               }`}
             >
               本季
+            </button>
+            <button
+              type="button"
+              onClick={() => setWeeklyReviewMode((v) => !v)}
+              className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition ${
+                weeklyReviewMode
+                  ? 'bg-[#2356D8] text-white shadow-sm'
+                  : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#E0E9FF]'
+              }`}
+            >
+              <CalendarClock className="h-3 w-3" />
+              周例会复盘
             </button>
           </div>
 
@@ -1676,6 +1702,20 @@ export const SalesProjectBoardPage: React.FC = () => {
       </AnimatePresence>
 
       <div className="space-y-3 p-3.5 pt-3 sm:space-y-4 sm:p-4 sm:pt-4 lg:p-6 lg:pt-4">
+        {weeklyReviewMode ? (
+          <motion.div
+            key="weekly-delta-view"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <WeeklyPipelineDeltaView
+              projects={sourceProjects}
+              onOpenProject={(pid) => setActiveProjectId(pid)}
+            />
+          </motion.div>
+        ) : (
+        <>
         {/* 手机端首屏紧凑经营概览条（默认折叠，首屏直见 7 阶漏斗 + 必签/可控/参与项目卡片） */}
         <div className="md:hidden">
           <div className="overflow-hidden rounded-xl border border-[#DCE4F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
@@ -2337,6 +2377,8 @@ export const SalesProjectBoardPage: React.FC = () => {
           </div>
         </LayoutGroup>
         </div>
+        </>
+        )}
       </div>
 
       {/* 重点项目月报弹窗 */}

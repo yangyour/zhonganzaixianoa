@@ -777,6 +777,10 @@ function normalizeStageNode(raw: unknown, status?: string): ContractStageNode {
 }
 
 export type NormalizedSalesContractRow = HubRow & {
+  fulfillmentMode?: string;
+  contractTemplateMode?: string;
+  clausePreset?: string;
+  countersignedPdfKey?: string;
   paymentTermDays?: number;
   warning?: string;
   sealed?: boolean;
@@ -1113,6 +1117,10 @@ export function normalizeSalesContractRow(raw: unknown): NormalizedSalesContract
 
   return {
     id: id || `sc-${code}`,
+    fulfillmentMode: String(r.fulfillmentMode || 'warehouse'),
+    contractTemplateMode: String(r.contractTemplateMode || 'standard'),
+    clausePreset: String(r.clausePreset || 'hardware'),
+    countersignedPdfKey: String(r.countersignedPdfKey || ''),
     code: code || '-',
     title: String(r.title ?? '未命名销售合同'),
     customer: String(r.customer ?? r.customerName ?? r.customer_name ?? '未知客户'),

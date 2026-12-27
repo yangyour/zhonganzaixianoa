@@ -176,7 +176,9 @@ type caseQuery struct {
 
 func (m module) recommendCases(c *gin.Context) {
 	var in caseQuery
-	if c.ShouldBindJSON(&in) != nil {
+	if c.Request.Method == "GET" {
+		in.Query, in.Scene, in.ProjectID = c.Query("q"), c.Query("scene"), c.Query("projectId")
+	} else if c.ShouldBindJSON(&in) != nil {
 		result(c, nil, errInvalid)
 		return
 	}

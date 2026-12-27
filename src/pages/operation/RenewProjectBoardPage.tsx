@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Cpu,
+  FileDown,
   FileEdit,
   FileText,
   GitMerge,
@@ -16,8 +17,16 @@ import {
   TrendingUp,
   Wallet,
   Wrench,
+  XCircle,
 } from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
+import { Modal } from '@/components/common/Modal';
+import { CotermMergeModal } from '@/components/operation/CotermMergeModal';
+import {
+  downloadAnnualServiceReportPdf,
+  markRenewalLost,
+  type CotermMergeConfirmResult,
+} from '@/services/api/portalRenewUpgrade.api';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { SlaBadge } from '@/components/common/VisualBadges';
 import { DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
@@ -98,6 +107,14 @@ const RENEW_STAGE_PRESETS = [
   { label: '预算锁定', progress: 85 },
 ] as const;
 
+const LOST_REASON_PRESETS = [
+  '预算削减',
+  '客户更换品牌',
+  '设备下线停用',
+  '竞品低价中标',
+  '客户主体变更',
+] as const;
+
 export const RenewProjectBoardPage: React.FC = () => {
   const { isMobile } = useViewport();
   const {
@@ -133,6 +150,15 @@ export const RenewProjectBoardPage: React.FC = () => {
   const [forbiddenReason, setForbiddenReason] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [cachedActiveItem, setCachedActiveItem] = useState<RenewalItemView | null>(null);
+  const [cotermTargets, setCotermTargets] = useState<RenewalItemView[]>([]);
+  const [cotermOpen, setCotermOpen] = useState(false);
+  const [lostTarget, setLostTarget] = useState<RenewalItemView | null>(null);
+  const [lostReason, setLostReason] = useState<string>(LOST_REASON_PRESETS[0]);
+  const [lostCompetitor, setLostCompetitor] = useState('');
+  const [lostRemark, setLostRemark] = useState('');
+  const [submittingLost, setSubmittingLost] = useState(false);
+  const [lostIds, setLostIds] = useState<Record<string, string>>({});
+  const [downloadingReportId, setDownloadingReportId] = useState<string | null>(null);
 
   const emptyBoard = useMemo(() => createEmptyRenewalBoardData(), []);
 
@@ -459,6 +485,95 @@ export const RenewProjectBoardPage: React.FC = () => {
         renewalChecks: item.renewalChecks,
         amount: item.amount,
       });
+    }
+  };
+
+  const selectedItems = useMemo(
+    () => board.items.filter((i) => selectedIds.includes(i.id)),
+    [board.items, selectedIds]
+  );
+
+  const canCotermSelected = useMemo(() => {
+    if (selectedItems.length < 2) return false;
+    if (selectedItems.some((i) => i.isWon)) return false;
+    return new Set(selectedItems.map((i) => i.customer)).size === 1;
+  }, [selectedItems]);
+
+  const openCotermMerge = (targets: RenewalItemView[]) => {
+    const valid = targets.filter((t) => !t.isWon);
+    if (valid.length >= 2 && new Set(valid.map((t) => t.customer)).size === 1) {
+      setCotermTargets(valid);
+      setCotermOpen(true);
+      return;
+    }
+    openRenewMergeWorkflow(targets);
+  };
+
+  const handleCotermMerged = (result: CotermMergeConfirmResult) => {
+    if (API_MODE !== 'remote') {
+      result.sourceRenewalIds.forEach((id) => {
+        updateHubRow('renewProject', id, {
+          status: '必签',
+          progress: 100,
+          extra: `已拉齐合并至合同 ${result.generatedContractCode}（到期 ${result.targetAlignDate}）`,
+        });
+      });
+    } else {
+      setRefreshNonce((n) => n + 1);
+    }
+    setSelectedIds([]);
+    setActiveId(null);
+    pushToast(
+      `已拉齐合并 ${result.sourceRenewalIds.length} 项续费，生成续约合同 ${result.generatedContractCode}`,
+      'success'
+    );
+  };
+
+  const handleSubmitLost = async () => {
+    if (!lostTarget || !lostReason.trim() || submittingLost) return;
+    setSubmittingLost(true);
+    try {
+      const res = await markRenewalLost(lostTarget.id, {
+        lostReason: lostReason.trim(),
+        competitor: lostCompetitor.trim() || undefined,
+        remark: lostRemark.trim() || undefined,
+      });
+      setLostIds((prev) => ({ ...prev, [lostTarget.id]: res.data.lostReason }));
+      if (API_MODE !== 'remote') {
+        updateHubRow('renewProject', lostTarget.id, {
+          status: '参与',
+          progress: 0,
+          extra: `已弃续（${res.data.lostReason}）${lostRemark.trim() ? `：${lostRemark.trim()}` : ''}`,
+        });
+      } else {
+        setRefreshNonce((n) => n + 1);
+      }
+      pushToast(`已归档弃续原因：${res.data.lostReason}`, 'info');
+      setLostTarget(null);
+      setLostCompetitor('');
+      setLostRemark('');
+      setActiveId(null);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '弃续归档失败，请重试', 'warning');
+    } finally {
+      setSubmittingLost(false);
+    }
+  };
+
+  const handleDownloadAnnualReport = async (item: RenewalItemView) => {
+    if (downloadingReportId) return;
+    setDownloadingReportId(item.id);
+    try {
+      const res = await downloadAnnualServiceReportPdf(item.customerId || item.customer, {
+        customerName: item.customer,
+        salesOwner: item.owner,
+        renewalAmountWan: item.amount / 10000,
+      });
+      pushToast(`已下载《${res.data.filename}》`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '报告下载失败，请重试', 'warning');
+    } finally {
+      setDownloadingReportId(null);
     }
   };
 
@@ -794,14 +909,11 @@ export const RenewProjectBoardPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    const chosen = board.items.filter((i) => selectedIds.includes(i.id));
-                    openRenewMergeWorkflow(chosen);
-                  }}
+                  onClick={() => openCotermMerge(selectedItems)}
                   className="inline-flex h-7 items-center gap-1 rounded-md bg-[#2356D8] px-2.5 text-[11px] font-semibold text-white"
                 >
                   <GitMerge className="h-3 w-3" />
-                  合并申请
+                  {canCotermSelected ? '拉齐合并续签' : '合并申请'}
                 </button>
               </div>
             </div>
@@ -861,18 +973,21 @@ export const RenewProjectBoardPage: React.FC = () => {
             <button
               type="button"
               disabled={Boolean(forbiddenReason)}
-              onClick={() => {
-                const chosen = board.items.filter((i) => selectedIds.includes(i.id));
-                openRenewMergeWorkflow(chosen);
-              }}
+              onClick={() => openCotermMerge(selectedItems)}
               className={`h-8 shrink-0 text-xs disabled:cursor-not-allowed disabled:opacity-45 ${
-                selectedIds.length > 0
+                canCotermSelected
+                  ? 'inline-flex items-center gap-1.5 rounded-lg bg-[#2356D8] px-3 font-semibold text-white shadow-sm transition hover:bg-[#1B44B0]'
+                  : selectedIds.length > 0
                   ? 'inline-flex items-center gap-1.5 rounded-lg border border-[#93B4FD] bg-[#EEF3FF] px-3 font-semibold text-[#1D46B8] transition hover:bg-[#E0E9FF]'
                   : 'oa-btn-ghost'
               }`}
             >
-              <GitMerge className="h-3.5 w-3.5 text-[#2356D8]" />
-              <span>合并申请{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
+              <GitMerge className={`h-3.5 w-3.5 ${canCotermSelected ? 'text-white' : 'text-[#2356D8]'}`} />
+              <span>
+                {canCotermSelected
+                  ? `拉齐合并续签 (${selectedIds.length})`
+                  : `合并申请${selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}`}
+              </span>
             </button>
             <button
               type="button"
@@ -1614,13 +1729,37 @@ export const RenewProjectBoardPage: React.FC = () => {
                     const peers = board.items.filter((p) => !p.isWon && (activeItem.customerId
                       ? p.customerId === activeItem.customerId
                       : p.customer === activeItem.customer));
-                    openRenewMergeWorkflow(peers.length > 1 ? peers : [activeItem]);
+                    openCotermMerge(peers.length > 1 ? peers : [activeItem]);
                   }}
                   className="oa-btn-ghost h-9 shrink-0 px-2.5 text-xs sm:h-8"
                 >
                   <GitMerge className="h-3.5 w-3.5" />
-                  合并
+                  拉齐合并
                 </button>
+                <button
+                  type="button"
+                  disabled={downloadingReportId === activeItem.id}
+                  onClick={() => void handleDownloadAnnualReport(activeItem)}
+                  className="oa-btn-ghost hidden h-8 shrink-0 px-2.5 text-xs sm:inline-flex"
+                >
+                  <FileDown className="h-3.5 w-3.5 text-[#2356D8]" />
+                  {downloadingReportId === activeItem.id ? '生成中...' : '年度报告'}
+                </button>
+                {!activeItem.isWon && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLostReason(LOST_REASON_PRESETS[0]);
+                      setLostCompetitor('');
+                      setLostRemark('');
+                      setLostTarget(activeItem);
+                    }}
+                    className="oa-btn-ghost h-9 shrink-0 px-2 text-xs text-[#DC2626] hover:bg-rose-50 sm:h-8"
+                  >
+                    <XCircle className="h-3.5 w-3.5" />
+                    弃续
+                  </button>
+                )}
                 {isFeatureEnabled('sales.priceApproval') && <button
                   type="button"
                   onClick={() => openPriceApprovalWorkflow(activeItem)}
@@ -1940,10 +2079,143 @@ export const RenewProjectBoardPage: React.FC = () => {
                 placeholder="记录客户续约预算进度、价格诉求或设备增减说明..."
                 className="oa-input w-full resize-none text-xs leading-relaxed"
               />
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5 sm:hidden">
+                <button
+                  type="button"
+                  disabled={downloadingReportId === activeItem.id}
+                  onClick={() => void handleDownloadAnnualReport(activeItem)}
+                  className="oa-btn-ghost h-8 px-2.5 text-xs"
+                >
+                  <FileDown className="h-3.5 w-3.5 text-[#2356D8]" />
+                  {downloadingReportId === activeItem.id ? '生成中...' : '下载年度服务报告 PDF'}
+                </button>
+                {lostIds[activeItem.id] && (
+                  <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-[#DC2626]">
+                    已弃续 · {lostIds[activeItem.id]}
+                  </span>
+                )}
+              </div>
             </DrawerSection>
           </div>
         )}
       </Drawer>
+
+      {/* 同客户勾选 2 项及以上续费单时的底部浮动拉齐合并条 */}
+      <AnimatePresence>
+        {canCotermSelected && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            className="fixed bottom-5 left-1/2 z-40 hidden -translate-x-1/2 items-center gap-3 rounded-2xl border border-[#93B4FD] bg-white/95 px-4 py-2.5 text-xs shadow-[0_12px_32px_rgba(15,23,42,0.14)] backdrop-blur-md md:flex"
+          >
+            <span className="font-semibold text-slate-800">
+              {selectedItems[0]?.customer}
+            </span>
+            <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 font-semibold text-[#1D46B8] tabular-nums">
+              已选 {selectedItems.length} 项续费单
+            </span>
+            <span className="text-slate-400 tabular-nums">
+              年费合计 ¥{(selectedItems.reduce((s, i) => s + i.amount, 0) / 10000).toFixed(1)}万
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            >
+              清空
+            </button>
+            <button
+              type="button"
+              onClick={() => openCotermMerge(selectedItems)}
+              className="oa-btn-brand h-8 px-3 text-xs"
+            >
+              <GitMerge className="h-3.5 w-3.5" />
+              拉齐合并续签
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Co-terming 拉齐合并折算弹窗 */}
+      <CotermMergeModal
+        open={cotermOpen}
+        items={cotermTargets}
+        onClose={() => setCotermOpen(false)}
+        onMerged={handleCotermMerged}
+      />
+
+      {/* 弃续原因归档弹窗 */}
+      <Modal
+        open={Boolean(lostTarget)}
+        onClose={() => setLostTarget(null)}
+        title="弃续原因归档"
+        subtitle={lostTarget ? `${lostTarget.code} · ${lostTarget.customer}` : ''}
+        icon={<XCircle className="h-4 w-4" />}
+        tone="rose"
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setLostTarget(null)}
+              className="oa-btn-ghost text-xs"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={submittingLost || !lostReason.trim()}
+              onClick={handleSubmitLost}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#DC2626] px-3 text-xs font-semibold text-white transition hover:bg-[#B91C1C] disabled:opacity-50"
+            >
+              {submittingLost ? '归档中...' : '确认弃续归档'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3.5 text-xs">
+          <div>
+            <div className="mb-1.5 font-medium text-slate-700">主要弃续原因 *</div>
+            <div className="flex flex-wrap gap-1.5">
+              {LOST_REASON_PRESETS.map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  onClick={() => setLostReason(reason)}
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                    lostReason === reason
+                      ? 'bg-rose-50 font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-300'
+                      : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#E7ECF4]'
+                  }`}
+                >
+                  {reason}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block font-medium text-slate-600">替代厂商 / 竞品（选填）</label>
+            <input
+              value={lostCompetitor}
+              onChange={(e) => setLostCompetitor(e.target.value)}
+              placeholder="如：更换其他品牌防火墙或自研替代"
+              className="oa-input w-full text-xs"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-medium text-slate-600">复盘备注（选填）</label>
+            <textarea
+              rows={2}
+              value={lostRemark}
+              onChange={(e) => setLostRemark(e.target.value)}
+              placeholder="补充客户反馈、价格差距或后续二次激活时机"
+              className="oa-input w-full resize-none text-xs"
+            />
+          </div>
+        </div>
+      </Modal>
     </PageShell>
   );
 };

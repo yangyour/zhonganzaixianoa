@@ -1,5 +1,17 @@
+import { useSearchParams } from 'react-router-dom';
 import { VerificationHistory } from '@/components/commerce/VerificationHistory';
 import { ContractApprovalModal } from '@/components/commerce/ContractApprovalModal';
+import { ContractFulfillmentModePanel } from '@/components/commerce/ContractFulfillmentModePanel';
+import { SplitPurchaseOrdersModal } from '@/components/commerce/SplitPurchaseOrdersModal';
+import { NonStandardContractPanel } from '@/components/commerce/NonStandardContractPanel';
+import { ContractMilestoneRail } from '@/components/commerce/ContractMilestoneRail';
+import { SnBarcodeScannerInput } from '@/components/commerce/SnBarcodeScannerInput';
+import {
+  deriveContractLineItems,
+  FULFILLMENT_MODE_META,
+  resolveContractProfile,
+  type FulfillmentMode,
+} from '@/services/api/commerceUpgrade.api';
 import { generateIdempotencyKey, registerReturn, saleApproved } from '@/services/api/commerce.api';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -16,6 +28,7 @@ import {
   FileCheck2,
   FileSignature,
   FileText,
+  Layers,
   Lock,
   MapPin,
   PackageCheck,
@@ -182,7 +195,12 @@ export const SalesContractBoardPage: React.FC<{
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [mobileChecklistOpen, setMobileChecklistOpen] = useState(false);
   const [showFinanceSummary, setShowFinanceSummary] = useState(false);
-  const [keyword, setKeyword] = useState('');
+  const [searchParams] = useSearchParams();
+  const [keyword, setKeyword] = useState(searchParams.get('q') || '');
+  useEffect(() => {
+    const query = searchParams.get('q');
+    if (query !== null) setKeyword(query);
+  }, [searchParams]);
   const debouncedKeyword = useDebouncedValue(keyword, 220);
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -203,10 +221,14 @@ export const SalesContractBoardPage: React.FC<{
   } | null>(null);
   const [remoteQueryActive, setRemoteQueryActive] = useState(false);
   const [approval, setApproval] = useState<{ purchase: boolean; sale?: HubRow } | null>(null);
+  const [splitModalOpen, setSplitModalOpen] = useState(false);
+  const [profileVersion, setProfileVersion] = useState(0);
+  const [milestoneReloadSeq, setMilestoneReloadSeq] = useState(0);
   const [saving, setSaving] = useState(false);
   const [reloadSeq, setReloadSeq] = useState(0);
 
   // 收款核销
+  const payInputRef = useRef<HTMLInputElement | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payBankNo, setPayBankNo] = useState('');
   const [payRemark, setPayRemark] = useState('');
@@ -215,9 +237,7 @@ export const SalesContractBoardPage: React.FC<{
   // 入库 / 出库（含 SN 与维保年限）
   const [inboundWarehouse, setInboundWarehouse] = useState<string>(WAREHOUSE_OPTIONS[0]);
   const [stockOrderId, setStockOrderId] = useState('');
-  const [execSnInput, setExecSnInput] = useState('');
-  const [outboundWarrantyYears, setOutboundWarrantyYears] = useState<number>(3);
-  const [outboundLogisticsNo, setOutboundLogisticsNo] = useState('');
+  const [inboundSns, setInboundSns] = useState<string[]>([]);
   const [execRemarkInput, setExecRemarkInput] = useState('');
   const [submittingExec, setSubmittingExec] = useState(false);
 
@@ -323,13 +343,6 @@ export const SalesContractBoardPage: React.FC<{
     debouncedKeyword,
     reloadSeq,
   ]);
-
-  // 若套餐开关关闭当前激活页签，自动回到主信息
-  useEffect(() => {
-    if (!visibleTabs.some((t) => t.id === detailTab)) {
-      setDetailTab('main');
-    }
-  }, [visibleTabs, detailTab]);
 
   // 抽屉内 9 页签切换时自动将激活页签居中滑入视口
   useEffect(() => {
@@ -578,7 +591,10 @@ export const SalesContractBoardPage: React.FC<{
   };
 
   const launchContractWorkflow = (templateCode: string, row?: HubRow) => {
-    if (API_MODE === 'remote') return setApproval({ purchase: templateCode === 'wf_purchase_contract', sale: row });
+    if (templateCode === 'wf_sales_contract' || templateCode === 'wf_purchase_contract') {
+      setApproval({ purchase: templateCode === 'wf_purchase_contract', sale: row });
+      return;
+    }
     const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === templateCode) || WORKFLOW_TEMPLATES[0];
     openStartWorkflow(
       tpl,
@@ -621,8 +637,7 @@ export const SalesContractBoardPage: React.FC<{
     setPayBankNo('');
     setPayRemark('');
     setStockOrderId('');
-    setExecSnInput('');
-    setOutboundLogisticsNo('');
+    setInboundSns([]);
     setExecRemarkInput('');
     setInvoiceAmountInput('');
     setInvoiceNo('');
@@ -653,15 +668,50 @@ export const SalesContractBoardPage: React.FC<{
       )) ||
       null
     : null;
-  const orders = remoteFulfillment?.purchaseOrders ?? (linkedPurchase ? [linkedPurchase] : []);
-  const eligibleOrders = orders.filter(order => order.status === (detailTab === 'inbound' ? '待入库' : '待出库'));
+  const activeProfile = useMemo(
+    () => resolveContractProfile(activeContract),
+    [activeContract, profileVersion]
+  );
+  const activeLineItems = useMemo(
+    () =>
+      activeContract
+        ? deriveContractLineItems(
+            activeContract,
+            remoteFulfillment?.items as Array<Record<string, unknown>> | undefined
+          )
+        : [],
+    [activeContract, remoteFulfillment?.items, profileVersion]
+  );
+  const expectedOutboundQty = useMemo(
+    () => activeLineItems.reduce((sum, it) => sum + Math.max(0, it.qty - it.deliveredQty), 0),
+    [activeLineItems]
+  );
+  const baseOrders = remoteFulfillment?.purchaseOrders ?? (linkedPurchase ? [linkedPurchase] : []);
+  const orders = useMemo(() => {
+    if (API_MODE === 'remote') return baseOrders;
+    const seen = new Set(baseOrders.map((o) => o.code));
+    const extras = (activeProfile.splitOrders || []).filter((o) => !seen.has(o.code));
+    return [...extras, ...baseOrders];
+  }, [baseOrders, activeProfile.splitOrders]);
+  const mode = activeProfile.fulfillmentMode;
+  const detailTabs = visibleTabs.filter(t =>
+    !(t.id === 'inbound' && mode !== 'warehouse') &&
+    !(t.id === 'purchase' && (mode === 'software_license' || mode === 'pure_service'))
+  );
+  if (mode === 'software_license' && !detailTabs.some(t => t.id === 'outbound')) {
+    detailTabs.push({ id: 'outbound', label: '软件授权' });
+  }
+  useEffect(() => {
+    if (!detailTabs.some(t => t.id === detailTab)) setDetailTab('main');
+  }, [visibleTabs, mode, detailTab]);
+  const eligibleOrders = orders.filter(order => order.status === (detailTab === 'inbound' || mode === 'direct_ship' ? '待入库' : '待出库'));
   const selectedOrder = eligibleOrders.length === 1 ? eligibleOrders[0] : eligibleOrders.find(o => o.id === stockOrderId);
   const orderPicker = API_MODE === 'remote' && eligibleOrders.length > 0 && (
     <select
       aria-label="采购订单"
       className="oa-input h-8 text-xs"
       value={selectedOrder?.id ?? ''}
-      onChange={event => { setStockOrderId(event.target.value); setExecSnInput(''); }}
+      onChange={event => { setStockOrderId(event.target.value); setInboundSns([]); }}
     >
       <option value="" disabled>选择采购订单</option>
       {eligibleOrders.map(order => <option key={order.id} value={order.id}>{order.code} · {order.customer}</option>)}
@@ -790,6 +840,7 @@ export const SalesContractBoardPage: React.FC<{
         setPayAmount('');
         setPayBankNo('');
         setPayRemark('');
+        setMilestoneReloadSeq((n) => n + 1);
         if (API_MODE === 'remote') {
           pushToast('收款已核销', 'success');
           setReloadSeq((n) => n + 1);
@@ -804,9 +855,12 @@ export const SalesContractBoardPage: React.FC<{
 
   const handleSubmitInbound = async () => {
     if (!activeContract) return;
+    if (inboundSns.length === 0) {
+      pushToast('请扫码或录入至少一条设备 SN 码', 'warning');
+      return;
+    }
     setSubmittingExec(true);
     try {
-      const codes = parseSnCodes(execSnInput);
       const res = await createInboundOrder({
         contractId: activeContract.id,
         hub: 'salesContracts',
@@ -816,7 +870,7 @@ export const SalesContractBoardPage: React.FC<{
         purchaseOrderId: selectedOrder?.id,
         productName: selectedOrder?.title || activeContract.title,
         warehouse: inboundWarehouse,
-        snCodes: codes,
+        snCodes: inboundSns,
         remark: execRemarkInput,
         operator: user?.name,
       });
@@ -827,7 +881,7 @@ export const SalesContractBoardPage: React.FC<{
         snCodes: res.data.record.snCodes,
         remark: res.data.record.remark,
       });
-      setExecSnInput('');
+      setInboundSns([]);
       setExecRemarkInput('');
       if (API_MODE === 'remote') {
         pushToast('已登记', 'success');
@@ -835,55 +889,6 @@ export const SalesContractBoardPage: React.FC<{
       }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '入库登记失败', 'error');
-    } finally {
-      setSubmittingExec(false);
-    }
-  };
-
-  const handleSubmitOutbound = async () => {
-    if (!activeContract) return;
-    const codes = parseSnCodes(execSnInput);
-    if (codes.length === 0) {
-      pushToast('请输入至少一个设备 SN 码后再登记出库', 'warning');
-      return;
-    }
-    setSubmittingExec(true);
-    try {
-      const res = await createOutboundWithSn({
-        contractId: activeContract.id,
-        hub: 'salesContracts',
-        contractCode: activeContract.code,
-        customerName: activeContract.customer,
-        brand: activeContract.brand,
-        purchaseOrderId: selectedOrder?.id,
-        productName: selectedOrder?.title || activeContract.title,
-        snCodes: codes,
-        warrantyYears: outboundWarrantyYears,
-        logisticsNo: outboundLogisticsNo,
-        remark: execRemarkInput,
-        operator: user?.name,
-      });
-      if (API_MODE !== 'remote') addContractExecRecord('salesContracts', activeContract.id, {
-        kind: 'outbound',
-        code: res.data.record.code,
-        date: res.data.record.date,
-        snCodes: res.data.record.snCodes,
-        remark: res.data.record.remark,
-      });
-      if (API_MODE !== 'remote') res.data.syncedAssets.forEach((asset, idx) => {
-        window.setTimeout(() => {
-          addCustomerAsset(asset);
-        }, idx * 8);
-      });
-      setExecSnInput('');
-      setOutboundLogisticsNo('');
-      setExecRemarkInput('');
-      if (API_MODE === 'remote') {
-        pushToast('已登记', 'success');
-        setReloadSeq((n) => n + 1);
-      }
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : '出库登记失败', 'error');
     } finally {
       setSubmittingExec(false);
     }
@@ -932,11 +937,6 @@ export const SalesContractBoardPage: React.FC<{
       setSaving(false);
     }
   };
-
-  const warrantyPreviewEnd = useMemo(
-    () => computeWarrantyEndDate(getTodayStr(), outboundWarrantyYears),
-    [outboundWarrantyYears]
-  );
 
   if (loadError) {
     return (
@@ -2116,7 +2116,11 @@ export const SalesContractBoardPage: React.FC<{
             remoteFulfillment?.inboundRecords
           );
           const outboundList = mergeExecRecords(
-            execRecords.filter((r) => r.kind === 'outbound'),
+            [
+              ...(API_MODE !== 'remote' ? activeProfile.directShipRecords || [] : []),
+              ...(API_MODE !== 'remote' ? activeProfile.licenseRecords || [] : []),
+              ...execRecords.filter((r) => r.kind === 'outbound'),
+            ],
             remoteFulfillment?.outboundRecords
           );
           const invoiceList = mergeExecRecords(
@@ -2155,6 +2159,18 @@ export const SalesContractBoardPage: React.FC<{
                         ¥{(activeContract.amount || 0).toLocaleString('zh-CN')}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${
+                            FULFILLMENT_MODE_META[activeProfile.fulfillmentMode].badgeTone
+                          }`}
+                        >
+                          {FULFILLMENT_MODE_META[activeProfile.fulfillmentMode].shortLabel}
+                        </span>
+                        {activeProfile.contractTemplateMode === 'party_a_custom' && (
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309] ring-1 ring-amber-200/80">
+                            {activeProfile.countersignedPdfKey ? '非标已归档' : '甲方非标'}
+                          </span>
+                        )}
                         {activeSeal ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
                             <ShieldCheck className="h-3 w-3" />
@@ -2365,7 +2381,7 @@ export const SalesContractBoardPage: React.FC<{
               <DrawerSection noPadding>
                 <div className="relative border-b border-[#EDF2F7] bg-[#F8FAFD]">
                   <div className="flex flex-nowrap items-center gap-1 overflow-x-auto px-3 py-2 pr-8 scroll-smooth no-scrollbar sm:flex-wrap sm:overflow-visible sm:px-4">
-                    {visibleTabs.map((t) => {
+                    {detailTabs.map((t) => {
                       const cnt = tabBadgeCount(t.id);
                       const active = detailTab === t.id;
                       return (
@@ -2382,7 +2398,7 @@ export const SalesContractBoardPage: React.FC<{
                               : 'text-slate-600 hover:bg-white hover:text-[#1D46B8]'
                           }`}
                         >
-                          <span>{t.label}</span>
+                          <span>{t.id === 'outbound' && mode !== 'warehouse' ? FULFILLMENT_MODE_META[mode].shortLabel : t.label}</span>
                           {cnt !== undefined && (
                             <span
                               className={`rounded-full px-1.5 py-px text-[10px] tabular-nums ${
@@ -2481,10 +2497,27 @@ export const SalesContractBoardPage: React.FC<{
                               ),
                             },
                             {
-                              label: '电子用印状态',
-                              value: activeSeal
-                                ? `已用印 · ${activeSeal.verifyCode}`
-                                : '待电子用印',
+                              label: '履约形态',
+                              value: (
+                                <span
+                                  className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${
+                                    FULFILLMENT_MODE_META[activeProfile.fulfillmentMode].badgeTone
+                                  }`}
+                                >
+                                  {FULFILLMENT_MODE_META[activeProfile.fulfillmentMode].label}
+                                </span>
+                              ),
+                            },
+                            {
+                              label: '电子用印 / 归档',
+                              value:
+                                activeProfile.contractTemplateMode === 'party_a_custom'
+                                  ? activeProfile.countersignedPdfKey
+                                    ? '甲方非标 · 双章已归档'
+                                    : '甲方非标 · 待归档'
+                                  : activeSeal
+                                  ? `已用印 · ${activeSeal.verifyCode}`
+                                  : '标准制式 · 待用印',
                               spanFullMobile: true,
                             },
                           ].map((it) => (
@@ -2538,7 +2571,29 @@ export const SalesContractBoardPage: React.FC<{
                         ))}
 
                       {detailTab === 'payment' && (
-                        <div className="space-y-2.5 sm:space-y-3.5">
+                        <div className="space-y-3 sm:space-y-4">
+                          <ContractMilestoneRail
+                            contractId={activeContract.id}
+                            contractTotalAmount={activeContract.amount || 0}
+                            receivedAmount={activeReceived}
+                            contractDate={formatContractDate(activeContract.date, 'iso', getTodayStr())}
+                            paymentTermDays={(activeContract as NormalizedSalesContractRow).paymentTermDays}
+                            deliveryEnabled={deliveryEnabled}
+                            approved={approved}
+                            reloadToken={milestoneReloadSeq}
+                            onPrefillReceipt={(amt, stageName) => {
+                              setPayAmount(String(amt));
+                              setPayRemark(stageName);
+                              window.requestAnimationFrame(() => payInputRef.current?.focus());
+                            }}
+                            onPrefillInvoice={(amt, stageName) => {
+                              setInvoiceAmountInput(String(amt));
+                              setInvoiceRemarkInput(stageName);
+                              setDetailTab('invoice');
+                            }}
+                            onToast={pushToast}
+                          />
+
                           {/* 单行清爽回款摘要（避免与顶部摘要卡重复堆叠，直接露出核销表单与流水） */}
                           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-[#EDF2F7] pb-2">
                             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
@@ -2602,6 +2657,7 @@ export const SalesContractBoardPage: React.FC<{
 
                               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-12 sm:gap-2">
                                 <input
+                                  ref={payInputRef}
                                   type="number"
                                   min={0}
                                   value={payAmount}
@@ -2704,77 +2760,114 @@ export const SalesContractBoardPage: React.FC<{
                         </div>
                       )}
 
-                      {detailTab === 'purchase' &&
-                        (orders.length ? orders.map(linkedPurchase => (
-                          <div key={linkedPurchase.id} className="space-y-3 pb-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-3">
-                              <div>
-                                <div className="flex items-center gap-2 font-semibold text-slate-900">
-                                  <span>{linkedPurchase.title}</span>
-                                  {linkedPurchase.brand && (
-                                    <VendorLogo brand={linkedPurchase.brand} size="xs" variant="pill" />
-                                  )}
-                                </div>
-                                <div className="mt-1 font-mono text-[11px] text-slate-400">
-                                  {linkedPurchase.code} · {linkedPurchase.customer}
+                      {detailTab === 'purchase' && (
+                        <div className="space-y-3">
+                          {activeProfile.fulfillmentMode !== 'pure_service' &&
+                            canUnmaskAmount &&
+                            approved &&
+                            !(activeContract.contractStageNode === '已完成' || activeContract.status === '已完成') && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-2.5">
+                                <span className="text-[11.5px] font-semibold text-slate-700">
+                                  背靠背关联采购单（{orders.length}）
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSplitModalOpen(true)}
+                                    className="oa-btn-brand h-8 px-3 text-xs"
+                                  >
+                                    <Layers className="h-3.5 w-3.5" />
+                                    1 销拆 N 采
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      launchContractWorkflow('wf_purchase_contract', activeContract)
+                                    }
+                                    className="oa-btn-ghost h-8 px-3 text-xs"
+                                  >
+                                    <ShoppingCart className="h-3.5 w-3.5" />
+                                    单张采购
+                                  </button>
                                 </div>
                               </div>
-                              <StatusBadge value={linkedPurchase.status} />
-                            </div>
-                            <div className="grid grid-cols-1 gap-4 rounded-lg bg-[#F8FAFD] px-4 py-3.5 sm:grid-cols-3">
-                              {[
-                                {
-                                  label: '采购含税额',
-                                  value: canUnmaskAmount && linkedPurchase.amount != null ? (
-                                    <span className="tabular-nums">
-                                      ¥{(linkedPurchase.amount || 0).toLocaleString('zh-CN')}
-                                    </span>
-                                  ) : (
-                                    <span className="inline-flex items-center gap-1 font-mono text-slate-400">
-                                      <Lock className="h-3 w-3" />
-                                      ¥ ***,***
-                                    </span>
-                                  ),
-                                },
-                                {
-                                  label: '采购负责人',
-                                  value: (
-                                    <AvatarChip name={linkedPurchase.owner} showName size="sm" />
-                                  ),
-                                },
-                                {
-                                  label: '交付进度',
-                                  value: linkedPurchase.extra || linkedPurchase.status,
-                                },
-                              ].map((it) => (
-                                <div key={it.label} className="min-w-0">
-                                  <div className="text-[11px] font-medium text-slate-400">
-                                    {it.label}
-                                  </div>
-                                  <div className="mt-1 text-xs font-semibold text-slate-900">
-                                    {it.value}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )) : (
-                          <div className="flex flex-col items-center justify-center gap-2.5 py-7 text-center text-slate-500">
-                            <div>尚未关联上游采购订单</div>
-                            {canUnmaskAmount && approved && !(activeContract.contractStageNode === '已完成' || activeContract.status === '已完成') && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  launchContractWorkflow('wf_purchase_contract', activeContract)
-                                }
-                                className="oa-btn-subtle text-xs"
-                              >
-                                <ShoppingCart className="h-3.5 w-3.5" />
-                                下发采购订单
-                              </button>
                             )}
-                          </div>
-                        ))}
+
+                          {orders.length ? (
+                            orders.map((linkedPurchase) => (
+                              <div key={linkedPurchase.id} className="space-y-3 pb-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-3">
+                                  <div>
+                                    <div className="flex items-center gap-2 font-semibold text-slate-900">
+                                      <span>{linkedPurchase.title}</span>
+                                      {linkedPurchase.brand && (
+                                        <VendorLogo
+                                          brand={linkedPurchase.brand}
+                                          size="xs"
+                                          variant="pill"
+                                        />
+                                      )}
+                                    </div>
+                                    <div className="mt-1 font-mono text-[11px] text-slate-400">
+                                      {linkedPurchase.code} · {linkedPurchase.customer}
+                                    </div>
+                                  </div>
+                                  <StatusBadge value={linkedPurchase.status} />
+                                </div>
+                                <div className="grid grid-cols-1 gap-4 rounded-lg bg-[#F8FAFD] px-4 py-3.5 sm:grid-cols-3">
+                                  {[
+                                    {
+                                      label: '采购含税额',
+                                      value:
+                                        canUnmaskAmount && linkedPurchase.amount != null ? (
+                                          <span className="tabular-nums">
+                                            ¥{(linkedPurchase.amount || 0).toLocaleString('zh-CN')}
+                                          </span>
+                                        ) : (
+                                          <span className="inline-flex items-center gap-1 font-mono text-slate-400">
+                                            <Lock className="h-3 w-3" />
+                                            ¥ ***,***
+                                          </span>
+                                        ),
+                                    },
+                                    {
+                                      label: '采购负责人',
+                                      value: (
+                                        <AvatarChip
+                                          name={linkedPurchase.owner}
+                                          showName
+                                          size="sm"
+                                        />
+                                      ),
+                                    },
+                                    {
+                                      label: '交付进度',
+                                      value: linkedPurchase.extra || linkedPurchase.status,
+                                    },
+                                  ].map((it) => (
+                                    <div key={it.label} className="min-w-0">
+                                      <div className="text-[11px] font-medium text-slate-400">
+                                        {it.label}
+                                      </div>
+                                      <div className="mt-1 text-xs font-semibold text-slate-900">
+                                        {it.value}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ))
+                          ) : (
+                            <div className="flex flex-col items-center justify-center gap-2.5 py-7 text-center text-slate-500">
+                              <div>
+                                {activeProfile.fulfillmentMode === 'pure_service'
+                                  ? '纯自研技服合同，无需上游外采'
+                                  : '尚未关联上游采购订单'}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {detailTab === 'inbound' && (
                         <div className="space-y-3.5">
@@ -2785,8 +2878,16 @@ export const SalesContractBoardPage: React.FC<{
                               value={activeChecklist.find(item => item.key === 'inbound')?.done ? '已完成' : '进行中'}
                             />
                           </div>
+                          <SnBarcodeScannerInput
+                            contractId={activeContract.id}
+                            value={inboundSns}
+                            onChange={setInboundSns}
+                            expectedQty={expectedOutboundQty}
+                            disabled={!approved || submittingExec}
+                            compact
+                          />
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                            <div className="relative sm:col-span-3">
+                            <div className="relative sm:col-span-4">
                               <select
                                 value={inboundWarehouse}
                                 onChange={(e) => setInboundWarehouse(e.target.value)}
@@ -2801,20 +2902,14 @@ export const SalesContractBoardPage: React.FC<{
                               <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                             </div>
                             <input
-                              value={execSnInput}
-                              onChange={(e) => setExecSnInput(e.target.value)}
-                              placeholder="设备 SN 码，多个以逗号分隔"
-                              className="oa-input h-10 py-1 font-mono text-[13px] sm:col-span-4 sm:h-8 sm:text-xs"
-                            />
-                            <input
                               value={execRemarkInput}
                               onChange={(e) => setExecRemarkInput(e.target.value)}
                               placeholder="验货备注"
-                              className="oa-input h-10 py-1 text-[13px] sm:col-span-3 sm:h-8 sm:text-xs"
+                              className="oa-input h-10 py-1 text-[13px] sm:col-span-6 sm:h-8 sm:text-xs"
                             />
                             <button
                               type="button"
-                              disabled={!approved || submittingExec || !execSnInput.trim() || (API_MODE === 'remote' && !selectedOrder)}
+                              disabled={!approved || submittingExec || inboundSns.length === 0 || (API_MODE === 'remote' && !selectedOrder)}
                               onClick={handleSubmitInbound}
                               className="oa-btn-brand h-10 justify-center sm:col-span-2 sm:h-8"
                             >
@@ -2861,98 +2956,38 @@ export const SalesContractBoardPage: React.FC<{
                       )}
 
                       {detailTab === 'outbound' && (
-                        <div className="space-y-3.5">
-                          {orderPicker}
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
-                              <Truck className="h-4 w-4 text-[#2356D8]" />
-                              出库登记
-                            </span>
-                            <span className="text-[11px] tabular-nums text-[#0F8A5F]">
-                              维保期至 {warrantyPreviewEnd}
-                            </span>
-                          </div>
-
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                            <input
-                              value={execSnInput}
-                              onChange={(e) => setExecSnInput(e.target.value)}
-                              placeholder="设备 SN 码（如 HW-2026-001, HW-2026-002）"
-                              className="oa-input h-10 py-1 font-mono text-[13px] sm:col-span-5 sm:h-8 sm:text-xs"
-                            />
-                            <div className="relative sm:col-span-2">
-                              <select
-                                value={outboundWarrantyYears}
-                                onChange={(e) => setOutboundWarrantyYears(Number(e.target.value))}
-                                className="oa-input h-10 appearance-none py-1 pr-7 text-[13px] tabular-nums sm:h-8 sm:text-xs"
-                              >
-                                {WARRANTY_YEAR_OPTIONS.map((yr) => (
-                                  <option key={yr} value={yr}>
-                                    维保 {yr} 年
-                                  </option>
-                                ))}
-                              </select>
-                              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                            </div>
-                            <input
-                              value={outboundLogisticsNo}
-                              onChange={(e) => setOutboundLogisticsNo(e.target.value)}
-                              placeholder="物流单号"
-                              className="oa-input h-10 py-1 font-mono text-[13px] sm:col-span-3 sm:h-8 sm:text-xs"
-                            />
-                            <button
-                              type="button"
-                              disabled={!approved || submittingExec || !execSnInput.trim() || (API_MODE === 'remote' && !selectedOrder)}
-                              onClick={handleSubmitOutbound}
-                              className="oa-btn-brand h-10 justify-center sm:col-span-2 sm:h-8"
-                            >
-                              <PackageCheck className="h-3.5 w-3.5" />
-                              登记出库
-                            </button>
-                          </div>
-
-                          <input
-                            value={execRemarkInput}
-                            onChange={(e) => setExecRemarkInput(e.target.value)}
-                            placeholder="收货联系人或现场签收备注（选填）"
-                            className="oa-input h-10 py-1 text-[13px] sm:h-8 sm:text-xs"
-                          />
-
-                          <div className="space-y-2 border-t border-[#EDF2F7] pt-3 sm:space-y-0 sm:divide-y sm:divide-[#EDF2F7] sm:pt-0">
-                            {outboundList.length === 0 ? (
-                              <div className="py-6 text-center text-slate-400">暂无出库登记记录</div>
-                            ) : (
-                              outboundList.map((r) => (
-                                <div
-                                  key={r.id}
-                                  className="rounded-lg bg-[#F8FAFC] p-3 sm:rounded-none sm:bg-transparent sm:p-0 sm:py-2.5"
-                                >
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="break-all font-mono font-semibold text-[#1D46B8]">
-                                      {r.code}
-                                    </span>
-                                    <span className="shrink-0 text-[11px] tabular-nums text-slate-400">
-                                      {formatContractDate(r.date, 'iso', '-')} · {r.operator}
-                                    </span>
-                                  </div>
-                                  <div className="mt-1 break-words text-slate-600">{r.remark}</div>
-                                  {r.snCodes && r.snCodes.length > 0 && (
-                                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                      {r.snCodes.map((sn) => (
-                                        <span
-                                          key={sn}
-                                          className="break-all rounded bg-[#EEF3FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE]"
-                                        >
-                                          SN: {sn}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              ))
-                            )}
-                          </div>
-                        </div>
+                        <ContractFulfillmentModePanel
+                          contract={activeContract}
+                          mode={activeProfile.fulfillmentMode}
+                          onModeChange={(_next: FulfillmentMode) => setProfileVersion((v) => v + 1)}
+                          approved={approved}
+                          expectedQty={expectedOutboundQty}
+                          eligibleOrders={eligibleOrders}
+                          selectedOrderId={stockOrderId}
+                          onSelectOrderId={setStockOrderId}
+                          records={outboundList}
+                          operatorName={user?.name}
+                          financeEnabled={financeEnabled}
+                          onRecordAdded={(record, syncedAssets) => {
+                            if (API_MODE !== 'remote') {
+                              addContractExecRecord('salesContracts', activeContract.id, {
+                                kind: 'outbound',
+                                code: record.code,
+                                date: record.date,
+                                snCodes: record.snCodes,
+                                remark: record.remark,
+                              });
+                              syncedAssets.forEach((asset, idx) => {
+                                window.setTimeout(() => addCustomerAsset(asset), idx * 8);
+                              });
+                              setProfileVersion((v) => v + 1);
+                            }
+                          }}
+                          onRefreshRemote={() => setReloadSeq((n) => n + 1)}
+                          onGoPayment={() => setDetailTab('payment')}
+                          onGoInvoice={() => setDetailTab('invoice')}
+                          onToast={pushToast}
+                        />
                       )}
 
                       {detailTab === 'invoice' && (
@@ -3197,120 +3232,73 @@ export const SalesContractBoardPage: React.FC<{
                       )}
 
                       {detailTab === 'files' && (() => {
-                        if (API_MODE === 'remote') return (
-                          <button className="oa-btn-ghost min-h-[38px] sm:min-h-0" onClick={() => setPreviewContractId(activeContract.id)}>
-                            {activeSeal ? '查看签章合同' : '预览制式合同'}
-                          </button>
-                        );
                         const lockedAddr = !['待审批', '待采购'].includes(
                           activeContract.contractStageNode || '待采购'
                         );
                         return (
                           <div className="space-y-4">
-                            <div className="border-b border-[#EDF2F7] pb-4">
-                              <div className="mb-2 flex items-center justify-between">
-                                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
-                                  <MapPin className="h-3.5 w-3.5 text-[#2356D8]" />
-                                  收货地址
-                                </span>
-                                <span
-                                  className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
-                                    lockedAddr
-                                      ? 'bg-rose-50 text-[#DC2626]'
-                                      : 'bg-emerald-50 text-[#0F8A5F]'
-                                  }`}
-                                >
-                                  {lockedAddr ? '已进入采购 · 锁定' : '可变更'}
-                                </span>
-                              </div>
-                              <div className="mb-2.5 text-[11.5px] text-slate-600">
-                                {activeContract.deliveryAddress ||
-                                  '深圳市南山区高新科技园核心数据中心机房'}
-                              </div>
-                              <div className="flex flex-col gap-2 sm:flex-row">
-                                <input
-                                  value={addressDraft}
-                                  onChange={(e) => setAddressDraft(e.target.value)}
-                                  disabled={lockedAddr}
-                                  placeholder={
-                                    lockedAddr ? '进入采购后不可修改收货地址' : '输入新收货地址'
-                                  }
-                                  className="oa-input h-10 flex-1 py-1 text-[13px] disabled:cursor-not-allowed disabled:bg-slate-100 sm:h-8 sm:text-xs"
-                                />
-                                <button
-                                  type="button"
-                                  disabled={lockedAddr || !addressDraft.trim()}
-                                  onClick={() => {
-                                    addContractExecRecord('salesContracts', activeContract.id, {
-                                      kind: 'address',
-                                      code: `ADDR-${Date.now().toString().slice(-5)}`,
-                                      date: getTodayStr(),
-                                      address: addressDraft.trim(),
-                                      remark: `收货地址变更为：${addressDraft.trim()}`,
-                                    });
-                                    setAddressDraft('');
-                                  }}
-                                  className="oa-btn-brand h-10 justify-center px-3 sm:h-8"
-                                >
-                                  保存地址
-                                </button>
-                              </div>
-                            </div>
+                            <NonStandardContractPanel key={activeContract.id}
+                              contractId={activeContract.id}
+                              contractCode={activeContract.code}
+                              profile={activeProfile}
+                              sealSnapshot={activeSeal}
+                              canDownload={canDownload}
+                              onProfileUpdated={() => API_MODE === 'remote' ? setReloadSeq(n => n + 1) : setProfileVersion(v => v + 1)}
+                              onOpenStandardPreview={() => setPreviewContractId(activeContract.id)}
+                              onToast={pushToast}
+                            />
 
-                            <div className="space-y-2 sm:space-y-0 sm:divide-y sm:divide-[#EDF2F7]">
-                              {[
-                                {
-                                  name: `${activeContract.code}_制式电子合同.pdf`,
-                                  tag: activeSeal ? `已用印 · ${activeSeal.verifyCode}` : '待电子用印',
-                                  size: '1.8 MB',
-                                },
-                                {
-                                  name: `${activeContract.code}_设备清单与收货确认函.docx`,
-                                  tag: '配置与地址备案',
-                                  size: '420 KB',
-                                },
-                              ].map((f) => (
-                                <div
-                                  key={f.name}
-                                  className="flex flex-col gap-2.5 rounded-lg bg-[#F8FAFC] p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:rounded-none sm:bg-transparent sm:p-0 sm:py-2.5"
-                                >
-                                  <div className="min-w-0">
-                                    <div className="break-all font-semibold text-slate-800 sm:truncate">
-                                      {f.name}
-                                    </div>
-                                    <div className="mt-0.5 text-[11px] text-slate-400">
-                                      {f.tag} · {f.size}
-                                    </div>
-                                  </div>
-                                  <div className="flex shrink-0 items-center gap-2 sm:gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => setPreviewContractId(activeContract.id)}
-                                      className="min-h-[36px] flex-1 rounded-lg bg-[#EEF3FF] px-3 py-1 text-[11.5px] font-semibold text-[#1D46B8] transition hover:bg-[#DCE7FE] sm:min-h-0 sm:flex-none sm:px-2.5 sm:text-[11px]"
-                                    >
-                                      预览
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        if (!canDownload) {
-                                          pushToast('当前账号暂不支持下载，可在线预览', 'warning');
-                                          return;
-                                        }
-                                        pushToast(`已开始下载 ${f.name}`, 'success');
-                                      }}
-                                      className={`min-h-[36px] flex-1 rounded-lg px-3 py-1 text-[11.5px] font-semibold transition sm:min-h-0 sm:flex-none sm:px-2.5 sm:text-[11px] ${
-                                        canDownload
-                                          ? 'bg-white text-slate-700 ring-1 ring-[#DCE4F0] hover:bg-slate-100 sm:bg-slate-100 sm:ring-0 sm:hover:bg-slate-200'
-                                          : 'cursor-not-allowed bg-slate-100 text-slate-400'
-                                      }`}
-                                    >
-                                      {canDownload ? '下载' : '禁下载'}
-                                    </button>
-                                  </div>
+                            {API_MODE !== 'remote' && (
+                              <div className="border-t border-[#EDF2F7] pt-4">
+                                <div className="mb-2 flex items-center justify-between">
+                                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                                    <MapPin className="h-3.5 w-3.5 text-[#2356D8]" />
+                                    收货地址
+                                  </span>
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                                      lockedAddr
+                                        ? 'bg-rose-50 text-[#DC2626]'
+                                        : 'bg-emerald-50 text-[#0F8A5F]'
+                                    }`}
+                                  >
+                                    {lockedAddr ? '已进入采购 · 锁定' : '可变更'}
+                                  </span>
                                 </div>
-                              ))}
-                            </div>
+                                <div className="mb-2.5 text-[11.5px] text-slate-600">
+                                  {activeContract.deliveryAddress ||
+                                    '深圳市南山区高新科技园核心数据中心机房'}
+                                </div>
+                                <div className="flex flex-col gap-2 sm:flex-row">
+                                  <input
+                                    value={addressDraft}
+                                    onChange={(e) => setAddressDraft(e.target.value)}
+                                    disabled={lockedAddr}
+                                    placeholder={
+                                      lockedAddr ? '进入采购后不可修改收货地址' : '输入新收货地址'
+                                    }
+                                    className="oa-input h-10 flex-1 py-1 text-[13px] disabled:cursor-not-allowed disabled:bg-slate-100 sm:h-8 sm:text-xs"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={lockedAddr || !addressDraft.trim()}
+                                    onClick={() => {
+                                      addContractExecRecord('salesContracts', activeContract.id, {
+                                        kind: 'address',
+                                        code: `ADDR-${Date.now().toString().slice(-5)}`,
+                                        date: getTodayStr(),
+                                        address: addressDraft.trim(),
+                                        remark: `收货地址变更为：${addressDraft.trim()}`,
+                                      });
+                                      setAddressDraft('');
+                                    }}
+                                    className="oa-btn-brand h-10 justify-center px-3 sm:h-8"
+                                  >
+                                    保存地址
+                                  </button>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         );
                       })()}
@@ -3350,6 +3338,19 @@ export const SalesContractBoardPage: React.FC<{
       />
       {approval && <ContractApprovalModal {...approval} onClose={() => setApproval(null)}
         onSubmitted={() => { setApproval(null); setReloadSeq(n => n + 1); }} />}
+      <SplitPurchaseOrdersModal
+        open={splitModalOpen}
+        contract={activeContract}
+        remoteItems={remoteFulfillment?.items as Array<Record<string, unknown>> | undefined}
+        operatorName={user?.name}
+        onClose={() => setSplitModalOpen(false)}
+        onSplitted={(res) => {
+          setSplitModalOpen(false);
+          setProfileVersion((v) => v + 1);
+          pushToast(`已拆分生成 ${res.createdOrders.length} 张采购审批单`, 'success');
+          if (API_MODE === 'remote') setReloadSeq((n) => n + 1);
+        }}
+      />
     </PageShell>
   );
 };
