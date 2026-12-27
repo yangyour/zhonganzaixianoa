@@ -1,6 +1,7 @@
 package commerce
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -12,11 +13,42 @@ import (
 	"zhonganoa-server/internal/shared"
 )
 
+type lineDetails struct {
+	Brand          string  `json:"brand"`
+	ProductID      string  `json:"productId"`
+	Model          string  `json:"model"`
+	Spec           string  `json:"spec"`
+	Unit           string  `json:"unit"`
+	CostPrice      money   `json:"costPrice"`
+	TaxRate        float64 `json:"taxRate"`
+	IsStrategic    bool    `json:"isStrategic"`
+	WarrantyMonths int     `json:"warrantyMonths"`
+}
+
 type salesInput struct {
+	FulfillmentMode, ContractTemplateMode, ClausePreset, DraftFileKey, CollectionOwnerID                                          string
+	Details                                                                                                                       []lineDetails `json:"-"`
 	Title, Customer, CustomerName, CustomerID, LinkedProjectID, ProjectID, Brand, BusinessType, ContractMode, ExpiryDate, DueDate string
 	Amount, TotalAmount                                                                                                           money
 	PaymentTermDays                                                                                                               int
 	Items                                                                                                                         []item
+}
+
+// 保留原审批入口的 qty/quantity 兼容逻辑，扩展列只从同一组明细中读取。
+func decodeDetails(raw []byte, in *salesInput) error {
+	var extra struct{ Items []lineDetails }
+	if err := json.Unmarshal(raw, &extra); err != nil {
+		return err
+	}
+	in.Details = extra.Items
+	return nil
+}
+func (d *documentInput) UnmarshalJSON(raw []byte) error {
+	type base documentInput
+	if err := json.Unmarshal(raw, (*base)(d)); err != nil {
+		return err
+	}
+	return decodeDetails(raw, &d.salesInput)
 }
 
 func (m module) saveSale(c *gin.Context) {
@@ -42,7 +74,8 @@ func (m module) saveSale(c *gin.Context) {
 			in.ExpiryDate = in.ExpiryDate[:10]
 		}
 
-		if c.ShouldBindJSON(&in) != nil {
+		var raw json.RawMessage
+		if c.ShouldBindJSON(&raw) != nil || json.Unmarshal(raw, &in) != nil || decodeDetails(raw, &in) != nil {
 			return badRequest("请检查合同信息和金额")
 		}
 		if err := in.normalize(); err != nil {
@@ -82,6 +115,24 @@ func (in *salesInput) normalize() error {
 	}
 	if in.BusinessType == "" {
 		in.BusinessType = "自产"
+	}
+	switch in.FulfillmentMode {
+	case "", "warehouse", "pure_service", "direct_ship", "software_license":
+	default:
+		return badRequest("请选择履约方式")
+	}
+	switch in.ContractTemplateMode {
+	case "", "standard", "party_a_custom":
+	default:
+		return badRequest("请选择合同模板")
+	}
+	switch in.ClausePreset {
+	case "", "hardware", "software", "service":
+	default:
+		return badRequest("请选择合同条款")
+	}
+	if len(in.CollectionOwnerID) > 64 || len(in.DraftFileKey) > 255 {
+		return badRequest("请检查催收负责人或草稿文件")
 	}
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Title == "" || in.Amount <= 0 || in.PaymentTermDays < 0 || (in.BusinessType != "自产" && in.BusinessType != "过单") {
@@ -126,6 +177,11 @@ func (m module) writeSale(tx *gorm.DB, u *shared.AuthUser, id string, old contra
 		due = time.Now().In(beijing).AddDate(0, 0, in.PaymentTermDays).Format(time.DateOnly)
 	}
 	data := map[string]any{"title": in.Title, "project_id": in.LinkedProjectID, "customer_id": party.CustomerID, "customer_name": party.CustomerName, "brand": in.Brand, "contract_mode": in.BusinessType, "total_amount": in.Amount, "payment_term_days": in.PaymentTermDays, "due_date": due}
+	for key, value := range map[string]string{"fulfillment_mode": in.FulfillmentMode, "contract_template_mode": in.ContractTemplateMode, "clause_preset": in.ClausePreset, "draft_file_key": in.DraftFileKey, "collection_owner_id": in.CollectionOwnerID} {
+		if value != "" {
+			data[key] = value
+		}
+	}
 	if old.ID == "" {
 		now := time.Now()
 		number, err := NextNumber(tx, "sales_contract", now, "ZA-XS-"+now.In(beijing).Format("20060102")+"-"+strings.ToUpper(id[:8]))
@@ -141,6 +197,20 @@ func (m module) writeSale(tx *gorm.DB, u *shared.AuthUser, id string, old contra
 			in.Items = []item{{in.Title, in.Amount, 1}}
 		}
 	} else {
+		if ok, err := exists(tx, milestoneTable); err != nil {
+			return err
+		} else if ok {
+			var n int64
+			if err := tx.Table(milestoneTable).Where("contract_id=?", id).Count(&n).Error; err != nil {
+				return err
+			}
+			if n > 0 {
+				if in.Amount != old.TotalAmount {
+					return badRequest("已有分期计划，不能修改合同金额")
+				}
+				delete(data, "due_date")
+			}
+		}
 		if err := tx.Table("com_sales_contracts").Where("id=?", id).Updates(data).Error; err != nil {
 			return err
 		}
@@ -148,8 +218,15 @@ func (m module) writeSale(tx *gorm.DB, u *shared.AuthUser, id string, old contra
 			return nil
 		}
 		if in.Items == nil {
-			if err := tx.Table("com_sales_contract_items").Where("contract_id=?", id).Find(&in.Items).Error; err != nil {
+			if err := tx.Table("com_sales_contract_items").Where("contract_id=?", id).Order("id").Find(&in.Items).Error; err != nil {
 				return err
+			}
+			if upgraded, err := exists(tx, milestoneTable); err != nil {
+				return err
+			} else if upgraded {
+				if err := tx.Table("com_sales_contract_items").Where("contract_id=?", id).Order("id").Find(&in.Details).Error; err != nil {
+					return err
+				}
 			}
 			if len(in.Items) == 1 && in.Items[0].Quantity == 1 {
 				in.Items[0].UnitPrice = in.Amount
@@ -165,8 +242,17 @@ func (m module) writeSale(tx *gorm.DB, u *shared.AuthUser, id string, old contra
 	if err := tx.Exec("DELETE FROM com_sales_contract_items WHERE contract_id=?", id).Error; err != nil {
 		return err
 	}
-	for _, line := range in.Items {
-		if err := tx.Table("com_sales_contract_items").Create(map[string]any{"id": uuid.NewString(), "contract_id": id, "product_name": line.ProductName, "quantity": line.Quantity, "unit_price": line.UnitPrice}).Error; err != nil {
+	for i, line := range in.Items {
+		row := map[string]any{"id": uuid.NewString(), "contract_id": id, "product_name": line.ProductName, "quantity": line.Quantity, "unit_price": line.UnitPrice}
+		if i < len(in.Details) && in.Details[i] != (lineDetails{}) {
+			d := in.Details[i]
+			if d.TaxRate < 0 || d.TaxRate > 100 || d.WarrantyMonths < 0 {
+				return badRequest("请检查税率和维保期限")
+			}
+			row["brand"], row["product_id"], row["model"], row["spec"], row["unit"] = d.Brand, d.ProductID, d.Model, d.Spec, d.Unit
+			row["cost_price"], row["tax_rate"], row["is_strategic"], row["warranty_months"] = d.CostPrice, d.TaxRate, d.IsStrategic, d.WarrantyMonths
+		}
+		if err := tx.Table("com_sales_contract_items").Create(row).Error; err != nil {
 			return err
 		}
 	}

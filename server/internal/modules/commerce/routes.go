@@ -14,6 +14,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 			c.Abort()
 			return
 		}
+		restrictCollectionAccess(c)
 		c.Next()
 	})
 	admin := authed.Group("/admin/rules", RuleAccess(true))
@@ -28,12 +29,12 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	require := deps.Features.RequireFeature
 	action := deps.Perm.RequireAction
 	sales := authed.Group("/commerce/sales-contracts", require("commerce.salesContract"))
-	sales.GET("", m.sales)
+	sales.GET("", m.saleView(false))
 	sales.POST("", action("commerce.salesContract", "edit"), m.createDocument("wf_sales_contract"))
 	sales.PUT("/:id", action("commerce.salesContract", "edit"), m.saveSale)
 	sales.GET("/:id/pdf", deps.Perm.RequireAction("data", "download"), m.pdf)
 	sales.POST("/:id/returns", require("commerce.purchase"), action("commerce.purchase", "return"), m.addReturn)
-	sales.GET("/:id/fulfillment", m.fulfillment)
+	sales.GET("/:id/fulfillment", m.saleView(true))
 	sales.POST("/:id/seal", action("commerce.salesContract", "sign"), m.sign)
 	sales.POST("/:id/sign", action("commerce.salesContract", "sign"), m.sign)
 	sales.POST("/:id/urge", m.urge)
@@ -54,4 +55,5 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	finance.POST("/receipt-verifications", action("commerce.receivable", "verify"), m.book("收款核销"))
 	finance.POST("/payment-verifications", require("commerce.purchase"), deps.Perm.RequireAction("field", "unmaskAmount"), action("commerce.payment", "verify"), m.book("付款核销"))
 	finance.POST("/invoices", action("commerce.invoice", "issue"), m.book("开票"))
+	m.upgradeRoutes(sales, purchase, finance)
 }

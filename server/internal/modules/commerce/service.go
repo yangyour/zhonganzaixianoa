@@ -28,17 +28,31 @@ func (m module) flags(ctx context.Context) features {
 }
 
 func (m module) scoped(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
-	return m.deps.Perm.ApplyDataScope(db.Table("com_sales_contracts AS c"), u, shared.ScopeColumns{
+	q := db.Table("com_sales_contracts AS c")
+	scope := m.deps.Perm.ApplyDataScope(db.Session(&gorm.Session{NewDB: true}).Table("com_sales_contracts AS c"), u, shared.ScopeColumns{
 		OwnerCol: "c.owner_id", DeptCol: "c.dept_id", SalesCol: "c.owner_id", PreSalesCol: "c.owner_id", AfterSalesCol: "c.owner_id", CollabArrayCol: "c.collaborators"})
+	if _, restricted := scope.Statement.Clauses["WHERE"]; !restricted || u == nil || u.ID == "" || db.Statement.Context.Value(ordinaryScope{}) != nil {
+		return q.Where(scope)
+	}
+	// 先组合权限条件，后续合同 ID、搜索及状态条件必须同时成立。
+	return q.Where(scope.Or("to_jsonb(c)->>'collection_owner_id' = ?", u.ID))
 }
 
 func (m module) contracts(db *gorm.DB, u *shared.AuthUser, f features) *gorm.DB {
 	q := m.scoped(db, u)
+	// 旧投影只有两个待办计数。-1 表示该环节不适用，0 表示该环节已经办完。
+	mode := "to_jsonb(c)->>'fulfillment_mode'"
 	if !f.purchase {
-		return q.Select("c.*, " + salesWorkflow)
+		return q.Select("c.*, CASE WHEN " + mode + "='pure_service' THEN -1 ELSE 0 END AS pending_inbound, CASE WHEN " + mode + "='software_license' THEN -1 ELSE 0 END AS pending_outbound, " + salesWorkflow)
 	}
 	// 单次汇总关联采购，未授权时连采购总价也不读取。
-	cols := "c.*, p.linked_purchase_code, p.pending_inbound, p.pending_outbound, " + salesWorkflow
+	// 只发完已拆出的一部分采购单时，未采足的销售行仍须继续采购。
+	linked := `CASE WHEN p.pending_outbound=0 AND EXISTS (
+ SELECT 1 FROM com_sales_contract_items l WHERE l.contract_id=c.id
+ HAVING bool_or((to_jsonb(l)->>'purchased_qty')::int>0)
+ AND bool_or((to_jsonb(l)->>'purchased_qty')::int<l.quantity)
+ ) THEN NULL ELSE p.linked_purchase_code END AS linked_purchase_code`
+	cols := "c.*, " + linked + ", CASE " + mode + " WHEN 'pure_service' THEN -1 WHEN 'direct_ship' THEN 0 ELSE p.pending_inbound END AS pending_inbound, CASE WHEN " + mode + "='software_license' THEN -1 ELSE p.pending_outbound END AS pending_outbound, " + salesWorkflow
 	amount := ""
 	if m.deps.Perm.HasAction(db.Statement.Context, u, "field", "unmaskAmount") {
 		cols += ", p.purchase_amount"
@@ -53,13 +67,28 @@ func (m module) contracts(db *gorm.DB, u *shared.AuthUser, f features) *gorm.DB 
 }
 
 func (s *contract) advance(f features) {
+	mode := "warehouse"
+	if s.PendingInbound < 0 {
+		mode = "pure_service"
+	} else if s.PendingOutbound < 0 {
+		mode = "software_license"
+	}
+	s.advanceMode(f, mode)
+}
+func (s *contract) advanceMode(f features, mode string) {
+	pureService, license := mode == "pure_service", mode == "software_license"
+	f.purchase = f.purchase && !pureService && !license
 	i := 6
 	switch {
 	case !s.approved():
 		i = 0
+	case pureService && s.ReceivedAmount >= s.TotalAmount:
+		i = 6
+	case license && s.DeliveredAt == nil:
+		i = 4
 	case f.purchase && s.LinkedPurchaseCode == "":
 		i = 1
-	case f.purchase && s.PendingInbound > 0:
+	case f.purchase && mode != "direct_ship" && s.PendingInbound > 0:
 		i = 2
 	case f.purchase && s.PendingOutbound > 0:
 		i = 3
@@ -287,6 +316,11 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 	if err = tx.Table(parent).Where("id=?", target).Update(col, used+in.Amount).Error; err != nil {
 		return nil, err
 	}
+	if kind == "收款核销" {
+		if err := reconcileMilestones(tx, s.ID, used+in.Amount); err != nil {
+			return nil, err
+		}
+	}
 	if request != nil {
 		response, err := json.Marshal(result)
 		if err != nil {
@@ -299,7 +333,7 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 	return result, m.progress(tx, u, s.ID, f)
 }
 
-func (m module) createPurchase(tx *gorm.DB, u *shared.AuthUser, f features, in purchaseInput) (purchase, error) {
+func (m module) createPurchase(tx *gorm.DB, u *shared.AuthUser, f features, in purchaseInput, salesIDs ...string) (purchase, error) {
 	var p purchase
 	s, err := m.lock(tx, u, in.ContractID, in.LinkedContractCode)
 	if err != nil {
@@ -314,7 +348,20 @@ func (m module) createPurchase(tx *gorm.DB, u *shared.AuthUser, f features, in p
 	if strings.TrimPrefix(s.OwnerID, "user:") != strings.TrimPrefix(u.ID, "user:") {
 		return p, errApplicant
 	}
-	if s.Status == "已完成" {
+	mode, err := saleMode(tx, s.ID)
+	if err != nil {
+		return p, err
+	}
+	if len(salesIDs) == 0 {
+		var split bool
+		if err := tx.Raw("SELECT EXISTS(SELECT 1 FROM com_sales_contract_items l WHERE contract_id=? AND coalesce((to_jsonb(l)->>'purchased_qty')::int,0)>0)", s.ID).Scan(&split).Error; err != nil {
+			return p, err
+		}
+		if split {
+			return p, badRequest("请继续按销售明细拆单采购")
+		}
+	}
+	if s.Status == "已完成" || mode == "pure_service" || mode == "software_license" {
 		return p, badRequest("当前合同不能下发采购")
 	}
 	if err = verifyPrice(tx, s, f); err != nil {
@@ -350,8 +397,12 @@ func (m module) createPurchase(tx *gorm.DB, u *shared.AuthUser, f features, in p
 	}
 	p.LinkedContractCode = s.ContractNo
 	p.enrich(s.OwnerName, u.Name)
-	for _, line := range in.Items {
-		if err = tx.Table("com_purchase_order_items").Create(map[string]any{"id": uuid.NewString(), "purchase_order_id": p.ID, "product_name": line.ProductName, "quantity": line.Quantity, "unit_price": line.UnitPrice}).Error; err != nil {
+	for i, line := range in.Items {
+		row := map[string]any{"id": uuid.NewString(), "purchase_order_id": p.ID, "product_name": line.ProductName, "quantity": line.Quantity, "unit_price": line.UnitPrice}
+		if len(salesIDs) > 0 {
+			row["sales_item_id"] = salesIDs[i]
+		}
+		if err = tx.Table("com_purchase_order_items").Create(row).Error; err != nil {
 			return p, err
 		}
 	}
@@ -365,6 +416,9 @@ func exists(tx *gorm.DB, table string) (bool, error) {
 }
 
 func (m module) stock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput, out bool) (map[string]any, error) {
+	return m.moveStock(tx, u, f, in, out, false)
+}
+func (m module) moveStock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput, out, direct bool) (map[string]any, error) {
 	if in.Hub == "purchaseContracts" {
 		in.PurchaseOrderID, in.ContractID = in.ContractID, ""
 	}
@@ -379,6 +433,13 @@ func (m module) stock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput
 	}
 	if err := checkSaleApproval(tx, s); err != nil {
 		return nil, err
+	}
+	mode, err := saleMode(tx, s.ID)
+	if err != nil {
+		return nil, err
+	}
+	if mode != "warehouse" && !(mode == "direct_ship" && direct) {
+		return nil, badRequest("请使用合同约定的交付方式")
 	}
 	if len(in.SNCodes) == 0 {
 		return nil, badRequest("请填写设备 SN 码")
@@ -429,7 +490,10 @@ func (m module) stock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput
 	status = "待出库"
 	if !out {
 		// 不同销售合同的行锁互不相斥。按固定顺序锁定 SN，随后重新读取入库记录。
-		codes := append([]string(nil), in.SNCodes...)
+		codes := make([]string, len(in.SNCodes))
+		for i, v := range in.SNCodes {
+			codes[i] = strings.ToUpper(v)
+		}
 		sort.Strings(codes)
 		for _, sn := range codes {
 			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "zhonganoa:stock:"+sn).Error; err != nil {
@@ -439,6 +503,15 @@ func (m module) stock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput
 		var duplicate bool
 		if err := tx.Raw("SELECT EXISTS (SELECT 1 FROM com_inbound_orders WHERE jsonb_exists_any(sn_codes_json, ARRAY(SELECT jsonb_array_elements_text(?::jsonb))))", string(encoded)).Scan(&duplicate).Error; err != nil {
 			return nil, err
+		}
+		if direct {
+			checked, err := checkCodes(tx, codes)
+			if err != nil {
+				return nil, err
+			}
+			if len(checked.Conflict) > 0 || len(checked.Duplicates) > 0 {
+				return nil, badRequest("设备 SN 码已出库")
+			}
 		}
 		if duplicate {
 			return nil, badRequest("设备 SN 码已登记入库")
@@ -470,6 +543,13 @@ func (m module) stock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput
 		}
 		result["serviceStart"], result["serviceEnd"] = date, end
 		for _, sn := range in.SNCodes {
+			if direct && sn == "DIRECT:"+s.ID+":"+in.LogisticsNo {
+				if err := tx.Table("ast_customer_assets").Create(map[string]any{"id": uuid.NewString(), "customer_id": s.CustomerID, "customer_name": s.CustomerName, "contract_no": s.ContractNo, "contract_name": s.Title, "vendor_brand": po.Brand, "product_name": in.ProductName, "product_model": in.ProductName, "gateway_id": sn, "service_start": date, "service_end": end, "owner_id": s.OwnerID, "dept_id": s.DeptID}).Error; err != nil {
+					return nil, err
+				}
+				assets = append(assets, map[string]any{"gatewayId": sn, "brand": po.Brand, "productName": in.ProductName, "contractCode": s.ContractNo, "customerName": s.CustomerName, "serviceStart": date, "serviceEnd": end, "qty": 1})
+				continue
+			}
 			res := tx.Exec(`INSERT INTO crm_customer_assets
  (id,customer_id,customer_name,contract_no,contract_name,vendor_brand,product_name,product_model,sn_code,service_start,service_end,owner_id,dept_id)
  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -494,6 +574,11 @@ func (m module) stock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput
 	if err = tx.Table("com_purchase_orders").Where("id=?", po.ID).Update("status", status).Error; err != nil {
 		return nil, err
 	}
+	if out && status == "已出库" {
+		if err := finishOutbound(tx, s.ID, po.ID); err != nil {
+			return nil, err
+		}
+	}
 	return result, m.progress(tx, u, s.ID, f)
 }
 
@@ -506,6 +591,13 @@ func (m module) seal(tx *gorm.DB, u *shared.AuthUser, s contract, f features, in
 	}
 	if err := verifyPrice(tx, s, f); err != nil {
 		return s, err
+	}
+	var custom bool
+	if err := tx.Raw("SELECT coalesce(to_jsonb(c)->>'contract_template_mode'='party_a_custom',false) FROM com_sales_contracts c WHERE id=?", s.ID).Scan(&custom).Error; err != nil {
+		return s, err
+	}
+	if custom {
+		return s, badRequest("请上传甲方双章合同")
 	}
 	now := time.Now().In(beijing)
 	s.Sealed, s.SealedAt, s.SealedBy, s.SignerName = true, &now, u.ID, u.Name
@@ -548,6 +640,9 @@ func (m module) seal(tx *gorm.DB, u *shared.AuthUser, s contract, f features, in
 		patch["sealed_template_snapshot"] = s.SealedTemplateSnapshot
 	}
 	if err := tx.Table("com_sales_contracts").Where("id=?", s.ID).Updates(patch).Error; err != nil {
+		return s, err
+	}
+	if err := UnlockMilestonesByEvent(tx, s.ID, "on_sign"); err != nil {
 		return s, err
 	}
 	return s, m.progress(tx, u, s.ID, f)
@@ -597,6 +692,9 @@ func (s contract) reminderTarget(node string, f features) (string, bool) {
 	}
 	if node == s.FulfillmentNode {
 		return s.OwnerName, true
+	}
+	if s.PendingInbound < 0 || s.PendingOutbound < 0 {
+		f.purchase = false
 	}
 	switch node {
 	case "下发采购":
