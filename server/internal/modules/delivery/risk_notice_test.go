@@ -22,7 +22,7 @@ func TestRiskInbox(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"001_auth_sessions", "002_edition_rbac", "003_org_dict_audit", "004_workflow_engine", "008_sales_leads_projects", "010_commerce_contracts_finance", "011_consign_pmp_delivery", "019_admin_menu_post_config", "034_workflow_dispatch", "034_workflow_dispatch"} {
+	for _, name := range []string{"001_auth_sessions", "002_edition_rbac", "003_org_dict_audit", "004_workflow_engine", "008_sales_leads_projects", "010_commerce_contracts_finance", "011_consign_pmp_delivery", "061_delivery_risk_details", "019_admin_menu_post_config", "034_workflow_dispatch", "034_workflow_dispatch"} {
 		raw, err := os.ReadFile("../../../migrations/" + name + ".sql")
 		if err != nil {
 			t.Fatal(err)

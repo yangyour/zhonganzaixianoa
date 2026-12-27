@@ -642,17 +642,23 @@ def test_group4_risk_history(page, login, base_url):
     button(modal, "提交风险上报").click()
     expect(page.get_by_text("请填写风险具体描述")).to_be_visible()
     modal.locator("textarea").fill(marker)
+    modal.get_by_role("spinbutton").fill("1.5")
+    button(modal, "提交风险上报").click()
+    expect(page.get_by_text("预计影响工期须为正整数")).to_be_visible()
     modal.get_by_role("spinbutton").fill("7")
     modal.locator('input:not([type="number"])').fill("隔离测试负责人")
     risk = submit_once(page, modal, "提交风险上报", "/risks")
     assert risk["orderId"] == order["id"] and not risk["resolved"]
     saved, = [r for r in reopen()["risks"] if r["id"] == risk["id"]]
-    assert marker in saved["description"] and saved["riskLevel"] == "中风险"
+    assert saved["description"] == marker and saved["riskLevel"] == "中风险"
+    assert saved["impactDays"] == 7 and saved["owner"] == "隔离测试负责人"
     item = drawer.locator("div").filter(has=button(page, "标记已化解")).filter(has_text=marker).last
     expect(item).to_contain_text("7 天")
     expect(item).to_contain_text("隔离测试负责人")
     with page.expect_response(lambda r: r.url.endswith("/risks") and r.request.method == "POST") as event:
         button(item, "标记已化解").click()
     assert data(event.value)["resolved"] is True
-    assert next(r for r in reopen()["risks"] if r["id"] == risk["id"])["resolved"]
+    resolved = next(r for r in reopen()["risks"] if r["id"] == risk["id"])
+    assert resolved["resolved"] and resolved["description"] == marker
+    assert resolved["impactDays"] == 7 and resolved["owner"] == "隔离测试负责人"
     expect(item).to_have_count(0)
