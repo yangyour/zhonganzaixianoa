@@ -10,17 +10,23 @@ import {
   ChevronDown,
   Circle,
   ClipboardCheck,
+  Copy,
   FileText,
   Layers,
+  Loader2,
   Lock,
   Mail,
+  Package,
   Plus,
   QrCode,
+  RefreshCw,
+  Save,
   Send,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Star,
+  Trash2,
   Upload,
   UserPlus,
   Users,
@@ -50,6 +56,7 @@ import {
   PageShell,
   SearchPillInput,
   SegmentedTabs,
+  TableSkeletonRows,
 } from '@/components/ui/StripeKit';
 import { CodeChip, TableEmptyState, TableFooter } from '@/components/ui/TableKit';
 import { IRON_DELIVERY_KCP_LIST } from '@/config/salesSevenSteps';
@@ -87,6 +94,7 @@ import {
 } from '@/services/api/delivery.api';
 import { QrMatrixSvg } from '@/components/common/QrMatrixSvg';
 import { createPublicPortalToken, pocLoans, type PocLoan } from '@/services/api/portalRenewUpgrade.api';
+import { diffCalendarDays } from '@/services/api/salesUpgrade.api';
 import { API_MODE } from '@/services/http';
 import { useViewport } from '@/hooks/useViewport';
 import { useHRStore } from '@/store/HRStoreContext';
@@ -1198,22 +1206,39 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
         {/* 手机端（<768px）精工交付卡片流 */}
         <div className="divide-y divide-[#EDF2F7] md:hidden">
           {filteredRows.length === 0 ? (
-            <div className="px-4 py-12 text-center text-xs text-slate-400">
-              <div>{isDelivery ? '暂无匹配的交付项目' : '暂无匹配的测试项目'}</div>
-              <button
-                type="button"
-                onClick={() => {
-                  setServiceMode('全部');
-                  setStageTab('全部');
-                  setOnlyIronDelivery(false);
-                  setOnlyRisk(false);
-                  setKeyword('');
-                }}
-                className="oa-btn-ghost mt-3 h-8 px-3 text-xs"
-              >
-                清空筛选条件
-              </button>
-            </div>
+            remote && remoteOrders === null && remoteLoading ? (
+              <div className="divide-y divide-[#EDF2F7]" aria-busy="true">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="space-y-2.5 bg-white px-3.5 py-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex-1 space-y-1.5">
+                        <span className="oa-skeleton block h-4 w-3/4 rounded" />
+                        <span className="oa-skeleton block h-3 w-1/2 rounded" />
+                      </div>
+                      <span className="oa-skeleton h-5 w-14 rounded-full" />
+                    </div>
+                    <span className="oa-skeleton block h-14 w-full rounded-lg" />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="px-4 py-12 text-center text-xs text-slate-400">
+                <div>{isDelivery ? '暂无匹配的交付项目' : '暂无匹配的测试项目'}</div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setServiceMode('全部');
+                    setStageTab('全部');
+                    setOnlyIronDelivery(false);
+                    setOnlyRisk(false);
+                    setKeyword('');
+                  }}
+                  className="oa-btn-ghost mt-3 h-8 px-3 text-xs active:scale-[0.98]"
+                >
+                  清空筛选条件
+                </button>
+              </div>
+            )
           ) : (
             filteredRows.map((row) => {
               const chk = summarizePmpChecklist(row, hub, deliveryRules);
@@ -1350,17 +1375,21 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
             </thead>
             <tbody>
               {filteredRows.length === 0 ? (
-                <TableEmptyState
-                  colSpan={5}
-                  title={isDelivery ? '暂无匹配的交付项目' : '暂无匹配的测试项目'}
-                  onReset={() => {
-                    setServiceMode('全部');
-                    setStageTab('全部');
-                    setOnlyIronDelivery(false);
-                    setOnlyRisk(false);
-                    setKeyword('');
-                  }}
-                />
+                remote && remoteOrders === null && remoteLoading ? (
+                  <TableSkeletonRows cols={5} rows={6} />
+                ) : (
+                  <TableEmptyState
+                    colSpan={5}
+                    title={isDelivery ? '暂无匹配的交付项目' : '暂无匹配的测试项目'}
+                    onReset={() => {
+                      setServiceMode('全部');
+                      setStageTab('全部');
+                      setOnlyIronDelivery(false);
+                      setOnlyRisk(false);
+                      setKeyword('');
+                    }}
+                  />
+                )
               ) : (
                 filteredRows.map((row) => {
                   const chk = summarizePmpChecklist(row, hub, deliveryRules);
@@ -1892,9 +1921,10 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold text-slate-800">交付复核审批</span>
                     <span
-                      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${approvalBadgeClass}`}
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${approvalBadgeClass}`}
                     >
-                      {approvalLoading ? '读取中...' : approvalLabel}
+                      {approvalLoading && <Loader2 className="h-3 w-3 animate-spin" />}
+                      {approvalLoading ? '读取中' : approvalLabel}
                     </span>
                     {reviewApproval?.workflowId && (
                       <CodeChip
@@ -3386,41 +3416,58 @@ function PortalCode({ row }: { row: HubRow }) {
   const [revision, setRevision] = useState(0);
   const [url, setUrl] = useState('');
   const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
   const accepting = scene === 'pmp_accept';
-  const available = API_MODE !== 'remote' || (accepting
-    ? row.status === '收尾' && !row.pmpChecks?.acceptanceSigned
-    : ['评价', '完成'].includes(row.status) && !row.pmpReviewScore);
+  const available =
+    API_MODE !== 'remote' ||
+    (accepting
+      ? row.status === '收尾' && !row.pmpChecks?.acceptanceSigned
+      : ['评价', '完成'].includes(row.status) && !row.pmpReviewScore);
 
   useEffect(() => {
     if (!available) return;
     let cancelled = false;
     // 延至本轮挂载稳定，避免严格模式二次签发。
     const timer = window.setTimeout(() => {
-      void createPublicPortalToken({ scene, bizId: row.id, bizNo: row.code, customerName: row.customer })
+      void createPublicPortalToken({
+        scene,
+        bizId: row.id,
+        bizNo: row.code,
+        customerName: row.customer,
+      })
         .then(({ data }) => {
           if (!data.token) throw new Error('未生成链接，请重试');
           if (!cancelled) setUrl(`${window.location.origin}/p/${data.token}`);
         })
-        .catch(e => { if (!cancelled) setError(e.message || '生成失败，请重试'); });
+        .catch((e) => {
+          if (!cancelled) setError(e.message || '生成失败，请重试');
+        });
     }, 0);
-    return () => { cancelled = true; window.clearTimeout(timer); };
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [scene, revision, available, row.id, row.code, row.customer]);
 
   function refresh(next: PmpScene) {
     setUrl('');
     setError('');
+    setCopied(false);
     setScene(next);
-    setRevision(v => v + 1);
+    setRevision((v) => v + 1);
   }
 
   const link = useRef<HTMLInputElement>(null);
   async function copy() {
+    if (!url) return;
     try {
       if (navigator.clipboard) await navigator.clipboard.writeText(url);
       else {
         link.current?.select();
         if (!document.execCommand('copy')) throw new Error();
       }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
       pushToast('链接已复制', 'success');
     } catch {
       link.current?.select();
@@ -3428,73 +3475,479 @@ function PortalCode({ row }: { row: HubRow }) {
     }
   }
 
-  return <div className="flex flex-col items-center gap-3 text-xs">
-    <SegmentedTabs layoutId="pmp-portal" value={scene} options={[
-      { value: 'pmp_accept', label: '验收签字码' }, { value: 'pmp_review', label: '满意度评价码' },
-    ]} onChange={v => { if (v !== scene) refresh(v as PmpScene); }} />
-    <div role="status" className="flex min-h-52 items-center text-slate-600">
-      {!available ? (accepting ? '仅收尾阶段待签字的项目可签发' : '进入评价阶段后可邀请客户评分，每单限一次')
-        : url ? <QrMatrixSvg value={url} size={208} /> : error || '正在生成二维码…'}
+  return (
+    <div className="flex flex-col items-center gap-3.5 text-xs">
+      <SegmentedTabs
+        layoutId="pmp-portal"
+        value={scene}
+        options={[
+          { value: 'pmp_accept', label: '验收签字码' },
+          { value: 'pmp_review', label: '满意度评价码' },
+        ]}
+        onChange={(v) => {
+          if (v !== scene) refresh(v as PmpScene);
+        }}
+      />
+
+      <div className="w-full rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4">
+        <div className="mb-2.5 text-center">
+          <div className="truncate font-semibold text-slate-900">{row.customer}</div>
+          <div className="mt-0.5 text-[11px] text-slate-500">
+            {accepting ? '请客户扫码确认终验签字' : '请客户扫码提交满意度评价'}
+          </div>
+        </div>
+
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={`${scene}-${revision}-${url ? 'ready' : error ? 'err' : available ? 'load' : 'na'}`}
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.96 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            role="status"
+            className="mx-auto flex min-h-[224px] w-[224px] items-center justify-center rounded-xl border border-[#E2E8F0] bg-white p-2 shadow-[0_2px_8px_rgba(15,23,42,0.04)]"
+          >
+            {!available ? (
+              <div className="flex flex-col items-center gap-2 px-4 text-center text-slate-500">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+                  <Lock className="h-4 w-4" />
+                </span>
+                <span className="leading-relaxed">
+                  {accepting
+                    ? '仅收尾阶段待签字的项目可签发'
+                    : '进入评价阶段后可邀请客户评分，每单限一次'}
+                </span>
+              </div>
+            ) : url ? (
+              <QrMatrixSvg value={url} size={204} />
+            ) : error ? (
+              <div className="flex flex-col items-center gap-2 px-4 text-center text-[#DC2626]">
+                <AlertTriangle className="h-5 w-5" />
+                <span>{error}</span>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2.5" aria-busy="true">
+                <span className="oa-skeleton h-[168px] w-[168px] rounded-lg" />
+                <span className="text-[11px] text-slate-400">正在签发二维码</span>
+              </div>
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+
+      {available && url && (
+        <div className="flex w-full items-center gap-1.5">
+          <input
+            ref={link}
+            readOnly
+            aria-label="客户链接"
+            value={url}
+            onFocus={(e) => e.target.select()}
+            className="oa-input h-8 min-w-0 flex-1 bg-[#F8FAFC] font-mono text-[11px] text-slate-600"
+          />
+          <button
+            type="button"
+            onClick={copy}
+            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition active:scale-[0.98] ${
+              copied
+                ? 'bg-[#0F8A5F] text-white'
+                : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#2356D8] hover:text-white'
+            }`}
+          >
+            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? '已复制' : '复制'}
+          </button>
+        </div>
+      )}
+
+      {available && (
+        <div className="flex w-full items-center justify-center gap-2">
+          <button
+            type="button"
+            disabled={!url && !error}
+            onClick={() => refresh(scene)}
+            className="oa-btn-ghost h-8 flex-1 justify-center text-xs active:scale-[0.98] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${!url && !error ? 'animate-spin text-[#2356D8]' : ''}`} />
+            {error ? '重试签发' : '刷新重签'}
+          </button>
+          <button
+            type="button"
+            disabled={!url}
+            onClick={copy}
+            className="oa-btn-brand h-8 flex-1 justify-center text-xs active:scale-[0.98] disabled:opacity-50"
+          >
+            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? '链接已复制' : '复制客户链接'}
+          </button>
+        </div>
+      )}
     </div>
-    {available && url && <input ref={link} readOnly aria-label="客户链接" value={url}
-      onFocus={e => e.target.select()} className="w-full rounded-lg bg-slate-50 p-2 text-slate-600" />}
-    {available && <div className="flex gap-2">
-      <ActionPill disabled={!url && !error} onClick={() => refresh(scene)}>{error ? '重试' : '刷新重签'}</ActionPill>
-      <ActionPill disabled={!url} onClick={copy}>复制链接</ActionPill>
-    </div>}
-  </div>;
+  );
 }
 
 function PocLoans({ id }: { id: string }) {
   const { pushToast } = useOAStore();
   const [items, setItems] = useState<PocLoan[]>();
+  const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [retry, setRetry] = useState(0);
+
   useEffect(() => {
     const controller = new AbortController();
     setError('');
-    void pocLoans(id, undefined, controller.signal).then(setItems).catch(e => {
-      if (!controller.signal.aborted) setError(e.message || '读取失败');
-    });
+    setDirty(false);
+    void pocLoans(id, undefined, controller.signal)
+      .then(setItems)
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(e.message || '读取失败');
+      });
     return () => controller.abort();
   }, [id, retry]);
 
-  if (!items) return <div className="py-4 text-sm text-slate-600">{error || '正在读取借测记录…'}
-    {error && <ActionPill onClick={() => setRetry(v => v + 1)}>重试</ActionPill>}</div>;
-  const update = (i: number, patch: Partial<PocLoan>) =>
-    setItems(items.map((item, k) => k === i ? { ...item, ...patch } : item));
+  const loanStats = useMemo(() => {
+    const list = items || [];
+    let overdue = 0;
+    let soon = 0;
+    let returned = 0;
+    for (const item of list) {
+      if (item.returned) {
+        returned += 1;
+        continue;
+      }
+      const d = diffCalendarDays(item.expiryDate);
+      if (d !== null && d < 0) overdue += 1;
+      else if (d !== null && d <= 7) soon += 1;
+    }
+    return { total: list.length, overdue, soon, returned };
+  }, [items]);
+
+  if (!items) {
+    return (
+      <DrawerSection
+        title="样机与临时授权借测台账"
+        icon={<Package className="h-3.5 w-3.5" />}
+        tone="brand"
+      >
+        {error ? (
+          <div className="flex items-center justify-between gap-3 py-3 text-xs text-[#DC2626]">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => setRetry((v) => v + 1)}
+              className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+            >
+              重试
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2 py-2" aria-busy="true">
+            {[0, 1, 2].map((i) => (
+              <span key={i} className="oa-skeleton block h-9 w-full rounded-lg" />
+            ))}
+          </div>
+        )}
+      </DrawerSection>
+    );
+  }
+
+  const update = (i: number, patch: Partial<PocLoan>) => {
+    setDirty(true);
+    setItems(items.map((item, k) => (k === i ? { ...item, ...patch } : item)));
+  };
+
+  const addRow = () => {
+    setDirty(true);
+    setItems([...items, { expiryDate: '', returned: false }]);
+  };
+
+  const removeRow = (i: number) => {
+    setDirty(true);
+    setItems(items.filter((_, k) => k !== i));
+  };
+
   const save = async () => {
-    if (items.some(item => !item.expiryDate || !(item.snCode?.trim() || item.licenseKey?.trim()))) {
+    if (saving) return;
+    if (
+      items.some(
+        (item) => !item.expiryDate || !(item.snCode?.trim() || item.licenseKey?.trim())
+      )
+    ) {
       pushToast('请填写序列号或授权码及到期日', 'warning');
       return;
     }
     setSaving(true);
     try {
       setItems(await pocLoans(id, items));
+      setDirty(false);
       pushToast('借测记录已保存', 'success');
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '保存失败', 'error');
-    } finally { setSaving(false); }
+    } finally {
+      setSaving(false);
+    }
   };
-  const input = 'min-w-0 rounded-lg border border-slate-200 px-2 py-1.5 focus:border-[#2356D8]';
-  return <fieldset disabled={saving} className="divide-y divide-[#EDF2F7] text-xs tabular-nums">
-    <div className="flex items-center justify-between py-2">
-      <span>样机与临时授权</span>
-      <div className="flex gap-2">
-        <ActionPill disabled={items.length >= 100} onClick={() => setItems([...items, { expiryDate: '', returned: false }])}>新增</ActionPill>
-        <ActionPill onClick={save}>{saving ? '保存中…' : '保存'}</ActionPill>
-      </div>
-    </div>
-    {!items.length && <div className="py-4 text-slate-500">暂无借测记录</div>}
-    {items.map((item, i) => <div key={i} className="grid grid-cols-2 items-center gap-2 py-3 sm:grid-cols-[1fr_1fr_auto_auto]">
-      <input className={input} placeholder="样机序列号" aria-label="样机序列号" value={item.snCode || ''} onChange={e => update(i, { snCode: e.target.value })} />
-      <input className={input} placeholder="临时授权码" aria-label="临时授权码" value={item.licenseKey || ''} onChange={e => update(i, { licenseKey: e.target.value })} />
-      <input className={input} type="date" aria-label="到期日" value={item.expiryDate} onChange={e => update(i, { expiryDate: e.target.value })} />
-      <div className="flex items-center justify-between gap-3">
-        <label className="flex items-center gap-1"><input type="checkbox" checked={item.returned} onChange={e => update(i, { returned: e.target.checked })} />已归还</label>
-        <button type="button" className="text-red-600" onClick={() => setItems(items.filter((_, k) => k !== i))}>移除</button>
-      </div>
-    </div>)}
-  </fieldset>;
+
+  const renderExpiryTag = (item: PocLoan) => {
+    if (item.returned) {
+      return (
+        <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
+          <Check className="h-2.5 w-2.5" />
+          已归还
+        </span>
+      );
+    }
+    const days = diffCalendarDays(item.expiryDate);
+    if (days === null) return null;
+    if (days < 0) {
+      return (
+        <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold tabular-nums text-[#DC2626] ring-1 ring-rose-200">
+          <AlertTriangle className="h-2.5 w-2.5" />
+          超期 {Math.abs(days)} 天
+        </span>
+      );
+    }
+    if (days === 0) {
+      return (
+        <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-[#DC2626] ring-1 ring-rose-200">
+          今日到期
+        </span>
+      );
+    }
+    if (days <= 7) {
+      return (
+        <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#B45309] ring-1 ring-amber-200">
+          剩 {days} 天到期
+        </span>
+      );
+    }
+    return <span className="text-[10.5px] tabular-nums text-slate-400">余 {days} 天</span>;
+  };
+
+  return (
+    <DrawerSection
+      title="样机与临时授权借测台账"
+      icon={<Package className="h-3.5 w-3.5" />}
+      tone="brand"
+      noPadding
+      badge={
+        <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
+          <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
+            共 {loanStats.total} 项
+          </span>
+          {loanStats.overdue > 0 && (
+            <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#DC2626] ring-1 ring-rose-200">
+              超期 {loanStats.overdue}
+            </span>
+          )}
+          {loanStats.soon > 0 && (
+            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309] ring-1 ring-amber-200">
+              临期 {loanStats.soon}
+            </span>
+          )}
+          {dirty && (
+            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-[#B45309]">
+              未保存
+            </span>
+          )}
+        </div>
+      }
+      extra={
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={saving || items.length >= 100}
+            onClick={addRow}
+            className="oa-btn-ghost h-7 px-2.5 text-[11px] active:scale-[0.98]"
+          >
+            <Plus className="h-3 w-3" />
+            登记设备
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void save()}
+            className="oa-btn-brand h-7 px-2.5 text-[11px] active:scale-[0.98]"
+          >
+            {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
+            {saving ? '保存中...' : '保存台账'}
+          </button>
+        </div>
+      }
+    >
+      <fieldset disabled={saving} className="text-xs tabular-nums">
+        {!items.length ? (
+          <div className="flex flex-col items-center justify-center gap-2 py-8 text-slate-400">
+            <span>暂无借测样机或临时授权记录</span>
+            <button
+              type="button"
+              onClick={addRow}
+              className="oa-btn-ghost h-7 px-3 text-[11px] text-[#2356D8]"
+            >
+              <Plus className="h-3 w-3" />
+              添加首条借测记录
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* 手机端堆叠登记卡 */}
+            <div className="divide-y divide-[#EDF2F7] md:hidden">
+              {items.map((item, i) => {
+                const days = !item.returned ? diffCalendarDays(item.expiryDate) : null;
+                const isOverdue = days !== null && days < 0;
+                return (
+                  <div
+                    key={i}
+                    className={`space-y-2.5 px-3.5 py-3 ${isOverdue ? 'bg-rose-50/35' : ''}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[11px] font-semibold text-slate-400">
+                          #{i + 1}
+                        </span>
+                        {renderExpiryTag(item)}
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={item.returned}
+                            onChange={(e) => update(i, { returned: e.target.checked })}
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-[#0F8A5F]"
+                          />
+                          已归还
+                        </label>
+                        <button
+                          type="button"
+                          aria-label="移除借测记录"
+                          onClick={() => removeRow(i)}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <label className="block">
+                        <span className="mb-1 block text-[10.5px] text-slate-500">样机序列号 (SN)</span>
+                        <input
+                          className="oa-input h-8 font-mono text-xs"
+                          placeholder="输入样机 SN"
+                          aria-label="样机序列号"
+                          value={item.snCode || ''}
+                          onChange={(e) => update(i, { snCode: e.target.value })}
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-[10.5px] text-slate-500">临时授权码</span>
+                        <input
+                          className="oa-input h-8 font-mono text-xs"
+                          placeholder="输入临时 License"
+                          aria-label="临时授权码"
+                          value={item.licenseKey || ''}
+                          onChange={(e) => update(i, { licenseKey: e.target.value })}
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-[10.5px] text-slate-500">借测到期日 *</span>
+                        <input
+                          className="oa-input h-8 text-xs tabular-nums"
+                          type="date"
+                          aria-label="到期日"
+                          value={item.expiryDate}
+                          onChange={(e) => update(i, { expiryDate: e.target.value })}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* 桌面端标准化借测台账表格 */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="oa-table w-full min-w-[600px] text-xs">
+                <thead>
+                  <tr>
+                    <th className="py-2 pl-4 pr-2">样机序列号 (SN)</th>
+                    <th className="px-2 py-2">临时授权码</th>
+                    <th className="w-[152px] px-2 py-2">到期日</th>
+                    <th className="w-[116px] px-2 py-2">到期提醒</th>
+                    <th className="w-[82px] px-2 py-2 text-center">归还</th>
+                    <th className="w-[46px] py-2 pl-1 pr-3 text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((item, i) => {
+                    const days = !item.returned ? diffCalendarDays(item.expiryDate) : null;
+                    const isOverdue = days !== null && days < 0;
+                    return (
+                      <tr
+                        key={i}
+                        className={`oa-row ${isOverdue ? 'bg-rose-50/35' : ''}`}
+                      >
+                        <td className="py-2 pl-4 pr-2">
+                          <input
+                            className="oa-input h-7 px-2 font-mono text-[11.5px]"
+                            placeholder="样机序列号"
+                            aria-label="样机序列号"
+                            value={item.snCode || ''}
+                            onChange={(e) => update(i, { snCode: e.target.value })}
+                          />
+                        </td>
+                        <td className="px-2 py-2">
+                          <input
+                            className="oa-input h-7 px-2 font-mono text-[11.5px]"
+                            placeholder="临时授权码"
+                            aria-label="临时授权码"
+                            value={item.licenseKey || ''}
+                            onChange={(e) => update(i, { licenseKey: e.target.value })}
+                          />
+                        </td>
+                        <td className="px-2 py-2">
+                          <input
+                            className="oa-input h-7 px-2 text-[11.5px] tabular-nums"
+                            type="date"
+                            aria-label="到期日"
+                            value={item.expiryDate}
+                            onChange={(e) => update(i, { expiryDate: e.target.value })}
+                          />
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-2">
+                          {renderExpiryTag(item) || <span className="text-slate-300">—</span>}
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-2 text-center">
+                          <label className="inline-flex cursor-pointer items-center gap-1 text-[11.5px] text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={item.returned}
+                              onChange={(e) => update(i, { returned: e.target.checked })}
+                              className="h-3.5 w-3.5 rounded border-slate-300 text-[#0F8A5F]"
+                            />
+                            已归还
+                          </label>
+                        </td>
+                        <td className="py-2 pl-1 pr-3 text-right">
+                          <button
+                            type="button"
+                            aria-label="移除借测记录"
+                            title="移除"
+                            onClick={() => removeRow(i)}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </fieldset>
+    </DrawerSection>
+  );
 }

@@ -92,6 +92,7 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [categoryUnread, setCategoryUnread] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(false);
   const inboxRequest = useRef(0);
   const [markingAll, setMarkingAll] = useState(false);
@@ -112,6 +113,15 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
         setItems(res.items);
         setUnreadCount(res.unreadCount);
         onUnreadCountChange?.(res.unreadCount);
+        if (category === '') {
+          const counts: Record<string, number> = {};
+          for (const it of res.items) {
+            if (!it.isRead) {
+              counts[it.category] = (counts[it.category] || 0) + 1;
+            }
+          }
+          setCategoryUnread(counts);
+        }
       } catch (err) {
         if (request === inboxRequest.current) {
           pushToast(err instanceof Error ? err.message : '加载通知失败', 'error');
@@ -150,6 +160,10 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
         onUnreadCountChange?.(next);
         return next;
       });
+      setCategoryUnread((prev) => ({
+        ...prev,
+        [item.category]: Math.max(0, (prev[item.category] || 0) - 1),
+      }));
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '标记已读失败', 'error');
     } finally {
@@ -166,6 +180,7 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
         unreadOnly ? [] : prev.map((item) => ({ ...item, isRead: true }))
       );
       setUnreadCount(0);
+      setCategoryUnread({});
       onUnreadCountChange?.(0);
       pushToast('全部通知已标为已读', 'success');
     } catch (err) {
@@ -187,11 +202,23 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
   const tabOptions = useMemo(
     () => [
       { value: '', label: '全部', count: unreadCount > 0 ? unreadCount : undefined },
-      { value: 'workflow', label: '审批待办' },
-      { value: 'urge', label: '催办与批复' },
-      { value: 'alert', label: '经营预警' },
+      {
+        value: 'workflow',
+        label: '审批待办',
+        count: (categoryUnread.workflow || 0) > 0 ? categoryUnread.workflow : undefined,
+      },
+      {
+        value: 'urge',
+        label: '催办与批复',
+        count: (categoryUnread.urge || 0) > 0 ? categoryUnread.urge : undefined,
+      },
+      {
+        value: 'alert',
+        label: '经营预警',
+        count: (categoryUnread.alert || 0) > 0 ? categoryUnread.alert : undefined,
+      },
     ],
-    [unreadCount]
+    [categoryUnread.alert, categoryUnread.urge, categoryUnread.workflow, unreadCount]
   );
 
   return (
@@ -209,7 +236,7 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
           </span>
         ) : (
           <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
-            已全部读完
+            全部已读
           </span>
         )
       }
@@ -219,10 +246,10 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
             type="button"
             disabled={unreadCount <= 0 || markingAll}
             onClick={() => void handleMarkAllRead()}
-            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:border-[#BFD5FE] hover:bg-[#EEF3FF] hover:text-[#1D46B8] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:border-[#BFD5FE] hover:bg-[#EEF3FF] hover:text-[#1D46B8] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <CheckCheck className="h-3.5 w-3.5" />
-            <span>{markingAll ? '处理中...' : '全部已读'}</span>
+            <span>{markingAll ? '处理中' : '全部已读'}</span>
           </button>
           <button
             type="button"
@@ -279,6 +306,11 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
             options={tabOptions}
           />
         </div>
+        {loading && items.length > 0 && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-[#EEF3FF]">
+            <div className="oa-route-bar h-full w-1/2 bg-gradient-to-r from-[#0EA5E9] via-[#2356D8] to-[#4338CA]" />
+          </div>
+        )}
       </div>
 
       {/* 单层纯白通知列表（无卡片套卡片） */}
@@ -317,20 +349,28 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
               }
             />
           ) : (
-            <AnimatePresence initial={false} mode="popLayout">
-              <div className="divide-y divide-[#EDF2F7]">
+            <div className="divide-y divide-[#EDF2F7]">
+              <AnimatePresence initial={false}>
                 {items.map((item) => {
                   const meta = CATEGORY_META[item.category] || CATEGORY_META.system;
                   return (
                     <motion.div
                       key={item.id}
-                      layout
+                      layout="position"
                       initial={{ opacity: 0, y: 4 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, height: 0 }}
-                      transition={{ duration: 0.16 }}
+                      exit={{ opacity: 0, height: 0, overflow: 'hidden' }}
+                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                      role="button"
+                      tabIndex={0}
                       onClick={() => void handleOpenItem(item)}
-                      className={`group relative cursor-pointer px-4 py-3.5 transition-colors ${
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          void handleOpenItem(item);
+                        }
+                      }}
+                      className={`group relative cursor-pointer px-4 py-3.5 outline-none transition-colors focus-visible:bg-[#EEF3FF]/70 ${
                         item.isRead
                           ? 'bg-white hover:bg-[#F8FAFC]'
                           : 'bg-[#F8FAFF]/80 shadow-[inset_3px_0_0_#2356D8] hover:bg-[#EEF3FF]/60'
@@ -378,7 +418,7 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
                             type="button"
                             disabled={markingId === item.id}
                             onClick={(e) => void handleMarkOneRead(item, e)}
-                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#2356D8] transition hover:bg-white hover:ring-1 hover:ring-[#C7D8FE]"
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#2356D8] transition hover:bg-white hover:ring-1 hover:ring-[#C7D8FE] active:scale-[0.98]"
                           >
                             <Check className="h-3 w-3" />
                             <span>{markingId === item.id ? '处理中' : '标为已读'}</span>
@@ -388,8 +428,8 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
                     </motion.div>
                   );
                 })}
-              </div>
-            </AnimatePresence>
+              </AnimatePresence>
+            </div>
           )}
         </div>
       </div>

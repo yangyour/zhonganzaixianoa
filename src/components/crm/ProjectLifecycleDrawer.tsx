@@ -33,7 +33,7 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { KeyProjectBadge } from '@/components/common/VisualBadges';
 import { BulletBar, RingGauge } from '@/components/ui/DataVizKit';
-import { AvatarChip, FormattedMetricValue, SearchPillInput, SegmentedTabs } from '@/components/ui/StripeKit';
+import { AvatarChip, FormattedMetricValue, SearchPillInput, SegmentedTabs, TableSkeletonRows } from '@/components/ui/StripeKit';
 import { AmountCell, CodeChip } from '@/components/ui/TableKit';
 import { ProjectAnalysisView } from '@/components/crm/ProjectAnalysisView';
 import { QuoteBomImporterAndDiff } from '@/components/crm/QuoteBomImporterAndDiff';
@@ -2281,11 +2281,20 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             </div>
           </div>
 
+          <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={topTab}
+            initial={{ opacity: 0, y: 5 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          >
           {/* ==================== TAB 1: 项目信息（图 4、图 5、图 6） ==================== */}
           {topTab === 'info' && (
             <div className="space-y-4">
-              {/* 1. 核心摘要条（对齐图 4 下方红框 + 图 5 基础字段） */}
-              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              {/* 1. 核心摘要条（单层白卡 + 细分割线，去嵌套盒子） */}
+              <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="p-4">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <div>
                     <div className="text-[11px] text-slate-400">关联客户</div>
@@ -2434,41 +2443,53 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   </div>
                 </div>
 
-                {/* 项目背景（对齐图 5：浅蓝提示栏 + 展开/收起 + 文本框） */}
-                <div className="mt-3 overflow-hidden rounded-lg border border-[#DCE7FE]">
+                </div>
+
+                {/* 项目背景（单层分割线折叠区 + 平滑物理阻尼展开） */}
+                <div className="border-t border-[#EDF2F7]">
                   <button
                     type="button"
+                    aria-expanded={bgExpanded}
                     onClick={() => setBgExpanded((v) => !v)}
-                    className="flex w-full items-center justify-between gap-2 bg-[#EEF3FF]/70 px-3 py-2 text-left"
+                    className="flex w-full items-center justify-between gap-2 bg-[#F8FAFC] px-4 py-2 text-left transition hover:bg-[#F3F6FA]"
                   >
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <span className="font-bold text-slate-900">项目背景</span>
-                      <span className="rounded bg-[#2356D8] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                      <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
                         提示
                       </span>
-                      <span className="truncate text-[11px] text-slate-600">
+                      <span className="truncate text-[11px] text-slate-500">
                         {methodologyConfig.diagnosisPrompts.backgroundHint}
                       </span>
                     </div>
                     <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-[#2356D8]">
                       {bgExpanded ? '收起' : '展开'}
                       <ChevronDown
-                        className={`h-3.5 w-3.5 transition-transform ${bgExpanded ? 'rotate-180' : ''}`}
+                        className={`h-3.5 w-3.5 transition-transform duration-200 ${bgExpanded ? 'rotate-180' : ''}`}
                       />
                     </span>
                   </button>
-                  {bgExpanded && (
-                    <div className="bg-white p-2.5">
-                      <textarea
-                        rows={3}
-                        disabled={isClosed}
-                        {...editText('background')}
-
-                        placeholder="请输入项目背景"
-                        className="oa-input border-[#EDF2F7] bg-[#FAFBFD] py-2 text-xs leading-relaxed focus:bg-white"
-                      />
-                    </div>
-                  )}
+                  <AnimatePresence initial={false}>
+                    {bgExpanded && (
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                        className="overflow-hidden border-t border-[#EDF2F7]"
+                      >
+                        <div className="bg-white px-4 py-3">
+                          <textarea
+                            rows={3}
+                            disabled={isClosed}
+                            {...editText('background')}
+                            placeholder="请输入项目背景"
+                            className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs leading-relaxed focus:bg-white"
+                          />
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               </div>
 
@@ -2858,7 +2879,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             </div>
 
                             {cp.guideBullets.length > 0 && (
-                              <div className="mt-2 rounded-lg border border-[#DCE7FE] bg-[#EEF3FF]/50 px-3 py-2">
+                              <div className="mt-2.5 border-l-2 border-[#C7D8FE] bg-[#EEF3FF]/35 py-1.5 pl-2.5 pr-2">
                                 <div className="text-[10.5px] font-bold text-[#1D46B8]">{cp.guideTitle}</div>
                                 <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] leading-relaxed text-slate-600">
                                   {cp.guideBullets.map((b, bIdx) => (
@@ -2870,7 +2891,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
 
                             {/* 保留教练 5 条实战核查与决策链 6×4 交互 */}
                             {cp.id === 's4-coach' && (
-                              <div className="mt-2 rounded-lg border border-emerald-200 bg-white p-2.5">
+                              <div className="mt-2.5 border-t border-[#EDF2F7] pt-2.5">
                                 <div className="mb-1.5 flex items-center justify-between text-[11px]">
                                   <span className="font-semibold text-slate-800">教练真实度 5 条验证</span>
                                   <span
@@ -2909,7 +2930,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             {cp.id === 's4-chain' && (() => {
                               const sel = project.decisionChainSelection || [];
                               return (
-                                <div className="mt-2 space-y-1.5 rounded-lg border border-[#DCE7FE] bg-white p-2.5">
+                                <div className="mt-2.5 space-y-1.5 border-t border-[#EDF2F7] pt-2.5">
                                   <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
                                     <span className="font-semibold text-slate-800">
                                       决策链角色立场（已标 {sel.length} 席）
@@ -3370,9 +3391,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 </div>
               </div>
 
-              {/* 3. 项目诊断独立卡片（严格对齐图 5：项目风险 / 策略 / 下一步计划 + 一键同步至日报 + 项目诊断助手） */}
-              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              {/* 3. 项目诊断单层卡（去嵌套盒子，平滑手风琴展开） */}
+              <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] px-4 py-3">
                   <div className="flex items-center gap-2">
                     <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
                     <span className="text-[13px] font-bold text-slate-900">项目诊断</span>
@@ -3381,7 +3402,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => openMethodConfig('options')}
-                      className="oa-btn-ghost h-7 px-2 text-[11px]"
+                      className="oa-btn-ghost h-7 px-2 text-[11px] active:scale-[0.98]"
                     >
                       <Settings2 className="h-3 w-3 text-slate-500" />
                       自定义提示语
@@ -3389,7 +3410,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => setDiagAssistantOpen(true)}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#2356D8] to-[#4338CA] px-3 text-[11px] font-semibold text-white shadow-sm transition hover:opacity-95"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#2356D8] to-[#4338CA] px-3 text-[11px] font-semibold text-white shadow-sm transition hover:opacity-95 active:scale-[0.98]"
                     >
                       <Bot className="h-3.5 w-3.5" />
                       <span>项目诊断助手</span>
@@ -3397,130 +3418,162 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   </div>
                 </div>
 
-                {/* 单层扁平细线分区（去容器套容器，平滑折叠） */}
-                <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#E2E8F0]">
+                {/* 单层扁平细线分区 */}
+                <div className="divide-y divide-[#EDF2F7]">
                   {/* 项目风险 */}
                   <div>
                     <button
                       type="button"
+                      aria-expanded={riskExpanded}
                       onClick={() => setRiskExpanded((v) => !v)}
-                      className="flex w-full items-center justify-between gap-2 bg-[#F4F7FE] px-3.5 py-2 text-left transition hover:bg-[#ECF2FE]"
+                      className="flex w-full items-center justify-between gap-2 bg-[#F8FAFC] px-4 py-2.5 text-left transition hover:bg-[#F3F6FA]"
                     >
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <span className="font-bold text-slate-900">项目风险</span>
-                        <span className="rounded bg-[#2356D8] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
                           提示
                         </span>
-                        <span className="truncate text-[11px] text-slate-600">
+                        <span className="truncate text-[11px] text-slate-500">
                           {methodologyConfig.diagnosisPrompts.riskHint}
                         </span>
                       </div>
                       <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-[#2356D8]">
                         {riskExpanded ? '收起' : '展开'}
-                        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${riskExpanded ? 'rotate-180' : ''}`} />
+                        <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${riskExpanded ? 'rotate-180' : ''}`} />
                       </span>
                     </button>
-                    {riskExpanded && (
-                      <div className="bg-white p-3">
-                        <textarea
-                          rows={2}
-                          disabled={isClosed}
-                          {...editText('riskDetail')}
-
-                          placeholder="请输入项目风险"
-                          className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
-                        />
-                      </div>
-                    )}
+                    <AnimatePresence initial={false}>
+                      {riskExpanded && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                          className="overflow-hidden border-t border-[#EDF2F7]"
+                        >
+                          <div className="bg-white px-4 py-3">
+                            <textarea
+                              rows={2}
+                              disabled={isClosed}
+                              {...editText('riskDetail')}
+                              placeholder="请输入项目风险"
+                              className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
+                            />
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
 
                   {/* 策略 */}
                   <div>
                     <button
                       type="button"
+                      aria-expanded={strategyExpanded}
                       onClick={() => setStrategyExpanded((v) => !v)}
-                      className="flex w-full items-center justify-between gap-2 bg-[#F4F7FE] px-3.5 py-2 text-left transition hover:bg-[#ECF2FE]"
+                      className="flex w-full items-center justify-between gap-2 bg-[#F8FAFC] px-4 py-2.5 text-left transition hover:bg-[#F3F6FA]"
                     >
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <span className="font-bold text-slate-900">策略</span>
-                        <span className="rounded bg-[#2356D8] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
                           提示
                         </span>
-                        <span className="truncate text-[11px] text-slate-600">
+                        <span className="truncate text-[11px] text-slate-500">
                           {methodologyConfig.diagnosisPrompts.strategyHint}
                         </span>
                       </div>
                       <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-[#2356D8]">
                         {strategyExpanded ? '收起' : '展开'}
-                        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${strategyExpanded ? 'rotate-180' : ''}`} />
+                        <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${strategyExpanded ? 'rotate-180' : ''}`} />
                       </span>
                     </button>
-                    {strategyExpanded && (
-                      <div className="bg-white p-3">
-                        <textarea
-                          rows={2}
-                          disabled={isClosed}
-                          {...editText('strategyPlan')}
-
-                          placeholder="请输入策略"
-                          className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
-                        />
-                      </div>
-                    )}
+                    <AnimatePresence initial={false}>
+                      {strategyExpanded && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                          className="overflow-hidden border-t border-[#EDF2F7]"
+                        >
+                          <div className="bg-white px-4 py-3">
+                            <textarea
+                              rows={2}
+                              disabled={isClosed}
+                              {...editText('strategyPlan')}
+                              placeholder="请输入策略"
+                              className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
+                            />
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
 
-                  {/* 下一步计划（带右上角「同步至日报」一键操作！） */}
+                  {/* 下一步计划（带右上角「同步至日报」一键操作） */}
                   <div>
-                    <div className="flex w-full flex-wrap items-center justify-between gap-2 bg-[#F4F7FE] px-3.5 py-2">
+                    <div className="flex w-full flex-wrap items-center justify-between gap-2 bg-[#F8FAFC] px-4 py-2.5">
                       <button
                         type="button"
+                        aria-expanded={planExpanded}
                         onClick={() => setPlanExpanded((v) => !v)}
                         className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
                       >
                         <span className="font-bold text-slate-900">下一步计划</span>
-                        <span className="rounded bg-[#2356D8] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
                           提示
                         </span>
-                        <span className="truncate text-[11px] text-slate-600">
+                        <span className="truncate text-[11px] text-slate-500">
                           {methodologyConfig.diagnosisPrompts.nextPlanHint}
                         </span>
                       </button>
                       <div className="flex shrink-0 items-center gap-2.5">
-                        {dailyEnabled && (<button
-                          type="button"
-                          disabled={isClosed || !project.nextPlan?.trim()}
-                          onClick={() => void handleSyncPlanToDaily(project.nextPlan || '')}
-                          className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#2356D8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white disabled:opacity-40"
-                        >
-                          {planSyncedFlash ? (
-                            <Check className="h-3 w-3" />
-                          ) : (
-                            <CalendarCheck2 className="h-3 w-3" />
-                          )}
-                          {planSyncedFlash ? '已同步日报' : '同步至日报'}
-                        </button>)}
+                        {dailyEnabled && (
+                          <button
+                            type="button"
+                            disabled={isClosed || !project.nextPlan?.trim()}
+                            onClick={() => void handleSyncPlanToDaily(project.nextPlan || '')}
+                            className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#2356D8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white active:scale-[0.98] disabled:opacity-40"
+                          >
+                            {planSyncedFlash ? (
+                              <Check className="h-3 w-3" />
+                            ) : (
+                              <CalendarCheck2 className="h-3 w-3" />
+                            )}
+                            {planSyncedFlash ? '已同步日报' : '同步至日报'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setPlanExpanded((v) => !v)}
                           className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#2356D8]"
                         >
                           {planExpanded ? '收起' : '展开'}
-                          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${planExpanded ? 'rotate-180' : ''}`} />
+                          <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${planExpanded ? 'rotate-180' : ''}`} />
                         </button>
                       </div>
                     </div>
-                    {planExpanded && (
-                      <div className="bg-white p-3">
-                        <textarea
-                          rows={2}
-                          disabled={isClosed}
-                          {...editText('nextPlan')}
-
-                          placeholder="请输入下一步计划"
-                          className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
-                        />
-                      </div>
-                    )}
+                    <AnimatePresence initial={false}>
+                      {planExpanded && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                          className="overflow-hidden border-t border-[#EDF2F7]"
+                        >
+                          <div className="bg-white px-4 py-3">
+                            <textarea
+                              rows={2}
+                              disabled={isClosed}
+                              {...editText('nextPlan')}
+                              placeholder="请输入下一步计划"
+                              className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
+                            />
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 </div>
               </div>
@@ -3916,63 +3969,89 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   </div>
                 </div>
 
-                {expenseMarginSummary && (
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#EDF2F7] bg-[#F7F9FC] px-3 py-2 text-[11px] tabular-nums">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <span className="font-semibold text-slate-700">
-                        核准预估毛利{' '}
-                        <strong className="text-[#2356D8]">
-                          {expenseMarginSummary.approvedGrossMarginPct.toFixed(1)}%
-                        </strong>
-                      </span>
-                      <span className="text-slate-300">vs</span>
-                      <span className="font-semibold text-slate-700">
-                        扣实报费用真实净毛利{' '}
-                        <strong
-                          className={
-                            expenseMarginSummary.realizedNetMarginPct >=
-                            expenseMarginSummary.approvedGrossMarginPct - 3
-                              ? 'text-[#0F8A5F]'
-                              : 'text-[#DC2626]'
-                          }
-                        >
-                          {expenseMarginSummary.realizedNetMarginPct.toFixed(1)}%
-                        </strong>
-                      </span>
-                      <span className="text-slate-500">
-                        实报 ¥{expenseMarginSummary.actualReimbursedTotal.toLocaleString('zh-CN')} / 预算 ¥
-                        {expenseMarginSummary.approvedExpenseBudget.toLocaleString('zh-CN')}
-                      </span>
-                    </div>
-                    <div className="flex min-w-[140px] flex-1 items-center gap-2 sm:max-w-[220px]">
-                      <div className="relative h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
-                        <div
-                          className="absolute inset-y-0 left-0 rounded-full bg-[#C7D8FE]"
-                          style={{
-                            width: `${Math.min(100, Math.max(0, (expenseMarginSummary.approvedGrossMarginPct / 40) * 100))}%`,
-                          }}
-                        />
-                        <div
-                          className={`absolute inset-y-0 left-0 rounded-full transition-all duration-300 ${
-                            expenseMarginSummary.realizedNetMarginPct >=
-                            expenseMarginSummary.approvedGrossMarginPct - 3
-                              ? 'bg-[#0F8A5F]'
-                              : 'bg-[#DC2626]'
-                          }`}
-                          style={{
-                            width: `${Math.min(100, Math.max(0, (expenseMarginSummary.realizedNetMarginPct / 40) * 100))}%`,
-                          }}
-                        />
+                {expenseMarginSummary && (() => {
+                  const marginDrop =
+                    Math.round(
+                      (expenseMarginSummary.approvedGrossMarginPct -
+                        expenseMarginSummary.realizedNetMarginPct) *
+                        10
+                    ) / 10;
+                  const isOverBudget = expenseMarginSummary.budgetUsagePct > 100;
+                  const isHealthyNet =
+                    expenseMarginSummary.realizedNetMarginPct >=
+                    expenseMarginSummary.approvedGrossMarginPct - 3;
+                  return (
+                    <div className="-mx-4 mb-3 border-y border-[#EDF2F7] bg-[#FAFBFD] px-4 py-2.5 text-[11.5px] tabular-nums">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+                          <div>
+                            <div className="text-[10px] text-slate-400">核准预估毛利</div>
+                            <div className="mt-0.5 font-bold text-[#2356D8]">
+                              {expenseMarginSummary.approvedGrossMarginPct.toFixed(1)}%
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-400">实报费用 / 预算</div>
+                            <div className="mt-0.5 flex items-center gap-1.5 font-semibold text-slate-800">
+                              <span>
+                                ¥{expenseMarginSummary.actualReimbursedTotal.toLocaleString('zh-CN')}
+                              </span>
+                              <span className="font-normal text-slate-400">
+                                / ¥{expenseMarginSummary.approvedExpenseBudget.toLocaleString('zh-CN')}
+                              </span>
+                              <span
+                                className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold ${
+                                  isOverBudget
+                                    ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                                    : expenseMarginSummary.budgetUsagePct >= 80
+                                    ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
+                                    : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                费耗 {expenseMarginSummary.budgetUsagePct.toFixed(0)}%
+                              </span>
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-400">费用冲减后净毛利</div>
+                            <div className="mt-0.5 flex items-center gap-1.5">
+                              <strong className={isHealthyNet ? 'text-[#0F8A5F]' : 'text-[#DC2626]'}>
+                                {expenseMarginSummary.realizedNetMarginPct.toFixed(1)}%
+                              </strong>
+                              {marginDrop > 0 && (
+                                <span className="text-[10.5px] font-medium text-slate-500">
+                                  (-{marginDrop.toFixed(1)}pt)
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex min-w-[140px] flex-1 items-center gap-2 sm:max-w-[200px]">
+                          <div className="relative h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+                            <div
+                              className="absolute inset-y-0 left-0 rounded-full bg-[#C7D8FE]"
+                              style={{
+                                width: `${Math.min(100, Math.max(0, (expenseMarginSummary.approvedGrossMarginPct / 40) * 100))}%`,
+                              }}
+                            />
+                            <div
+                              className={`absolute inset-y-0 left-0 rounded-full transition-all duration-300 ${
+                                isHealthyNet ? 'bg-[#0F8A5F]' : 'bg-[#DC2626]'
+                              }`}
+                              style={{
+                                width: `${Math.min(100, Math.max(0, (expenseMarginSummary.realizedNetMarginPct / 40) * 100))}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
                       </div>
-                      <span className="shrink-0 text-[10.5px] font-semibold text-slate-500">
-                        费耗 {expenseMarginSummary.budgetUsagePct.toFixed(0)}%
-                      </span>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* 手机端报价单卡片列表 */}
-                <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#EDF2F7] md:hidden">
+                <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7] md:hidden">
                   {filteredQuotes.length === 0 ? (
                     <div className="px-3 py-6 text-center text-slate-400">
                       暂无关联报价审批单 · 点击「发起报价 / 价审」提交
@@ -4003,7 +4082,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   )}
                 </div>
 
-                <div className="hidden overflow-x-auto rounded-lg border border-[#EDF2F7] md:block">
+                <div className="hidden overflow-x-auto border-t border-[#EDF2F7] md:block">
                   <table className="oa-table w-full text-xs">
                     <thead>
                       <tr>
@@ -4019,7 +4098,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       {filteredQuotes.length === 0 ? (
                         <tr>
                           <td colSpan={6} className="py-6 text-center text-slate-400">
-                            暂无关联报价审批单 · 点击右上角「发起报价 / 价审」沿用现有报价体系提交
+                            暂无关联报价审批单，点击右上角「发起报价 / 价审」提交
                           </td>
                         </tr>
                       ) : (
@@ -4046,41 +4125,51 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   </table>
                 </div>
 
-                {showQuoteItems && (project.items || []).length > 0 && (
-                  <div className="mt-3 overflow-x-auto rounded-lg border border-[#DCE7FE]">
-                    <table className="oa-table w-full text-xs">
-                      <thead>
-                        <tr>
-                          <th className="px-3 py-2">产品与规格</th>
-                          <th className="px-3 py-2">品牌</th>
-                          <th className="px-3 py-2 text-right">数量</th>
-                          <th className="px-3 py-2 text-right">含税单价</th>
-                          <th className="px-3 py-2 text-right">小计</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(project.items || []).map((it) => (
-                          <tr key={it.id} className="oa-row">
-                            <td className="px-3 py-2">
-                              <div className="font-semibold text-slate-900">{it.productName}</div>
-                              <div className="font-mono text-[10.5px] text-slate-400">{it.model}</div>
-                            </td>
-                            <td className="px-3 py-2">
-                              <VendorLogo brand={it.brand} size="xs" showName />
-                            </td>
-                            <td className="px-3 py-2 text-right tabular-nums">{it.qty}</td>
-                            <td className="px-3 py-2 text-right">
-                              <AmountCell value={it.unitPrice} />
-                            </td>
-                            <td className="px-3 py-2 text-right font-semibold">
-                              <AmountCell value={it.qty * it.unitPrice} />
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                <AnimatePresence initial={false}>
+                  {showQuoteItems && (project.items || []).length > 0 && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className="mt-3 overflow-hidden border-t border-[#EDF2F7] pt-2"
+                    >
+                      <div className="overflow-x-auto">
+                        <table className="oa-table w-full text-xs">
+                          <thead>
+                            <tr>
+                              <th className="px-3 py-2">产品与规格</th>
+                              <th className="px-3 py-2">品牌</th>
+                              <th className="px-3 py-2 text-right">数量</th>
+                              <th className="px-3 py-2 text-right">含税单价</th>
+                              <th className="px-3 py-2 text-right">小计</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(project.items || []).map((it) => (
+                              <tr key={it.id} className="oa-row">
+                                <td className="px-3 py-2">
+                                  <div className="font-semibold text-slate-900">{it.productName}</div>
+                                  <div className="font-mono text-[10.5px] text-slate-400">{it.model}</div>
+                                </td>
+                                <td className="px-3 py-2">
+                                  <VendorLogo brand={it.brand} size="xs" showName />
+                                </td>
+                                <td className="px-3 py-2 text-right tabular-nums">{it.qty}</td>
+                                <td className="px-3 py-2 text-right">
+                                  <AmountCell value={it.unitPrice} />
+                                </td>
+                                <td className="px-3 py-2 text-right font-semibold">
+                                  <AmountCell value={it.qty * it.unitPrice} />
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
                 <QuoteBomImporterAndDiff
                   projectId={project.id}
@@ -4094,28 +4183,31 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 />
               </div>)}
 
-              <ProjectBiddingDepositCard
-                projectId={project.id}
-                projectCode={project.code}
-                projectName={project.name}
-                customerName={project.customerName}
-                brand={project.brand}
-                expectedAmount={project.expectedAmount}
-                items={project.items}
-                onNotify={(msg, tone) => pushToast(msg, tone || 'info')}
-              />
+              {/* 招投标保证金与同类赢单参考统一单层白卡（按需展开，零多层嵌套） */}
+              <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] [&>*:first-child]:border-t-0">
+                <ProjectBiddingDepositCard
+                  projectId={project.id}
+                  projectCode={project.code}
+                  projectName={project.name}
+                  customerName={project.customerName}
+                  brand={project.brand}
+                  expectedAmount={project.expectedAmount}
+                  items={project.items}
+                  onNotify={(msg, tone) => pushToast(msg, tone || 'info')}
+                />
 
-              <InlineCaseRecommendCard
-                projectId={project.id}
-                brand={project.brand}
-                industry={matchedCustomer?.industry1}
-                projectName={project.name}
-                onApplyBom={
-                  isClosed
-                    ? undefined
-                    : (bomItems, caseTitle) => handleApplyBomItems(bomItems, 'replace', caseTitle)
-                }
-              />
+                <InlineCaseRecommendCard
+                  projectId={project.id}
+                  brand={project.brand}
+                  industry={matchedCustomer?.industry1}
+                  projectName={project.name}
+                  onApplyBom={
+                    isClosed
+                      ? undefined
+                      : (bomItems, caseTitle) => handleApplyBomItems(bomItems, 'replace', caseTitle)
+                  }
+                />
+              </div>
 
               {/* 7. 赢单 / 丢单总结（对齐图 6 区块 4） */}
               <fieldset disabled={savingClosing || Boolean(project.closingSummary)} className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
@@ -4565,9 +4657,11 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {API_MODE === 'remote' && contractState !== 'ready' ? (
+                    {API_MODE === 'remote' && contractState === 'loading' ? (
+                      <TableSkeletonRows cols={4} rows={3} />
+                    ) : API_MODE === 'remote' && contractState !== 'ready' ? (
                       <tr><td colSpan={4} className="py-6 text-center text-slate-500">
-                        {contractState === 'loading' ? '正在读取合同...' : '合同读取失败，请刷新'}
+                        合同读取失败，请点击右上角刷新重试
                       </td></tr>
                     ) : relatedContracts.length === 0 ? (
                       <tr><td colSpan={4} className="py-6 text-center text-slate-400">暂无关联销售合同</td></tr>
@@ -4703,6 +4797,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               )}
             </div>
           )}
+          </motion.div>
+          </AnimatePresence>
         </div>
       </Drawer>
 

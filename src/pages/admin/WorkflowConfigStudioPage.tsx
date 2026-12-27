@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { InputNumber, Popconfirm, Select, Switch, Tooltip } from 'antd';
 import {
@@ -7,7 +7,6 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
-  Clock,
   Copy,
   EyeOff,
   FileCode2,
@@ -18,11 +17,14 @@ import {
   Mail,
   Play,
   Plus,
+  RotateCcw,
   Save,
   Settings2,
+  SkipForward,
   SlidersHorizontal,
   Trash2,
   UserCheck,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -103,7 +105,7 @@ interface DraftTemplateState {
   allowSelfSelectCc: boolean;
   timeoutAction: WorkflowTimeoutAction;
   nodes: WorkflowNodeConfig[];
-  formSchema: WorkflowFormFieldConfig[];
+  formSchema: (WorkflowFormFieldConfig & { editorId: string })[];
 }
 
 function toDraft(tpl: WorkflowTemplateAdminDTO): DraftTemplateState {
@@ -126,8 +128,9 @@ function toDraft(tpl: WorkflowTemplateAdminDTO): DraftTemplateState {
       postNames: n.postNames ? [...n.postNames] : [],
       condition: n.condition ? { ...n.condition } : null,
     })),
-    formSchema: tpl.formSchema.map((f) => ({
+    formSchema: tpl.formSchema.map((f, index) => ({
       ...f,
+      editorId: `${tpl.code}-${index}`,
       options: f.options ? [...f.options] : [],
     })),
   };
@@ -195,6 +198,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
   const [mobileEditorOpen, setMobileEditorOpen] = useState(false);
   const [editorTab, setEditorTab] = useState<'basic' | 'nodes' | 'form'>('nodes');
+  const nextFieldId = useRef(0);
   const [draft, setDraft] = useState<DraftTemplateState | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -380,7 +384,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
         allowSelfSelectCc: draft.allowSelfSelectCc,
         timeoutAction: draft.timeoutAction,
         nodes: draft.nodes,
-        formSchema: draft.formSchema.map((f) => ({
+        formSchema: draft.formSchema.map(({ editorId: _editorId, ...f }) => ({
           ...f,
           key: f.key.trim(),
           label: f.label.trim(),
@@ -534,7 +538,10 @@ export const WorkflowConfigStudioPage: React.FC = () => {
   const handleAddField = (type: WorkflowFormFieldConfig['type']) => {
     if (!draft) return;
     updateDraft({
-      formSchema: [...draft.formSchema, createFieldItem(type, draft.formSchema.length)],
+      formSchema: [
+        ...draft.formSchema,
+        { ...createFieldItem(type, draft.formSchema.length), editorId: `new:${++nextFieldId.current}` },
+      ],
     });
   };
 
@@ -649,6 +656,20 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                   </button>
                 </Tooltip>
               </Popconfirm>
+            )}
+            {dirty && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setDraft(toDraft(selectedTemplate));
+                  setDirty(false);
+                }}
+                className="oa-btn-ghost h-8 px-2.5 text-xs"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                还原
+              </button>
             )}
             <button
               type="button"
@@ -877,11 +898,27 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                   </div>
                 ) : (
                   <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0]">
-                    {draft.formSchema.map((field, idx) => (
-                      <div key={idx} className="space-y-2.5 bg-white p-3.5">
+                    <AnimatePresence initial={false}>
+                    {draft.formSchema.map((field, idx) => {
+                      const trimmedKey = field.key.trim();
+                      const keyDup =
+                        Boolean(trimmedKey) &&
+                        draft.formSchema.filter((f) => f.key.trim() === trimmedKey).length > 1;
+                      const keyEmpty = !trimmedKey;
+                      const labelEmpty = !field.label.trim();
+                      return (
+                      <motion.div
+                        key={field.editorId}
+                        layout="position"
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, height: 0, overflow: 'hidden' }}
+                        transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                        className="space-y-2.5 bg-white p-3.5"
+                      >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#EEF3FF] font-mono text-[10.5px] font-bold text-[#1D46B8]">
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#EEF3FF] font-mono text-[10.5px] font-bold tabular-nums text-[#1D46B8]">
                               {idx + 1}
                             </span>
                             <span className="font-semibold text-slate-900">
@@ -890,6 +927,11 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                             {field.required && (
                               <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#DC2626]">
                                 必填
+                              </span>
+                            )}
+                            {keyDup && (
+                              <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200">
+                                标识重复
                               </span>
                             )}
                           </div>
@@ -907,7 +949,8 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                               disabled={idx === 0}
                               onClick={() => handleMoveField(idx, -1)}
                               title="上移"
-                              className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
+                              aria-label="上移字段"
+                              className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 active:scale-95 disabled:opacity-30"
                             >
                               <ArrowUp className="h-3.5 w-3.5" />
                             </button>
@@ -916,7 +959,8 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                               disabled={idx === draft.formSchema.length - 1}
                               onClick={() => handleMoveField(idx, 1)}
                               title="下移"
-                              className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
+                              aria-label="下移字段"
+                              className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 active:scale-95 disabled:opacity-30"
                             >
                               <ArrowDown className="h-3.5 w-3.5" />
                             </button>
@@ -924,7 +968,8 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                               type="button"
                               onClick={() => handleDeleteField(idx)}
                               title="删除字段"
-                              className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
+                              aria-label="删除字段"
+                              className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626] active:scale-95"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -937,7 +982,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                             <input
                               value={field.label}
                               onChange={(e) => handleUpdateField(idx, { label: e.target.value })}
-                              className="oa-input h-8 text-xs"
+                              className={`oa-input h-8 text-xs ${labelEmpty ? 'oa-input-error' : ''}`}
                               placeholder="如：出差天数"
                             />
                           </div>
@@ -946,14 +991,14 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                             <input
                               value={field.key}
                               onChange={(e) => handleUpdateField(idx, { key: e.target.value })}
-                              className="oa-input h-8 font-mono text-xs"
+                              className={`oa-input h-8 font-mono text-xs ${keyEmpty || keyDup ? 'oa-input-error' : ''}`}
                               placeholder="tripDays"
                             />
                           </div>
                           <div>
                             <span className="mb-1 block text-[11px] text-slate-400">控件类型</span>
                             <Select
-                              size="small"
+                              size="middle"
                               className="w-full"
                               value={field.type}
                               onChange={(val: WorkflowFormFieldConfig['type']) =>
@@ -1014,8 +1059,10 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                             />
                           </div>
                         )}
-                      </div>
-                    ))}
+                      </motion.div>
+                      );
+                    })}
+                    </AnimatePresence>
                   </div>
                 )}
               </motion.div>
@@ -1078,11 +1125,11 @@ export const WorkflowConfigStudioPage: React.FC = () => {
 
       {/* 单行筛选与操作工具条 */}
       <FilterToolbar>
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 lg:flex-nowrap">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 lg:flex-nowrap">
             <Select
               size="middle"
-              className="w-36"
+              className="w-36 shrink-0"
               value={categoryFilter}
               onChange={setCategoryFilter}
               options={[
@@ -1105,12 +1152,12 @@ export const WorkflowConfigStudioPage: React.FC = () => {
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 lg:flex-nowrap">
             <SearchPillInput
               value={keyword}
               onChange={setKeyword}
               placeholder="搜索流程名称或编码"
-              widthClass="w-48 sm:w-56"
+              widthClass="w-44 sm:w-52"
             />
             <button
               type="button"
@@ -1181,7 +1228,9 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                       }`}
                     >
                       {active && (
-                        <span
+                        <motion.span
+                          layoutId="wf-studio-selected-bar"
+                          transition={{ type: 'spring', stiffness: 520, damping: 38 }}
                           aria-hidden="true"
                           className="absolute inset-y-0 left-0 w-[3px] bg-[#2356D8]"
                         />
@@ -1361,8 +1410,15 @@ export const WorkflowConfigStudioPage: React.FC = () => {
           <div>
             <label className="mb-1.5 block font-medium text-slate-700">流程名称 *</label>
             <input
+              autoFocus
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && newName.trim() && newCode.trim()) {
+                  e.preventDefault();
+                  void handleCreateTemplate();
+                }
+              }}
               placeholder="如：固定资产申购审批"
               className="oa-input h-9 text-xs"
             />
@@ -1373,6 +1429,12 @@ export const WorkflowConfigStudioPage: React.FC = () => {
               <input
                 value={newCode}
                 onChange={(e) => setNewCode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newName.trim() && newCode.trim()) {
+                    e.preventDefault();
+                    void handleCreateTemplate();
+                  }
+                }}
                 placeholder="wf_asset_buy"
                 className="oa-input h-9 font-mono text-xs"
               />
@@ -1512,13 +1574,16 @@ export const WorkflowConfigStudioPage: React.FC = () => {
             title="命中路径"
             icon={<GitBranch className="h-3.5 w-3.5" />}
             tone="emerald"
+            noPadding
             extra={
               simResult && (
                 <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
-                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-[#0F8A5F]">
+                  <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                    <CheckCircle2 className="h-3 w-3" />
                     命中 {simResult.matchedNodes.filter((n) => !n.skipped && (n.type === 'APPROVE' || n.type === 'CC')).length}
                   </span>
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-500">
+                  <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-500">
+                    <SkipForward className="h-3 w-3" />
                     跳过 {simResult.matchedNodes.filter((n) => n.skipped).length}
                   </span>
                 </div>
@@ -1526,110 +1591,126 @@ export const WorkflowConfigStudioPage: React.FC = () => {
             }
           >
             {simLoading ? (
-              <div className="flex items-center justify-center gap-2 py-10 text-slate-400">
-                <Loader2 className="h-4 w-4 animate-spin text-[#2356D8]" />
-                <span>正在查找审批人…</span>
+              <div className="divide-y divide-[#EDF2F7]">
+                {[1, 2, 3].map((step) => (
+                  <div key={step} className="flex items-start gap-3 px-4 py-3.5">
+                    <span className="oa-skeleton mt-0.5 h-6 w-6 shrink-0 rounded-full" />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="oa-skeleton h-3.5 w-32 rounded" />
+                        <span className="oa-skeleton h-4 w-12 rounded-full" />
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="oa-skeleton h-5 w-20 rounded-full" />
+                        <span className="oa-skeleton h-5 w-16 rounded-full" />
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
             ) : !simResult || simResult.matchedNodes.length === 0 ? (
-              <div className="py-8 text-center text-slate-400">点击「预览审批流程」查看流转路径</div>
+              <div className="px-4 py-10 text-center text-slate-400">
+                点击「预览审批流程」查看流转路径
+              </div>
             ) : (
-              <div className="space-y-0">
+              <div className="divide-y divide-[#EDF2F7]">
                 {simResult.matchedNodes.map((node, idx) => {
-                  const isLast = idx === simResult.matchedNodes.length - 1;
                   const isFixed = node.type === 'START' || node.type === 'SUBMIT' || node.type === 'END';
                   const isCc = node.type === 'CC';
 
                   return (
-                    <div key={`${node.index}-${node.label}`} className="relative flex gap-3">
-                      <div className="flex w-6 shrink-0 flex-col items-center">
-                        <span
-                          className={`mt-2 flex h-6 w-6 items-center justify-center rounded-full text-[10.5px] font-bold ${
-                            node.skipped
-                              ? 'border border-dashed border-slate-300 bg-slate-50 text-slate-400'
-                              : isFixed
-                              ? 'bg-[#EEF3FF] text-[#1D46B8]'
-                              : isCc
-                              ? 'bg-[#0E7490] text-white'
-                              : 'bg-[#0F8A5F] text-white'
-                          }`}
-                        >
-                          {node.skipped ? (
-                            '×'
-                          ) : isCc ? (
-                            <Mail className="h-3 w-3" />
-                          ) : isFixed ? (
-                            idx + 1
-                          ) : (
-                            <UserCheck className="h-3 w-3" />
-                          )}
-                        </span>
-                        {!isLast && (
-                          <span
-                            className={`w-[1.5px] flex-1 ${
-                              node.skipped ? 'border-l border-dashed border-slate-300' : 'bg-[#CBD5E1]'
-                            }`}
-                          />
+                    <motion.div
+                      key={`${node.index}-${node.label}`}
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.16, delay: idx * 0.025, ease: [0.22, 1, 0.36, 1] }}
+                      className={`flex items-start gap-3 px-4 py-3 transition-colors ${
+                        node.skipped
+                          ? 'bg-[#FAFBFD] opacity-75'
+                          : isFixed
+                          ? 'bg-[#F8FAFC]/70'
+                          : isCc
+                          ? 'bg-white shadow-[inset_3px_0_0_#0E7490]'
+                          : 'bg-white shadow-[inset_3px_0_0_#0F8A5F]'
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10.5px] font-bold tabular-nums ${
+                          node.skipped
+                            ? 'border border-dashed border-slate-300 bg-white text-slate-400'
+                            : isFixed
+                            ? 'bg-[#EEF3FF] text-[#1D46B8]'
+                            : isCc
+                            ? 'bg-[#0E7490] text-white'
+                            : 'bg-[#0F8A5F] text-white'
+                        }`}
+                      >
+                        {node.skipped ? (
+                          <X className="h-3 w-3" />
+                        ) : isCc ? (
+                          <Mail className="h-3 w-3" />
+                        ) : isFixed ? (
+                          idx + 1
+                        ) : (
+                          <UserCheck className="h-3 w-3" />
                         )}
-                      </div>
+                      </span>
 
-                      <div className={`min-w-0 flex-1 ${isLast ? 'pb-0' : 'pb-3'}`}>
-                        <div
-                          className={`rounded-lg border px-3 py-2.5 ${
-                            node.skipped
-                              ? 'border-dashed border-slate-200 bg-slate-50/70 opacity-75'
-                              : isFixed
-                              ? 'border-[#E2E8F0] bg-[#F8FAFC]'
-                              : 'border-emerald-200/90 bg-white'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={`text-xs font-semibold ${
-                                  node.skipped ? 'text-slate-400 line-through' : 'text-slate-900'
-                                }`}
-                              >
-                                {node.label}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`text-xs font-semibold ${
+                                node.skipped ? 'text-slate-400 line-through' : 'text-slate-900'
+                              }`}
+                            >
+                              {node.label}
+                            </span>
+                            {node.type === 'APPROVE' && node.signMode && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                {node.signMode === 'OR' ? '或签' : '会签'}
                               </span>
-                              {node.type === 'APPROVE' && node.signMode && (
-                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                                  {node.signMode === 'OR' ? '或签' : '会签'}
-                                </span>
-                              )}
-                            </div>
-
-                            {node.skipped ? (
-                              <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-medium text-[#B45309]">
-                                已跳过
-                              </span>
-                            ) : !isFixed ? (
-                              <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F]">
-                                <Clock className="h-2.5 w-2.5" />
-                                命中
-                              </span>
-                            ) : null}
+                            )}
                           </div>
 
-                          {node.skipped && node.skipReason && (
-                            <div className="mt-1 text-[11px] text-[#B45309]">{node.skipReason}</div>
-                          )}
-
-                          {!node.skipped && node.resolvedAssignees.length > 0 && (
-                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                              {node.resolvedAssignees.map((person) => (
-                                <span
-                                  key={`${person.id}-${person.name}`}
-                                  className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#FAFBFD] py-0.5 pl-1 pr-2 text-[11px] font-medium text-slate-700"
-                                >
-                                  <AvatarChip name={person.name} size="sm" />
-                                  <span>{person.name}</span>
-                                </span>
-                              ))}
-                            </div>
-                          )}
+                          {node.skipped ? (
+                            <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500">
+                              <SkipForward className="h-2.5 w-2.5" />
+                              已跳过
+                            </span>
+                          ) : !isFixed ? (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                                isCc
+                                  ? 'bg-cyan-50 text-[#0E7490] ring-1 ring-inset ring-cyan-200/80'
+                                  : 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80'
+                              }`}
+                            >
+                              <CheckCircle2 className="h-2.5 w-2.5" />
+                              {isCc ? '命中抄送' : '命中审批'}
+                            </span>
+                          ) : null}
                         </div>
+
+                        {node.skipped && node.skipReason && (
+                          <div className="mt-1 text-[11px] text-[#B45309]">{node.skipReason}</div>
+                        )}
+
+                        {!node.skipped && node.resolvedAssignees.length > 0 && (
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            {node.resolvedAssignees.map((person) => (
+                              <span
+                                key={`${person.id}-${person.name}`}
+                                className="inline-flex items-center gap-1 rounded-full bg-[#F3F6FA] py-0.5 pl-1 pr-2 text-[11px] font-medium text-slate-700"
+                              >
+                                <AvatarChip name={person.name} size="sm" />
+                                <span>{person.name}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                    </div>
+                    </motion.div>
                   );
                 })}
               </div>

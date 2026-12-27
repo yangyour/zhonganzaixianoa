@@ -786,7 +786,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
           <span className="hidden h-4 w-px bg-[#E2E8F0] sm:inline-block" aria-hidden="true" />
 
           <div className="flex items-center gap-1.5">
-            {/* 本周 / 上周 / 近14天 / 全月 切片切换 */}
+            {/* 本周 / 上周 / 近14天 / 全月 范围切换 */}
             <div className="inline-flex items-center rounded-lg bg-[#EEF2F7] p-0.5 text-[11px]">
               {rangeOptions.map((opt) => {
                 const active = rangeMode === opt.value;
@@ -2125,7 +2125,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                 setSelectedOwner('全部成员');
                 setSelectedCell(null);
               }}
-              style={{ minWidth: 152, height: 32 }}
+              style={{ minWidth: 136, height: 32 }}
             />
             <Select
               size="small"
@@ -2137,7 +2137,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                 setSelectedOwner(val);
                 setSelectedCell(null);
               }}
-              style={{ minWidth: 136, height: 32 }}
+              style={{ minWidth: 122, height: 32 }}
             />
           </div>
         </div>
@@ -2184,11 +2184,11 @@ export const WorkReportDashboardPage: React.FC = () => {
         </AnimatePresence>
 
         {/* 宽屏桌面端右侧操作按钮组 */}
-        <div className="hidden shrink-0 items-center gap-2 xl:flex">
+        <div className="hidden shrink-0 items-center gap-1.5 xl:flex">
           <button
             type="button"
             onClick={() => setQuickMemoOpen(true)}
-            className="oa-btn-subtle h-8 px-2.5 text-xs"
+            className="oa-btn-subtle h-8 px-2.5 text-xs active:scale-[0.98]"
           >
             <Mic className="h-3.5 w-3.5 text-[#2356D8]" />
             <span>外勤速记</span>
@@ -2196,16 +2196,16 @@ export const WorkReportDashboardPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setReimburseOpen(true)}
-            className="oa-btn-ghost h-8 px-2.5 text-xs"
+            className="oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98]"
           >
             <ReceiptText className="h-3.5 w-3.5 text-[#0F8A5F]" />
-            <span>外勤转报销</span>
+            <span>转报销</span>
           </button>
           {viewMode === 'plan' ? (
             <button
               type="button"
               onClick={() => setPlanCreateOpen(true)}
-              className="oa-btn-create h-8 text-xs"
+              className="oa-btn-create h-8 text-xs active:scale-[0.98]"
             >
               <span className="oa-btn-orb">
                 <DuoPlusStarIcon className="h-3 w-3" />
@@ -2216,7 +2216,7 @@ export const WorkReportDashboardPage: React.FC = () => {
             <button
               type="button"
               onClick={() => openQuickFill(activeFillDay)}
-              className="oa-btn-create h-8 text-xs"
+              className="oa-btn-create h-8 text-xs active:scale-[0.98]"
             >
               <span className="oa-btn-orb">
                 <DuoPlusStarIcon className="h-3 w-3" />
@@ -2227,6 +2227,14 @@ export const WorkReportDashboardPage: React.FC = () => {
         </div>
       </FilterToolbar>
 
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={viewMode}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+        >
       {viewMode === 'plan' ? (
         <MetricBand cols={4} className="[&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4">
           <MetricTile
@@ -2331,7 +2339,7 @@ export const WorkReportDashboardPage: React.FC = () => {
       )}
 
       {viewMode === 'matrix' && (
-        <div className="space-y-4 px-4 pb-6 lg:px-6">
+        <div className="space-y-4 px-3 pb-6 sm:px-4 lg:px-6">
           {/* 上半区：31 天二维批复热力矩阵 */}
           <RefinedReportMatrix
             month={selectedMonth}
@@ -2705,7 +2713,7 @@ export const WorkReportDashboardPage: React.FC = () => {
       )}
 
       {viewMode === 'plan' && (
-        <div className="space-y-4 px-3.5 pb-6 sm:px-4 lg:px-6">
+        <div className="space-y-4 px-3 pb-6 sm:px-4 lg:px-6">
           {/* 月度重点工作计划 */}
           <SurfaceCard
             title="月度重点工作计划"
@@ -2729,7 +2737,20 @@ export const WorkReportDashboardPage: React.FC = () => {
                   </button>
                 </div>
               ) : filteredPlans.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-400">当月暂无重点工作计划</div>
+                <EmptyState
+                  icon={<ClipboardList className="h-5 w-5 text-[#2356D8]" />}
+                  title="当月暂无重点工作计划"
+                  action={
+                    <button
+                      type="button"
+                      onClick={() => setPlanCreateOpen(true)}
+                      className="oa-btn-brand h-8 px-3.5 text-xs"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      新建计划
+                    </button>
+                  }
+                />
               ) : (
                 filteredPlans.map((wp) => (
                   <div key={wp.id} className="space-y-2.5 bg-white px-3.5 py-3.5 text-xs">
@@ -2937,6 +2958,8 @@ export const WorkReportDashboardPage: React.FC = () => {
           </SurfaceCard>
         </div>
       )}
+        </motion.div>
+      </AnimatePresence>
 
       {/* 手机端点击矩阵单元格滑出：日报详情与行内批复底部抽屉 */}
       {typeof document !== 'undefined' &&

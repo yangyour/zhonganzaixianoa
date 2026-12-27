@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   Building2,
+  Check,
   CheckCircle2,
   FileSignature,
   FileText,
@@ -97,6 +98,7 @@ export const ContractCommerceRulesTab: React.FC = () => {
 
   const [loading, setLoading] = useState(true);
   const [savingCommerce, setSavingCommerce] = useState(false);
+  const [savedCommerceFlash, setSavedCommerceFlash] = useState(false);
 
   const [keyword, setKeyword] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'sales' | 'service' | 'custom'>('all');
@@ -369,6 +371,8 @@ export const ContractCommerceRulesTab: React.FC = () => {
       const saved = await saveRuleSet<CommerceRuleSet>('commerce', commerceRule);
       setCommerceRule(saved);
       setSavedCommerceSnapshot(saved);
+      setSavedCommerceFlash(true);
+      window.setTimeout(() => setSavedCommerceFlash(false), 1800);
       pushToast('商务与财务规则已保存', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '保存商务规则失败', 'error');
@@ -498,7 +502,7 @@ export const ContractCommerceRulesTab: React.FC = () => {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[760px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[#EDF2F7] bg-[#FAFBFD] text-[11.5px] font-semibold text-slate-500">
@@ -519,16 +523,30 @@ export const ContractCommerceRulesTab: React.FC = () => {
                   <td colSpan={7}>
                     <EmptyState
                       icon={<FileSignature className="h-5 w-5 text-[#2356D8]" />}
-                      title="暂无制式合同模板"
+                      title={keyword || typeFilter !== 'all' ? '未找到匹配的合同模板' : '暂无制式合同模板'}
                       action={
-                        <button
-                          type="button"
-                          onClick={openCreateDrawer}
-                          className="oa-btn-brand h-8 px-3.5 text-xs"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          新建模板
-                        </button>
+                        keyword || typeFilter !== 'all' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setKeyword('');
+                              setTypeFilter('all');
+                            }}
+                            className="oa-btn-ghost h-8 px-3 text-xs"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            重置筛选
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={openCreateDrawer}
+                            className="oa-btn-brand h-8 px-3.5 text-xs"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            新建模板
+                          </button>
+                        )
                       }
                     />
                   </td>
@@ -623,6 +641,83 @@ export const ContractCommerceRulesTab: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        {/* 手机端合同模板卡片流 */}
+        <div className="divide-y divide-[#EDF2F7] md:hidden">
+          {loading ? (
+            [1, 2].map((i) => (
+              <div key={i} className="space-y-2 p-3.5">
+                <span className="oa-skeleton block h-4 w-44 rounded" />
+                <span className="oa-skeleton block h-3 w-36 rounded" />
+              </div>
+            ))
+          ) : filteredTemplates.length === 0 ? (
+            <EmptyState
+              icon={<FileSignature className="h-5 w-5 text-[#2356D8]" />}
+              title="暂无匹配的合同模板"
+              action={
+                <button type="button" onClick={openCreateDrawer} className="oa-btn-brand h-8 px-3.5 text-xs">
+                  <Plus className="h-3.5 w-3.5" />
+                  新建模板
+                </button>
+              }
+            />
+          ) : (
+            filteredTemplates.map((tpl) => {
+              const ratioSum = tpl.paymentMilestones.reduce((s, m) => s + m.ratio, 0);
+              return (
+                <div key={tpl.id} className="space-y-2.5 p-3.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-slate-900">{tpl.name}</span>
+                        {tpl.isDefault && (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
+                            默认
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                        {tpl.companyName} · {tpl.paymentMilestones.length}节点 ({ratioSum}%) · {tpl.clauses.length}条款
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded bg-[#F3F6FA] px-2 py-0.5 text-[10.5px] text-slate-600">
+                      {TEMPLATE_TYPE_LABELS[tpl.templateType]}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-2">
+                    <div className="inline-flex items-center gap-2">
+                      <SpringSwitch
+                        checked={tpl.enabled}
+                        onChange={(checked) => void handleToggleEnabled(tpl, checked)}
+                        ariaLabel={`切换 ${tpl.name} 启用状态`}
+                      />
+                      <StatusBadge value={tpl.enabled ? '已启用' : '已停用'} />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {!tpl.isDefault && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSetDefault(tpl)}
+                          className="oa-btn-ghost h-7 px-2 text-[11px]"
+                        >
+                          设默认
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openEditDrawer(tpl)}
+                        className="oa-btn-subtle h-7 px-2.5 text-[11px]"
+                      >
+                        编辑
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
       </DataTableCard>
 
       <div className="px-3 sm:px-4 lg:px-6">
@@ -637,19 +732,32 @@ export const ContractCommerceRulesTab: React.FC = () => {
                 type="button"
                 disabled={!isCommerceDirty || savingCommerce}
                 onClick={() => setCommerceRule(savedCommerceSnapshot)}
-                className="oa-btn-ghost h-8 px-2.5 text-xs disabled:opacity-45"
+                className="oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98] disabled:opacity-45"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 还原
               </button>
               <button
                 type="button"
-                disabled={savingCommerce || !isCommerceDirty}
+                disabled={savingCommerce || (!isCommerceDirty && !savedCommerceFlash)}
                 onClick={() => void handleSaveCommerceRule()}
-                className="oa-btn-brand h-8 px-3.5 text-xs disabled:opacity-50"
+                className={`h-8 px-3.5 text-xs active:scale-[0.98] ${
+                  savedCommerceFlash
+                    ? 'inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 font-semibold text-[#0F8A5F]'
+                    : 'oa-btn-brand disabled:opacity-50'
+                }`}
               >
-                <Save className="h-3.5 w-3.5" />
-                {savingCommerce ? '保存中...' : '保存规则'}
+                {savedCommerceFlash ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    已保存
+                  </>
+                ) : (
+                  <>
+                    <Save className="h-3.5 w-3.5" />
+                    {savingCommerce ? '保存中...' : '保存规则'}
+                  </>
+                )}
               </button>
             </>
           }
@@ -1093,28 +1201,69 @@ export const ContractCommerceRulesTab: React.FC = () => {
               </span>
             }
             extra={
-              <button
-                type="button"
-                onClick={() =>
-                  setDraft((p) => ({
-                    ...p,
-                    paymentMilestones: [
-                      ...p.paymentMilestones,
-                      {
-                        name: `第 ${p.paymentMilestones.length + 1} 期款`,
-                        ratio: Math.max(0, 100 - milestoneRatioSum),
-                        trigger: '',
-                      },
-                    ],
-                  }))
-                }
-                className="oa-btn-subtle h-7 px-2.5 text-xs"
-              >
-                <Plus className="h-3 w-3" />
-                新增节点
-              </button>
+              <div className="flex items-center gap-1.5">
+                {!isMilestoneValid && draft.paymentMilestones.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraft((p) => {
+                        const restSum = p.paymentMilestones
+                          .slice(0, -1)
+                          .reduce((s, m) => s + (Number(m.ratio) || 0), 0);
+                        const lastIdx = p.paymentMilestones.length - 1;
+                        return {
+                          ...p,
+                          paymentMilestones: p.paymentMilestones.map((m, i) =>
+                            i === lastIdx ? { ...m, ratio: Math.max(0, 100 - restSum) } : m
+                          ),
+                        };
+                      });
+                    }}
+                    className="rounded-md bg-[#EEF3FF] px-2 py-1 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FF]"
+                  >
+                    补齐尾款至 100%
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraft((p) => ({
+                      ...p,
+                      paymentMilestones: [
+                        ...p.paymentMilestones,
+                        {
+                          name: `第 ${p.paymentMilestones.length + 1} 期款`,
+                          ratio: Math.max(0, 100 - milestoneRatioSum),
+                          trigger: '',
+                        },
+                      ],
+                    }))
+                  }
+                  className="oa-btn-subtle h-7 px-2.5 text-xs"
+                >
+                  <Plus className="h-3 w-3" />
+                  新增节点
+                </button>
+              </div>
             }
           >
+            {draft.paymentMilestones.length > 0 && (
+              <div className="mb-3 flex h-2 w-full overflow-hidden rounded-full bg-[#EDF2F7]">
+                {draft.paymentMilestones.map((m, idx) => {
+                  const palette = ['bg-[#2356D8]', 'bg-[#0E7490]', 'bg-[#0F8A5F]', 'bg-[#4338CA]', 'bg-[#D97706]'];
+                  const pct = Math.min(100, Math.max(0, Number(m.ratio) || 0));
+                  return (
+                    <div
+                      key={idx}
+                      style={{ width: `${(pct / Math.max(100, milestoneRatioSum)) * 100}%` }}
+                      className={`h-full transition-all duration-300 ${
+                        milestoneRatioSum > 100 ? 'bg-[#DC2626]' : palette[idx % palette.length]
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            )}
             <div className="divide-y divide-[#EDF2F7]">
               {draft.paymentMilestones.map((m, idx) => (
                 <div

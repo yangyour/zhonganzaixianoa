@@ -92,7 +92,7 @@ function resolveVoucherValidUntil(line: PurchasePaymentLine, index: number): str
 export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProps> = (props) => {
   const { isMobile } = useViewport();
   const [taxMode, setTaxMode] = useState<PriceTaxMode>('incl');
-  const [previewLine, setPreviewLine] = useState<PurchasePaymentLine | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{ line: PurchasePaymentLine; index: number } | null>(null);
   const [itemsOpen, setItemsOpen] = useState<boolean>(() => !isMobile);
   const [purchaseOpen, setPurchaseOpen] = useState<boolean>(() => !isMobile);
   const itemsSectionRef = useRef<HTMLDivElement>(null);
@@ -163,7 +163,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
   // 切换单据时重置口径与凭证；端型切换时同步默认折叠态（手机端折叠明细、平板/桌面展开）
   useEffect(() => {
     setTaxMode('incl');
-    setPreviewLine(null);
+    setPreviewTarget(null);
   }, [props.docNo]);
 
   useEffect(() => {
@@ -273,21 +273,54 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
   }, [masked, anchorQueryItems]);
 
   const getLineAnchorInfo = (line: (typeof calc.lineResults)[number]) => {
-    if (masked) return { anchor: undefined, belowFloorPct: 0 };
+    if (masked) {
+      return { anchor: undefined, belowFloorPct: 0, avgDeviationPct: null as number | null };
+    }
     const anchor = resolvePriceAnchor(priceAnchors, {
       brand: line.item.brand || '',
       model: line.item.model || '',
       productName: line.item.productName || '',
     });
-    if (!anchor || line.isGift || line.salesUnitPrice <= 0 || anchor.minUnitPrice <= 0) {
-      return { anchor, belowFloorPct: 0 };
+    if (!anchor || line.isGift || line.salesUnitPrice <= 0) {
+      return { anchor, belowFloorPct: 0, avgDeviationPct: null as number | null };
     }
     const belowFloorPct =
-      line.salesUnitPrice < anchor.minUnitPrice
+      anchor.minUnitPrice > 0 && line.salesUnitPrice < anchor.minUnitPrice
         ? Math.round(((anchor.minUnitPrice - line.salesUnitPrice) / anchor.minUnitPrice) * 1000) / 10
         : 0;
-    return { anchor, belowFloorPct };
+    const avgDeviationPct =
+      anchor.avgUnitPrice > 0
+        ? Math.round(((line.salesUnitPrice - anchor.avgUnitPrice) / anchor.avgUnitPrice) * 1000) / 10
+        : null;
+    return { anchor, belowFloorPct, avgDeviationPct };
   };
+
+  const belowFloorCount = useMemo(() => {
+    if (masked) return 0;
+    return calc.lineResults.reduce((acc, line) => {
+      const anchor = resolvePriceAnchor(priceAnchors, {
+        brand: line.item.brand || '',
+        model: line.item.model || '',
+        productName: line.item.productName || '',
+      });
+      if (!anchor || line.isGift || line.salesUnitPrice <= 0 || anchor.minUnitPrice <= 0) return acc;
+      return line.salesUnitPrice < anchor.minUnitPrice ? acc + 1 : acc;
+    }, 0);
+  }, [masked, calc.lineResults, priceAnchors]);
+
+  const voucherExpiryStats = useMemo(() => {
+    if (masked) return { expiredCount: 0, expiringSoonCount: 0 };
+    let expiredCount = 0;
+    let expiringSoonCount = 0;
+    bundle.purchaseLines.forEach((pl, idx) => {
+      const validUntil = resolveVoucherValidUntil(pl, idx);
+      const daysLeft = validUntil ? diffCalendarDays(validUntil) : null;
+      if (daysLeft === null) return;
+      if (daysLeft < 0) expiredCount += 1;
+      else if (daysLeft <= 7) expiringSoonCount += 1;
+    });
+    return { expiredCount, expiringSoonCount };
+  }, [masked, bundle.purchaseLines]);
 
   return (
     <div className="space-y-3 text-xs sm:space-y-4">
@@ -319,7 +352,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
             <button
               type="button"
               onClick={() => handleTaxModeSwitch('incl')}
-              className={`whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition ${
+              className={`whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
                 taxMode === 'incl'
                   ? 'bg-white text-[#2356D8] shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -331,7 +364,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
               type="button"
               disabled={API_MODE === 'remote' && (!props.backendExcl || masked)}
               onClick={() => handleTaxModeSwitch('excl')}
-              className={`whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition ${
+              className={`whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 disabled:cursor-not-allowed disabled:opacity-45 ${
                 taxMode === 'excl'
                   ? 'bg-white text-[#2356D8] shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -359,18 +392,20 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
         </div>
       ) : (
         <>
-          {/* 管理层首屏四联损益决策卡（手机端 2×2 高可读财务指标卡，平板/桌面自适应 2/4 列） */}
-          <div
-            className={`grid grid-cols-2 gap-2.5 sm:gap-3 ${
-              props.compact ? 'md:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-4'
+          {/* 管理层首屏四联损益决策卡（统一单层白卡四格带 + 呼吸留白，口径切换柔滑过渡） */}
+          <motion.div
+            key={taxMode}
+            initial={{ opacity: 0.72, y: 2 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className={`overflow-hidden rounded-xl border border-[#E2E8F0] bg-white grid grid-cols-2 divide-x divide-y divide-[#EDF2F7] ${
+              props.compact ? 'md:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-4 xl:divide-y-0'
             }`}
           >
             {/* 卡 1：净赚毛利额 */}
             <div
-              className={`min-w-0 rounded-xl border p-2.5 sm:p-3.5 ${
-                calc.isHealthy
-                  ? 'border-emerald-200/90 bg-emerald-50/40'
-                  : 'border-rose-200 bg-rose-50/60'
+              className={`min-w-0 p-3 sm:p-3.5 ${
+                calc.isHealthy ? 'bg-emerald-50/25' : 'bg-rose-50/45'
               }`}
             >
               <div className="flex items-center justify-between gap-1">
@@ -412,10 +447,8 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
 
             {/* 卡 2：综合毛利率 vs 公司红线预警 */}
             <div
-              className={`min-w-0 rounded-xl border p-2.5 sm:p-3.5 ${
-                calc.isHealthy
-                  ? 'border-[#E2E8F0] bg-white'
-                  : 'border-rose-200 bg-rose-50/50'
+              className={`min-w-0 p-3 sm:p-3.5 ${
+                calc.isHealthy ? 'bg-white' : 'bg-rose-50/35'
               }`}
             >
               <div className="flex items-center justify-between gap-1.5">
@@ -468,7 +501,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
             </div>
 
             {/* 卡 3：销售额 vs 采购成本 + 报销瀑布 */}
-            <div className="min-w-0 rounded-xl border border-[#E2E8F0] bg-white p-2.5 sm:p-3.5">
+            <div className="min-w-0 bg-white p-3 sm:p-3.5">
               <div className="flex items-center justify-between gap-1.5">
                 <span className="inline-flex min-w-0 items-center gap-1 truncate text-[11px] font-semibold text-slate-700 sm:text-xs">
                   <Wallet className="hidden h-3.5 w-3.5 shrink-0 text-[#2356D8] sm:inline-block" />
@@ -539,10 +572,10 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
 
             {/* 卡 4：对客折扣 vs 原厂折扣 & 账期对照 */}
             <div
-              className={`min-w-0 rounded-xl border p-2.5 sm:p-3.5 ${
+              className={`min-w-0 p-3 sm:p-3.5 ${
                 Number.isFinite(calc.discountSpread) && calc.discountSpread < 0
-                  ? 'border-amber-300 bg-amber-50/40'
-                  : 'border-[#E2E8F0] bg-white'
+                  ? 'bg-amber-50/35'
+                  : 'bg-white'
               }`}
             >
               <div className="flex items-center justify-between gap-1.5">
@@ -609,12 +642,16 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                 </div>
               )}
             </div>
-          </div>
+          </motion.div>
 
-          {(!calc.isHealthy || (Number.isFinite(calc.discountSpread) && calc.discountSpread < 0)) && (
-            <div className="space-y-2">
+          {(!calc.isHealthy ||
+            (Number.isFinite(calc.discountSpread) && calc.discountSpread < 0) ||
+            belowFloorCount > 0 ||
+            voucherExpiryStats.expiredCount > 0 ||
+            voucherExpiryStats.expiringSoonCount > 0) && (
+            <div className="space-y-1.5">
               {!calc.isHealthy && (
-                <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11.5px] leading-relaxed text-rose-800 sm:items-center sm:px-3.5 sm:text-xs">
+                <div className="flex items-start gap-2 rounded-lg border border-rose-200/90 bg-rose-50/80 px-3 py-2 text-[11.5px] leading-relaxed text-rose-800 sm:items-center sm:px-3.5 sm:text-xs">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626] sm:mt-0" />
                   <span className="tabular-nums">
                     {taxBasisLabel}综合毛利率 <strong>{calc.grossMarginRate.toFixed(1)}%</strong> 低于公司红线{' '}
@@ -623,10 +660,36 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                 </div>
               )}
               {Number.isFinite(calc.discountSpread) && calc.discountSpread < 0 && (
-                <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11.5px] leading-relaxed text-amber-900 sm:items-center sm:px-3.5 sm:text-xs">
+                <div className="flex items-start gap-2 rounded-lg border border-amber-200/90 bg-amber-50/80 px-3 py-2 text-[11.5px] leading-relaxed text-amber-900 sm:items-center sm:px-3.5 sm:text-xs">
                   <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706] sm:mt-0" />
                   <span className="tabular-nums">
-                    对客折扣低于原厂采购折扣 <strong>{Math.abs(calc.discountSpread).toFixed(1)}pt</strong>，存在折扣倒挂风险，请复核单品底价。
+                    对客折扣低于原厂采购折扣 <strong>{Math.abs(calc.discountSpread).toFixed(1)}pt</strong>，存在折扣倒挂，请复核单品底价。
+                  </span>
+                </div>
+              )}
+              {belowFloorCount > 0 && (
+                <div className="flex items-start gap-2 rounded-lg border border-rose-200/80 bg-rose-50/60 px-3 py-2 text-[11.5px] leading-relaxed text-rose-800 sm:items-center sm:px-3.5 sm:text-xs">
+                  <TrendingDown className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626] sm:mt-0" />
+                  <span className="tabular-nums">
+                    有 <strong>{belowFloorCount}</strong> 项产品报价低于近 12 月历史成交底价，请结合下方偏离度重点核定。
+                  </span>
+                </div>
+              )}
+              {(voucherExpiryStats.expiredCount > 0 || voucherExpiryStats.expiringSoonCount > 0) && (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-200/80 bg-amber-50/65 px-3 py-2 text-[11.5px] leading-relaxed text-amber-900 sm:items-center sm:px-3.5 sm:text-xs">
+                  <Clock className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706] sm:mt-0" />
+                  <span className="tabular-nums">
+                    原厂特价批文提醒：
+                    {voucherExpiryStats.expiredCount > 0 && (
+                      <strong className="text-[#DC2626]">
+                        {voucherExpiryStats.expiredCount} 份已过期
+                      </strong>
+                    )}
+                    {voucherExpiryStats.expiredCount > 0 && voucherExpiryStats.expiringSoonCount > 0 && '，'}
+                    {voucherExpiryStats.expiringSoonCount > 0 && (
+                      <strong>{voucherExpiryStats.expiringSoonCount} 份 7 天内到期</strong>
+                    )}
+                    ，请确认签约节点或申请原厂延期。
                   </span>
                 </div>
               )}
@@ -636,9 +699,9 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
       )}
 
       {meta.applyReason && (
-        <div className="flex gap-3 text-slate-700">
-          <span className="shrink-0 text-slate-500">申请说明</span>
-          <span className="whitespace-pre-wrap break-all">{meta.applyReason}</span>
+        <div className="flex gap-3 rounded-r-lg border-l-2 border-[#C7D8FE] bg-[#F8FAFC] px-3 py-2 text-slate-700">
+          <span className="shrink-0 font-medium text-slate-500">申请说明</span>
+          <span className="whitespace-pre-wrap break-words">{meta.applyReason}</span>
         </div>
       )}
 
@@ -656,6 +719,12 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
             <span className="hidden shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-medium text-[#1D46B8] sm:inline-block">
               {taxBasisLabel}口径
             </span>
+            {belowFloorCount > 0 && (
+              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#DC2626] ring-1 ring-rose-200/80">
+                <TrendingDown className="h-2.5 w-2.5" />
+                {belowFloorCount} 项破底价
+              </span>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <span className="whitespace-nowrap text-[11px] font-medium tabular-nums text-slate-600 sm:font-normal sm:text-slate-500">
@@ -689,7 +758,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
               <div className="divide-y divide-[#EDF2F7] md:hidden">
                 {calc.lineResults.map((line, idx) => {
                   const it = line.item;
-                  const { anchor, belowFloorPct } = getLineAnchorInfo(line);
+                  const { anchor, belowFloorPct, avgDeviationPct } = getLineAnchorInfo(line);
                   return (
                     <div
                       key={line.id}
@@ -720,7 +789,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                                 }`}
                               >
                                 <TrendingDown className="h-2.5 w-2.5" />
-                                低于历史底价 {belowFloorPct.toFixed(1)}%
+                                低于底价 {belowFloorPct.toFixed(1)}%
                               </span>
                             )}
                           </div>
@@ -733,9 +802,27 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                             <span className="whitespace-nowrap">· {line.taxRate}%税</span>
                           </div>
                           {anchor && (
-                            <div className="mt-1 text-[10.5px] tabular-nums text-slate-500">
-                              近12月均价 {formatCurrency(anchor.avgUnitPrice)} · 历史底价{' '}
-                              {formatCurrency(anchor.minUnitPrice)}
+                            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] tabular-nums text-slate-500">
+                              <span>
+                                均价 <strong className="font-medium text-slate-700">{formatCurrency(anchor.avgUnitPrice)}</strong>
+                                {avgDeviationPct !== null && (
+                                  <span
+                                    className={`ml-1 font-semibold ${
+                                      avgDeviationPct < -5
+                                        ? 'text-[#DC2626]'
+                                        : avgDeviationPct < 0
+                                        ? 'text-[#B45309]'
+                                        : 'text-[#0F8A5F]'
+                                    }`}
+                                  >
+                                    ({avgDeviationPct > 0 ? '+' : ''}
+                                    {avgDeviationPct.toFixed(1)}%)
+                                  </span>
+                                )}
+                              </span>
+                              <span>
+                                底价 <strong className="font-medium text-slate-700">{formatCurrency(anchor.minUnitPrice)}</strong>
+                              </span>
                             </div>
                           )}
                         </div>
@@ -822,20 +909,20 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                   <tbody>
                     {calc.lineResults.map((line, idx) => {
                       const it = line.item;
-                      const { anchor, belowFloorPct } = getLineAnchorInfo(line);
+                      const { anchor, belowFloorPct, avgDeviationPct } = getLineAnchorInfo(line);
                       return (
                         <tr
                           key={line.id}
                           className={`oa-row ${line.isGift ? 'bg-amber-50/25' : ''}`}
                         >
-                          <td className="whitespace-nowrap py-2 pl-2.5 pr-1 text-center font-mono text-[11px] text-slate-400">
+                          <td className="whitespace-nowrap py-2 pl-2.5 pr-1 text-center font-mono text-[11px] tabular-nums text-slate-400">
                             {idx + 1}
                           </td>
                           <td className="px-1.5 py-2">
                             <div className="flex flex-wrap items-center gap-1">
                               <VendorLogo brand={it.brand} size="xs" showName />
                               <span className="font-semibold text-slate-900">{it.productName}</span>
-                              <span className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-slate-500">
+                              <span className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] tabular-nums text-slate-500">
                                 {line.taxRate}%
                               </span>
                               {line.isStrategic && !line.isGift && (
@@ -886,8 +973,10 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                               <span className="font-medium text-[#B45309]">¥0</span>
                             ) : (
                               <div className="flex flex-col items-end gap-0.5">
-                                <span>{formatCurrency(line.salesUnitPrice)}</span>
-                                {belowFloorPct > 0 && (
+                                <span className="font-semibold text-slate-900">
+                                  {formatCurrency(line.salesUnitPrice)}
+                                </span>
+                                {belowFloorPct > 0 ? (
                                   <span
                                     className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
                                       belowFloorPct >= 5
@@ -896,9 +985,22 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                                     }`}
                                   >
                                     <TrendingDown className="h-2.5 w-2.5" />
-                                    低于历史底价 {belowFloorPct.toFixed(1)}%
+                                    破底价 -{belowFloorPct.toFixed(1)}%
                                   </span>
-                                )}
+                                ) : avgDeviationPct !== null ? (
+                                  <span
+                                    className={`text-[10px] font-medium tabular-nums ${
+                                      avgDeviationPct < -5
+                                        ? 'text-[#B45309]'
+                                        : avgDeviationPct < 0
+                                        ? 'text-slate-500'
+                                        : 'text-[#0F8A5F]'
+                                    }`}
+                                  >
+                                    较均价 {avgDeviationPct > 0 ? '+' : ''}
+                                    {avgDeviationPct.toFixed(1)}%
+                                  </span>
+                                ) : null}
                               </div>
                             )}
                           </td>
@@ -946,9 +1048,22 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
             onClick={togglePurchaseOpen}
             className="flex min-h-[42px] w-full items-center justify-between gap-2 bg-[#F8FAFC] px-3.5 py-2.5 text-left transition hover:bg-[#F3F6FA] sm:px-4"
           >
-            <span className="truncate font-semibold text-slate-800">
-              上游采购与原厂特价批复（{bundle.purchaseLines.length} 条）
-            </span>
+            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+              <span className="truncate font-semibold text-slate-800">
+                上游采购与原厂特价批复（{bundle.purchaseLines.length} 条）
+              </span>
+              {voucherExpiryStats.expiredCount > 0 ? (
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#DC2626] ring-1 ring-rose-200/80">
+                  <Clock className="h-2.5 w-2.5" />
+                  {voucherExpiryStats.expiredCount} 份已过期
+                </span>
+              ) : voucherExpiryStats.expiringSoonCount > 0 ? (
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#B45309] ring-1 ring-amber-200/80">
+                  <Clock className="h-2.5 w-2.5" />
+                  {voucherExpiryStats.expiringSoonCount} 份临期
+                </span>
+              ) : null}
+            </div>
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <span className="whitespace-nowrap text-[11px] font-medium tabular-nums text-slate-600 sm:font-normal sm:text-slate-500">
                 付款{' '}
@@ -1023,8 +1138,8 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                           ) : (
                             <button
                               type="button"
-                              onClick={() => setPreviewLine(pl)}
-                              className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#EEF3FF] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white"
+                              onClick={() => setPreviewTarget({ line: pl, index: plIdx })}
+                              className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#EEF3FF] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white active:scale-[0.98]"
                             >
                               <Eye className="h-3 w-3" />
                               凭证
@@ -1115,8 +1230,8 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                               {API_MODE === 'remote' ? <PriceVoucherCell line={pl} /> : (
                               <button
                                 type="button"
-                                onClick={() => setPreviewLine(pl)}
-                                className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white"
+                                onClick={() => setPreviewTarget({ line: pl, index: plIdx })}
+                                className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white active:scale-[0.98]"
                               >
                                 <Eye className="h-3 w-3" />
                                 {pl.vendorApprovalNo || '查看凭证'}
@@ -1124,7 +1239,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                               {validUntil && (
                                 <div className="flex items-center justify-end gap-1.5 text-[10.5px] tabular-nums text-slate-500">
                                   <span>有效至 {validUntil}</span>
-                                  {daysLeft !== null && daysLeft <= 7 && (
+                                  {daysLeft !== null && daysLeft <= 7 ? (
                                     <span
                                       className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
                                         daysLeft <= 0
@@ -1137,9 +1252,11 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                                         ? `已过期 ${Math.abs(daysLeft)} 天`
                                         : daysLeft === 0
                                         ? '今日到期'
-                                        : `剩 ${daysLeft} 天到期`}
+                                        : `剩 ${daysLeft} 天`}
                                     </span>
-                                  )}
+                                  ) : daysLeft !== null ? (
+                                    <span className="text-[10px] text-slate-400">余 {daysLeft} 天</span>
+                                  ) : null}
                                 </div>
                               )}
                             </div>
@@ -1162,14 +1279,15 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
 
       {/* 原厂批复凭证预览弹窗 */}
       {API_MODE !== 'remote' && <Modal
-        open={Boolean(previewLine)}
-        onClose={() => setPreviewLine(null)}
-        title={`原厂特价批复 · ${previewLine?.vendorApprovalNo || ''}`}
-        subtitle={previewLine?.supplierName || ''}
+        open={Boolean(previewTarget)}
+        onClose={() => setPreviewTarget(null)}
+        title={`原厂特价批复 · ${previewTarget?.line.vendorApprovalNo || ''}`}
+        subtitle={previewTarget?.line.supplierName || ''}
         maxWidthClass="max-w-xl"
       >
-        {previewLine &&
+        {previewTarget &&
           (() => {
+            const { line: previewLine, index: previewIdx } = previewTarget;
             const uploaded = uploadedVouchers[previewLine.id];
             return (
               <div className="space-y-3 text-xs">
@@ -1263,7 +1381,10 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                             {previewLine.purchaseDiscountRate.toFixed(1)}%
                           </strong>{' '}
                           供货，下单编号 {previewLine.customOrderNo || 'PO-202612'}，有效期至{' '}
-                          {resolveVoucherValidUntil(previewLine, 0) || '—'}。
+                          <span className="tabular-nums">
+                            {resolveVoucherValidUntil(previewLine, previewIdx) || '—'}
+                          </span>
+                          。
                         </div>
                       </div>
                       <div className="pointer-events-none absolute bottom-3 right-4 -rotate-6 rounded border-2 border-[#0F8A5F]/70 px-2 py-0.5 text-[10px] font-bold tracking-wider text-[#0F8A5F]">

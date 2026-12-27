@@ -290,6 +290,20 @@ body, input, select, textarea, button,
     background: #FFFFFF;
     box-shadow: 0 0 0 3px rgba(35, 86, 216, 0.13), inset 0 1px 1.5px rgba(15, 23, 42, 0.02);
   }
+  .oa-input:disabled {
+    @apply cursor-not-allowed text-slate-500;
+    background: #F8FAFC;
+    border-color: #E2E8F0;
+    box-shadow: none;
+  }
+  .oa-input-error {
+    border-color: #DC2626 !important;
+    background: #FFFDFD !important;
+  }
+  .oa-input-error:focus {
+    border-color: #DC2626 !important;
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12), inset 0 1px 1.5px rgba(15, 23, 42, 0.02) !important;
+  }
 
   /* 全站原生 <select> 统一纤细商务钴灰指示箭头，消除系统粗黑三角并保证右侧安全间距 */
   select.oa-input {
@@ -503,6 +517,36 @@ body, input, select, textarea, button,
   .oa-btn-soft:active:not(:disabled),
   .oa-btn-subtle:active:not(:disabled) {
     transform: translateY(0.5px) scale(0.982);
+  }
+
+  .oa-btn-primary:focus-visible,
+  .oa-btn-brand:focus-visible,
+  .oa-btn-create:focus-visible,
+  .oa-btn-save:focus-visible,
+  .oa-btn-approve:focus-visible,
+  .oa-btn-addsign:focus-visible,
+  .oa-btn-transfer:focus-visible,
+  .oa-btn-urge:focus-visible,
+  .oa-btn-seal:focus-visible,
+  .oa-btn-reject:focus-visible,
+  .oa-btn-withdraw:focus-visible,
+  .oa-btn-destroy:focus-visible,
+  .oa-btn-ai:focus-visible,
+  .oa-btn-cockpit-dark:focus-visible,
+  .oa-btn-cockpit-dawn:focus-visible,
+  .oa-btn-export:focus-visible,
+  .oa-btn-import:focus-visible,
+  .oa-btn-filter:focus-visible,
+  .oa-btn-refresh:focus-visible,
+  .oa-btn-print:focus-visible,
+  .oa-btn-ghost:focus-visible,
+  .oa-btn-soft:focus-visible,
+  .oa-btn-subtle:focus-visible,
+  .oa-rk:focus-visible,
+  .oa-icon-key:focus-visible,
+  .oa-close-key:focus-visible {
+    outline: 2px solid rgba(35, 86, 216, 0.58);
+    outline-offset: 2px;
   }
 
   /* 扫光高光带（主创建 / 同意 / 确认作废 / AI / 深空大屏） */

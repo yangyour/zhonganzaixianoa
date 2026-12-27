@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   Building2,
   CornerDownLeft,
   FileSignature,
@@ -51,13 +53,17 @@ export interface GlobalPaletteSearchResult {
 const ADMIN_ROUTES = [
   { key: 'adm-orguser', label: '部门与成员', path: '/admin/organization/orguser', appName: '管理后台' },
   { key: 'adm-orgrole', label: '组织角色', path: '/admin/organization/orgrole', appName: '管理后台' },
+  { key: 'adm-menu', label: '菜单管理', path: '/admin/system/menu-manage', appName: '管理后台' },
+  { key: 'adm-wf', label: '流程配置', path: '/admin/system/workflow-studio', appName: '管理后台' },
   { key: 'adm-dict', label: '数据字典', path: '/admin/system/dataDictionary', appName: '管理后台' },
+  { key: 'adm-cfg', label: '参数配置', path: '/admin/system/param-config', appName: '管理后台' },
   { key: 'adm-int', label: '通知与存储', path: '/admin/system/integration-setting', appName: '管理后台' },
   { key: 'adm-api', label: '开放接口', path: '/admin/system/apiConfiguration', appName: '管理后台' },
+  { key: 'adm-mon', label: '队列监控', path: '/admin/system/erp-monitor', appName: '管理后台' },
   { key: 'adm-sys', label: '常规设置', path: '/admin/system/common-setting', appName: '管理后台' },
   { key: 'adm-mgr', label: '管理员设置', path: '/admin/system/manager-setting', appName: '管理后台' },
   { key: 'adm-log', label: '审计日志', path: '/admin/system/log', appName: '管理后台' },
-  { key: 'adm-lic', label: '系统信息', path: '/admin/system/license', appName: '管理后台' },
+  { key: 'adm-lic', label: '运行信息', path: '/admin/system/license', appName: '管理后台' },
 ];
 
 interface PaletteActionItem {
@@ -445,6 +451,10 @@ export const CommandPalette: React.FC = () => {
   }, [q]);
 
   useEffect(() => {
+    setActiveIndex((prev) => (items.length === 0 ? 0 : Math.min(prev, items.length - 1)));
+  }, [items.length]);
+
+  useEffect(() => {
     const activeEl = listRef.current?.querySelector<HTMLElement>(`[data-idx="${activeIndex}"]`);
     activeEl?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex]);
@@ -457,10 +467,37 @@ export const CommandPalette: React.FC = () => {
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setActiveIndex((prev) => (prev - 1 + items.length) % items.length);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setActiveIndex(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setActiveIndex(items.length - 1);
     } else if (e.key === 'Enter') {
       e.preventDefault();
       items[activeIndex]?.onSelect();
     }
+  };
+
+  const renderHighlightedTitle = (text: string, active: boolean) => {
+    if (!q) return text;
+    const lower = text.toLowerCase();
+    const hitIdx = lower.indexOf(q);
+    if (hitIdx < 0) return text;
+    const endIdx = hitIdx + q.length;
+    return (
+      <>
+        {text.slice(0, hitIdx)}
+        <mark
+          className={`rounded-[3px] px-0.5 font-semibold ${
+            active ? 'bg-[#DCE7FE] text-[#1B44B0]' : 'bg-[#EEF3FF] text-[#2356D8]'
+          }`}
+        >
+          {text.slice(hitIdx, endIdx)}
+        </mark>
+        {text.slice(endIdx)}
+      </>
+    );
   };
 
   const sections = useMemo(() => {
@@ -603,16 +640,25 @@ export const CommandPalette: React.FC = () => {
               {remoteLoading && (
                 <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#2356D8]" aria-label="检索中" />
               )}
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery('')}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700 sm:hidden"
-                  aria-label="清空搜索"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
+              <AnimatePresence initial={false}>
+                {query && (
+                  <motion.button
+                    type="button"
+                    initial={{ opacity: 0, scale: 0.85 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.85 }}
+                    transition={{ duration: 0.14 }}
+                    onClick={() => {
+                      setQuery('');
+                      inputRef.current?.focus();
+                    }}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700 active:scale-95"
+                    aria-label="清空搜索"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </motion.button>
+                )}
+              </AnimatePresence>
               <kbd className="oa-kbd hidden sm:inline-flex">ESC</kbd>
               <button
                 type="button"
@@ -623,10 +669,15 @@ export const CommandPalette: React.FC = () => {
               </button>
             </div>
 
-            <div ref={listRef} className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-2 sm:max-h-[54vh]">
+            <div ref={listRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2 sm:max-h-[54vh]">
               {sections.map((sec) => (
-                <div key={sec.name}>
-                  <div className="px-2.5 pb-1 text-[11px] font-semibold text-slate-400">{sec.name}</div>
+                <div key={sec.name} className="border-t border-[#F1F5F9] pt-2 first:border-t-0 first:pt-0">
+                  <div className="flex items-center justify-between px-2.5 pb-1 text-[11px] font-semibold text-slate-400">
+                    <span>{sec.name}</span>
+                    <span className="font-mono text-[10px] font-medium tabular-nums text-slate-400/80">
+                      {sec.entries.length}
+                    </span>
+                  </div>
                   <div className="space-y-0.5">
                     {sec.entries.map(({ item, idx }) => {
                       const active = idx === activeIndex;
@@ -637,7 +688,7 @@ export const CommandPalette: React.FC = () => {
                           data-idx={idx}
                           onMouseEnter={() => setActiveIndex(idx)}
                           onClick={item.onSelect}
-                          className={`relative flex min-h-[42px] w-full items-center justify-between rounded-[9px] px-2.5 py-2 text-left text-[13px] transition-colors sm:min-h-0 ${
+                          className={`relative flex min-h-[42px] w-full items-center justify-between rounded-[9px] px-2.5 py-2 text-left text-[13px] transition-colors active:scale-[0.992] sm:min-h-0 ${
                             active ? 'text-[#1D46B8]' : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
@@ -651,7 +702,7 @@ export const CommandPalette: React.FC = () => {
                           <div className="relative z-10 flex min-w-0 items-center gap-2.5">
                             {renderIcon(item.icon, active)}
                             <span className={`truncate font-medium ${active ? 'text-[#1D46B8]' : 'text-slate-900'}`}>
-                              {item.title}
+                              {renderHighlightedTitle(item.title, active)}
                             </span>
                             {item.subtitle && (
                               <span className="truncate text-xs text-slate-400">{item.subtitle}</span>
@@ -681,16 +732,51 @@ export const CommandPalette: React.FC = () => {
                 </div>
               ))}
 
-              {items.length === 0 && (
+              {remoteLoading && items.length === 0 && (
+                <div className="space-y-1.5 px-1.5 py-2">
+                  {[1, 2, 3].map((row) => (
+                    <div key={row} className="flex items-center justify-between gap-3 rounded-[9px] px-2 py-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span className="oa-skeleton h-[26px] w-[26px] shrink-0 rounded-[7px]" />
+                        <span className="oa-skeleton h-3.5 w-36 rounded" />
+                        <span className="oa-skeleton h-3 w-20 rounded" />
+                      </div>
+                      <span className="oa-skeleton h-3 w-12 rounded" />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {remoteLoading && items.length > 0 && (
+                <div className="flex items-center gap-2 border-t border-[#F1F5F9] px-3 pt-2 pb-1 text-[11px] text-slate-400">
+                  <span className="oa-skeleton h-2 w-2 rounded-full" />
+                  <span>正在检索更多业务单据</span>
+                </div>
+              )}
+
+              {items.length === 0 && !remoteLoading && (
                 <motion.div
                   initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className="flex flex-col items-center justify-center py-12 text-center"
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  className="flex flex-col items-center justify-center py-10 text-center"
                 >
                   <span className="oa-plinth mb-2.5 !h-10 !w-10">
                     <Search className="h-4 w-4 text-slate-400" />
                   </span>
                   <div className="text-xs font-medium text-slate-500">未找到匹配内容</div>
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuery('');
+                        inputRef.current?.focus();
+                      }}
+                      className="oa-btn-subtle mt-3 h-7 px-3 text-[11.5px]"
+                    >
+                      清空搜索词
+                    </button>
+                  )}
                 </motion.div>
               )}
             </div>
@@ -698,8 +784,12 @@ export const CommandPalette: React.FC = () => {
             <div className="oa-safe-bottom flex shrink-0 items-center justify-between border-t border-[#E8EDF5] bg-[#F8FAFC] px-4 py-2 text-[11px] text-slate-500">
               <div className="hidden items-center gap-3 sm:flex">
                 <span className="inline-flex items-center gap-1">
-                  <kbd className="oa-kbd">↑</kbd>
-                  <kbd className="oa-kbd">↓</kbd>
+                  <kbd className="oa-kbd">
+                    <ArrowUp className="h-2.5 w-2.5" />
+                  </kbd>
+                  <kbd className="oa-kbd">
+                    <ArrowDown className="h-2.5 w-2.5" />
+                  </kbd>
                   <span>选择</span>
                 </span>
                 <span className="inline-flex items-center gap-1">

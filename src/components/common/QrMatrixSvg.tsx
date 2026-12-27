@@ -593,8 +593,10 @@ export const QrMatrixSvg: React.FC<QrMatrixSvgProps> = ({
   className = '',
 }) => {
   const qr = useMemo(() => encodeQrMatrix(value, eccLevel), [value, eccLevel]);
-  const margin = Math.max(4, quietZone);
+  const margin = Math.max(4, Math.floor(quietZone));
   const viewBoxSize = qr.size + margin * 2;
+  const safeFg = fgColor || '#0F172A';
+  const safeBg = bgColor || '#FFFFFF';
 
   const pathData = useMemo(() => {
     const cmds: string[] = [];
@@ -621,16 +623,18 @@ export const QrMatrixSvg: React.FC<QrMatrixSvgProps> = ({
       width={size}
       height={size}
       viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}
+      preserveAspectRatio="xMidYMid meet"
       role="img"
       aria-label={title}
       shapeRendering="crispEdges"
       data-qr-version={qr.version}
       data-qr-ecc={qr.ecc}
-      className={className}
+      data-qr-quiet-zone={margin}
+      className={`block select-none ${className}`.trim()}
     >
       <title>{title}</title>
-      <rect width={viewBoxSize} height={viewBoxSize} fill={bgColor} />
-      <path d={pathData} fill={fgColor} />
+      <rect width={viewBoxSize} height={viewBoxSize} fill={safeBg} />
+      <path d={pathData} fill={safeFg} />
     </svg>
   );
 };

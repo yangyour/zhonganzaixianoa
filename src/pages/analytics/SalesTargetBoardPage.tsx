@@ -5,6 +5,7 @@ import {
   BarChart3,
   CheckCircle2,
   Edit3,
+  Loader2,
   Minus,
   Plus,
   ShieldCheck,
@@ -28,6 +29,7 @@ import {
   MetricBand,
   MetricTile,
   PageShell,
+  PageSkeleton,
   ProgressBar,
   SearchPillInput,
   SegmentedTabs,
@@ -359,12 +361,28 @@ export const SalesTargetBoardPage: React.FC = () => {
   }, [enrichedRows, isMobile, coverageThreshold]);
 
   if (API_MODE === 'remote' && (fetchFailed || !remoteSandbox)) {
-    return <PageShell>
-      <div role="status" className="flex items-center justify-center gap-3 py-12 text-sm text-slate-600">
-        {fetchFailed ? '销售目标加载失败' : '正在读取数据'}
-        {fetchFailed && <button className="oa-btn-ghost" onClick={() => reload(n => n + 1)}>重新加载</button>}
-      </div>
-    </PageShell>;
+    return (
+      <PageShell>
+        {fetchFailed ? (
+          <div
+            role="status"
+            className="mx-3 my-6 rounded-xl border border-[#E2E8F0] bg-white px-5 py-10 text-center sm:mx-4 lg:mx-6"
+          >
+            <div className="text-sm font-semibold text-slate-800">销售目标加载失败</div>
+            <div className="mt-1 text-xs text-slate-400">请稍后重试刷新数据</div>
+            <button
+              type="button"
+              className="oa-btn-brand mt-4 h-8 text-xs active:scale-[0.98]"
+              onClick={() => reload((n) => n + 1)}
+            >
+              重新加载
+            </button>
+          </div>
+        ) : (
+          <PageSkeleton variant="dashboard" />
+        )}
+      </PageShell>
+    );
   }
 
   const handleSave = async () => {
@@ -815,14 +833,22 @@ export const SalesTargetBoardPage: React.FC = () => {
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-2 py-3 text-right lg:px-2.5">
-                      <div className="inline-flex items-center justify-end gap-1.5 lg:gap-2">
+                      <div className="inline-flex items-center justify-end gap-2">
                         <ProgressBar
                           value={Math.min(100, row.achievePct)}
                           showLabel={false}
-                          widthClass="w-8 lg:w-12"
+                          widthClass="w-10 lg:w-14"
                           tone={row.achievePct >= 100 ? 'emerald' : row.achievePct >= 75 ? 'brand' : 'amber'}
                         />
-                        <span className="w-10 text-right font-semibold tabular-nums text-slate-700 lg:w-11">
+                        <span
+                          className={`w-12 text-right font-semibold tabular-nums ${
+                            row.achievePct >= 100
+                              ? 'text-[#0F8A5F]'
+                              : row.achievePct >= 75
+                              ? 'text-[#2356D8]'
+                              : 'text-[#B45309]'
+                          }`}
+                        >
                           {row.achievePct.toFixed(1)}%
                         </span>
                       </div>
@@ -903,14 +929,25 @@ export const SalesTargetBoardPage: React.FC = () => {
         icon={<Target className="h-4 w-4" />}
         maxWidthClass="max-w-xl"
         footer={
-          <button
-            type="button"
-            disabled={saving}
-            onClick={handleSave}
-            className="oa-btn-brand text-xs disabled:opacity-60"
-          >
-            {saving ? '保存中...' : '保存配置'}
-          </button>
+          <>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setEditing(null)}
+              className="oa-btn-ghost text-xs active:scale-[0.98]"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleSave}
+              className="oa-btn-brand text-xs active:scale-[0.98] disabled:opacity-60"
+            >
+              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {saving ? '保存中...' : '保存配置'}
+            </button>
+          </>
         }
       >
         {editing && (
@@ -1005,102 +1042,133 @@ export const SalesTargetBoardPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 sm:p-3.5">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-semibold text-slate-800">
-                <span>品牌目标拆解（万元）</span>
-                <span className="font-mono tabular-nums text-[#2356D8]">
-                  合计 {editing.brandTargets.reduce((s, b) => s + b.targetWan, 0)} 万 · 战略线{' '}
-                  {editing.brandTargets
-                    .filter((b) => b.isStrategic)
-                    .reduce((s, b) => s + b.targetWan, 0)}{' '}
-                  万
-                </span>
-              </div>
-              <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#E2E8F0] bg-white">
-                {editing.brandTargets.map((bt, idx) => (
-                  <div
-                    key={`${bt.brand}-${idx}`}
-                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:flex-nowrap sm:py-2"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <VendorLogo brand={bt.brand} size="xs" showName />
-                      <label className="flex cursor-pointer items-center gap-1 text-[11px] text-slate-500">
-                        <input
-                          type="checkbox"
-                          checked={bt.isStrategic}
-                          onChange={(e) => {
-                            const next = [...editing.brandTargets];
-                            next[idx] = { ...next[idx], isStrategic: e.target.checked };
-                            setEditing({ ...editing, brandTargets: next });
-                          }}
-                        />
-                        战略线
-                      </label>
+            {/* 单层原厂品牌目标拆解表（去嵌套盒） */}
+            {(() => {
+              const brandSum = editing.brandTargets.reduce((s, b) => s + b.targetWan, 0);
+              const strategicSum = editing.brandTargets
+                .filter((b) => b.isStrategic)
+                .reduce((s, b) => s + b.targetWan, 0);
+              const totalAnnual = editing.productTargetWan + editing.renewTargetWan;
+              const assignPct = totalAnnual > 0 ? Math.min(100, Math.round((brandSum / totalAnnual) * 100)) : 0;
+              return (
+                <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+                  <div className="border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-slate-800">
+                      <span>原厂品牌目标拆解（万元）</span>
+                      <span className="font-mono text-[11px] tabular-nums text-[#2356D8]">
+                        已拆解 {fmtSubWan(brandSum)} 万 · 战略线 {fmtSubWan(strategicSum)} 万
+                      </span>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        min={0} step={0.000001}
-                        value={bt.targetWan}
-                        onChange={(e) => {
-                          const next = [...editing.brandTargets];
-                          next[idx] = {
-                            ...next[idx],
-                            targetWan: Math.max(0, Number(e.target.value) || 0),
-                          };
-                          setEditing({ ...editing, brandTargets: next });
-                        }}
-                        className="oa-input h-8 w-24 py-0 text-right tabular-nums sm:h-7"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditing({
-                            ...editing,
-                            brandTargets: editing.brandTargets.filter((_, i) => i !== idx),
-                          })
-                        }
-                        className="min-h-[32px] rounded px-2 py-0.5 text-[11px] text-slate-400 hover:bg-rose-50 hover:text-[#DC2626] sm:min-h-0 sm:px-1.5"
-                      >
-                        移除
-                      </button>
-                    </div>
+                    {totalAnnual > 0 && (
+                      <div className="mt-2 flex items-center gap-2 text-[10.5px] tabular-nums text-slate-400">
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E2E8F0]">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${
+                              brandSum >= totalAnnual ? 'bg-[#0F8A5F]' : 'bg-[#2356D8]'
+                            }`}
+                            style={{ width: `${assignPct}%` }}
+                          />
+                        </div>
+                        <span>
+                          占总目标 {assignPct}%
+                        </span>
+                      </div>
+                    )}
                   </div>
-                ))}
-              </div>
-              <div className="mt-2.5 flex items-center gap-2 border-t border-[#E2E8F0] pt-2.5">
-                <select
-                  value={newBrandName}
-                  onChange={(e) => setNewBrandName(e.target.value)}
-                  className="oa-input h-9 flex-1 py-0 text-xs sm:h-7"
-                >
-                  {brandChoices.map((b) => (
-                    <option key={b} value={b}>
-                      {b}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (editing.brandTargets.some((b) => b.brand === newBrandName)) {
-                      pushToast(`品牌「${newBrandName}」已存在`, 'warning');
-                      return;
-                    }
-                    setEditing({
-                      ...editing,
-                      brandTargets: [
-                        ...editing.brandTargets,
-                        { brand: newBrandName, targetWan: 100, isStrategic: false },
-                      ],
-                    });
-                  }}
-                  className="oa-btn-ghost h-9 shrink-0 px-3 text-[11px] sm:h-7 sm:px-2.5"
-                >
-                  + 添加品牌
-                </button>
-              </div>
-            </div>
+                  <div className="divide-y divide-[#EDF2F7]">
+                    {editing.brandTargets.length === 0 ? (
+                      <div className="px-3.5 py-5 text-center text-[11px] text-slate-400">
+                        暂未拆解原厂品牌，请在下方选择品牌添加
+                      </div>
+                    ) : (
+                      editing.brandTargets.map((bt, idx) => (
+                        <div
+                          key={`${bt.brand}-${idx}`}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 sm:flex-nowrap sm:py-2"
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <VendorLogo brand={bt.brand} size="xs" showName />
+                            <label className="flex cursor-pointer items-center gap-1 text-[11px] text-slate-500">
+                              <input
+                                type="checkbox"
+                                checked={bt.isStrategic}
+                                onChange={(e) => {
+                                  const next = [...editing.brandTargets];
+                                  next[idx] = { ...next[idx], isStrategic: e.target.checked };
+                                  setEditing({ ...editing, brandTargets: next });
+                                }}
+                              />
+                              战略线
+                            </label>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              step={0.000001}
+                              value={bt.targetWan}
+                              onChange={(e) => {
+                                const next = [...editing.brandTargets];
+                                next[idx] = {
+                                  ...next[idx],
+                                  targetWan: Math.max(0, Number(e.target.value) || 0),
+                                };
+                                setEditing({ ...editing, brandTargets: next });
+                              }}
+                              className="oa-input h-8 w-24 py-0 text-right tabular-nums sm:h-7"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditing({
+                                  ...editing,
+                                  brandTargets: editing.brandTargets.filter((_, i) => i !== idx),
+                                })
+                              }
+                              className="min-h-[32px] rounded px-2 py-0.5 text-[11px] text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626] sm:min-h-0 sm:px-1.5"
+                            >
+                              移除
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 border-t border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5">
+                    <select
+                      value={newBrandName}
+                      onChange={(e) => setNewBrandName(e.target.value)}
+                      className="oa-input h-9 flex-1 bg-white py-0 text-xs sm:h-7"
+                    >
+                      {brandChoices.map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (editing.brandTargets.some((b) => b.brand === newBrandName)) {
+                          pushToast(`品牌「${newBrandName}」已存在`, 'warning');
+                          return;
+                        }
+                        setEditing({
+                          ...editing,
+                          brandTargets: [
+                            ...editing.brandTargets,
+                            { brand: newBrandName, targetWan: 100, isStrategic: false },
+                          ],
+                        });
+                      }}
+                      className="oa-btn-ghost h-9 shrink-0 bg-white px-3 text-[11px] active:scale-[0.98] sm:h-7 sm:px-2.5"
+                    >
+                      + 添加品牌
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
       </Modal>

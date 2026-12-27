@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import { ContractApprovalModal } from '@/components/commerce/ContractApprovalModal';
 import { createExpense } from '@/services/api/synergy.api';
 import { getTodayStr } from '@/utils/date';
@@ -13,6 +14,7 @@ import {
   Plus,
   SlidersHorizontal,
   Trash2,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import { useViewport } from '@/hooks/useViewport';
@@ -173,8 +175,10 @@ export const StartWorkflowDrawer: React.FC = () => {
   const [selectedApprovers, setSelectedApprovers] = useState<Record<string, string[]>>({});
   const [ccUserIds, setCcUserIds] = useState<string[]>([]);
   const [hydratedConfig, setHydratedConfig] = useState<WorkflowTemplateWithConfig | null>(null);
+  const [invalidKeys, setInvalidKeys] = useState<Record<string, boolean>>({});
   const submission = useRef<{ payload: string; key: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const redlinePct = runtimeSettings.defaultMarginRedlinePct;
 
   const resolvedTemplateConfig = useMemo<WorkflowTemplateWithConfig | null>(() => {
     if (!startTemplateModal) return null;
@@ -273,6 +277,7 @@ export const StartWorkflowDrawer: React.FC = () => {
       if (f.type === 'switch') initDynamic[f.key] = false;
     }
     setDynamicValues(initDynamic);
+    setInvalidKeys({});
     setSubmitting(false);
     if (PRICING_TEMPLATE_CODES.has(startTemplateModal.code)) {
       setLines(API_MODE === 'remote' ? [] : [makeDraftLine(0), makeDraftLine(2)]);
@@ -379,7 +384,9 @@ export const StartWorkflowDrawer: React.FC = () => {
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!startTemplateModal || submitting) return;
+    setInvalidKeys({});
     if (!title.trim()) {
+      setInvalidKeys({ title: true });
       pushToast(expense ? '请填写报销类别' : '请填写审批标题', 'warning');
       return;
     }
@@ -429,6 +436,7 @@ export const StartWorkflowDrawer: React.FC = () => {
         (typeof val === 'string' && !val.trim()) ||
         (field.type === 'number' && !Number.isFinite(Number(val)));
       if (empty) {
+        setInvalidKeys({ [field.key]: true });
         pushToast(`请填写「${field.label}」`, 'warning');
         return;
       }
@@ -609,8 +617,11 @@ export const StartWorkflowDrawer: React.FC = () => {
                 <input
                   required
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="oa-input"
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    if (invalidKeys.title) setInvalidKeys((prev) => ({ ...prev, title: false }));
+                  }}
+                  className={`oa-input ${invalidKeys.title ? 'oa-input-error' : ''}`}
                 />
               </div>
 
@@ -717,6 +728,20 @@ export const StartWorkflowDrawer: React.FC = () => {
               }
             >
               {/* 手机端产品算价精工编辑列表 */}
+              {lines.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed border-[#CBD5E1] bg-[#FAFBFD] py-7 text-center">
+                  <span className="text-xs text-slate-500">暂无产品报价明细</span>
+                  <button
+                    type="button"
+                    onClick={() => setLines([makeDraftLine(0)])}
+                    className="oa-btn-subtle h-8 px-3 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    添加第一条产品明细
+                  </button>
+                </div>
+              ) : (
+              <>
               <div className="-mx-4 divide-y divide-[#EDF2F7] border-y border-[#EDF2F7] md:hidden">
                 {lines.map((line, idx) => {
                   const rowTotal = Math.max(0, line.qty) * Math.max(0, line.unitPrice);
@@ -808,7 +833,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                         <span className="text-slate-500">
                           单行毛利{' '}
                           <strong
-                            className={rowMargin < 18 ? 'text-[#DC2626]' : 'text-[#0F8A5F]'}
+                            className={rowMargin < redlinePct ? 'text-[#DC2626]' : 'text-[#0F8A5F]'}
                           >
                             {rowMargin.toFixed(1)}%
                           </strong>
@@ -930,7 +955,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                   </div>
                 </div>
                 <div className="rounded-lg bg-[#F8FAFC] px-2.5 py-2 sm:bg-transparent sm:p-0">
-                  <div className="text-[10.5px] text-slate-400">综合毛利率（红线 18%）</div>
+                  <div className="text-[10.5px] text-slate-400">综合毛利率（红线 {redlinePct}%）</div>
                   <div
                     className={`mt-0.5 font-bold tabular-nums ${
                       isLowMargin ? 'text-[#BE123C]' : 'text-[#0F8A5F]'
@@ -941,11 +966,23 @@ export const StartWorkflowDrawer: React.FC = () => {
                 </div>
               </div>
 
-              {isLowMargin && (
-                <div className="mt-3 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-[#BE123C]">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  <span>当前报价综合毛利率低于 18%，提交后将流转分管总监复核。</span>
-                </div>
+              <AnimatePresence initial={false}>
+                {isLowMargin && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0, marginTop: 0 }}
+                    animate={{ opacity: 1, height: 'auto', marginTop: 12 }}
+                    exit={{ opacity: 0, height: 0, marginTop: 0 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="overflow-hidden"
+                  >
+                    <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-[#BE123C]">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      <span>当前报价综合毛利率低于 {redlinePct}%，提交后将流转分管总监复核。</span>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+              </>
               )}
             </DrawerSection>
           )}
@@ -978,11 +1015,12 @@ export const StartWorkflowDrawer: React.FC = () => {
                       {field.type === 'text' && (
                         <input
                           value={typeof val === 'string' ? val : ''}
-                          onChange={(e) =>
-                            setDynamicValues((prev) => ({ ...prev, [field.key]: e.target.value }))
-                          }
+                          onChange={(e) => {
+                            setDynamicValues((prev) => ({ ...prev, [field.key]: e.target.value }));
+                            if (invalidKeys[field.key]) setInvalidKeys((prev) => ({ ...prev, [field.key]: false }));
+                          }}
                           placeholder={field.placeholder || `请输入${field.label}`}
-                          className="oa-input"
+                          className={`oa-input ${invalidKeys[field.key] ? 'oa-input-error' : ''}`}
                         />
                       )}
 
@@ -990,11 +1028,12 @@ export const StartWorkflowDrawer: React.FC = () => {
                         <textarea
                           rows={3}
                           value={typeof val === 'string' ? val : ''}
-                          onChange={(e) =>
-                            setDynamicValues((prev) => ({ ...prev, [field.key]: e.target.value }))
-                          }
+                          onChange={(e) => {
+                            setDynamicValues((prev) => ({ ...prev, [field.key]: e.target.value }));
+                            if (invalidKeys[field.key]) setInvalidKeys((prev) => ({ ...prev, [field.key]: false }));
+                          }}
                           placeholder={field.placeholder || `请输入${field.label}`}
-                          className="oa-input"
+                          className={`oa-input ${invalidKeys[field.key] ? 'oa-input-error' : ''}`}
                         />
                       )}
 
@@ -1003,14 +1042,17 @@ export const StartWorkflowDrawer: React.FC = () => {
                           <input
                             type="number"
                             value={val !== undefined && val !== null ? String(val) : ''}
-                            onChange={(e) =>
+                            onChange={(e) => {
                               setDynamicValues((prev) => ({
                                 ...prev,
                                 [field.key]: e.target.value === '' ? '' : Number(e.target.value),
-                              }))
-                            }
+                              }));
+                              if (invalidKeys[field.key]) setInvalidKeys((prev) => ({ ...prev, [field.key]: false }));
+                            }}
                             placeholder={field.placeholder || '0'}
-                            className={`oa-input tabular-nums ${field.unit ? 'pr-12' : ''}`}
+                            className={`oa-input tabular-nums ${field.unit ? 'pr-12' : ''} ${
+                              invalidKeys[field.key] ? 'oa-input-error' : ''
+                            }`}
                           />
                           {field.unit && (
                             <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
@@ -1069,14 +1111,18 @@ export const StartWorkflowDrawer: React.FC = () => {
               <div>
                 <label className="mb-1.5 block font-medium text-slate-600">紧急程度</label>
                 <div className="flex gap-2">
-                  {['常规', '加急', '特急'].map((lv) => (
+                  {[
+                    { lv: '常规', activeCls: 'border-[#2356D8] bg-[#2356D8] text-white shadow-sm' },
+                    { lv: '加急', activeCls: 'border-[#D97706] bg-[#D97706] text-white shadow-sm' },
+                    { lv: '特急', activeCls: 'border-[#DC2626] bg-[#DC2626] text-white shadow-sm' },
+                  ].map(({ lv, activeCls }) => (
                     <button
                       key={lv}
                       type="button"
                       onClick={() => setUrgency(lv)}
-                      className={`min-h-[36px] flex-1 rounded-full border px-3.5 py-1 text-xs font-medium transition sm:min-h-0 sm:flex-none ${
+                      className={`min-h-[36px] flex-1 rounded-full border px-3.5 py-1 text-xs font-medium transition active:scale-[0.98] sm:min-h-0 sm:flex-none ${
                         urgency === lv
-                          ? 'border-[#2356D8] bg-[#2356D8] text-white shadow-sm'
+                          ? activeCls
                           : 'border-[#D8E0EB] bg-[#F8FAFC] text-slate-600 hover:border-[#C7D8FE] hover:text-[#2356D8]'
                       }`}
                     >
@@ -1088,17 +1134,36 @@ export const StartWorkflowDrawer: React.FC = () => {
 
               {selectableNodes.map(({ key, label }) => (
                 <div key={key}>
-                  <label className="mb-1.5 block font-medium text-slate-600">{label}</label>
+                  <label className="mb-1.5 flex items-center gap-1.5 font-medium text-slate-600">
+                    <UserCheck className="h-3.5 w-3.5 text-[#2356D8]" />
+                    <span>
+                      {label} <span className="text-[#DC2626]">*</span>
+                    </span>
+                  </label>
                   <Select
                     mode="multiple"
                     showSearch
                     allowClear
                     className="w-full"
-                    placeholder="选择处理人"
+                    placeholder="搜索并选择节点审批人"
                     optionFilterProp="searchText"
                     value={selectedApprovers[key] || []}
                     onChange={(ids: string[]) => setSelectedApprovers(prev => ({ ...prev, [key]: ids }))}
                     options={ccStaffOptions}
+                    optionRender={(ori) => {
+                      const data = ori.data as (typeof ccStaffOptions)[number];
+                      return (
+                        <div className="flex items-center justify-between gap-2 py-0.5">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <AvatarChip name={data.label} size="sm" />
+                            <span className="truncate font-medium text-slate-900">{data.label}</span>
+                          </div>
+                          <span className="shrink-0 text-[10.5px] text-slate-400">
+                            {data.dept} · {data.title}
+                          </span>
+                        </div>
+                      );
+                    }}
                   />
                 </div>
               ))}

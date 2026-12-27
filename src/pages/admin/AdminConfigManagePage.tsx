@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   Empty,
   InputNumber,
@@ -13,8 +14,6 @@ import {
   CheckCircle2,
   Link2,
   Lock,
-  Plus,
-  RefreshCw,
   SlidersHorizontal,
   XCircle,
 } from 'lucide-react';
@@ -218,6 +217,7 @@ export const AdminConfigManagePage: React.FC = () => {
   const [formValueType, setFormValueType] = useState<SysConfigValueType>('string');
   const [formValue, setFormValue] = useState('');
   const [formRemark, setFormRemark] = useState('');
+  const [invalidField, setInvalidField] = useState<'name' | 'key' | 'group' | 'value' | null>(null);
 
   const loadConfigs = useCallback(async () => {
     if (API_MODE === 'mock') {
@@ -316,6 +316,7 @@ export const AdminConfigManagePage: React.FC = () => {
         setFormValue('');
         setFormRemark('');
       }
+      setInvalidField(null);
       setDrawerOpen(true);
     },
     [groupFilter]
@@ -354,26 +355,32 @@ export const AdminConfigManagePage: React.FC = () => {
   );
 
   const handleSaveConfig = async () => {
+    setInvalidField(null);
     if (!formName.trim()) {
+      setInvalidField('name');
       pushToast('请输入参数名称', 'warning');
       return;
     }
     if (!formKey.trim()) {
+      setInvalidField('key');
       pushToast('请输入参数键名', 'warning');
       return;
     }
     if (!formGroup.trim()) {
+      setInvalidField('group');
       pushToast('请填写参数分组', 'warning');
       return;
     }
     if (formValueType === 'number') {
       if (formValue.trim() === '' || Number.isNaN(Number(formValue.trim()))) {
+        setInvalidField('value');
         pushToast('数值类型参数请填写有效数字', 'warning');
         return;
       }
     }
     if (formValueType === 'json') {
       if (!tryFormatJson(formValue).valid) {
+        setInvalidField('value');
         pushToast('JSON 参数格式有误，请检查语法', 'warning');
         return;
       }
@@ -777,19 +784,22 @@ export const AdminConfigManagePage: React.FC = () => {
 
       {/* 平板与桌面端单行工具条 */}
       <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2.5 md:flex xl:flex-nowrap">
-        <FilterPillGroup
-          layoutId="admin-config-group"
-          value={groupFilter}
-          onChange={setGroupFilter}
-          options={[
-            { value: 'ALL', label: '全部', count: configs.length },
-            ...dynamicGroups.map((g) => ({
-              value: g,
-              label: g,
-              count: configs.filter((c) => c.configGroup === g).length,
-            })),
-          ]}
-        />
+        <div className="no-scrollbar min-w-0 flex-1 overflow-x-auto">
+          <FilterPillGroup
+            layoutId="admin-config-group"
+            className="!flex-nowrap"
+            value={groupFilter}
+            onChange={setGroupFilter}
+            options={[
+              { value: 'ALL', label: '全部', count: configs.length },
+              ...dynamicGroups.map((g) => ({
+                value: g,
+                label: g,
+                count: configs.filter((c) => c.configGroup === g).length,
+              })),
+            ]}
+          />
+        </div>
 
         <div className="flex shrink-0 items-center gap-2">
           <SearchPillInput
@@ -825,7 +835,18 @@ export const AdminConfigManagePage: React.FC = () => {
 
       {/* 手机端参数卡片流 (<768px) */}
       <div className="space-y-2.5 p-3 pb-5 md:hidden">
-        {mobilePagedConfigs.length === 0 && !loading ? (
+        {loading && mobilePagedConfigs.length === 0 ? (
+          [1, 2, 3].map((idx) => (
+            <div key={idx} className="space-y-2.5 rounded-xl border border-[#DCE4F0] bg-white p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="oa-skeleton h-4 w-36 rounded" />
+                <span className="oa-skeleton h-5 w-16 rounded-md" />
+              </div>
+              <span className="oa-skeleton block h-5 w-44 rounded" />
+              <span className="oa-skeleton block h-10 w-full rounded-lg" />
+            </div>
+          ))
+        ) : mobilePagedConfigs.length === 0 && !loading ? (
           <div className="rounded-xl border border-[#E2E8F0] bg-white py-10">
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -1072,9 +1093,18 @@ export const AdminConfigManagePage: React.FC = () => {
                 <label className="mb-1.5 block font-medium text-slate-600">参数名称 *</label>
                 <input
                   value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
+                  onChange={(e) => {
+                    setFormName(e.target.value);
+                    if (invalidField === 'name') setInvalidField(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && formValueType !== 'json') {
+                      e.preventDefault();
+                      void handleSaveConfig();
+                    }
+                  }}
                   placeholder="如：销售报价毛利红线阈值"
-                  className="oa-input"
+                  className={`oa-input ${invalidField === 'name' ? 'oa-input-error' : ''}`}
                 />
               </div>
 
@@ -1091,19 +1121,35 @@ export const AdminConfigManagePage: React.FC = () => {
                 <input
                   value={formKey}
                   disabled={Boolean(editingConfig?.isBuiltin)}
-                  onChange={(e) => setFormKey(e.target.value)}
+                  onChange={(e) => {
+                    setFormKey(e.target.value);
+                    if (invalidField === 'key') setInvalidField(null);
+                  }}
                   placeholder="如：sales.margin.redline_pct"
-                  className="oa-input font-mono disabled:cursor-not-allowed disabled:bg-[#F8FAFC] disabled:text-slate-500"
+                  className={`oa-input font-mono disabled:cursor-not-allowed disabled:bg-[#F8FAFC] disabled:text-slate-500 ${
+                    invalidField === 'key' ? 'oa-input-error' : ''
+                  }`}
                 />
               </div>
+
+              {editingConfig && bindingMap[editingConfig.configKey]?.bound && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-emerald-50/70 px-3 py-2 text-[11.5px] text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                  <Link2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="font-semibold">生效模块：</span>
+                  <span>{bindingMap[editingConfig.configKey].consumers.join(' / ')}</span>
+                </div>
+              )}
 
               <div>
                 <label className="mb-1.5 block font-medium text-slate-600">参数分组 *</label>
                 <input
                   value={formGroup}
-                  onChange={(e) => setFormGroup(e.target.value)}
+                  onChange={(e) => {
+                    setFormGroup(e.target.value);
+                    if (invalidField === 'group') setInvalidField(null);
+                  }}
                   placeholder="选择或输入分组名称"
-                  className="oa-input"
+                  className={`oa-input ${invalidField === 'group' ? 'oa-input-error' : ''}`}
                 />
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {groupPresetChoices.map((g) => (
@@ -1207,43 +1253,73 @@ export const AdminConfigManagePage: React.FC = () => {
                   )}
                 </div>
 
-                {formValueType === 'boolean' ? (
-                  <div className="flex items-center justify-between rounded-lg bg-[#FAFBFD] px-3.5 py-2.5 ring-1 ring-inset ring-[#E2E8F0]">
-                    <span
-                      className={`text-xs font-semibold ${
-                        formValue === 'true' ? 'text-[#0F8A5F]' : 'text-slate-500'
-                      }`}
-                    >
-                      {formValue === 'true' ? '已开启' : '已关闭'}
-                    </span>
-                    <Switch
-                      checked={formValue === 'true'}
-                      onChange={(checked) => setFormValue(checked ? 'true' : 'false')}
-                    />
-                  </div>
-                ) : formValueType === 'number' ? (
-                  <InputNumber
-                    className="w-full font-mono tabular-nums"
-                    value={formValue === '' ? null : Number(formValue)}
-                    onChange={(v) => setFormValue(v === null || v === undefined ? '' : String(v))}
-                    placeholder="请输入数值"
-                  />
-                ) : formValueType === 'json' ? (
-                  <textarea
-                    rows={5}
-                    value={formValue}
-                    onChange={(e) => setFormValue(e.target.value)}
-                    placeholder='{"key": "value"}'
-                    className="oa-input font-mono text-[12px]"
-                  />
-                ) : (
-                  <input
-                    value={formValue}
-                    onChange={(e) => setFormValue(e.target.value)}
-                    placeholder="请输入参数值"
-                    className="oa-input font-mono"
-                  />
-                )}
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={formValueType}
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  >
+                    {formValueType === 'boolean' ? (
+                      <div className="flex items-center justify-between rounded-lg bg-[#FAFBFD] px-3.5 py-2.5 ring-1 ring-inset ring-[#E2E8F0]">
+                        <span
+                          className={`text-xs font-semibold ${
+                            formValue === 'true' ? 'text-[#0F8A5F]' : 'text-slate-500'
+                          }`}
+                        >
+                          {formValue === 'true' ? '已开启' : '已关闭'}
+                        </span>
+                        <Switch
+                          checked={formValue === 'true'}
+                          onChange={(checked) => setFormValue(checked ? 'true' : 'false')}
+                        />
+                      </div>
+                    ) : formValueType === 'number' ? (
+                      <InputNumber
+                        className="w-full font-mono tabular-nums"
+                        status={invalidField === 'value' ? 'error' : undefined}
+                        value={formValue === '' ? null : Number(formValue)}
+                        onChange={(v) => {
+                          setFormValue(v === null || v === undefined ? '' : String(v));
+                          if (invalidField === 'value') setInvalidField(null);
+                        }}
+                        placeholder="请输入数值"
+                      />
+                    ) : formValueType === 'json' ? (
+                      <textarea
+                        rows={5}
+                        value={formValue}
+                        onChange={(e) => {
+                          setFormValue(e.target.value);
+                          if (invalidField === 'value') setInvalidField(null);
+                        }}
+                        placeholder='{"key": "value"}'
+                        className={`oa-input font-mono text-[12px] ${
+                          invalidField === 'value' || (jsonCheck && !jsonCheck.valid)
+                            ? 'oa-input-error'
+                            : ''
+                        }`}
+                      />
+                    ) : (
+                      <input
+                        value={formValue}
+                        onChange={(e) => {
+                          setFormValue(e.target.value);
+                          if (invalidField === 'value') setInvalidField(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleSaveConfig();
+                          }
+                        }}
+                        placeholder="请输入参数值"
+                        className={`oa-input font-mono ${invalidField === 'value' ? 'oa-input-error' : ''}`}
+                      />
+                    )}
+                  </motion.div>
+                </AnimatePresence>
               </div>
 
               <div>

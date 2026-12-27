@@ -35,7 +35,7 @@ import {
   type OffboardHandoverPreview,
 } from '@/services/api/portalRenewUpgrade.api';
 import { listStaffOptions, type StaffOptionItem } from '@/services/api/staffDirectory.api';
-import { Drawer, DrawerKvGrid, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
+import { Drawer, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo, isKnownVendor } from '@/components/common/VendorLogo';
@@ -64,6 +64,7 @@ import { HrOriginalFiles, useHrOriginals } from '@/components/hr/HrOriginalFiles
 import { useHRStore } from '@/store/HRStoreContext';
 import { isRemoteApiMode } from '@/services/api/auth.api';
 import { useOAStore } from '@/store/OAStoreContext';
+import { getTodayStr } from '@/utils/date';
 import type { PortraitTrackKey } from '@/types/hr';
 import {
   CERT_QUICK_SAMPLES,
@@ -95,16 +96,16 @@ const OFFBOARD_SYNC_SCOPES = [
 
 function isExpiringSoon(dateStr?: string): boolean {
   if (!dateStr) return false;
-  const target = new Date(dateStr).getTime();
-  const base = new Date('2026-12-25').getTime();
+  const target = new Date(`${dateStr.slice(0, 10)}T00:00:00`).getTime();
+  const base = new Date(`${getTodayStr()}T00:00:00`).getTime();
   if (Number.isNaN(target)) return false;
   const diffDays = Math.ceil((target - base) / 86400000);
   return diffDays >= 0 && diffDays <= 90;
 }
 
 function calcTenureYears(joinDate: string, endDate?: string): string {
-  const start = new Date(joinDate).getTime();
-  const end = new Date(endDate || '2026-12-25').getTime();
+  const start = new Date(`${joinDate.slice(0, 10)}T00:00:00`).getTime();
+  const end = new Date(`${(endDate || getTodayStr()).slice(0, 10)}T00:00:00`).getTime();
   if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return '0.2';
   return ((end - start) / (365.25 * 86400000)).toFixed(1);
 }
@@ -119,6 +120,7 @@ export const Employee360Drawer: React.FC = () => {
     tasks,
     getVisibleHubRows,
     handoverCustomers,
+    hasPermission,
     pushToast,
   } = useOAStore();
   const {
@@ -155,10 +157,19 @@ export const Employee360Drawer: React.FC = () => {
   const [lifeModal, setLifeModal] = useState<'试用转正' | '晋升调级' | '离职归档' | null>(null);
   const [lifeDetail, setLifeDetail] = useState('');
   const [lifeNextTitle, setLifeNextTitle] = useState('');
+  const [probationEffectiveDate, setProbationEffectiveDate] = useState(() => getTodayStr());
   const [syncHandoverOnLeave, setSyncHandoverOnLeave] = useState(true);
   const [leaveSuccessor, setLeaveSuccessor] = useState('');
   const [taskSuccessorId, setTaskSuccessorId] = useState('');
   const [syncScopes, setSyncScopes] = useState<string[]>(OFFBOARD_SYNC_SCOPES.map((s) => s.key));
+  const [offboardConfirmed, setOffboardConfirmed] = useState(false);
+  const [offboardReceipt, setOffboardReceipt] = useState<{
+    empName: string;
+    successorName: string;
+    summary: string;
+    scopeLabels: string[];
+    transferredAt: string;
+  } | null>(null);
   const [handoverPreview, setHandoverPreview] = useState<OffboardHandoverPreview | null>(null);
   const [loadingHandoverPreview, setLoadingHandoverPreview] = useState(false);
   const [staffOptions, setStaffOptions] = useState<StaffOptionItem[]>([]);
@@ -318,11 +329,18 @@ export const Employee360Drawer: React.FC = () => {
   if (!emp || !metrics) return null;
 
   const canSeeEmpSalary = canViewSalaryOf(emp);
+  const canUnmaskAmount = hasPermission('field:unmaskAmount');
   const canOperateLifecycle =
     canViewAllSalaries || (!isRemoteApiMode() && user?.dataScope === 'DEPT_AND_SUB');
   const activeSalesPeers = employees.filter(
     (e) => e.status !== '已离职' && e.track === '销售序列' && e.id !== emp.id
   );
+  const resolvedLeaveSuccessor =
+    leaveSuccessor ||
+    offboardSuccessors[0]?.name ||
+    activeSalesPeers[0]?.name ||
+    staffOptions[0]?.name ||
+    '';
 
   const handleSaveCert = async () => {
     if (!certName.trim()) return;
@@ -365,13 +383,15 @@ export const Employee360Drawer: React.FC = () => {
 
   const handleConfirmLifecycle = async () => {
     if (!lifeModal || !lifeDetail.trim() || submittingLifecycle) return;
+    if (lifeModal === '离职归档' && !offboardConfirmed) {
+      pushToast('请先勾选二次确认后再办理离职归档', 'warning');
+      return;
+    }
     setSubmittingLifecycle(true);
     try {
       if (lifeModal === '离职归档') {
         const targetOwner =
-          syncHandoverOnLeave && needsHandover
-            ? leaveSuccessor || offboardSuccessors[0]?.name || activeSalesPeers[0]?.name || staffOptions[0]?.name || ''
-            : '';
+          syncHandoverOnLeave && needsHandover ? resolvedLeaveSuccessor : '';
         if (needsHandover && syncHandoverOnLeave && !targetOwner) {
           pushToast('请指定在职接棒人', 'warning');
           return;
@@ -405,9 +425,22 @@ export const Employee360Drawer: React.FC = () => {
         } else {
           pushToast(atomicRes.data.summary || `已完成 ${emp.name} 离职清算与资产移交`, 'success');
         }
+        const transferredLabels = syncHandoverOnLeave
+          ? OFFBOARD_SYNC_SCOPES.filter((s) => syncScopes.includes(s.key)).map((s) => s.label)
+          : [];
+        setOffboardReceipt({
+          empName: emp.name,
+          successorName: targetOwner || '无需移交',
+          summary: atomicRes.data.summary || `已完成 ${emp.name} 离职清算与档案封存`,
+          scopeLabels: transferredLabels,
+          transferredAt: atomicRes.data.transferredAt || getTodayStr(),
+        });
+        setOffboardConfirmed(false);
+        return;
       } else if (lifeModal === '试用转正') {
         const convRes = await submitProbationConvert(emp.id, {
           comment: lifeDetail.trim(),
+          effectiveDate: probationEffectiveDate || getTodayStr(),
           readinessScore: probationReport?.readyPct,
         });
         if (!isRemoteApiMode()) {
@@ -448,16 +481,21 @@ export const Employee360Drawer: React.FC = () => {
   const tenureText = calcTenureYears(emp.joinDate, emp.leaveDate);
 
   const openProbationModal = () => {
+    setProbationEffectiveDate(getTodayStr());
+    setOffboardReceipt(null);
     setLifeDetail(probationReport?.draftOpinion || LIFECYCLE_PRESETS['试用转正'][0]);
     setLifeModal('试用转正');
   };
   const openPromoteModal = () => {
+    setOffboardReceipt(null);
     const promo = generatePromotionDraft(emp, metrics);
     setLifeNextTitle(promo.nextTitle);
     setLifeDetail(promo.draftDetail);
     setLifeModal('晋升调级');
   };
   const openOffboardModal = () => {
+    setOffboardReceipt(null);
+    setOffboardConfirmed(false);
     const bestNext = offboardSuccessors[0];
     setLeaveSuccessor(bestNext?.name || activeSalesPeers[0]?.name || '');
     setTaskSuccessorId('');
@@ -954,7 +992,7 @@ export const Employee360Drawer: React.FC = () => {
                     ) : (
                       <span className="inline-flex items-center gap-1 rounded-full bg-[#F3F6FA] px-2.5 py-0.5 text-[11px] font-medium text-slate-500 ring-1 ring-inset ring-[#E2E8F0]">
                         <Lock className="h-3 w-3" />
-                        薪资项已脱敏
+                        薪资已隐藏
                       </span>
                     )
                   }
@@ -1087,44 +1125,48 @@ export const Employee360Drawer: React.FC = () => {
                   </DrawerSection>
 
                   <div className="space-y-4 lg:col-span-7">
-                    <DrawerSection title="OA 业务贡献实绩佐证" tone="cyan">
-                      <DrawerKvGrid
-                        cols={4}
-                        items={[
+                    <DrawerSection
+                      title="OA 业务实绩（8 维汇总）"
+                      icon={<TrendingUp className="h-3.5 w-3.5" />}
+                      tone="cyan"
+                      noPadding
+                    >
+                      <div className="-ml-px -mt-px grid grid-cols-2 sm:grid-cols-4">
+                        {[
+                          { label: '关联客户', value: `${metrics.clientCount}`, unit: '家', cls: 'text-slate-900' },
+                          { label: '负责渠道', value: `${metrics.channelCount}`, unit: '家', cls: 'text-slate-900' },
+                          { label: '商机项目', value: `${metrics.projectCount}`, unit: '个', cls: 'text-[#2356D8]' },
                           {
-                            label: '关联客户',
-                            value: (
-                              <span className="text-base font-bold text-slate-900 tabular-nums">
-                                {metrics.clientCount} 家
-                              </span>
-                            ),
+                            label: '签约产值',
+                            value: canUnmaskAmount ? `¥${metrics.signedWan.toFixed(1)}` : '—',
+                            unit: canUnmaskAmount ? '万' : undefined,
+                            cls: canUnmaskAmount ? 'text-[#0F8A5F]' : 'text-slate-400',
                           },
-                          {
-                            label: '负责渠道',
-                            value: (
-                              <span className="text-base font-bold text-slate-900 tabular-nums">
-                                {metrics.channelCount} 家
+                          { label: '售前支撑', value: `${metrics.presalesProjects}`, unit: '项', cls: 'text-[#4338CA]' },
+                          { label: '项目交付', value: `${metrics.deliveryCount}`, unit: '项', cls: 'text-[#0E7490]' },
+                          { label: '服务工单', value: `${metrics.ticketCount}`, unit: '单', cls: 'text-[#0F8A5F]' },
+                          { label: '现场外勤', value: `${metrics.onsiteDays}`, unit: '天', cls: 'text-[#B45309]' },
+                        ].map((cell) => (
+                          <div
+                            key={cell.label}
+                            className="min-w-0 border-l border-t border-[#EDF2F7] px-3.5 py-3"
+                          >
+                            <div className="truncate text-[11px] font-medium text-slate-400">
+                              {cell.label}
+                            </div>
+                            <div className="mt-1 flex items-baseline gap-1 tabular-nums">
+                              <span className={`text-[15.5px] font-bold leading-none ${cell.cls}`}>
+                                {cell.value}
                               </span>
-                            ),
-                          },
-                          {
-                            label: '推进/支撑项目',
-                            value: (
-                              <span className="text-base font-bold text-[#2356D8] tabular-nums">
-                                {metrics.projectCount} 个
-                              </span>
-                            ),
-                          },
-                          {
-                            label: '交付与工单',
-                            value: (
-                              <span className="text-base font-bold text-[#0F8A5F] tabular-nums">
-                                {metrics.deliveryCount + metrics.ticketCount} 单
-                              </span>
-                            ),
-                          },
-                        ]}
-                      />
+                              {cell.unit && (
+                                <span className="text-[11px] font-medium text-slate-400">
+                                  {cell.unit}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </DrawerSection>
 
                     {emp.status !== '已离职' && (
@@ -1438,10 +1480,23 @@ export const Employee360Drawer: React.FC = () => {
       {/* 转正 / 晋升 / 离职留底弹窗 */}
       <Modal
         open={Boolean(lifeModal)}
-        onClose={() => setLifeModal(null)}
-        title={lifeModal ? `${emp.name} · ${lifeModal}` : ''}
+        onClose={() => {
+          if (submittingLifecycle) return;
+          setOffboardReceipt(null);
+          setOffboardConfirmed(false);
+          setLifeModal(null);
+        }}
+        title={
+          offboardReceipt
+            ? `${offboardReceipt.empName} · 离职交接完成`
+            : lifeModal
+            ? `${emp.name} · ${lifeModal}`
+            : ''
+        }
         icon={
-          lifeModal === '离职归档' ? (
+          offboardReceipt ? (
+            <CheckCircle2 className="h-4 w-4" />
+          ) : lifeModal === '离职归档' ? (
             <UserMinus className="h-4 w-4" />
           ) : lifeModal === '试用转正' ? (
             <UserCheck className="h-4 w-4" />
@@ -1449,32 +1504,137 @@ export const Employee360Drawer: React.FC = () => {
             <TrendingUp className="h-4 w-4" />
           )
         }
-        tone={lifeModal === '离职归档' ? 'rose' : lifeModal === '试用转正' ? 'emerald' : 'brand'}
+        tone={
+          offboardReceipt
+            ? 'emerald'
+            : lifeModal === '离职归档'
+            ? 'rose'
+            : lifeModal === '试用转正'
+            ? 'emerald'
+            : 'brand'
+        }
         maxWidthClass={lifeModal === '离职归档' ? 'max-w-2xl' : 'max-w-lg'}
         footer={
-          <>
-            <button type="button" onClick={() => setLifeModal(null)} className="oa-btn-ghost text-xs">
-              取消
-            </button>
+          offboardReceipt ? (
             <button
               type="button"
-              disabled={!lifeDetail.trim() || submittingLifecycle}
-              onClick={handleConfirmLifecycle}
-              className="oa-btn-brand text-xs disabled:opacity-50"
+              onClick={() => {
+                setOffboardReceipt(null);
+                setLifeDetail('');
+                setLifeNextTitle('');
+                setTaskSuccessorId('');
+                setLifeModal(null);
+              }}
+              className="oa-btn-brand text-xs active:scale-[0.98]"
             >
-              {submittingLifecycle
-                ? '提交中...'
-                : lifeModal === '离职归档'
-                ? '一键移交并离职归档'
-                : lifeModal === '试用转正'
-                ? '提交转正办理'
-                : '确认归档'}
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              完成并关闭
             </button>
-          </>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={submittingLifecycle}
+                onClick={() => setLifeModal(null)}
+                className="oa-btn-ghost text-xs active:scale-[0.98]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={
+                  !lifeDetail.trim() ||
+                  submittingLifecycle ||
+                  (lifeModal === '离职归档' && !offboardConfirmed)
+                }
+                onClick={handleConfirmLifecycle}
+                className={
+                  lifeModal === '离职归档'
+                    ? 'inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#DC2626] px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#B91C1C] active:scale-[0.98] disabled:opacity-45'
+                    : 'oa-btn-brand text-xs active:scale-[0.98] disabled:opacity-45'
+                }
+              >
+                {submittingLifecycle && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {submittingLifecycle
+                  ? '提交中...'
+                  : lifeModal === '离职归档'
+                  ? '确认移交并离职归档'
+                  : lifeModal === '试用转正'
+                  ? '提交转正办理'
+                  : '确认归档'}
+              </button>
+            </>
+          )
         }
       >
-        {lifeModal && (
-          <div className="space-y-4">
+        <AnimatePresence mode="wait">
+          {offboardReceipt ? (
+            <motion.div
+              key="offboard-done"
+              initial={{ opacity: 0, scale: 0.98, y: 6 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-4 text-xs"
+            >
+              <div className="flex items-center gap-3 rounded-xl border border-emerald-200/90 bg-gradient-to-r from-[#ECFDF5] via-[#F4FDF9] to-white p-4">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0F8A5F] text-white shadow-[0_4px_12px_rgba(15,138,95,0.25)]">
+                  <CheckCircle2 className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-slate-900">
+                    离职清算与资产移交已完成
+                  </div>
+                  <div className="mt-0.5 text-xs text-slate-600">{offboardReceipt.summary}</div>
+                </div>
+              </div>
+
+              <div className="divide-y divide-[#EDF2F7] rounded-xl border border-[#E2E8F0] bg-white px-4">
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <span className="text-slate-400">离职封存员工</span>
+                  <span className="font-semibold text-slate-900">{offboardReceipt.empName}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <span className="text-slate-400">业务资产接手人</span>
+                  <span className="font-semibold text-[#1D46B8]">
+                    {offboardReceipt.successorName}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <span className="text-slate-400">交接生效时间</span>
+                  <span className="font-mono text-slate-700 tabular-nums">
+                    {offboardReceipt.transferredAt}
+                  </span>
+                </div>
+                <div className="py-2.5">
+                  <div className="mb-1.5 text-slate-400">已移交资产范围</div>
+                  {offboardReceipt.scopeLabels.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {offboardReceipt.scopeLabels.map((label) => (
+                        <span
+                          key={label}
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80"
+                        >
+                          <Check className="h-3 w-3" />
+                          {label}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-slate-500">无待移交业务资产</span>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          ) : lifeModal ? (
+          <motion.div
+            key={`life-form-${lifeModal}`}
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="space-y-4"
+          >
             <LivePreviewStrip
               tone={lifeModal === '离职归档' ? 'rose' : lifeModal === '试用转正' ? 'emerald' : 'brand'}
               icon={<AvatarChip name={emp.name} size="sm" />}
@@ -1494,58 +1654,71 @@ export const Employee360Drawer: React.FC = () => {
               }
             />
 
-            {lifeModal === '试用转正' && probationReport && (
-              <div className="overflow-hidden rounded-xl border border-[#DCE3EE] bg-white text-xs">
-                <div className="flex items-center justify-between gap-3 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5">
-                  <div className="flex items-center gap-2.5">
-                    <RingGauge
-                      value={probationReport.readyPct}
-                      size={36}
-                      strokeWidth={3.8}
-                      color={probationReport.readyPct >= 75 ? '#0F8A5F' : '#D97706'}
-                      label={`${probationReport.readyPct}%`}
-                    />
-                    <div>
-                      <div className="flex items-center gap-1.5 font-semibold text-slate-800">
-                        <span>转正条件达标核验</span>
-                        <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
-                          辅助建议
-                        </span>
+            {lifeModal === '试用转正' && (
+              <>
+                {probationReport && (
+                  <div className="overflow-hidden rounded-xl border border-[#DCE3EE] bg-white text-xs">
+                    <div className="flex items-center justify-between gap-3 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <RingGauge
+                          value={probationReport.readyPct}
+                          size={36}
+                          strokeWidth={3.8}
+                          color={probationReport.readyPct >= 75 ? '#0F8A5F' : '#D97706'}
+                          label={`${probationReport.readyPct}%`}
+                        />
+                        <div>
+                          <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+                            <span>转正条件达标核验</span>
+                            <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
+                              辅助建议
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400 tabular-nums">
+                            已达成 {probationReport.checks.filter((c) => c.passed).length}/
+                            {probationReport.checks.length} 项 · 确认提交后生效
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-[11px] text-slate-400 tabular-nums">
-                        已达成 {probationReport.checks.filter((c) => c.passed).length}/
-                        {probationReport.checks.length} 项 · 需人工确认提交生效
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setLifeDetail(probationReport.draftOpinion)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/80 transition hover:bg-[#DCE7FE] active:scale-[0.98]"
+                      >
+                        <Sparkles className="h-3 w-3 shrink-0" />
+                        生成转正评语
+                      </button>
+                    </div>
+                    <div className="divide-y divide-[#EDF2F7] px-3.5">
+                      {probationReport.checks.map((ck) => (
+                        <div
+                          key={ck.label}
+                          className="flex items-center justify-between gap-2 py-2"
+                        >
+                          <div className="flex items-center gap-2">
+                            {ck.passed ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
+                            ) : (
+                              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                            )}
+                            <span className="font-medium text-slate-800">{ck.label}</span>
+                          </div>
+                          <span className="text-[11px] text-slate-500 tabular-nums">{ck.detail}</span>
+                        </div>
+                      ))}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setLifeDetail(probationReport.draftOpinion)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/80 transition hover:bg-[#DCE7FE] active:scale-[0.98]"
-                  >
-                    <Sparkles className="h-3 w-3 shrink-0" />
-                    生成转正评语
-                  </button>
-                </div>
-                <div className="divide-y divide-[#EDF2F7] px-3.5">
-                  {probationReport.checks.map((ck) => (
-                    <div
-                      key={ck.label}
-                      className="flex items-center justify-between gap-2 py-2"
-                    >
-                      <div className="flex items-center gap-2">
-                        {ck.passed ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
-                        ) : (
-                          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
-                        )}
-                        <span className="font-medium text-slate-800">{ck.label}</span>
-                      </div>
-                      <span className="text-[11px] text-slate-500 tabular-nums">{ck.detail}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+                )}
+
+                <FormField label="转正生效日期" required>
+                  <input
+                    type="date"
+                    value={probationEffectiveDate}
+                    onChange={(e) => setProbationEffectiveDate(e.target.value)}
+                    className="oa-input h-9 w-full font-mono text-xs tabular-nums sm:w-48"
+                  />
+                </FormField>
+              </>
             )}
 
             {lifeModal === '晋升调级' && (
@@ -1592,72 +1765,83 @@ export const Employee360Drawer: React.FC = () => {
                 </div>
 
                 {/* 重点风险 3 项高亮带：未收尾款合同 / 在途续费单 / 待办审批 */}
-                <div className="grid grid-cols-1 divide-y divide-[#EDF2F7] border-b border-[#EDF2F7] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-                  <div
-                    className={`px-3.5 py-2.5 ${
-                      effectivePreview.unpaidContractCount > 0 ? 'bg-rose-50/60' : 'bg-white'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                      <CreditCard className="h-3.5 w-3.5 text-[#DC2626]" />
-                      未收尾款合同
-                    </div>
-                    <div className="mt-1 flex items-baseline gap-1.5 tabular-nums">
-                      <span
-                        className={`text-[15px] font-bold ${
-                          effectivePreview.unpaidContractCount > 0 ? 'text-[#DC2626]' : 'text-slate-800'
-                        }`}
-                      >
-                        {effectivePreview.unpaidContractCount} 笔
-                      </span>
-                      <span className="text-[11px] font-semibold text-[#BE123C]">
-                        待催 ¥{(effectivePreview.unpaidContractAmount / 10000).toFixed(1)}万
-                      </span>
-                    </div>
+                {loadingHandoverPreview ? (
+                  <div className="grid grid-cols-3 gap-3 border-b border-[#EDF2F7] p-3.5" aria-busy="true">
+                    {[0, 1, 2].map((idx) => (
+                      <div key={idx} className="space-y-1.5">
+                        <div className="h-3 w-20 animate-pulse rounded bg-slate-100" />
+                        <div className="h-5 w-14 animate-pulse rounded bg-slate-200/80" />
+                      </div>
+                    ))}
                   </div>
+                ) : (
+                  <div className="grid grid-cols-1 divide-y divide-[#EDF2F7] border-b border-[#EDF2F7] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                    <div
+                      className={`px-3.5 py-2.5 ${
+                        effectivePreview.unpaidContractCount > 0 ? 'bg-rose-50/60' : 'bg-white'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                        <CreditCard className="h-3.5 w-3.5 text-[#DC2626]" />
+                        未收尾款合同
+                      </div>
+                      <div className="mt-1 flex items-baseline gap-1.5 tabular-nums">
+                        <span
+                          className={`text-[15px] font-bold ${
+                            effectivePreview.unpaidContractCount > 0 ? 'text-[#DC2626]' : 'text-slate-800'
+                          }`}
+                        >
+                          {effectivePreview.unpaidContractCount} 笔
+                        </span>
+                        <span className="text-[11px] font-semibold text-[#BE123C]">
+                          待催 ¥{(effectivePreview.unpaidContractAmount / 10000).toFixed(1)}万
+                        </span>
+                      </div>
+                    </div>
 
-                  <div
-                    className={`px-3.5 py-2.5 ${
-                      effectivePreview.renewalCount > 0 ? 'bg-amber-50/55' : 'bg-white'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                      <Repeat className="h-3.5 w-3.5 text-[#D97706]" />
-                      在途续费单
+                    <div
+                      className={`px-3.5 py-2.5 ${
+                        effectivePreview.renewalCount > 0 ? 'bg-amber-50/55' : 'bg-white'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                        <Repeat className="h-3.5 w-3.5 text-[#D97706]" />
+                        在途续费单
+                      </div>
+                      <div className="mt-1 flex items-baseline gap-1 tabular-nums">
+                        <span
+                          className={`text-[15px] font-bold ${
+                            effectivePreview.renewalCount > 0 ? 'text-[#B45309]' : 'text-slate-800'
+                          }`}
+                        >
+                          {effectivePreview.renewalCount} 单
+                        </span>
+                        <span className="text-[11px] text-slate-400">续保承接</span>
+                      </div>
                     </div>
-                    <div className="mt-1 flex items-baseline gap-1 tabular-nums">
-                      <span
-                        className={`text-[15px] font-bold ${
-                          effectivePreview.renewalCount > 0 ? 'text-[#B45309]' : 'text-slate-800'
-                        }`}
-                      >
-                        {effectivePreview.renewalCount} 单
-                      </span>
-                      <span className="text-[11px] text-slate-400">续保承接</span>
-                    </div>
-                  </div>
 
-                  <div
-                    className={`px-3.5 py-2.5 ${
-                      effectivePreview.pendingTaskCount > 0 ? 'bg-[#EEF3FF]/60' : 'bg-white'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                      <ClipboardList className="h-3.5 w-3.5 text-[#2356D8]" />
-                      待办审批
-                    </div>
-                    <div className="mt-1 flex items-baseline gap-1 tabular-nums">
-                      <span
-                        className={`text-[15px] font-bold ${
-                          effectivePreview.pendingTaskCount > 0 ? 'text-[#1D46B8]' : 'text-slate-800'
-                        }`}
-                      >
-                        {effectivePreview.pendingTaskCount} 项
-                      </span>
-                      <span className="text-[11px] text-slate-400">自动转办</span>
+                    <div
+                      className={`px-3.5 py-2.5 ${
+                        effectivePreview.pendingTaskCount > 0 ? 'bg-[#EEF3FF]/60' : 'bg-white'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                        <ClipboardList className="h-3.5 w-3.5 text-[#2356D8]" />
+                        待办审批
+                      </div>
+                      <div className="mt-1 flex items-baseline gap-1 tabular-nums">
+                        <span
+                          className={`text-[15px] font-bold ${
+                            effectivePreview.pendingTaskCount > 0 ? 'text-[#1D46B8]' : 'text-slate-800'
+                          }`}
+                        >
+                          {effectivePreview.pendingTaskCount} 项
+                        </span>
+                        <span className="text-[11px] text-slate-400">自动转办</span>
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 {/* 其余 4 维常规资产 */}
                 <div className="grid grid-cols-2 divide-y divide-[#EDF2F7] border-b border-[#EDF2F7] text-[11.5px] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
@@ -1814,8 +1998,28 @@ export const Employee360Drawer: React.FC = () => {
                 />
               </div>
             </FormField>
-          </div>
-        )}
+
+            {lifeModal === '离职归档' && (
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/55 px-3.5 py-2.5 text-xs text-slate-700 transition hover:bg-rose-50">
+                <input
+                  type="checkbox"
+                  checked={offboardConfirmed}
+                  onChange={(e) => setOffboardConfirmed(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-rose-300 accent-[#DC2626]"
+                />
+                <span className="leading-relaxed">
+                  我已核对 <strong className="text-slate-900">{emp.name}</strong> 名下{' '}
+                  <strong className="text-[#DC2626] tabular-nums">{totalSevenDimAssets}</strong> 项待清算资产，确认
+                  {syncHandoverOnLeave && resolvedLeaveSuccessor
+                    ? `移交已选 ${syncScopes.length} 类资产至「${resolvedLeaveSuccessor}」并`
+                    : ''}
+                  封存离职档案。
+                </span>
+              </label>
+            )}
+          </motion.div>
+          ) : null}
+        </AnimatePresence>
       </Modal>
 
       <EmployeeIdpDrawer
