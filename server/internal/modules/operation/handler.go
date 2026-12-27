@@ -420,7 +420,7 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 
 		// 行锁串行化赢单与更新。重复确认直接返回原合同，避免金额、时间与合同脱节。
 		if row.Stage == "已弃续" || row.Stage == "已合并" {
-			return errRenewalArchived
+			return gorm.ErrRecordNotFound
 		}
 		if row.Stage == "已签约" {
 			now = row.UpdatedAt

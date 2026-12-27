@@ -109,10 +109,12 @@ def test_abandoned_renewal_is_archived(page, login, base_url):
     assert closed.value.ok
     page.wait_for_load_state("networkidle")
     stale = page.request.patch(target, headers=headers, data={"extra": "迟到的备注"})
-    with page.expect_response("**/operations/renewals/board*") as fresh:
-        page.reload()
     assert stale.status == 409
-    assert row["id"] not in {r["id"] for r in fresh.value.json()["data"]["items"]}
+    page.reload(wait_until="networkidle")
+    expect(page.get_by_role("button", name="参与跟进池")).to_be_visible()
+    expect(page.get_by_text(row["code"], exact=True)).to_have_count(0)
+    fresh = page.request.get(root + "/board", headers=headers)
+    assert fresh.ok and row["id"] not in {r["id"] for r in fresh.json()["data"]["items"]}
     history = page.request.get(root, headers=headers).json()["data"]["pools"]
     saved, = [r for pool in history.values() for r in pool["items"] if r["id"] == row["id"]]
     assert saved["stage"] == "已弃续"
