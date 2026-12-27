@@ -9,24 +9,56 @@ type Person struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 }
+type NodeCondition struct {
+	Field    string          `json:"field"`
+	Operator string          `json:"operator"`
+	Value    json.RawMessage `json:"value"`
+}
+
+type FormField struct {
+	Key         string   `json:"key"`
+	Label       string   `json:"label"`
+	Type        string   `json:"type"`
+	Required    bool     `json:"required,omitempty"`
+	Placeholder string   `json:"placeholder,omitempty"`
+	Options     []string `json:"options,omitempty"`
+	Unit        string   `json:"unit,omitempty"`
+}
+
 type Node struct {
-	Label     string   `json:"label"`
-	Role      string   `json:"role"`
-	Type      string   `json:"type"`
-	Assignees []Person `json:"assignees,omitempty"`
-	Status    string   `json:"status,omitempty"`
+	ID           string         `json:"id,omitempty"`
+	AssigneeType string         `json:"assigneeType,omitempty"`
+	RoleIDs      []string       `json:"roleIds,omitempty"`
+	PostNames    []string       `json:"postNames,omitempty"`
+	SignMode     string         `json:"signMode,omitempty"`
+	Condition    *NodeCondition `json:"condition,omitempty"`
+	SLAHours     int            `json:"slaHours,omitempty"`
+	Label        string         `json:"label"`
+	Role         string         `json:"role"`
+	Type         string         `json:"type"`
+	Assignees    []Person       `json:"assignees,omitempty"`
+	Status       string         `json:"status,omitempty"`
 }
 
 type Template struct {
-	Code        string `gorm:"primaryKey" json:"code"`
-	Name        string `json:"name"`
-	Category    string `json:"category"`
-	Description string `json:"description"`
-	SLAHours    int    `gorm:"column:sla_hours" json:"slaHours"`
-	Nodes       []Node `gorm:"column:nodes_json;serializer:json" json:"nodes"`
-	IsHot       bool   `json:"isHot"`
-	SortOrder   int    `json:"sortOrder"`
-	FeatureKey  string `json:"featureKey"`
+	Enabled           bool        `json:"enabled"`
+	Hidden            bool        `json:"hidden"`
+	IsBuiltin         bool        `json:"isBuiltin"`
+	Version           int         `json:"version"`
+	FormSchema        []FormField `gorm:"serializer:json" json:"formSchema"`
+	AllowSelfSelectCC bool        `gorm:"column:allow_self_select_cc" json:"allowSelfSelectCc"`
+	TimeoutAction     string      `json:"timeoutAction"`
+	UpdatedBy         string      `json:"updatedBy"`
+	UpdatedAt         time.Time   `json:"updatedAt"`
+	Code              string      `gorm:"primaryKey" json:"code"`
+	Name              string      `json:"name"`
+	Category          string      `json:"category"`
+	Description       string      `json:"description"`
+	SLAHours          int         `gorm:"column:sla_hours" json:"slaHours"`
+	Nodes             []Node      `gorm:"column:nodes_json;serializer:json" json:"nodes"`
+	IsHot             bool        `json:"isHot"`
+	SortOrder         int         `json:"sortOrder"`
+	FeatureKey        string      `json:"featureKey"`
 }
 
 func (Template) TableName() string { return "wf_templates" }

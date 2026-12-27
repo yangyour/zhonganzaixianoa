@@ -13,6 +13,24 @@ func NewModule(deps *shared.Deps) *Module { return &Module{service: &Service{dep
 
 func (m *Module) RegisterRoutes(authed *gin.RouterGroup) {
 	m.ensureDemoCompatibility()
+	if db := m.service.deps.DB; db != nil {
+		slaOnce.Do(func() { go watchSLA(db) })
+	}
+	admin := authed.Group("/admin/workflows/templates", func(c *gin.Context) {
+		if u := shared.CurrentUser(c); u == nil || u.ID == "" {
+			response.Unauthorized(c, "请先登录")
+			c.Abort()
+		} else if !u.IsAdmin {
+			response.Forbidden(c, "仅管理员可管理流程模板")
+			c.Abort()
+		}
+	})
+	admin.GET("", m.adminTemplates)
+	admin.POST("", m.saveTemplate("create"))
+	admin.PUT("/:code", m.saveTemplate("update"))
+	admin.DELETE("/:code", m.saveTemplate("delete"))
+	admin.POST("/:code/clone", m.saveTemplate("clone"))
+	admin.POST("/:code/preview-route", m.previewRoute)
 	g := authed.Group("/workflows", func(c *gin.Context) {
 		if u := shared.CurrentUser(c); u == nil || u.ID == "" {
 			response.Unauthorized(c, "请先登录")

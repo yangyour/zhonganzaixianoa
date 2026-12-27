@@ -89,18 +89,30 @@ func userAliases(u *shared.AuthUser) []string {
 }
 
 func (s *Service) start(ctx context.Context, u *shared.AuthUser, r StartRequest) (*Instance, error) {
-	return StartInTx(s.deps.DB.WithContext(ctx), s.deps, u, r)
+	i, err := StartInTx(s.deps.DB.WithContext(ctx), s.deps, u, r)
+	if err == nil {
+		s.publish(i.ID)
+	}
+	return i, err
 }
 
 // StartInTx joins the caller's transaction so a business document cannot be
 // committed without its initial task and approval history.
 func StartInTx(db *gorm.DB, deps *shared.Deps, u *shared.AuthUser, r StartRequest) (*Instance, error) {
-	if r.Amount == "" {
-		r.Amount = "0"
-	}
 	if len(r.FormData) == 0 {
 		r.FormData = []byte("{}")
 	}
+	var input routeInput
+	if err := json.Unmarshal(r.FormData, &input); err != nil {
+		return nil, errInvalid
+	}
+	if r.Amount == "" {
+		r.Amount = input.Amount
+		if r.Amount == "" {
+			r.Amount = "0"
+		}
+	}
+	input.Amount = r.Amount
 	if len(r.IdempotencyKey) > 256 || !amountPattern.MatchString(r.Amount.String()) || strings.TrimSpace(r.Title) == "" || r.FormData[0] != '{' {
 		return nil, errInvalid
 	}
@@ -128,24 +140,36 @@ func StartInTx(db *gorm.DB, deps *shared.Deps, u *shared.AuthUser, r StartReques
 			}
 		}
 		var t Template
-		if err := tx.Take(&t, "code = ?", r.TemplateCode).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Take(&t, "code = ?", r.TemplateCode).Error; err != nil {
 			return err
 		}
-		if deps.Features != nil && !deps.Features.IsEnabled(tx.Statement.Context, t.FeatureKey) {
+		if (t.Version > 0 && !t.Enabled) || t.Hidden || (t.FeatureKey != "" && deps.Features != nil && !deps.Features.IsEnabled(tx.Statement.Context, t.FeatureKey)) {
 			return errForbidden
 		}
 		if err := bindDocument(tx, u, &r); err != nil {
 			return err
 		}
-		nodes, err := snapshot(t, Person{uid, u.Name})
+		nodes, err := prepareRoute(t, Person{uid, u.Name}, input)
 		if err != nil {
 			return err
+		}
+		hours, err := templateHours(tx, t.SLAHours)
+		if err != nil {
+			return err
+		}
+		// 只有配置节点时限的流程按节点重新计时，存量模板保持原整单时限。
+		if slices.ContainsFunc(nodes, func(n Node) bool { return n.Type == "APPROVE" && n.SLAHours > 0 }) {
+			for j, n := range nodes {
+				if n.Type == "APPROVE" && n.SLAHours <= 0 {
+					nodes[j].SLAHours = hours
+				}
+			}
 		}
 		now := time.Now()
 		i = Instance{ID: uuid.NewString(), InstanceNo: "WF-" + now.Format("20060102") + "-" + uuid.NewString()[:12],
 			TemplateCode: t.Code, TemplateName: t.Name, Title: r.Title, InitiatorID: uid, InitiatorName: u.Name, DeptName: u.Department,
 			Status: "RUNNING", CurrentNodeIndex: 2, Nodes: nodes, FormData: r.FormData, Amount: r.Amount, RelatedBizType: r.RelatedBizType,
-			RelatedBizID: r.RelatedBizID, SLADeadline: now.Add(time.Duration(t.SLAHours) * time.Hour), Version: 1}
+			RelatedBizID: r.RelatedBizID, SLADeadline: now.Add(time.Duration(hours) * time.Hour), Version: 1}
 		if err := tx.Create(&i).Error; err != nil {
 			return err
 		}
@@ -157,7 +181,35 @@ func StartInTx(db *gorm.DB, deps *shared.Deps, u *shared.AuthUser, r StartReques
 		if err := tx.Create(&ApprovalLog{InstanceID: i.ID, NodeIndex: 1, ActorID: uid, ActorName: u.Name, Action: "start", IdempotencyKey: r.IdempotencyKey}).Error; err != nil {
 			return err
 		}
-		return dispatch(tx, &i)
+		if t.AllowSelfSelectCC && len(input.CCUserIDs) > 0 {
+			people, err := peopleByID(tx, input.CCUserIDs)
+			if err != nil {
+				return err
+			}
+			for _, p := range people {
+				cc := Task{ID: uuid.NewString(), InstanceID: i.ID, NodeIndex: 1, NodeName: "发起抄送", AssigneeID: p.ID, AssigneeName: p.Name, TaskType: "CC", State: "PENDING", Result: "待处理", Version: 1}
+				if err := tx.Create(&cc).Error; err != nil {
+					return err
+				}
+			}
+		}
+		deadline := i.SLADeadline
+		if err := dispatch(tx, &i); err != nil {
+			return err
+		}
+		if i.CurrentNodeIndex != 2 || !deadline.Equal(i.SLADeadline) {
+			if err := tx.Model(&i).Updates(map[string]any{"current_node_index": i.CurrentNodeIndex, "status": i.Status, "sla_deadline": i.SLADeadline}).Error; err != nil {
+				return err
+			}
+		}
+		if i.Status == "APPROVED" {
+			s := Service{deps: deps}
+			if err := s.finishDocument(tx, &i); err != nil {
+				return err
+			}
+			return s.record(tx, &i)
+		}
+		return nil
 	})
 	return &i, err
 }
@@ -174,22 +226,29 @@ const canHandle = `(` + ownerSQL + ` IN ? OR (t.task_type='APPROVE' AND EXISTS (
  AND d.active AND CURRENT_DATE BETWEEN d.start_date AND d.end_date
  AND (d.scope_templates='[]'::jsonb OR jsonb_exists(d.scope_templates,i.template_code)))))`
 
+func delegatedPerson(tx *gorm.DB, code string, p Person) (Person, string, error) {
+	var d Delegation
+	q := tx.Where("delegator_id IN ?", idAliases(p.ID)).Where(activeRule, code).Order("created_at DESC,id").Limit(1).Find(&d)
+	if q.Error != nil {
+		return Person{}, "", q.Error
+	}
+	if q.RowsAffected == 0 {
+		return p, "", nil
+	}
+	return Person{canonicalUserID(d.DelegateeID), d.DelegateeName}, canonicalUserID(p.ID), nil
+}
+
 func assignTo(tx *gorm.DB, i *Instance, p Person, source *Task, actor string) error {
 	n := i.Nodes[i.CurrentNodeIndex]
 	assigneeID := canonicalUserID(p.ID)
 	t := Task{ID: uuid.NewString(), InstanceID: i.ID, NodeIndex: i.CurrentNodeIndex, NodeName: n.Label,
 		AssigneeID: assigneeID, AssigneeName: p.Name, TaskType: n.Type, State: "PENDING", Result: "待处理", Version: 1}
 	if n.Type == "APPROVE" {
-		var d Delegation
-		q := tx.Where("delegator_id IN ?", idAliases(assigneeID)).Where(activeRule, i.TemplateCode).Order("created_at DESC, id").Limit(1).Find(&d)
-		if q.Error != nil {
-			return q.Error
+		actual, from, err := delegatedPerson(tx, i.TemplateCode, Person{assigneeID, p.Name})
+		if err != nil {
+			return err
 		}
-		if q.RowsAffected > 0 {
-			t.DelegatedFrom = assigneeID
-			t.AssigneeID = canonicalUserID(d.DelegateeID)
-			t.AssigneeName = d.DelegateeName
-		}
+		t.AssigneeID, t.AssigneeName, t.DelegatedFrom = actual.ID, actual.Name, from
 	}
 	if source != nil {
 		aliases := idAliases(assigneeID)
@@ -216,6 +275,12 @@ func assignTo(tx *gorm.DB, i *Instance, p Person, source *Task, actor string) er
 func dispatch(tx *gorm.DB, i *Instance) error {
 	for ; i.CurrentNodeIndex < len(i.Nodes); i.CurrentNodeIndex++ {
 		n := i.Nodes[i.CurrentNodeIndex]
+		if n.Status == "skipped" {
+			continue
+		}
+		if n.Type == "APPROVE" && n.SLAHours > 0 {
+			i.SLADeadline = time.Now().Add(time.Duration(n.SLAHours) * time.Hour)
+		}
 		if n.Type == "END" {
 			next, err := TransitionInstance(i.Status, "approve")
 			if err != nil {
@@ -224,7 +289,22 @@ func dispatch(tx *gorm.DB, i *Instance) error {
 			i.Status = next
 			return nil
 		}
-		for _, p := range n.Assignees {
+		input := routeInput{InitiatorID: i.InitiatorID}
+		if n.AssigneeType == "INITIATOR_SELECT" {
+			var form struct {
+				SelectedApprovers json.RawMessage `json:"selectedApprovers"`
+			}
+			if err := json.Unmarshal(i.FormData, &form); err != nil {
+				return err
+			}
+			input.SelectedApprovers = form.SelectedApprovers
+		}
+		people, err := resolvePeople(tx, n, i.CurrentNodeIndex, input)
+		if err != nil {
+			return err
+		}
+		i.Nodes[i.CurrentNodeIndex].Assignees = people
+		for _, p := range people {
 			if err := assignTo(tx, i, p, nil, ""); err != nil {
 				return err
 			}
@@ -591,12 +671,19 @@ func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, 
 		i.Status = next
 		i.CurrentNodeIndex = len(i.Nodes) - 1
 	case "approve":
-		var pending int64
-		if err := tx.Model(&Task{}).Where("instance_id=? AND node_index=? AND task_type='APPROVE' AND state='PENDING'", i.ID, t.NodeIndex).Count(&pending).Error; err != nil {
-			return err
-		}
-		if pending != 0 {
-			return nil
+		peers := tx.Model(&Task{}).Where("instance_id=? AND node_index=? AND task_type='APPROVE' AND state='PENDING'", i.ID, t.NodeIndex)
+		if i.Nodes[t.NodeIndex].SignMode == "OR" {
+			if err := peers.Updates(map[string]any{"state": "CANCELLED", "version": gorm.Expr("version+1"), "acted_at": time.Now()}).Error; err != nil {
+				return err
+			}
+		} else {
+			var pending int64
+			if err := peers.Count(&pending).Error; err != nil {
+				return err
+			}
+			if pending != 0 {
+				return nil
+			}
 		}
 		i.CurrentNodeIndex++
 		if err := dispatch(tx, &i); err != nil {
@@ -604,7 +691,7 @@ func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, 
 		}
 	}
 	q = tx.Model(&Instance{}).Where("id=? AND version=? AND status='RUNNING'", i.ID, i.Version).Updates(map[string]any{
-		"current_node_index": i.CurrentNodeIndex, "status": i.Status, "version": i.Version + 1})
+		"current_node_index": i.CurrentNodeIndex, "status": i.Status, "sla_deadline": i.SLADeadline, "version": i.Version + 1})
 	if q.Error != nil {
 		return q.Error
 	}
@@ -810,7 +897,7 @@ func previousApproval(tx *gorm.DB, i *Instance, label string) (int, error) {
 		if n.Label != label {
 			continue
 		}
-		if index >= 0 || j < 2 || j >= i.CurrentNodeIndex || n.Type != "APPROVE" || len(n.Assignees) == 0 {
+		if index >= 0 || j < 2 || j >= i.CurrentNodeIndex || n.Type != "APPROVE" || n.Status == "skipped" {
 			return 0, errInvalid
 		}
 		index = j

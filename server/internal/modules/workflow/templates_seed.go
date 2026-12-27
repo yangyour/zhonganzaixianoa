@@ -1,26 +1,57 @@
 package workflow
 
 import (
-	"errors"
+	"slices"
+	"strings"
+
 	"gorm.io/gorm"
 )
 
-// 004 迁移是模板和演示单据的唯一来源，实例保留发起时的节点快照。
 func templates(db *gorm.DB) ([]Template, error) {
 	var list []Template
-	err := db.Order("sort_order, code").Find(&list).Error
+	err := db.Where("enabled AND NOT hidden").Order("sort_order, code").Find(&list).Error
 	return list, err
 }
 
 func snapshot(t Template, initiator Person) ([]Node, error) {
-	nodes := t.Nodes
-	if len(nodes) < 4 || nodes[0].Type != "START" || nodes[1].Type != "SUBMIT" || nodes[2].Type != "APPROVE" || nodes[len(nodes)-1].Type != "END" {
-		return nil, errors.New("invalid workflow topology")
+	nodes := slices.Clone(t.Nodes)
+	if len(nodes) < 4 || nodes[0].Type != "START" || nodes[1].Type != "SUBMIT" || nodes[len(nodes)-1].Type != "END" {
+		return nil, errInvalid
 	}
-	for _, n := range nodes[2 : len(nodes)-1] {
-		if (n.Type != "APPROVE" && n.Type != "CC") || len(n.Assignees) == 0 {
-			return nil, errors.New("missing workflow participants")
+	hasApproval := false
+	for j := range nodes {
+		n := &nodes[j]
+		n.Status = ""
+		if strings.TrimSpace(n.Label) == "" || !validHours(n.SLAHours) {
+			return nil, errInvalid
 		}
+		if j < 2 || j == len(nodes)-1 {
+			if n.Condition != nil {
+				return nil, errInvalid
+			}
+			continue
+		}
+		switch n.Type {
+		case "APPROVE":
+			hasApproval = true
+		case "CC":
+		default:
+			return nil, errInvalid
+		}
+		switch n.AssigneeType {
+		case "", "USER", "ROLE", "POST", "DEPT_LEAD", "DIRECT_MANAGER", "INITIATOR_SELECT":
+		default:
+			return nil, errInvalid
+		}
+		if n.SignMode != "" && n.SignMode != "AND" && n.SignMode != "OR" {
+			return nil, errInvalid
+		}
+		if _, err := matches(n.Condition, routeInput{}); err != nil {
+			return nil, err
+		}
+	}
+	if !hasApproval {
+		return nil, errInvalid
 	}
 	nodes[1].Assignees = []Person{initiator}
 	return nodes, nil
@@ -30,6 +61,8 @@ func markNodes(i *Instance) {
 	for j := range i.Nodes {
 		status := "pending"
 		switch {
+		case i.Nodes[j].Status == "skipped":
+			continue
 		case j < i.CurrentNodeIndex || i.Status == "APPROVED":
 			status = "done"
 		case j == i.CurrentNodeIndex && i.Status == "RUNNING":

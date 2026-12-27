@@ -45,12 +45,29 @@ func (m *Module) templates(c *gin.Context) {
 var StartContract func(*gin.Context, *shared.Deps, StartRequest)
 
 func (m *Module) start(c *gin.Context) {
-	var r StartRequest
-	if err := c.ShouldBindJSON(&r); err == nil && StartContract != nil && (r.TemplateCode == "wf_sales_contract" || r.TemplateCode == "wf_purchase_contract") && (r.RelatedBizType == "" || r.RelatedBizType == "project") {
-		StartContract(c, m.service.deps, r)
-		return
-	} else if err != nil {
+	var payload struct {
+		StartRequest
+		CCUserIDs []string `json:"ccUserIds"`
+	}
+	if c.ShouldBindJSON(&payload) != nil {
 		finish(c, nil, errInvalid)
+		return
+	}
+	r := payload.StartRequest
+	// 发起抽屉将抄送人放在顶层。统一到表单后再交给合同入口和幂等校验。
+	if len(payload.CCUserIDs) > 0 {
+		form := map[string]json.RawMessage{}
+		if len(r.FormData) > 0 && (json.Unmarshal(r.FormData, &form) != nil || form == nil) {
+			finish(c, nil, errInvalid)
+			return
+		}
+		if _, ok := form["ccUserIds"]; !ok {
+			form["ccUserIds"], _ = json.Marshal(payload.CCUserIDs)
+			r.FormData, _ = json.Marshal(form)
+		}
+	}
+	if StartContract != nil && (r.TemplateCode == "wf_sales_contract" || r.TemplateCode == "wf_purchase_contract") && (r.RelatedBizType == "" || r.RelatedBizType == "project") {
+		StartContract(c, m.service.deps, r)
 		return
 	}
 	if key := c.GetHeader("Idempotency-Key"); key != "" {
@@ -335,7 +352,7 @@ func (m *Module) tasks(c *gin.Context) {
 		finish(c, nil, errInvalid)
 		return
 	}
-	q = q.Joins("JOIN wf_templates w ON w.code=i.template_code")
+	q = q.Joins("LEFT JOIN wf_templates w ON w.code=i.template_code")
 	if k := strings.TrimSpace(c.Query("keyword")); k != "" {
 		k = "%" + k + "%"
 		q = q.Where("(i.title ILIKE ? OR i.instance_no ILIKE ? OR i.template_name ILIKE ? OR i.initiator_name ILIKE ? OR i.form_data->>'customerName' ILIKE ?)", k, k, k, k, k)
@@ -388,7 +405,7 @@ func (m *Module) tasks(c *gin.Context) {
 		return
 	}
 	var items []item
-	fields += `,i.instance_no,i.template_code,i.template_name,w.category,i.title,i.initiator_id,i.initiator_name,
+	fields += `,i.instance_no,i.template_code,i.template_name,COALESCE(w.category,'') AS category,i.title,i.initiator_id,i.initiator_name,
   i.dept_name,i.status,i.amount,i.sla_deadline,(i.status='RUNNING' AND i.sla_deadline<now()) AS is_overdue,
   COALESCE(i.form_data->>'customerName','') AS customer_name`
 	if err := q.Select(fields).Order(order).Offset((page - 1) * size).Limit(size).Scan(&items).Error; err != nil {

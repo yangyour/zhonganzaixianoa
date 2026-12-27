@@ -199,6 +199,15 @@ func testDB(t *testing.T) *gorm.DB {
 			t.Fatal(err)
 		}
 	}
+	designer, err := os.ReadFile("../../../migrations/052_workflow_designer.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := db.Exec(string(designer)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := db.Exec(`CREATE TABLE sys_users(id text PRIMARY KEY,username text, name text,status text DEFAULT 'active');
         INSERT INTO sys_users(id,username,name) SELECT 'user:'||x,x,x FROM unnest(ARRAY['admin','wanghy','lijh','wusq','chenzy']) x`).Error; err != nil {
 		t.Fatal(err)
