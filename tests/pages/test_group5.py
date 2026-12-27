@@ -476,8 +476,7 @@ def test_m15_recruit_to_offer_once(page, login, base_url):
     expect(row.get_by_text("查看档案")).to_be_visible()
 
 
-def test_m15_probation_approval_and_promotion(page, login, base_url):
-    login(page, "admin")
+def review_probation(page, base_url, *, reject=False, check_duplicate=False):
     employee_id, name = new_archive(page, base_url)
     button(page, "办理转正").click()
     with page.expect_response("**/probation-convert") as event:
@@ -486,20 +485,29 @@ def test_m15_probation_approval_and_promotion(page, login, base_url):
     assert pending["status"] == "审批中" and pending["employeeId"] == employee_id
     snapshot = open_hr(page, base_url, "employeeArchive")
     assert not next(e for e in snapshot["employees"] if e["id"] == employee_id).get("regularDate")
-    page.locator("tbody tr").filter(has_text=name).click()
-    button(page, "办理转正").click()
-    with page.expect_response("**/probation-convert") as duplicate:
-        button(page, "提交转正办理").click()
-    assert duplicate.value.status == 409
+    if check_duplicate:
+        page.locator("tbody tr").filter(has_text=name).click()
+        button(page, "办理转正").click()
+        with page.expect_response("**/probation-convert") as duplicate:
+            button(page, "提交转正办理").click()
+        assert duplicate.value.status == 409
     with page.expect_response("**/workflows/tasks?mode=todo&**") as event:
         page.goto(base_url + "/workflow-center/my-unfinished-workitem")
     tasks = data(event.value)["items"]
     task, = [t for t in tasks if t["instanceId"] == pending["workflowInstanceId"]]
     page.get_by_role("textbox", name=re.compile("搜索标题")).fill(name)
     button(page.locator("tr").filter(has_text=name), "审批").click()
-    with page.expect_response("**/tasks/" + task["id"] + "/action") as approved:
-        button(page, "同意").click()
-    data(approved.value)
+    if reject:
+        button(page, "退回").click()
+    with page.expect_response("**/tasks/" + task["id"] + "/action") as decision:
+        button(page, "确认退回" if reject else "同意").click()
+    data(decision.value)
+    return employee_id, name, pending
+
+
+def test_m15_probation_approval_and_promotion(page, login, base_url):
+    login(page, "admin")
+    employee_id, name, pending = review_probation(page, base_url, check_duplicate=True)
     snapshot = open_hr(page, base_url, "employeeArchive")
     assert next(e for e in snapshot["employees"] if e["id"] == employee_id).get("regularDate") == pending["regularDate"]
     milestones = [m for m in snapshot["milestones"] if m["employeeId"] == employee_id]
@@ -735,3 +743,155 @@ def test_m15_certificate_and_filtered_export(page, login, base_url):
         rows = list(csv.DictReader(stream))
     assert len(rows) == 1 and rows[0]["姓名"] == name
     assert not any("薪" in col for col in rows[0])
+
+
+def test_m15_reject_probation(page, login, base_url):
+    login(page, "admin")
+    employee_id, name, pending = review_probation(page, base_url, reject=True)
+    with page.expect_response("**/workflows/tasks?mode=mine&**") as event:
+        page.goto(base_url + "/workflow-center/my-workflow")
+    instance, = [i for i in data(event.value)["items"] if i["id"] == pending["workflowInstanceId"]]
+    assert instance["status"] == "REJECTED"
+    snapshot = open_hr(page, base_url, "employeeArchive")
+    assert not next(e for e in snapshot["employees"] if e["id"] == employee_id).get("regularDate")
+    assert not any(m["employeeId"] == employee_id and m["event"] == "试用转正" for m in snapshot["milestones"])
+    page.get_by_placeholder("搜索姓名、工号", exact=True).fill(name)
+    page.locator("tbody tr").filter(has_text=name).click()
+    button(page, "办理转正").click()
+    with page.expect_response("**/probation-convert") as retried:
+        button(page, "提交转正办理").click()
+    assert data(retried.value)["workflowInstanceId"] != instance["id"]
+
+
+def test_m15_idp_save_and_reopen(page, login, base_url):
+    login(page, "admin")
+    mentor_id, mentor, _ = review_probation(page, base_url)
+    open_hr(page, base_url, "talentReview")
+    row = page.locator("tbody tr").filter(has_text="培养").filter(has_not_text=mentor).first
+    row.get_by_text("方案", exact=True).click()
+    dialog = page.get_by_role("dialog")
+    dialog.locator("select").select_option(mentor)
+    stages = ["第" + str(d) + "天-" + uuid4().hex[:6] for d in (30, 60, 90)]
+    for idx, milestone in enumerate(stages):
+        dialog.locator("textarea").nth(idx).fill(milestone)
+    with page.expect_response("**/hr/employees/*/idp") as event:
+        button(dialog, "保存至员工档案").click()
+    assert data(event.value)["mentorId"] == mentor_id
+    expect(dialog).to_be_hidden()
+    snapshot = open_hr(page, base_url, "talentReview")
+    plan, = [p for p in snapshot["idp"] if p["milestones"]["day30"] == stages[0]]
+    assert plan["mentorId"] == mentor_id and plan["employeeId"] != mentor_id
+    assert [plan["milestones"][k] for k in ("day30", "day60", "day90")] == stages
+    assigned = next(e for e in snapshot["employees"] if e["id"] == plan["employeeId"])
+    person = page.locator("td:first-child").get_by_text(assigned["name"], exact=True)
+    page.locator("tbody tr").filter(has=person, has_text=mentor).get_by_text("方案", exact=True).click()
+    expect(dialog.locator("select")).to_have_value(mentor)
+    for idx, milestone in enumerate(stages):
+        expect(dialog.locator("textarea").nth(idx)).to_have_value(milestone)
+
+
+def test_m15_bulk_release_and_honor(page, login, base_url):
+    login(page, "admin")
+    first, name = new_archive(page, base_url)
+    second, _ = new_archive(page, base_url)
+    before = open_hr(page, base_url, "compensation")
+    month = next(p["month"][:7] for p in before["payroll"] if p["employeeId"] == first)
+    pending = [p for p in before["payroll"] if not p["published"] and p["month"][:7] == month]
+    assert {first, second} <= {p["employeeId"] for p in pending}
+    with page.expect_response("**/payroll/release-all") as event:
+        page.get_by_role("button", name=re.compile("^批量发薪")).click()
+    released = data(event.value)
+    assert released["month"] == month and released["releasedCount"] == len(pending)
+    issued = open_hr(page, base_url, "compensation")
+    by_id = {p["id"]: p for p in issued["payroll"]}
+    for p in before["payroll"]:
+        if p in pending:
+            assert by_id[p["id"]]["published"] and by_id[p["id"]]["netPay"] is not None
+        else:
+            assert by_id[p["id"]] == p
+    page.get_by_text("调薪 / 荣誉", exact=True).click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_text("荣誉表彰", exact=True).click()
+    dialog.locator("select").select_option(first)
+    dialog.get_by_placeholder(re.compile("填写关键业绩")).fill("人才培养")
+    confirm = button(dialog, "确认并记入档案")
+    expect(confirm).to_be_disabled()
+    title = "年度导师-" + uuid4().hex[:7]
+    dialog.get_by_placeholder("输入荣誉称号或点选下方常用奖项").fill(title)
+    with page.expect_response("**/salary-honors") as event:
+        confirm.dblclick()
+    assert data(event.value)["empId"] == first
+    expect(dialog).to_be_hidden()
+    final = open_hr(page, base_url, "compensation")
+    log, = [r for r in final["salaryAdjustments"] if r["honorTitle"] == title]
+    assert log["employeeId"] == first and log["previousSalary"] == log["newSalary"]
+    assert by_id == {p["id"]: p for p in final["payroll"]}
+    page.get_by_role("button", name=re.compile("^调薪与荣誉")).click()
+    expect(page.locator("tbody tr").filter(has_text=title)).to_contain_text(name)
+
+
+def test_m15_offboard_with_assets(page, login, base_url):
+    login(page, "admin")
+
+    def directory():
+        with page.expect_response("**/customers/directory*") as event:
+            page.goto(base_url + "/application/basics/clientArchive")
+        return {customer["id"]: customer for customer in data(event.value)}
+
+    def projects():
+        with page.expect_response("**/sales/projects/board*") as event:
+            page.goto(base_url + "/application/sales/projectManage")
+        return {p["id"]: p for pool in data(event.value)["pools"].values() for p in pool["rows"]}
+
+    before = directory()
+    board = projects()
+    owner_id, successor_id = "user:fangm", "user:wanghy"
+    owned = {cid for cid, c in before.items() if c["ownerId"] == owner_id}
+    assert owned
+    active = {pid for pid, p in board.items() if p["ownerId"] == owner_id
+              and p["stageActive"] and p["stage"] not in ("lost", "4-1")}
+    assert active
+    snapshot = open_hr(page, base_url, "employeeArchive")
+    names = {e["id"]: e["name"] for e in snapshot["employees"] if e["status"] == "active"}
+    page.get_by_placeholder("搜索姓名、工号", exact=True).fill(names[owner_id])
+    page.locator("tbody tr").filter(has_text=names[owner_id]).click()
+    with page.expect_response("**/handover-preview") as event:
+        button(page, "离职留底").click()
+    preview = data(event.value)
+    assert preview["customerCount"] == len(owned)
+    assert preview["projectCount"] == len(active)
+    confirm = button(page, "确认移交并离职归档")
+    modal = page.get_by_role("dialog").filter(has=confirm)
+    expect(modal.get_by_text("正在汇总待交接资产...")).to_be_hidden()
+    modal.locator("select").first.select_option(names[successor_id])
+    customers = button(modal, "客户档案")
+    customers.click()
+    modal.get_by_role("checkbox", name=re.compile("我已核对")).check()
+    with page.expect_response("**/offboard-atomic") as incomplete:
+        confirm.click()
+    assert incomplete.value.status == 400
+    expect(confirm).to_be_enabled()
+    customers.click()
+    with page.expect_response("**/offboard-atomic") as event:
+        confirm.click()
+    result = data(event.value)
+    assert result["counts"] == preview and result["employeeId"] == owner_id
+    assert result["successorId"] == successor_id and result["handoverId"]
+    button(page, "完成并关闭").click()
+    expect(button(page, "离职留底")).to_have_count(0)
+    after = directory()
+    assert before.keys() == after.keys()
+    for cid, customer in after.items():
+        if cid in owned:
+            assert customer["ownerId"] == successor_id
+            assert customer["ownerName"] == names[successor_id] and not customer["ownerResigned"]
+        else:
+            assert customer["ownerId"] == before[cid]["ownerId"]
+    transferred = projects()
+    assert board.keys() == transferred.keys()
+    for pid, project in transferred.items():
+        expected = successor_id if pid in active else board[pid]["ownerId"]
+        assert project["ownerId"] == expected and project["stage"] == board[pid]["stage"]
+    snapshot = open_hr(page, base_url, "employeeArchive")
+    former = next(e for e in snapshot["employees"] if e["id"] == owner_id)
+    assert former["status"] == "resigned" and former["successorId"] == successor_id
