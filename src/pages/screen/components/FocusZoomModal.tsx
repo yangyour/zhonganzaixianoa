@@ -7,6 +7,7 @@ import { VendorLogo } from '@/components/common/VendorLogo';
 import { useViewport } from '@/hooks/useViewport';
 import type { CommandScreenSnapshot } from '@/services/api/commandScreen.api';
 import {
+  useScreenDialog,
   SCREEN_EASE,
   ScreenButton,
   SegmentedPill,
@@ -28,9 +29,9 @@ const FOCUS_TITLES: Record<FocusWidgetId, string> = {
   'overview-gauge': '目标达成与序时对照 · 全景视图',
   'overview-quarter': '季度双轨与新续产出对比 · 全景视图',
   'overview-trend': '年度签约、回款与目标趋势 · 全景视图',
-  'overview-ranking': '大区与厂家品牌产出全量排行',
-  'overview-risks': '全量风险预警与异常处置清单',
-  'overview-stream': '实时经营动态全量流',
+  'overview-ranking': '大区与品牌业绩排行',
+  'overview-risks': '风险预警与处置',
+  'overview-stream': '实时经营动态',
   'sales-funnel': '销售全周期商机漏斗明细',
   'sales-owners': '销售目标达成与必签覆盖全员榜',
   'sales-brands': '上游厂家品牌全量战略矩阵',
@@ -50,6 +51,31 @@ export const FocusZoomModal: React.FC<FocusZoomModalProps> = ({
   const { isMobile } = useViewport();
   const [trendMode, setTrendMode] = useState<'cumulative' | 'monthly' | 'rate'>('cumulative');
   const [exported, setExported] = useState(false);
+const dialogRef = useScreenDialog<HTMLDivElement>(!!focusId);
+React.useEffect(() => {
+  setExported(false);
+}, [focusId]);
+React.useEffect(() => {
+  if (!exported) return;
+  const timer = window.setTimeout(() => setExported(false), 1800);
+  return () => window.clearTimeout(timer);
+}, [exported]);
+
+const exportCounts: Record<FocusWidgetId, number> = {
+  'overview-trend': snap.monthlySigned.length,
+  'overview-gauge': snap.monthlySigned.length,
+  'overview-quarter': snap.quarterDirect.length,
+  'overview-ranking': snap.regionRanking.length,
+  'overview-risks': snap.riskAlerts.length,
+  'overview-stream': snap.visibleEvents.length,
+  'sales-funnel': snap.funnelStages.length,
+  'sales-owners': snap.ownerRanking.length,
+  'sales-brands': snap.brandStats.length,
+  'sales-ka': snap.kaClients.length,
+  'delivery-pmp': snap.delivery.totalCount,
+  'delivery-nps': snap.delivery.reviewCount + snap.renewal.totalCount,
+  'delivery-tickets': snap.service.items.length,
+};
 
   const cumSeries = useMemo(() => {
     const cum = (arr: number[]) => {
@@ -79,11 +105,11 @@ export const FocusZoomModal: React.FC<FocusZoomModalProps> = ({
     if (focusId === 'overview-trend' || focusId === 'overview-gauge') {
       downloadCsvFile(
         `${prefix}_月度趋势.csv`,
-        ['月份', '月度签约(万)', '月度回款(万)', '月度目标(万)', '累计签约(万)', '累计达成率(%)'],
+        ['月份', '月度签约(万)', ...(snap.financeEnabled ? ['月度回款(万)'] : []), '月度目标(万)', '累计签约(万)', '累计达成率(%)'],
         snap.monthlySigned.map((v, i) => [
           `${i + 1}月`,
           v,
-          snap.monthlyCollected[i] || 0,
+          ...(snap.financeEnabled ? [snap.monthlyCollected[i] || 0] : []),
           snap.monthlyTarget[i] || 0,
           cumSeries.signed[i] || 0,
           cumSeries.rates[i] || 0,
@@ -92,16 +118,24 @@ export const FocusZoomModal: React.FC<FocusZoomModalProps> = ({
     } else if (focusId === 'overview-quarter') {
       downloadCsvFile(
         `${prefix}_季度结构.csv`,
-        ['季度', '直签大客户(万)', '渠道伙伴(万)', '新购(万)', '续费(万)'],
+        ['季度', '直签大客户(万)', ...(snap.channelEnabled ? ['渠道伙伴(万)'] : []), '新购(万)', '续费(万)'],
         ['Q1', 'Q2', 'Q3', 'Q4'].map((q, i) => [
           q,
           snap.quarterDirect[i] || 0,
-          snap.quarterChannel[i] || 0,
+          ...(snap.channelEnabled ? [snap.quarterChannel[i] || 0] : []),
           snap.quarterNew[i] || 0,
           snap.quarterRenew[i] || 0,
         ])
       );
-    } else if (focusId === 'overview-ranking' || focusId === 'sales-brands') {
+    } else if (focusId === 'overview-ranking') {
+      downloadCsvFile(
+        `${prefix}_大区业绩.csv`,
+        ['大区', '签约(万)', '达成率(%)', '直签(万)', ...(snap.channelEnabled ? ['渠道(万)'] : []), '在跟项目数'],
+        snap.regionRanking.map((r) => [
+          r.region, r.amountWan, r.achieveRate, r.directWan, ...(snap.channelEnabled ? [r.channelWan] : []), r.projectCount,
+        ])
+      );
+    } else if (focusId === 'sales-brands') {
       downloadCsvFile(
         `${prefix}_厂家品牌矩阵.csv`,
         ['厂家品牌', '已签(万)', '新购(万)', '续费(万)', '在途管道(万)', '目标(万)', '达成率(%)', '客户数'],
@@ -128,7 +162,19 @@ export const FocusZoomModal: React.FC<FocusZoomModalProps> = ({
         ['时间', '类型', '大区', '内容'],
         snap.visibleEvents.map((e) => [e.time, e.tag, e.region, e.text])
       );
-    } else if (focusId === 'sales-funnel' || focusId === 'sales-owners' || focusId === 'sales-ka') {
+    } else if (focusId === 'sales-funnel') {
+      downloadCsvFile(
+        `${prefix}_商机漏斗.csv`,
+        ['阶段', '商机数', '商机金额(万)', '必签(万)'],
+        snap.funnelStages.map((s) => [s.label, s.count, s.amountWan, s.mustWinWan])
+      );
+    } else if (focusId === 'sales-ka') {
+      downloadCsvFile(
+        `${prefix}_KA客户.csv`,
+        ['客户', '负责人', '目标(万)', '已签(万)', '达成率(%)', '在途(万)'],
+        snap.kaClients.map((c) => [c.customerName, c.owner, c.annualTargetWan, c.signedWan, c.achieveRate, c.pipelineWan])
+      );
+    } else if (focusId === 'sales-owners') {
       downloadCsvFile(
         `${prefix}_销售达成与覆盖.csv`,
         ['销售', '部门', '已签(万)', '目标(万)', '达成率(%)', '必签(万)', '缺口(万)', '覆盖倍数'],
@@ -142,6 +188,20 @@ export const FocusZoomModal: React.FC<FocusZoomModalProps> = ({
           o.gapWan,
           o.mustWinCoverage,
         ])
+      );
+    } else if (focusId === 'delivery-pmp') {
+      downloadCsvFile(
+        `${prefix}_交付阶段.csv`,
+        ['交付阶段', '项目数'],
+        snap.delivery.stages.map((s) => [s.stage, s.count])
+      );
+    } else if (focusId === 'delivery-nps') {
+      downloadCsvFile(
+        `${prefix}_满意度与续费.csv`,
+        ['评价数', '平均评分', '净推荐值', '已续费', '续费总数', '续费率(%)', '30 天内到期'],
+        [[snap.delivery.reviewCount, snap.delivery.reviewCount ? snap.delivery.avgReviewScore : '',
+          snap.delivery.reviewCount ? snap.delivery.npsScore : '', snap.renewal.wonCount, snap.renewal.totalCount,
+          snap.renewal.totalCount ? snap.renewal.renewalRate : '', snap.renewal.dueSoonCount]]
       );
     } else {
       downloadCsvFile(
@@ -159,7 +219,6 @@ export const FocusZoomModal: React.FC<FocusZoomModalProps> = ({
       );
     }
     setExported(true);
-    window.setTimeout(() => setExported(false), 1800);
   };
 
   const trendOption: EChartsOption = useMemo(() => {
@@ -342,6 +401,11 @@ export const FocusZoomModal: React.FC<FocusZoomModalProps> = ({
           className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-sm sm:items-center sm:p-4 lg:p-8"
         >
           <motion.div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={FOCUS_TITLES[focusId]}
+            tabIndex={-1}
             initial={{ opacity: 0, scale: 0.96, y: 16 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 16 }}
@@ -379,6 +443,8 @@ export const FocusZoomModal: React.FC<FocusZoomModalProps> = ({
                   variant={exported ? 'success' : 'glass'}
                   size="sm"
                   darkMode={darkMode}
+                  disabled={!exportCounts[focusId] || exported}
+                  title={!exportCounts[focusId] ? '暂无可导出的记录' : FOCUS_TITLES[focusId]}
                   onClick={handleExportCsv}
                 >
                   <AnimatePresence mode="wait" initial={false}>
@@ -397,12 +463,13 @@ export const FocusZoomModal: React.FC<FocusZoomModalProps> = ({
                       )}
                     </motion.span>
                   </AnimatePresence>
-                  <span>{exported ? '已导出' : '导出'}</span>
+                  <span>{exported ? '已导出' : focusId === 'overview-ranking' ? '导出大区' : focusId === 'sales-brands' ? '导出品牌' : '导出'}</span>
                 </ScreenButton>
                 <ScreenButton
                   variant="glass"
                   size="sm"
                   darkMode={darkMode}
+                  ariaLabel="退出聚焦"
                   onClick={onClose}
                 >
                   <kbd
@@ -424,7 +491,7 @@ export const FocusZoomModal: React.FC<FocusZoomModalProps> = ({
               {(focusId === 'overview-trend' || focusId === 'overview-gauge') && (
                 <div className="space-y-4">
                   <EChart option={trendOption} height={isMobile ? 250 : 360} theme={tokens.chartTheme} />
-                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6">
+                  <div className="grid grid-cols-2 gap-2 break-words min-[420px]:grid-cols-3 sm:grid-cols-4 md:grid-cols-6">
                     {snap.monthlySigned.map((val, idx) => (
                       <div key={idx} className={`rounded-lg border p-2.5 text-xs tabular-nums ${tokens.innerRowClass}`}>
                         <div className={tokens.mutedTextClass}>{idx + 1} 月</div>
@@ -449,13 +516,14 @@ export const FocusZoomModal: React.FC<FocusZoomModalProps> = ({
               {(focusId === 'overview-ranking' || focusId === 'sales-brands') && (
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                   <div className="space-y-2">
-                    <div className="text-xs font-bold">大区战力全览</div>
+                    <div className="text-xs font-bold">大区业绩</div>
+                    {!snap.regionRanking.length && <p className={`py-8 text-center text-xs ${tokens.mutedTextClass}`}>暂无大区业绩</p>}
                     {snap.regionRanking.map((r) => (
                       <div key={r.region} className={`flex items-center justify-between rounded-xl border p-3 text-xs ${tokens.innerRowClass}`}>
                         <div>
                           <div className="font-bold">{r.region}</div>
                           <div className={`mt-0.5 text-[11px] ${tokens.mutedTextClass}`}>
-                            直签 ¥{formatWan(r.directWan)}万 · 渠道 ¥{formatWan(r.channelWan)}万 · 在跟 {r.projectCount} 项
+                            直签 ¥{formatWan(r.directWan)}万{snap.channelEnabled && ` · 渠道 ¥${formatWan(r.channelWan)}万`} · 在跟 {r.projectCount} 项
                           </div>
                         </div>
                         <div className="text-right tabular-nums">
@@ -469,6 +537,7 @@ export const FocusZoomModal: React.FC<FocusZoomModalProps> = ({
                   </div>
                   <div className="space-y-2">
                     <div className="text-xs font-bold">厂家品牌矩阵</div>
+                    {!snap.brandStats.length && <p className={`py-8 text-center text-xs ${tokens.mutedTextClass}`}>暂无品牌业绩</p>}
                     {snap.brandStats.map((b) => (
                       <div key={b.brand} className={`flex items-center justify-between gap-2 rounded-xl border p-3 text-xs ${tokens.innerRowClass}`}>
                         <div className="flex items-center gap-2.5">
@@ -527,7 +596,32 @@ export const FocusZoomModal: React.FC<FocusZoomModalProps> = ({
                 </div>
               )}
 
-              {(focusId === 'sales-funnel' || focusId === 'sales-owners' || focusId === 'sales-ka') && (
+              {!exportCounts[focusId] && focusId !== 'overview-ranking' && focusId !== 'sales-brands' && focusId !== 'delivery-pmp' && (
+                <p role="status" className={`py-10 text-center text-sm ${tokens.mutedTextClass}`}>当前筛选下暂无记录</p>
+              )}
+
+              {focusId === 'sales-ka' && (
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                  {snap.kaClients.map((client) => (
+                    <div key={client.customerId} className={`rounded-xl border p-3 text-xs tabular-nums ${tokens.innerRowClass}`}>
+                      <div className="flex items-start justify-between gap-3">
+                        <strong className="min-w-0 break-all">{client.customerName}</strong>
+                        <span className="shrink-0 font-semibold">{client.achieveRate.toFixed(1)}%</span>
+                      </div>
+                      <p className={`mt-1 ${tokens.mutedTextClass}`}>
+                        {client.owner} · {client.industry || client.tier}{client.isIronTriangle ? ' · 铁三角' : ''}
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1">
+                        <span>已签 ¥{formatWan(client.signedWan)}万</span>
+                        <span>目标 ¥{formatWan(client.annualTargetWan)}万</span>
+                        <span>在途 ¥{formatWan(client.pipelineWan)}万</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(focusId === 'sales-funnel' || focusId === 'sales-owners') && (
                 <div className="space-y-4">
                   <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
                     {snap.funnelStages.map((s) => (
@@ -562,9 +656,29 @@ export const FocusZoomModal: React.FC<FocusZoomModalProps> = ({
                 </div>
               )}
 
-              {(focusId === 'delivery-pmp' || focusId === 'delivery-nps' || focusId === 'delivery-tickets') && (
+              {focusId === 'delivery-nps' && exportCounts[focusId] > 0 && (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {[
+                    ['客户评价', `${snap.delivery.reviewCount} 份`],
+                    ['平均评分', snap.delivery.reviewCount ? snap.delivery.avgReviewScore.toFixed(1) : '—'],
+                    ['净推荐值', snap.delivery.reviewCount ? snap.delivery.npsScore : '—'],
+                    ['已续费', `${snap.renewal.wonCount} / ${snap.renewal.totalCount}`],
+                    ['续费率', snap.renewal.totalCount ? `${snap.renewal.renewalRate}%` : '—'],
+                    ['30 天内到期', `${snap.renewal.dueSoonCount} 项`],
+                  ].map(([name, value]) => (
+                    <div key={name} className={`rounded-xl border p-4 ${tokens.innerRowClass}`}>
+                      <div className={`text-xs ${tokens.mutedTextClass}`}>{name}</div>
+                      <div className="mt-2 text-lg font-bold tabular-nums">{value}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {focusId === 'delivery-pmp' && (
+                <EChart option={pmpOption} height={isMobile ? 240 : 280} theme={tokens.chartTheme} empty={!snap.delivery.totalCount} emptyText="暂无交付项目" />
+              )}
+              {focusId === 'delivery-tickets' && (
                 <div className="space-y-4">
-                  <EChart option={pmpOption} height={isMobile ? 240 : 280} theme={tokens.chartTheme} />
                   <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                     {snap.service.items.map((tk) => (
                       <div key={tk.id} className={`flex items-center justify-between rounded-xl border p-3 text-xs ${tokens.innerRowClass}`}>

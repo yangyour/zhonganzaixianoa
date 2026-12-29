@@ -61,6 +61,7 @@ export const AiActionConfirmCard: React.FC<AiActionConfirmCardProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [executedAt, setExecutedAt] = useState('');
   const lockRef = useRef(false);
+  const fieldId = React.useId();
 
   const fields = useMemo(() => inferEditableFields(action.payload || {}), [action.payload]);
 
@@ -147,7 +148,7 @@ export const AiActionConfirmCard: React.FC<AiActionConfirmCardProps> = ({
 
         {fields.length > 0 &&
           (status === 'executed' ? (
-            <dl className="grid grid-cols-1 gap-2 rounded-lg border border-emerald-100/90 bg-emerald-50/25 px-3 py-2.5 sm:grid-cols-2">
+            <dl className="grid [overflow-wrap:anywhere] grid-cols-1 gap-2 rounded-lg border border-emerald-100/90 bg-emerald-50/25 px-3 py-2.5 sm:grid-cols-2">
               {fields.map((field) => {
                 const rawVal = values[field.key];
                 const strVal = rawVal == null || rawVal === '' ? '—' : String(rawVal);
@@ -174,18 +175,20 @@ export const AiActionConfirmCard: React.FC<AiActionConfirmCardProps> = ({
                 const spanFull = field.kind === 'textarea' || field.key === 'title';
                 return (
                   <div key={field.key} className={spanFull ? 'sm:col-span-2' : ''}>
-                    <label className="mb-1 block text-[11px] font-medium text-slate-500">{field.label}</label>
+                    <label htmlFor={`${fieldId}-${field.key}`} className="mb-1 block text-xs font-medium text-slate-600">{field.label}</label>
                     {field.kind === 'textarea' ? (
                       <textarea
-                        rows={2}
+                        rows={3}
+                        id={`${fieldId}-${field.key}`}
                         disabled={isLocked}
                         value={strVal}
                         onChange={(e) => setValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                        className="oa-input py-1.5 text-xs disabled:bg-[#F8FAFC] disabled:text-slate-500"
+                        className="oa-input min-h-20 resize-y py-1.5 text-xs disabled:bg-[#F8FAFC] disabled:text-slate-500"
                       />
                     ) : (
                       <input
                         type={field.kind === 'date' ? 'date' : field.kind === 'number' ? 'number' : 'text'}
+                        id={`${fieldId}-${field.key}`}
                         disabled={isLocked}
                         value={strVal}
                         onChange={(e) =>
@@ -206,7 +209,7 @@ export const AiActionConfirmCard: React.FC<AiActionConfirmCardProps> = ({
           ))}
 
         {errorMsg && (
-          <div className="rounded-lg bg-rose-50 px-3 py-1.5 text-[11.5px] font-medium text-[#DC2626]">{errorMsg}</div>
+          <div role="alert" className="rounded-lg bg-rose-50 px-3 py-1.5 text-[11.5px] font-medium text-[#DC2626]">{errorMsg}</div>
         )}
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#EDF2F7] pt-2.5">

@@ -1500,7 +1500,7 @@ export const WorkReportDashboardPage: React.FC = () => {
   } = useOAStore();
   const { staff: staffDirectory } = useStaffDirectory(true);
 
-  const { isMobile } = useViewport();
+  const { isMobile, width } = useViewport();
   const [viewMode, setViewMode] = useState<'matrix' | 'plan'>('matrix');
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
@@ -2034,17 +2034,18 @@ export const WorkReportDashboardPage: React.FC = () => {
       {/* 响应式单行/黄金双行筛选与快捷填报工具栏 */}
       <FilterToolbar className="flex flex-col gap-2.5 xl:flex-row xl:flex-wrap xl:items-center xl:justify-between">
         {/* 手机/平板第一行：视图切换 + 新增操作 */}
-        <div className="flex w-full items-center justify-between gap-2 xl:w-auto xl:justify-start">
+        <div className="flex w-full min-w-0 items-center justify-between gap-1.5 sm:gap-2 xl:w-auto xl:justify-start">
           <SegmentedTabs
             layoutId="daily-report-mode"
+            className="min-w-0 max-[419px]:[&>button]:!px-1.5"
             value={viewMode}
             onChange={(v) => setViewMode(v as 'matrix' | 'plan')}
             options={[
-              { value: 'matrix', label: '工作日报总览', count: monthScopedReports.length },
+              { value: 'matrix', label: '工作日报总览', count: width < 420 ? undefined : monthScopedReports.length },
               {
                 value: 'plan',
                 label: '工作计划',
-                count: filteredPlans.length,
+                count: width < 420 ? undefined : filteredPlans.length,
               },
             ]}
           />
@@ -2071,7 +2072,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setPlanCreateOpen(true)}
-                className="oa-btn-create min-h-[36px] text-xs"
+                className="oa-btn-create min-h-[36px] text-xs max-[359px]:!px-2 max-[359px]:[&>.oa-btn-orb]:hidden"
               >
                 <span className="oa-btn-orb">
                   <DuoPlusStarIcon className="h-3 w-3" />
@@ -2082,7 +2083,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => openQuickFill(activeFillDay)}
-                className="oa-btn-create min-h-[36px] text-xs"
+                className="oa-btn-create min-h-[36px] text-xs max-[359px]:!px-2 max-[359px]:[&>.oa-btn-orb]:hidden"
               >
                 <span className="oa-btn-orb">
                   <DuoPlusStarIcon className="h-3 w-3" />
@@ -3249,6 +3250,8 @@ export const WorkReportDashboardPage: React.FC = () => {
                                         <button
                                           key={preset}
                                           type="button"
+                                          disabled={saving}
+                                          aria-pressed={sheetReviewText === preset}
                                           onClick={() => setSheetReviewText(preset)}
                                           className="rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]"
                                         >
@@ -3369,6 +3372,8 @@ export const WorkReportDashboardPage: React.FC = () => {
                   <button
                     key={preset}
                     type="button"
+                    disabled={saving}
+                    aria-pressed={reviewDraft === preset}
                     onClick={() => setReviewDraft(preset)}
                     className="rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FF]"
                   >
@@ -3380,6 +3385,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               <textarea
                 rows={3}
                 aria-label="批复意见"
+                readOnly={saving}
                 value={reviewDraft}
                 onChange={(e) => setReviewDraft(e.target.value)}
                 placeholder="输入具体指导意见"

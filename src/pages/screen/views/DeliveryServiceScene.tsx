@@ -415,7 +415,7 @@ export const DeliveryServiceScene: React.FC<DeliveryServiceSceneProps> = ({
               <span className={`text-[10.5px] tabular-nums ${hoveredStageObj ? toneTextClass('sky', darkMode) : tokens.mutedTextClass}`}>
                 {hoveredStageObj
                   ? `${hoveredStageObj.stage}阶段 · ${hoveredStageObj.count} 项 · ¥${formatWan(hoveredStageObj.amountWan)}万`
-                  : '点击节点查项目明细'}
+                  : `在途 ${snap.delivery.activeCount} 项`}
               </span>
             }
           >
@@ -452,6 +452,10 @@ export const DeliveryServiceScene: React.FC<DeliveryServiceSceneProps> = ({
                     key={st.stage}
                     type="button"
                     whileTap={{ scale: 0.92 }}
+                    aria-haspopup="dialog"
+                    aria-label={`${st.stage}，${st.count} 个项目`}
+                    onFocus={() => setHoveredStage(st.stage)}
+                    onBlur={() => setHoveredStage(null)}
                     onMouseEnter={() => setHoveredStage(st.stage)}
                     onClick={() =>
                       onDrilldown({
@@ -527,7 +531,7 @@ export const DeliveryServiceScene: React.FC<DeliveryServiceSceneProps> = ({
               headerRight={
                 <span className={`inline-flex items-center gap-1.5 text-[10.5px] font-semibold ${toneTextClass(npsLabel.tone, darkMode)}`}>
                   <GlowDot tone={npsLabel.tone} pulse={snap.delivery.npsScore >= 50} />
-                  {npsLabel.text}
+                  {snap.delivery.reviewCount ? npsLabel.text : '暂无评价'}
                 </span>
               }
             >
@@ -549,7 +553,7 @@ export const DeliveryServiceScene: React.FC<DeliveryServiceSceneProps> = ({
                   accent="emerald"
                   className="absolute left-1/2 top-[60%] h-[152px] w-[152px] -translate-x-1/2 -translate-y-1/2 lg:h-[118px] lg:w-[118px] xl:h-[136px] xl:w-[136px]"
                 />
-                <EChart option={npsGaugeOption} height="100%" theme={tokens.chartTheme} />
+                <EChart option={npsGaugeOption} height="100%" theme={tokens.chartTheme} empty={!snap.delivery.reviewCount} emptyText="暂无客户评价" />
               </div>
               <div className={`mt-1 grid grid-cols-2 gap-2 border-t pt-2 text-[10.5px] tabular-nums ${tokens.dividerClass}`}>
                 <div>
@@ -561,7 +565,7 @@ export const DeliveryServiceScene: React.FC<DeliveryServiceSceneProps> = ({
                 <div className="text-right">
                   <div className={tokens.mutedTextClass}>评价样本</div>
                   <div className="mt-0.5 font-bold">
-                    {snap.delivery.reviewCount} 份 · {snap.delivery.avgReviewScore.toFixed(1)}分
+                    {snap.delivery.reviewCount ? `${snap.delivery.reviewCount} 份 · ${snap.delivery.avgReviewScore.toFixed(1)}分` : '—'}
                   </div>
                 </div>
               </div>
@@ -591,6 +595,8 @@ export const DeliveryServiceScene: React.FC<DeliveryServiceSceneProps> = ({
                       <button
                         key={item.id}
                         type="button"
+                        onFocus={() => setHoveredDelId(item.id)}
+                        onBlur={() => setHoveredDelId(null)}
                         onMouseEnter={() => setHoveredDelId(item.id)}
                         onClick={() =>
                           onDrilldown({
@@ -681,6 +687,7 @@ export const DeliveryServiceScene: React.FC<DeliveryServiceSceneProps> = ({
             <div className={`flex flex-1 flex-col items-center justify-center gap-1.5 text-xs ${tokens.mutedTextClass}`}>
               <ShieldCheck className={`h-6 w-6 opacity-70 ${toneTextClass('emerald', darkMode)}`} />
               <span>当前无匹配服务工单</span>
+            {ticketFilter !== 'all' && <button type="button" onClick={() => setTicketFilter('all')} className="rounded p-1 underline">查看全部</button>}
             </div>
           ) : (
             <div
@@ -698,6 +705,8 @@ export const DeliveryServiceScene: React.FC<DeliveryServiceSceneProps> = ({
                   <button
                     key={tk.id}
                     type="button"
+                    onFocus={() => setHoveredTicketId(tk.id)}
+                    onBlur={() => setHoveredTicketId(null)}
                     onMouseEnter={() => setHoveredTicketId(tk.id)}
                     onClick={() => onDrilldown({ type: 'ticket', item: tk })}
                     className="relative flex min-h-[44px] w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition active:scale-[0.994] lg:min-h-0 xl:py-2.5"

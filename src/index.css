@@ -2303,6 +2303,12 @@ select:not(.oa-input)[class*='border'] {
     border: 0;
   }
   .oa-panel-extra > .flex { flex-wrap: wrap; max-width: 100%; }
+  .oa-panel-extra:has(> button:only-child),
+  .oa-panel-extra:has(> div > .oa-icon-key:first-child):not(:has(button:nth-child(3))) {
+    order: initial;
+    flex-basis: auto;
+    max-width: 42%;
+  }
 }
 @media (max-width: 767px) {
   [data-oa-panel] .oa-close-key { width: 38px; height: 38px; color: #475569; }

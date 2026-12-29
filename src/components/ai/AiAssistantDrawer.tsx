@@ -1,5 +1,7 @@
 import React, { useEffect } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
+import { registerOverlay } from '@/utils/overlayStack';
 import { Bot, X } from 'lucide-react';
 import { AiAssistantWorkspace } from '@/components/ai/AiAssistantWorkspace';
 import { useOAStore } from '@/store/OAStoreContext';
@@ -7,11 +9,17 @@ import { useOAStore } from '@/store/OAStoreContext';
 export const AiAssistantDrawer: React.FC = () => {
   const { aiDrawerOpen, setAiDrawerOpen, aiPlatformConfig } = useOAStore();
 
+  const hostRef = React.useRef<HTMLDivElement>(null);
+  const overlayId = React.useId();
+
+  useEffect(() => {
+    if (!aiDrawerOpen || !hostRef.current) return;
+    return registerOverlay(overlayId, hostRef.current, () => setAiDrawerOpen(false));
+  }, [aiDrawerOpen, overlayId, setAiDrawerOpen]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && aiDrawerOpen) {
-        setAiDrawerOpen(false);
-      }
+      if (e.defaultPrevented || e.isComposing || e.repeat) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
         const target = e.target as HTMLElement | null;
         if (
@@ -28,10 +36,11 @@ export const AiAssistantDrawer: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [aiDrawerOpen, setAiDrawerOpen]);
 
-  return (
+  return createPortal(
+    <MotionConfig reducedMotion="user">
     <AnimatePresence>
       {aiDrawerOpen && (
-        <div className="fixed inset-0 z-[70] flex justify-end">
+        <div ref={hostRef} className="fixed inset-0 z-[70] flex justify-end">
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -42,16 +51,20 @@ export const AiAssistantDrawer: React.FC = () => {
           />
 
           <motion.aside
+            role="dialog"
+            aria-label={aiPlatformConfig.assistantBrandName || 'AI 数字助理'}
+            aria-modal="true"
+            tabIndex={-1}
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', stiffness: 420, damping: 38 }}
-            className="relative z-10 flex h-[100dvh] w-full max-w-full flex-col border-l border-[#DCE3EE] bg-white pt-[env(safe-area-inset-top)] shadow-[-16px_0_44px_rgba(15,23,42,0.14)] sm:max-w-[548px]"
+            className="relative z-10 flex h-[100dvh] outline-none w-full max-w-full flex-col border-l border-[#DCE3EE] bg-white pt-[env(safe-area-inset-top)] shadow-[-16px_0_44px_rgba(15,23,42,0.14)] sm:max-w-[548px]"
           >
             <div className="h-[2px] w-full shrink-0 bg-gradient-to-r from-[#2356D8] via-[#4338CA] to-[#0E7490]" />
             <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#E2E8F0] bg-[#F3F6FA]/95 px-3.5 backdrop-blur-sm sm:px-4">
               <div className="flex min-w-0 items-center gap-2">
-                <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#2356D8] to-[#4338CA] text-white shadow-[0_2px_8px_rgba(35,86,216,0.28)]">
+                <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#2356D8]">
                   <Bot className="h-4 w-4" />
                   <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#10B981] ring-2 ring-[#F3F6FA]" />
                 </span>
@@ -64,7 +77,7 @@ export const AiAssistantDrawer: React.FC = () => {
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 <kbd className="hidden rounded-md border border-[#DCE3EE] bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-400 sm:inline">
-                  ⌘J
+                  {/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘J' : 'Ctrl + J'}
                 </kbd>
                 <button
                   type="button"
@@ -87,5 +100,7 @@ export const AiAssistantDrawer: React.FC = () => {
         </div>
       )}
     </AnimatePresence>
+    </MotionConfig>,
+    document.body
   );
 };

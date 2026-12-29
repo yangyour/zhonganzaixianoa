@@ -253,10 +253,6 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
   const resetAndClose = () => {
     if (submittingAction || approvingOverlay) return;
-    if (approveTimerRef.current !== null) {
-      window.clearTimeout(approveTimerRef.current);
-      approveTimerRef.current = null;
-    }
     setComment('');
     setActivePanel('none');
     setMoreMenuOpen(false);
@@ -646,8 +642,10 @@ export const WorkflowDetailDrawer: React.FC = () => {
                         </span>
                         <button
                           type="button"
+                          aria-label="收起操作面板"
+                          disabled={isBusy}
                           onClick={() => setActivePanel('none')}
-                          className="rounded-md p-1 text-slate-400 hover:bg-white hover:text-slate-700 sm:hidden"
+                          className="rounded-md p-2 text-slate-500 hover:bg-white hover:text-slate-700 sm:hidden"
                           title="收起"
                         >
                           <X className="h-3.5 w-3.5" />
@@ -735,8 +733,10 @@ export const WorkflowDetailDrawer: React.FC = () => {
                       )}
                       <button
                         type="button"
+                        aria-label="收起操作面板"
+                        disabled={isBusy}
                         onClick={() => setActivePanel('none')}
-                        className="hidden rounded-md p-1 text-slate-400 hover:bg-white hover:text-slate-700 sm:inline-flex"
+                        className="hidden rounded-md p-2 text-slate-500 hover:bg-white hover:text-slate-700 sm:inline-flex"
                         title="收起"
                       >
                         <X className="h-3.5 w-3.5" />
@@ -918,8 +918,10 @@ export const WorkflowDetailDrawer: React.FC = () => {
                         <span className="font-semibold text-[#1D46B8]">传阅给</span>
                         <button
                           type="button"
+                          aria-label="收起操作面板"
+                          disabled={isBusy}
                           onClick={() => setActivePanel('none')}
-                          className="rounded-md p-1 text-slate-400 hover:bg-white hover:text-slate-700 sm:hidden"
+                          className="rounded-md p-2 text-slate-500 hover:bg-white hover:text-slate-700 sm:hidden"
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -950,8 +952,10 @@ export const WorkflowDetailDrawer: React.FC = () => {
                       </button>
                       <button
                         type="button"
+                        aria-label="收起操作面板"
+                        disabled={isBusy}
                         onClick={() => setActivePanel('none')}
-                        className="hidden rounded-md p-1 text-slate-400 hover:bg-white hover:text-slate-700 sm:inline-flex"
+                        className="hidden rounded-md p-2 text-slate-500 hover:bg-white hover:text-slate-700 sm:inline-flex"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>

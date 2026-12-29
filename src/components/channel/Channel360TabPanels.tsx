@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Select } from 'antd';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   Award,
   Briefcase,
@@ -101,6 +102,7 @@ export const ChannelMainInfoPanel: React.FC<MainInfoPanelProps> = ({
     setCtDept('业务部');
     setCtPhone('');
     setCtEmail('');
+    setCtRole('业务对接');
   }, [p.id]);
 
   const handleAddContact = async () => {
@@ -120,6 +122,8 @@ export const ChannelMainInfoPanel: React.FC<MainInfoPanelProps> = ({
       setCtTitle('');
       setCtPhone('');
       setCtEmail('');
+      setCtDept('业务部');
+      setCtRole('业务对接');
       setAddingContact(false);
       onToast('已新增渠道联系人', 'success');
       onReload?.();
@@ -131,15 +135,16 @@ export const ChannelMainInfoPanel: React.FC<MainInfoPanelProps> = ({
   };
   return (
     <div className="space-y-3 text-xs">
-      <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E8F0] bg-white p-1.5">
+      <div className="flex overflow-x-auto sm:flex-wrap items-center gap-1 rounded-xl border border-[#E2E8F0] bg-white p-1.5">
         {MAIN_SUB_TABS.map((t) => {
           const active = subTab === t.key;
           return (
             <button
               key={t.key}
               type="button"
+              aria-pressed={active}
               onClick={() => onSubTabChange(t.key)}
-              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition ${
+              className={`inline-flex min-h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition ${
                 active
                   ? 'bg-[#EEF3FF] font-semibold text-[#2356D8]'
                   : 'text-slate-600 hover:bg-[#F7F9FC] hover:text-slate-900'
@@ -241,6 +246,7 @@ export const ChannelMainInfoPanel: React.FC<MainInfoPanelProps> = ({
                 <div key={sec.key}>
                   <button
                     type="button"
+                    aria-expanded={open}
                     onClick={() => setProfileSection(open ? 'none' : sec.key)}
                     className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left transition hover:bg-[#FAFBFD]"
                   >
@@ -252,28 +258,38 @@ export const ChannelMainInfoPanel: React.FC<MainInfoPanelProps> = ({
                       )}
                       <span className="font-semibold text-slate-800">{sec.title}</span>
                     </div>
-                    <span className="truncate text-[11px] text-slate-400">{sec.summary}</span>
+                    <span className="min-w-0 truncate text-[11px] text-slate-500" title={sec.summary}>{sec.summary}</span>
                   </button>
-                  {open && (
-                    <div className="grid grid-cols-2 gap-3 border-t border-[#EDF2F7] bg-[#FAFBFD] px-4 py-3 sm:grid-cols-4">
-                      {sec.rows.map(([rk, rv]) => (
-                        <div key={rk}>
-                          <div className="text-[10.5px] text-slate-400">{rk}</div>
-                          {rv === '__BRANDS__' ? (
-                            <div className="mt-1 flex flex-wrap gap-1">
-                              {p.brands.length > 0 ? (
-                                p.brands.map((b) => <VendorLogo key={b} brand={b} size="xs" variant="pill" />)
+                  <AnimatePresence initial={false}>
+                    {open && (
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                        className="overflow-hidden"
+                      >
+                        <div className="grid grid-cols-2 gap-3 border-t border-[#EDF2F7] bg-[#FAFBFD] px-4 py-3 sm:grid-cols-4">
+                          {sec.rows.map(([rk, rv]) => (
+                            <div key={rk}>
+                              <div className="text-[10.5px] text-slate-400">{rk}</div>
+                              {rv === '__BRANDS__' ? (
+                                <div className="mt-1 flex flex-wrap gap-1">
+                                  {p.brands.length > 0 ? (
+                                    p.brands.map((b) => <VendorLogo key={b} brand={b} size="xs" variant="pill" />)
+                                  ) : (
+                                    <span className="font-medium text-slate-500">-</span>
+                                  )}
+                                </div>
                               ) : (
-                                <span className="font-medium text-slate-500">-</span>
+                                <div className="mt-0.5 font-medium tabular-nums text-slate-800">{rv}</div>
                               )}
                             </div>
-                          ) : (
-                            <div className="mt-0.5 font-medium tabular-nums text-slate-800">{rv}</div>
-                          )}
+                          ))}
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               );
             })}
@@ -327,7 +343,7 @@ export const ChannelMainInfoPanel: React.FC<MainInfoPanelProps> = ({
                   {detail.contacts.length}
                 </span>
               </div>
-              <button type="button" onClick={() => setAddingContact((v) => !v)} className="oa-btn-brand h-7 px-2.5 text-xs">
+              <button type="button" aria-expanded={addingContact} disabled={savingContact} onClick={() => setAddingContact((v) => !v)} className="oa-btn-brand h-7 px-2.5 text-xs">
                 <Plus className="h-3.5 w-3.5" />
                 {addingContact ? '收起表单' : '新增联系人'}
               </button>
@@ -336,18 +352,20 @@ export const ChannelMainInfoPanel: React.FC<MainInfoPanelProps> = ({
           {addingContact && (
             <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[#C7D8FE] bg-white p-3.5 sm:grid-cols-3">
               <input
+                aria-label="联系人姓名" autoFocus
                 value={ctName}
                 onChange={(e) => setCtName(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && ctName.trim() && void handleAddContact()}
+                onKeyDown={(e) => { if (!e.nativeEvent.isComposing && e.key === 'Enter' && ctName.trim()) void handleAddContact(); }}
                 placeholder="姓名 *"
                 className="oa-input h-8"
               />
-              <input value={ctTitle} onChange={(e) => setCtTitle(e.target.value)} placeholder="职务，如销售总监" className="oa-input h-8" />
-              <input value={ctDept} onChange={(e) => setCtDept(e.target.value)} placeholder="部门" className="oa-input h-8" />
-              <input value={ctPhone} onChange={(e) => setCtPhone(e.target.value)} placeholder="手机号" className="oa-input h-8 font-mono" />
-              <input value={ctEmail} onChange={(e) => setCtEmail(e.target.value)} placeholder="邮箱" className="oa-input h-8" />
+              <input aria-label="职务" value={ctTitle} onChange={(e) => setCtTitle(e.target.value)} placeholder="职务，如销售总监" className="oa-input h-8" />
+              <input aria-label="部门" value={ctDept} onChange={(e) => setCtDept(e.target.value)} placeholder="部门" className="oa-input h-8" />
+              <input aria-label="手机号" inputMode="tel" value={ctPhone} onChange={(e) => setCtPhone(e.target.value)} placeholder="手机号" className="oa-input h-8 font-mono" />
+              <input aria-label="邮箱" inputMode="email" value={ctEmail} onChange={(e) => setCtEmail(e.target.value)} placeholder="邮箱" className="oa-input h-8" />
               <div className="flex items-center gap-1.5">
                 <Select
+                  aria-label="角色定位"
                   size="small"
                   value={ctRole}
                   onChange={setCtRole}
@@ -377,10 +395,10 @@ export const ChannelMainInfoPanel: React.FC<MainInfoPanelProps> = ({
             {detail.contacts.length === 0 ? (
               <EmptyState title="暂无渠道联系人" />
             ) : (
-              <table className="w-full border-collapse text-left">
+              <table className="w-full min-w-[560px] border-collapse text-left">
                 <thead>
                   <tr className="border-b border-[#EDF2F7] bg-[#FAFBFD] text-[11px] text-slate-500">
-                    <th className="px-3.5 py-2.5">姓名</th>
+                    <th className="sticky left-0 bg-[#F8FAFC] px-3.5 py-2.5">姓名</th>
                     <th className="px-3 py-2.5">职务 / 部门</th>
                     <th className="px-3 py-2.5">角色定位</th>
                     <th className="px-3 py-2.5">联系电话</th>
@@ -390,7 +408,7 @@ export const ChannelMainInfoPanel: React.FC<MainInfoPanelProps> = ({
                 <tbody className="divide-y divide-[#EDF2F7]">
                   {detail.contacts.map((ct) => (
                     <tr key={ct.id}>
-                      <td className="px-3.5 py-2.5 font-semibold text-slate-900">
+                      <td className="sticky left-0 bg-white px-3.5 py-2.5 font-semibold text-slate-900">
                         {ct.name}
                         {ct.isPrimary && (
                           <span className="ml-1.5 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] text-[#2356D8]">主联系人</span>
@@ -401,7 +419,7 @@ export const ChannelMainInfoPanel: React.FC<MainInfoPanelProps> = ({
                       <td className="px-3 py-2.5 font-mono tabular-nums text-slate-700">
                         {canUnmaskPhone ? ct.phone : maskPhone(ct.phone, false)}
                       </td>
-                      <td className="px-3 py-2.5 text-slate-500">{ct.email}</td>
+                      <td className="px-3 py-2.5 break-all text-slate-500">{ct.email}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -471,9 +489,9 @@ export const ChannelMainInfoPanel: React.FC<MainInfoPanelProps> = ({
                 <div key={q} className="rounded-lg bg-[#F7F9FC] p-3">
                   <div className="flex items-center justify-between text-[11px] text-slate-500">
                     <span className="font-semibold text-slate-800">{new Date().getFullYear()} {q}</span>
-                    <span className="font-bold text-[#2356D8]">{rate}%</span>
+                    <span className="font-semibold text-[#2356D8]">{tgt > 0 ? `${rate}%` : '未定标'}</span>
                   </div>
-                  <div className="mt-1 text-[13px] font-bold text-slate-900">
+                  <div className="mt-1 break-words text-[13px] font-bold text-slate-900">
                     ¥{act} <span className="text-[11px] font-normal text-slate-400">/ {tgt}万</span>
                   </div>
                 </div>
@@ -483,11 +501,11 @@ export const ChannelMainInfoPanel: React.FC<MainInfoPanelProps> = ({
           <div className="grid grid-cols-1 gap-3 border-t border-[#EDF2F7] pt-3 sm:grid-cols-2">
             <div>
               <div className="text-[11px] text-slate-400">年度发展目标</div>
-              <div className="mt-1 text-slate-700">{p.devGoalNote || '-'}</div>
+              <div className="mt-1 whitespace-pre-wrap break-words text-slate-700">{p.devGoalNote || '-'}</div>
             </div>
             <div>
               <div className="text-[11px] text-slate-400">阶段工作计划</div>
-              <div className="mt-1 text-slate-700">{p.workPlanNote || '-'}</div>
+              <div className="mt-1 whitespace-pre-wrap break-words text-slate-700">{p.workPlanNote || '-'}</div>
             </div>
           </div>
         </div>

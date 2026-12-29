@@ -61,7 +61,9 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
-          setLoadError(err instanceof Error ? err.message : '加载总代销售看板数据失败');
+          setData(null);
+          setDetailKind(null);
+          setLoadError('总代业绩加载失败');
         }
       })
       .finally(() => {
@@ -214,9 +216,16 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
   const summary = data?.summary;
   const maxChannelAmt = Math.max(1, ...(data?.top10Channels || []).map((c) => c.amount));
   const maxLineAmt = Math.max(1, ...(data?.top10ProductLines || []).map((l) => l.amount));
+const detailRows = {
+  channels: data?.top10Channels,
+  lines: data?.top10ProductLines,
+  regions: data?.byRegion,
+  teams: data?.byTeam,
+  persons: data?.byPerson,
+};
 
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-3.5" aria-busy={loading}>
       {/* 顶部 8 维联动筛选条 */}
       <ConfigProvider
         theme={
@@ -235,7 +244,7 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
         }
       >
         <div className={`${cardCls} px-3.5 py-2.5`}>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap max-sm:[&>.ant-select]:!w-full">
             <Select
               size="small"
               aria-label="年份"
@@ -321,7 +330,7 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
                 label: s === '全部' ? '合作阶段' : s,
               }))}
             />
-            <div className="ml-auto flex items-center gap-2">
+            <div className="col-span-2 ml-auto flex items-center gap-2">
               {loading && (
                 <RefreshCw
                   className={`h-3.5 w-3.5 animate-spin ${darkMode ? 'text-[#93B4FD]' : 'text-[#2356D8]'}`}
@@ -348,6 +357,7 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
 
       {loadError && (
         <div
+          role="alert"
           className={`flex items-center justify-between rounded-xl border px-4 py-2.5 text-xs ${
             darkMode
               ? 'border-rose-500/40 bg-rose-950/50 text-rose-200'
@@ -371,6 +381,8 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
       )}
 
       {/* 销售目标 / 实际完成 / 实际完成率 三大主卡 */}
+      {loading && !data && <div role="status" className={`py-10 text-center text-sm ${subTextCls}`}>正在读取业绩…</div>}
+      {data && !loadError && <>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <div className={`${cardCls} p-4`}>
           <div className="flex items-center justify-between text-xs">
@@ -440,8 +452,11 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
               </span>
               <button
                 type="button"
+                aria-label="查看渠道业绩明细"
+                aria-haspopup="dialog"
+                disabled={loading}
                 onClick={() => setDetailKind('channels')}
-                className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#2356D8] hover:underline"
+                className={`inline-flex min-h-7 items-center gap-0.5 text-xs font-semibold hover:underline disabled:opacity-50 ${darkMode ? 'text-sky-300' : 'text-brand-500'}`}
               >
                 <span>更多</span>
                 <ChevronRight className="h-3 w-3" />
@@ -493,8 +508,11 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
               </span>
               <button
                 type="button"
+                aria-label="查看产品线业绩明细"
+                aria-haspopup="dialog"
+                disabled={loading}
                 onClick={() => setDetailKind('lines')}
-                className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#2356D8] hover:underline"
+                className={`inline-flex min-h-7 items-center gap-0.5 text-xs font-semibold hover:underline disabled:opacity-50 ${darkMode ? 'text-sky-300' : 'text-brand-500'}`}
               >
                 <span>更多</span>
                 <ChevronRight className="h-3 w-3" />
@@ -544,7 +562,7 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
           <div className={`${cardCls} p-3.5`}>
             <div className="mb-1 flex items-center justify-between text-xs font-semibold">
               <span>营销商机金额区间分布</span>
-              <span className={`text-[10.5px] font-normal ${subTextCls}`}>跟进中 vs 已成交</span>
+              <span className={`text-[10.5px] font-normal ${subTextCls}`}>跟进中 / 已成交</span>
             </div>
             <EChart option={bucketOption} height={175} />
           </div>
@@ -568,8 +586,11 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
               </span>
               <button
                 type="button"
+                aria-label="查看区域业绩明细"
+                aria-haspopup="dialog"
+                disabled={loading}
                 onClick={() => setDetailKind('regions')}
-                className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#2356D8] hover:underline"
+                className={`inline-flex min-h-7 items-center gap-0.5 text-xs font-semibold hover:underline disabled:opacity-50 ${darkMode ? 'text-sky-300' : 'text-brand-500'}`}
               >
                 <span>更多</span>
                 <ChevronRight className="h-3 w-3" />
@@ -621,8 +642,11 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
               </span>
               <button
                 type="button"
+                aria-label="查看团队业绩明细"
+                aria-haspopup="dialog"
+                disabled={loading}
                 onClick={() => setDetailKind('teams')}
-                className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#2356D8] hover:underline"
+                className={`inline-flex min-h-7 items-center gap-0.5 text-xs font-semibold hover:underline disabled:opacity-50 ${darkMode ? 'text-sky-300' : 'text-brand-500'}`}
               >
                 <span>更多</span>
                 <ChevronRight className="h-3 w-3" />
@@ -657,8 +681,11 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
               </span>
               <button
                 type="button"
+                aria-label="查看个人业绩明细"
+                aria-haspopup="dialog"
+                disabled={loading}
                 onClick={() => setDetailKind('persons')}
-                className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#2356D8] hover:underline"
+                className={`inline-flex min-h-7 items-center gap-0.5 text-xs font-semibold hover:underline disabled:opacity-50 ${darkMode ? 'text-sky-300' : 'text-brand-500'}`}
               >
                 <span>更多</span>
                 <ChevronRight className="h-3 w-3" />
@@ -686,26 +713,21 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
           </div>
         </div>
       </div>
-
+</>}
       {/* 明细展开抽屉 */}
       <Drawer
         open={detailKind !== null}
         onClose={() => setDetailKind(null)}
         title={
-          detailKind === 'channels'
-            ? '渠道业绩完整排名'
-            : detailKind === 'lines'
-            ? '产品线销售完整明细'
-            : detailKind === 'regions'
-            ? '区域业绩明细'
-            : detailKind === 'teams'
-            ? '团队业绩排名明细'
-            : '个人业绩排名明细'
+          detailKind === 'channels' ? '渠道业绩 TOP 10'
+            : detailKind === 'lines' ? '产品线业绩 TOP 10'
+            : detailKind === 'regions' ? '区域业绩明细'
+            : detailKind === 'teams' ? '团队业绩排名' : '个人业绩排名'
         }
         widthClass="max-w-2xl"
       >
-        <div className="overflow-x-auto">
-          <table className="oa-table w-full text-xs">
+        <div role="region" aria-label="业绩明细" tabIndex={0} className="overflow-x-auto rounded-lg bg-white focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500">
+          <table className="oa-table min-w-[540px] text-xs text-slate-700 [&_tr>:nth-child(2)]:sticky [&_tr>:nth-child(2)]:left-0 [&_tr>:nth-child(2)]:bg-white">
             <thead>
               <tr>
                 <th className="py-2 pl-3 pr-2">#</th>
@@ -716,13 +738,10 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
               </tr>
             </thead>
             <tbody>
-              {detailKind === 'channels' &&
-                ((data?.top10Channels || []).length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-8 text-center text-slate-400">暂无渠道业绩数据</td>
-                  </tr>
-                ) : (
-                  (data?.top10Channels || []).map((c, i) => (
+              {detailKind && !detailRows[detailKind]?.length && (
+                <tr><td colSpan={5} className="py-8 text-center text-slate-500">暂无匹配的业绩记录</td></tr>
+              )}
+              {detailKind === 'channels' && (data?.top10Channels || []).map((c, i) => (
                     <tr key={c.id} className="oa-row">
                       <td className="py-2 pl-3 pr-2 font-mono text-slate-400">{i + 1}</td>
                       <td className="px-2 py-2 font-semibold text-slate-900">{c.name}</td>
@@ -736,7 +755,7 @@ export const DistributorSalesScreenPanel: React.FC<DistributorSalesScreenPanelPr
                       <td className="py-2 pl-2 pr-3 text-right font-semibold tabular-nums text-[#0F8A5F]">{c.completionPct}%</td>
                     </tr>
                   ))
-                ))}
+                }
               {detailKind === 'lines' &&
                 (data?.top10ProductLines || []).map((l, i) => (
                   <tr key={l.line} className="oa-row">

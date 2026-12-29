@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { copyText } from '@/utils/copyText';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -20,6 +21,7 @@ import type {
   CommandScreenSnapshot,
 } from '@/services/api/commandScreen.api';
 import {
+  useScreenDialog,
   SCREEN_EASE,
   ScreenButton,
   formatWan,
@@ -55,6 +57,7 @@ export const AiBriefDrawer: React.FC<AiBriefDrawerProps> = ({
 }) => {
   const { darkMode } = tokens;
   const {
+    pushToast,
     user,
     tasks,
     customers,
@@ -73,6 +76,20 @@ export const AiBriefDrawer: React.FC<AiBriefDrawerProps> = ({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiNotice, setAiNotice] = useState<string>('');
   const [copied, setCopied] = useState(false);
+const dialogRef = useScreenDialog<HTMLElement>(open);
+const requestId = useRef(0);
+const copyTimer = useRef<number | null>(null);
+useEffect(() => {
+  setAiLoading(false);
+  setAiNotice('');
+  setAiNarrative('');
+  setAiSource('');
+  setCopied(false);
+  return () => {
+    requestId.current++;
+    if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+  };
+}, [open, snap.activeRegion, snap.year, snap.period]);
 
   // 基于当前大屏真实快照生成的确定性结构化研判（零编造数字，每条附可点击数据锚点）
   const structured = useMemo(() => {
@@ -217,6 +234,8 @@ export const AiBriefDrawer: React.FC<AiBriefDrawerProps> = ({
   }, [onClose, onDrilldown, onSwitchScene, snap]);
 
   const runDeepAnalysis = async () => {
+    if (aiLoading) return;
+    const id = ++requestId.current;
     setAiLoading(true);
     setAiNotice('');
     try {
@@ -244,7 +263,7 @@ export const AiBriefDrawer: React.FC<AiBriefDrawerProps> = ({
               : '现金回款节奏正常，建议继续紧盯重点在途交付验收。'
           }`
         );
-        setAiSource('实时指标研判引擎');
+        setAiSource('经营指标');
         return;
       }
 
@@ -269,12 +288,13 @@ export const AiBriefDrawer: React.FC<AiBriefDrawerProps> = ({
         },
         llm: aiPlatformConfig.llm,
       });
+      if (requestId.current !== id) return;
       setAiNarrative(res.data.content);
       setAiSource(res.data.sourceTag || 'AI 网关');
     } catch {
-      setAiNotice('大模型暂未连接，下方已自动呈现基于实时指标的结构化诊断。');
+      if (requestId.current === id) setAiNotice('研判暂不可用，请稍后重试');
     } finally {
-      setAiLoading(false);
+      if (requestId.current === id) setAiLoading(false);
     }
   };
 
@@ -299,19 +319,14 @@ export const AiBriefDrawer: React.FC<AiBriefDrawerProps> = ({
     }
     const text = lines.join('\n');
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
+      setCopied(true);
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
+      setCopied(false);
+      pushToast('复制失败，请手动复制速报', 'warning');
     }
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
   };
 
   return (
@@ -327,6 +342,11 @@ export const AiBriefDrawer: React.FC<AiBriefDrawerProps> = ({
             className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[2px]"
           />
           <motion.aside
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="AI 经营速报"
+            tabIndex={-1}
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
@@ -355,7 +375,7 @@ export const AiBriefDrawer: React.FC<AiBriefDrawerProps> = ({
                   size="sm"
                   darkMode={darkMode}
                   onClick={handleCopyBrief}
-                  title="复制 Markdown 速报，可直接粘贴至企微/钉钉群"
+                  title="复制经营速报"
                 >
                   <AnimatePresence mode="wait" initial={false}>
                     <motion.span

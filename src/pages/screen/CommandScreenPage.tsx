@@ -42,6 +42,7 @@ import { FocusZoomModal } from './components/FocusZoomModal';
 import {
   GlowDot,
   SCREEN_EASE,
+  useScreenDialog,
   ScreenButton,
   ScreenTooltip,
   getScreenTokens,
@@ -85,6 +86,7 @@ const ScreenSelect: React.FC<{
   const [open, setOpen] = useState(false);
   const [hoveredOpt, setHoveredOpt] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const current = options.find((o) => o.value === value) || options[0];
 
   useEffect(() => {
@@ -94,21 +96,42 @@ const ScreenSelect: React.FC<{
         setOpen(false);
       }
     };
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
     document.addEventListener('mousedown', onOutside);
-    window.addEventListener('keydown', onEsc);
     return () => {
       document.removeEventListener('mousedown', onOutside);
-      window.removeEventListener('keydown', onEsc);
     };
   }, [open]);
 
   return (
-    <div ref={rootRef} className={`relative shrink-0 ${className}`}>
+    <div
+      ref={rootRef}
+      className={`relative shrink-0 ${className}`}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && open) {
+          e.stopPropagation();
+          setOpen(false);
+          triggerRef.current?.focus();
+        }
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        e.preventDefault();
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        if (!open) setOpen(true);
+        window.requestAnimationFrame(() => {
+          const items = Array.from(rootRef.current?.querySelectorAll<HTMLButtonElement>('[data-screen-option]') ?? []);
+          if (!items.length) return;
+          const index = items.findIndex((item) => item === document.activeElement);
+          const next = index === -1 ? Math.max(0, options.findIndex((opt) => opt.value === value)) : (index + step + items.length) % items.length;
+          items[next]?.focus();
+        });
+      }}
+    >
       <motion.button
         type="button"
+        ref={triggerRef}
+        title={current?.label}
         aria-label={label}
         aria-expanded={open}
         whileTap={{ scale: 0.96 }}
@@ -138,7 +161,7 @@ const ScreenSelect: React.FC<{
             exit={{ opacity: 0, y: -4, scale: 0.97 }}
             transition={{ duration: 0.16, ease: SCREEN_EASE }}
             onMouseLeave={() => setHoveredOpt(null)}
-            className={`absolute right-0 top-full z-50 mt-2 min-w-[126px] overflow-hidden rounded-xl border p-1 shadow-[0_18px_48px_rgba(0,0,0,0.58)] backdrop-blur-2xl ${
+            className={`absolute left-0 top-full z-50 mt-2 max-h-[55dvh] min-w-[126px] overflow-y-auto md:left-auto md:right-0 rounded-xl border p-1 shadow-[0_18px_48px_rgba(0,0,0,0.58)] backdrop-blur-2xl ${
               darkMode
                 ? 'border-white/[0.14] bg-[#071226]/95 text-slate-100'
                 : 'border-[#DCE3EE] bg-white/95 text-slate-800 shadow-[0_12px_30px_rgba(15,23,42,0.12)]'
@@ -151,10 +174,14 @@ const ScreenSelect: React.FC<{
                 <button
                   key={opt.value}
                   type="button"
+                  data-screen-option
+                  aria-pressed={selected}
+                  onFocus={() => setHoveredOpt(opt.value)}
                   onMouseEnter={() => setHoveredOpt(opt.value)}
                   onClick={() => {
                     onChange(opt.value);
                     setOpen(false);
+                    triggerRef.current?.focus();
                   }}
                   className={`relative flex w-full items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium transition-colors ${
                     selected
@@ -202,6 +229,7 @@ export const CommandScreenPage: React.FC = () => {
     liveEvents,
     todoCount,
     isFeatureEnabled,
+    pushToast,
   } = useOAStore();
 
   const currentYear = useMemo(() => new Date().getFullYear(), []);
@@ -240,6 +268,7 @@ export const CommandScreenPage: React.FC = () => {
   const [focusId, setFocusId] = useState<FocusWidgetId | null>(null);
   const [aiBriefOpen, setAiBriefOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const shortcutsRef = useScreenDialog<HTMLDivElement>(shortcutsOpen);
   const [livePopoverOpen, setLivePopoverOpen] = useState(false);
   const [hoveredScene, setHoveredScene] = useState<CommandScreenScene | null>(null);
   const [hoveredUtil, setHoveredUtil] = useState<string | null>(null);
@@ -306,7 +335,7 @@ export const CommandScreenPage: React.FC = () => {
 
   // 展厅自动轮巡（30s 切换视窗；打开抽屉/放大浮层时自动暂停）
   useEffect(() => {
-    if (!playlistOn || overlayOpen) {
+    if (!playlistOn || overlayOpen || livePopoverOpen) {
       if (!playlistOn) setPlaylistProgress(0);
       return;
     }
@@ -314,10 +343,12 @@ export const CommandScreenPage: React.FC = () => {
     const totalSteps = (PLAYLIST_INTERVAL_SEC * 1000) / stepMs;
     let ticks = 0;
     const timer = window.setInterval(() => {
+      if (document.hidden || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       ticks += 1;
       if (ticks >= totalSteps) {
         ticks = 0;
         setPlaylistProgress(0);
+        setSceneDir(1);
         setScene((prev) => {
           const idx = SCENES.findIndex((s) => s.key === prev);
           return SCENES[(idx + 1) % SCENES.length].key;
@@ -327,7 +358,7 @@ export const CommandScreenPage: React.FC = () => {
       }
     }, stepMs);
     return () => window.clearInterval(timer);
-  }, [playlistOn, overlayOpen, scene]);
+  }, [playlistOn, overlayOpen, scene, livePopoverOpen]);
 
   useEffect(() => {
     const onFsChange = () => setIsFs(Boolean(document.fullscreenElement));
@@ -335,18 +366,22 @@ export const CommandScreenPage: React.FC = () => {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  const toggleFullscreen = useCallback(() => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else if (document.fullscreenEnabled) await document.documentElement.requestFullscreen();
+      else pushToast('当前浏览器不支持全屏', 'info');
+    } catch {
+      pushToast('全屏切换失败，请重试', 'warning');
     }
-  }, []);
+  }, [pushToast]);
 
   // 快捷键指挥：1/2/3 切视窗 · F 全屏 · L 深浅模式 · P 轮巡 · A 速报 · ? 帮助 · Space 暂停/恢复 · Esc 关闭浮层
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.repeat) return;
       const target = e.target as HTMLElement | null;
+      if (!overlayOpen && document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       if (
         target &&
         (target.tagName === 'INPUT' ||
@@ -365,6 +400,11 @@ export const CommandScreenPage: React.FC = () => {
         else if (aiBriefOpen) setAiBriefOpen(false);
         return;
       }
+      if (aiBriefOpen && e.key.toLowerCase() === 'a') {
+        setAiBriefOpen(false);
+        return;
+      }
+      if (overlayOpen && !shortcutsOpen) return;
       if (e.key === '?') {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
@@ -380,6 +420,7 @@ export const CommandScreenPage: React.FC = () => {
       else if (e.key === 'a' || e.key === 'A') setAiBriefOpen((v) => !v);
       else if (e.key === 'r' || e.key === 'R') triggerRefresh();
       else if (e.key === ' ') {
+        if (target?.closest('button, a, [role="button"]')) return;
         e.preventDefault();
         toggleLive();
       }
@@ -470,7 +511,17 @@ export const CommandScreenPage: React.FC = () => {
     return () => ac.abort();
   }, [scope, pollTick]);
 
-  const snap = API_MODE === 'remote' ? (result?.scope === scope ? result.snapshot : null) : localSnapshot;
+  const snapshot = API_MODE === 'remote' ? (result?.scope === scope ? result.snapshot : null) : localSnapshot;
+  const channelEnabled = isFeatureEnabled('basics.channel') && !!snapshot?.channelEnabled;
+  const snap = useMemo(() => {
+    if (!snapshot || channelEnabled) return snapshot;
+    return {
+      ...snapshot,
+      channelEnabled: false,
+      riskAlerts: snapshot.riskAlerts.filter((item) => item.module !== 'channel'),
+      visibleEvents: snapshot.visibleEvents.filter((item) => item.tag !== '渠道'),
+    };
+  }, [snapshot, channelEnabled]);
   if (!snap) {
     return (
       <main className={`flex min-h-[100dvh] flex-col items-center justify-center gap-4 ${darkMode ? 'cockpit-canvas-dark text-slate-100' : 'cockpit-canvas-light text-slate-900'}`}>
@@ -481,7 +532,7 @@ export const CommandScreenPage: React.FC = () => {
         {remoteError && (
           <div className="flex gap-3">
             <button type="button" className="text-sm" onClick={() => navigate('/application/synergy/enterprisePortal')}>返回企业门户</button>
-            <button type="button" className="oa-btn-brand" onClick={triggerRefresh}>重新加载</button>
+            <button type="button" className="oa-btn-brand" disabled={loadingRemote} onClick={triggerRefresh}>重新加载</button>
           </div>
         )}
       </main>
@@ -566,9 +617,14 @@ export const CommandScreenPage: React.FC = () => {
                 经营大屏
               </span>
             </div>
-            <span className="inline-flex shrink-0 xl:hidden" title={liveOn ? '实时运行中' : '已暂停'}>
+            <button
+              type="button"
+              onClick={toggleLive}
+              aria-label={liveOn ? '暂停实时刷新' : '恢复实时刷新'}
+              className="inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-lg focus-visible:ring-2 focus-visible:ring-sky-400 xl:hidden"
+            >
               <GlowDot tone={liveOn ? 'emerald' : 'amber'} pulse={liveOn} />
-            </span>
+            </button>
             <div ref={liveRef} className="relative hidden shrink-0 xl:block">
               <motion.button
                 type="button"
@@ -631,7 +687,7 @@ export const CommandScreenPage: React.FC = () => {
                       </div>
                       <div className="flex items-center justify-between">
                         <span className={tokens.mutedTextClass}>自动轮询</span>
-                        <span className="tabular-nums">{liveOn ? '每 45 秒静默更新' : '已暂停'}</span>
+                        <span className="tabular-nums">{!liveOn ? '已暂停' : API_MODE === 'remote' ? '每 45 秒' : '实时更新'}</span>
                       </div>
                     </div>
                     <div className="mt-3 flex items-center gap-2">
@@ -642,7 +698,7 @@ export const CommandScreenPage: React.FC = () => {
                         onClick={toggleLive}
                         className="flex-1"
                       >
-                        {liveOn ? '暂停节拍' : '恢复实时'}
+                        {liveOn ? '暂停刷新' : '恢复刷新'}
                       </ScreenButton>
                       <ScreenButton
                         variant="primary"
@@ -699,6 +755,7 @@ export const CommandScreenPage: React.FC = () => {
                 type="button"
                 whileTap={{ scale: 0.97 }}
                 onMouseEnter={() => setHoveredScene(item.key)}
+                aria-pressed={active}
                 onClick={() => switchScene(item.key)}
                 className={`group/tab relative inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[9px] px-2.5 text-[11.5px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 lg:px-3 lg:text-[12px] ${
                   active
@@ -814,6 +871,7 @@ export const CommandScreenPage: React.FC = () => {
                 whileTap={{ scale: 0.94 }}
                 onMouseEnter={() => setHoveredUtil('playlist')}
                 onClick={() => setPlaylistOn((v) => !v)}
+                aria-label={playlistOn ? '关闭场景轮播' : '开启场景轮播'}
                 aria-pressed={playlistOn}
                 className={`relative hidden h-7 items-center gap-1.5 whitespace-nowrap rounded-[8px] px-2 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 lg:inline-flex ${
                   playlistOn
@@ -846,6 +904,7 @@ export const CommandScreenPage: React.FC = () => {
                 type="button"
                 whileTap={{ scale: 0.92 }}
                 onMouseEnter={() => setHoveredUtil('refresh')}
+                disabled={loadingRemote}
                 onClick={triggerRefresh}
                 aria-label="立即刷新数据"
                 className={`relative hidden h-7 w-7 items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 lg:inline-flex ${
@@ -874,6 +933,8 @@ export const CommandScreenPage: React.FC = () => {
                 type="button"
                 whileTap={{ scale: 0.94 }}
                 onMouseEnter={() => setHoveredUtil('theme')}
+                onMouseDown={(e) => e.preventDefault()}
+                aria-pressed={!darkMode}
                 onClick={() => setDarkMode((v) => !v)}
                 aria-label="切换深浅色主题"
                 className={`relative inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[8px] px-1.5 sm:px-2 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
@@ -1000,6 +1061,7 @@ export const CommandScreenPage: React.FC = () => {
                 key={item.key}
                 type="button"
                 whileTap={{ scale: 0.97 }}
+                aria-pressed={active}
                 onClick={() => switchScene(item.key)}
                 className={`relative inline-flex min-h-[34px] items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-2 text-xs font-semibold transition-colors ${
                   active
@@ -1047,11 +1109,12 @@ export const CommandScreenPage: React.FC = () => {
             />
           </div>
           <div className="flex items-center gap-2">
-            <span className={`font-mono text-[11px] tabular-nums ${tokens.mutedTextClass}`}>
+            <span className={`hidden font-mono text-[11px] tabular-nums min-[380px]:inline ${tokens.mutedTextClass}`}>
               {nowText.slice(11)}
             </span>
             <button
               type="button"
+              disabled={loadingRemote}
               onClick={triggerRefresh}
               aria-label="立即刷新数据"
               className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition ${
@@ -1113,6 +1176,7 @@ export const CommandScreenPage: React.FC = () => {
       {/* 右侧原位下钻抽屉 */}
       <DrilldownDrawer
         payload={drilldown}
+        channelEnabled={channelEnabled}
         tokens={tokens}
         onClose={() => setDrilldown(null)}
         onNavigate={(path) => navigate(path)}
@@ -1149,12 +1213,17 @@ export const CommandScreenPage: React.FC = () => {
             className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
           >
             <motion.div
+              ref={shortcutsRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="大屏快捷键速查"
+              tabIndex={-1}
               initial={{ opacity: 0, scale: 0.95, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 8 }}
               transition={{ duration: 0.2, ease: SCREEN_EASE }}
               onClick={(e) => e.stopPropagation()}
-              className={`w-full max-w-[460px] rounded-2xl border p-5 shadow-[0_24px_60px_rgba(0,0,0,0.72)] backdrop-blur-2xl ${
+              className={`max-h-[90dvh] w-full max-w-[460px] overflow-y-auto rounded-2xl outline-none border p-5 shadow-[0_24px_60px_rgba(0,0,0,0.72)] backdrop-blur-2xl ${
                 darkMode
                   ? 'border-white/[0.14] bg-[#061022]/95 text-slate-100'
                   : 'border-[#DCE3EE] bg-white text-slate-900'

@@ -224,7 +224,9 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
         ctrl.signal
       )
       .then((b) => {
-        if (!ctrl.signal.aborted) setOpsBoard(b);
+        if (ctrl.signal.aborted) return;
+        setBoardFailed(b.source === 'fallback');
+        setOpsBoard(b);
       })
       .catch((err) => {
         if (!ctrl.signal.aborted) {
@@ -270,7 +272,9 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
         ctrl.signal
       )
       .then((res) => {
-        if (!ctrl.signal.aborted) setChannels(res.items);
+        if (ctrl.signal.aborted) return;
+        setListFailed(res.source === 'fallback');
+        setChannels(res.items);
       })
       .catch((err) => {
         if (!ctrl.signal.aborted) {
@@ -435,6 +439,12 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
 
   return (
     <PageShell className="[&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]">
+      {listFailed && channels.length > 0 && (
+        <div role="alert" className="flex items-center justify-center gap-2 bg-amber-50 p-2 text-xs text-amber-900">
+          渠道列表未能更新
+          <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={refreshAll}>重新加载</button>
+        </div>
+      )}
       {activeMode === 'operation' && boardFailed && (
         <div role="alert" className="flex items-center justify-center gap-2 bg-amber-50 p-2 text-xs text-amber-900">
           渠道经营数据更新失败
@@ -708,7 +718,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
               <tbody className="max-md:block divide-y divide-[#EDF2F7]">
                 {loading ? (
                   <TableSkeletonRows cols={visibleColCount} rows={6} />
-                ) : listFailed ? (
+                ) : listFailed && !channels.length ? (
                   <TableEmptyState colSpan={visibleColCount} title="渠道列表加载失败" onReset={refreshAll} resetLabel="重新加载" />
                 ) : channels.length === 0 ? (
                   <TableEmptyState

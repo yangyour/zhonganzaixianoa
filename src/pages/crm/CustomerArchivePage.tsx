@@ -1089,6 +1089,7 @@ const CustomerArchiveContent: React.FC = () => {
                     size="small"
                     showSearch
                     optionFilterProp="label"
+                    aria-label="筛选部门" popupMatchSelectWidth={208} notFoundContent="未找到部门"
                     value={deptFilter}
                     onChange={(val) => {
                       setDeptFilter(val || '全部部门');
@@ -1108,6 +1109,7 @@ const CustomerArchiveContent: React.FC = () => {
                     size="small"
                     showSearch
                     optionFilterProp="label"
+                    aria-label="筛选负责人" popupMatchSelectWidth={208} notFoundContent="未找到负责人"
                     value={ownerFilter}
                     onChange={(val) => setOwnerFilter(val || '全部负责人')}
                     className="w-full"
@@ -1178,12 +1180,13 @@ const CustomerArchiveContent: React.FC = () => {
             size="small"
             showSearch
             optionFilterProp="label"
+            aria-label="筛选部门" popupMatchSelectWidth={208} notFoundContent="未找到部门"
             value={deptFilter}
             onChange={(val) => {
               setDeptFilter(val || '全部部门');
               setOwnerFilter('全部负责人');
             }}
-            className="w-[108px] shrink-0 xl:w-[110px]"
+            className="w-[112px] shrink-0 xl:w-[120px]" style={{ height: 32 }}
             options={deptSelectOptions}
             optionRender={(opt) => (
               <div className="flex items-center justify-between gap-2 text-xs">
@@ -1196,9 +1199,10 @@ const CustomerArchiveContent: React.FC = () => {
             size="small"
             showSearch
             optionFilterProp="label"
+            aria-label="筛选负责人" popupMatchSelectWidth={208} notFoundContent="未找到负责人"
             value={ownerFilter}
             onChange={(val) => setOwnerFilter(val || '全部负责人')}
-            className="w-[108px] shrink-0 xl:w-[110px]"
+            className="w-[112px] shrink-0 xl:w-[120px]" style={{ height: 32 }}
             options={ownerSelectOptions}
             optionRender={(opt) => (
               <div className="flex items-center justify-between gap-2 text-xs">

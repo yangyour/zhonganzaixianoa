@@ -331,6 +331,7 @@ export const AdminSystemPage: React.FC = () => {
   const [settings, setSettings] = useState<SystemSettingsState | null>(null);
   const savedSettings = useRef<SystemSettingsState | null>(null);
   const [settingsSaving, setSettingsSaving] = useState(false);
+  const [settingsError, setSettingsError] = useState(false);
   const [intTab, setIntTab] = useState<'storage' | 'preview' | 'mail' | 'notify'>('storage');
   const [testingChannel, setTestingChannel] = useState(false);
   const [newOrgSecret, setNewOrgSecret] = useState('');
@@ -356,6 +357,10 @@ export const AdminSystemPage: React.FC = () => {
   /* ------------------ 103 组全宽数据字典 ------------------ */
   const [dicts, setDicts] = useState<SystemDictionary[]>([]);
   const [dictLoading, setDictLoading] = useState(false);
+  const [dictFailed, setDictFailed] = useState(false);
+  const [creatingDict, setCreatingDict] = useState(false);
+  const [dictBusy, setDictBusy] = useState(false);
+  const [dictPage, setDictPage] = useState(1);
   const [dictDomain, setDictDomain] = useState<DictDomainKey>('all');
   const [dictCategory, setDictCategory] = useState<string | undefined>(undefined);
   const [dictKw, setDictKw] = useState('');
@@ -430,7 +435,9 @@ export const AdminSystemPage: React.FC = () => {
     try {
       const data = await listDictionaries();
       setDicts(data);
+      setDictFailed(false);
     } catch (e) {
+      setDictFailed(true);
       pushToast(e instanceof Error ? e.message : '加载字典失败', 'error');
     } finally {
       setDictLoading(false);
@@ -441,6 +448,7 @@ export const AdminSystemPage: React.FC = () => {
   const loadSettings = useCallback(async () => {
     const seq = ++settingsSeq.current;
     setSettings(null);
+    setSettingsError(false);
     try {
       const data = await getSystemSettings();
       if (seq !== settingsSeq.current) return;
@@ -448,6 +456,8 @@ export const AdminSystemPage: React.FC = () => {
       setSettings(data);
       setWatermarkEnabled(data.security.watermarkEnabled);
     } catch (e) {
+      if (seq !== settingsSeq.current) return;
+      setSettingsError(true);
       pushToast(e instanceof Error ? e.message : '加载系统配置失败', 'error');
     }
   }, [pushToast, setWatermarkEnabled]);
@@ -734,6 +744,17 @@ export const AdminSystemPage: React.FC = () => {
   );
 
   /* ------------------ 字典操作处理 ------------------ */
+  useEffect(() => {
+    setDictMobilePage(1);
+    setDictPage(1);
+  }, [dictKw, dictDomain, dictCategory]);
+
+  const clearDictFilters = () => {
+    setDictKw('');
+    setDictDomain('all');
+    setDictCategory(undefined);
+  };
+
   const openDictDrawer = useCallback((dict: SystemDictionary) => {
     setActiveDict(dict);
     setNewEntryCode('');
@@ -763,6 +784,7 @@ export const AdminSystemPage: React.FC = () => {
 
   const handleCreateDict = async () => {
     if (!ndCode.trim() || !ndName.trim()) {
+      document.getElementById(ndCode.trim() ? 'ndName' : 'ndCode')?.focus();
       pushToast('请填写字典编码与名称', 'warning');
       return;
     }
@@ -788,6 +810,8 @@ export const AdminSystemPage: React.FC = () => {
         };
       });
 
+    if (creatingDict) return;
+    setCreatingDict(true);
     try {
       const created = await createDictionary({
         code: ndCode.trim(),
@@ -805,15 +829,20 @@ export const AdminSystemPage: React.FC = () => {
       pushToast(`已创建字典「${created.name}」`, 'success');
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '创建字典失败', 'error');
+    } finally {
+      setCreatingDict(false);
     }
   };
 
   const handleAddDictEntry = async () => {
     if (!activeDict) return;
     if (!newEntryCode.trim() || !newEntryLabel.trim()) {
+      document.getElementById(newEntryCode.trim() ? 'newEntryLabel' : 'newEntryCode')?.focus();
       pushToast('请输入选项编码与显示名称', 'warning');
       return;
     }
+    if (dictBusy) return;
+    setDictBusy(true);
     try {
       const updated = await createDictionaryItem(activeDict.code, {
         code: newEntryCode.trim(),
@@ -825,9 +854,12 @@ export const AdminSystemPage: React.FC = () => {
       setNewEntryCode('');
       setNewEntryLabel('');
       setNewEntrySort(updated.entries.length + 1);
+      window.requestAnimationFrame(() => document.getElementById('newEntryCode')?.focus());
       pushToast('已添加字典项', 'success');
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '添加选项失败', 'error');
+    } finally {
+      setDictBusy(false);
     }
   };
 
@@ -844,6 +876,8 @@ export const AdminSystemPage: React.FC = () => {
       pushToast('编码与名称不能为空', 'warning');
       return;
     }
+    if (dictBusy) return;
+    setDictBusy(true);
     try {
       const updated = await updateDictionaryItem(activeDict.code, entryId, {
         code: editItemCode.trim(),
@@ -855,17 +889,23 @@ export const AdminSystemPage: React.FC = () => {
       pushToast('已更新字典项', 'success');
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '更新选项失败', 'error');
+    } finally {
+      setDictBusy(false);
     }
   };
 
   const handleToggleDictEntry = async (entry: DictEntryItem, enabled: boolean) => {
     if (!activeDict) return;
+    if (dictBusy) return;
+    setDictBusy(true);
     try {
       const updated = await updateDictionaryItem(activeDict.code, entry.id, { enabled });
       syncUpdatedDict(updated);
       pushToast(`${entry.label}已${enabled ? '启用' : '停用'}`, 'success');
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '更新状态失败', 'error');
+    } finally {
+      setDictBusy(false);
     }
   };
 
@@ -875,23 +915,31 @@ export const AdminSystemPage: React.FC = () => {
     if (targetIdx < 0 || targetIdx >= activeDict.entries.length) return;
     const current = activeDict.entries[index];
     const swap = activeDict.entries[targetIdx];
+    if (dictBusy) return;
+    setDictBusy(true);
     try {
       await updateDictionaryItem(activeDict.code, current.id, { sort: swap.sort });
       const updated = await updateDictionaryItem(activeDict.code, swap.id, { sort: current.sort });
       syncUpdatedDict(updated);
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '调整排序失败', 'error');
+    } finally {
+      setDictBusy(false);
     }
   };
 
   const handleDeleteDictEntry = async (entryId: string) => {
     if (!activeDict) return;
+    if (dictBusy) return;
+    setDictBusy(true);
     try {
       const updated = await deleteDictionaryItem(activeDict.code, entryId);
       syncUpdatedDict(updated);
       pushToast('已删除字典项', 'success');
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '删除失败', 'error');
+    } finally {
+      setDictBusy(false);
     }
   };
 
@@ -1245,7 +1293,7 @@ export const AdminSystemPage: React.FC = () => {
             <Switch
               size="small"
               checked={val === '有效'}
-              onChange={(checked) => void handleToggleDictStatus(rec, checked)}
+              aria-label={`启用字典 ${rec.name}`} onChange={(checked) => void handleToggleDictStatus(rec, checked)}
             />
           </span>
         ),
@@ -1933,14 +1981,23 @@ export const AdminSystemPage: React.FC = () => {
         {sub === 'ai-agents' && <AiAgentConfigPanel />}
 
         {/* 1. 常规设置 */}
-        {sub === 'common-setting' && !settings && <PageSkeleton variant="cards" />}
+        {(sub === 'common-setting' || sub === 'integration-setting') && !settings && (
+          settingsError ? (
+            <div role="alert" className="flex flex-col items-center gap-4 py-16 text-sm text-slate-600">
+              配置加载失败
+              <button type="button" className="oa-btn-ghost h-9 px-4 text-xs" onClick={() => void loadSettings()}>
+                <RefreshCw className="h-3.5 w-3.5" />重新加载
+              </button>
+            </div>
+          ) : <PageSkeleton variant="cards" />
+        )}
         {sub === 'common-setting' && settings && (
           <div>
             <FilterToolbar>
-              <div className="flex w-full flex-wrap items-center justify-between gap-2.5">
-                <div className="flex items-center gap-3">
-                  <StatusBadge value={settings.orgSync.syncEnabled ? '已启用' : '已停用'} />
-                  <span className="text-xs tabular-nums text-slate-400">
+              <div className="flex w-full items-center justify-between gap-2.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <StatusBadge className="shrink-0" value={settings.orgSync.syncEnabled ? '已启用' : '已停用'} />
+                  <span className="truncate text-xs tabular-nums text-slate-500" title={settings.orgSync.lastSyncAt || undefined}>
                     {settings.orgSync.lastSyncAt && `最近同步 ${settings.orgSync.lastSyncAt}`}
                   </span>
                 </div>
@@ -1964,6 +2021,7 @@ export const AdminSystemPage: React.FC = () => {
                     <label className="mb-1.5 block font-medium text-slate-600">主组织维护方式</label>
                     <Select
                       className="w-full"
+                      aria-label="主组织维护方式" disabled={settingsSaving}
                       value={settings.orgSync.mode}
                       onChange={(mode) =>
                         setSettings((prev) =>
@@ -1980,6 +2038,7 @@ export const AdminSystemPage: React.FC = () => {
                   <div>
                     <label className="mb-1.5 block font-medium text-slate-600">企业名称 *</label>
                     <input
+                      aria-label="企业名称" disabled={settingsSaving}
                       value={settings.orgSync.corpName}
                       onChange={(e) =>
                         setSettings((prev) =>
@@ -2004,6 +2063,7 @@ export const AdminSystemPage: React.FC = () => {
                       </button>
                     </label>
                     <input
+                      aria-label="企业标识" disabled={settingsSaving}
                       value={settings.orgSync.corpId}
                       onChange={(e) =>
                         setSettings((prev) =>
@@ -2020,7 +2080,7 @@ export const AdminSystemPage: React.FC = () => {
                       <span className="min-w-0 truncate">AppSecret（已脱敏 {settings.orgSync.appSecretMasked}）</span>
                       {!remote && <button
                         type="button"
-                        onClick={() => setShowOrgSecretInput((v) => !v)}
+                        aria-pressed={showOrgSecretInput} aria-label="显示或隐藏组织密钥" onClick={() => setShowOrgSecretInput((v) => !v)}
                         className="shrink-0 text-slate-400 hover:text-slate-800"
                         title={showOrgSecretInput ? '隐藏输入' : '查看新密钥输入'}
                       >
@@ -2029,6 +2089,7 @@ export const AdminSystemPage: React.FC = () => {
                     </label>
                     <input
                       type={showOrgSecretInput ? 'text' : 'password'}
+                      aria-label="组织同步密钥" disabled={settingsSaving}
                       value={newOrgSecret}
                       onChange={(e) => setNewOrgSecret(e.target.value)}
                       placeholder="留空保持当前密钥，输入新值即覆盖"
@@ -2039,6 +2100,7 @@ export const AdminSystemPage: React.FC = () => {
                   <div className="sm:col-span-2">
                     <label className="mb-1.5 block font-medium text-slate-600">组织同步回调地址</label>
                     <input
+                      aria-label="组织同步回调地址" disabled={settingsSaving}
                       value={settings.orgSync.callbackUrl}
                       onChange={(e) =>
                         setSettings((prev) =>
@@ -2061,7 +2123,7 @@ export const AdminSystemPage: React.FC = () => {
                       <div className="mt-0.5 text-xs text-slate-400">页面叠加当前员工姓名与日期</div>
                     </div>
                     <Switch
-                      checked={settings ? settings.security.watermarkEnabled : watermarkEnabled}
+                      aria-label="启用水印" checked={settings ? settings.security.watermarkEnabled : watermarkEnabled}
                       disabled={settingsSaving}
                       loading={watermarkSaving}
                       onChange={(checked) => void handleToggleWatermarkSetting(checked)}
@@ -2070,7 +2132,7 @@ export const AdminSystemPage: React.FC = () => {
                   <div className="flex items-center justify-between py-3">
                     <span className="text-[13px] font-medium text-slate-800">定时组织同步</span>
                     <Switch
-                      checked={settings.orgSync.syncEnabled}
+                      aria-label="启用组织同步" disabled={settingsSaving} checked={settings.orgSync.syncEnabled}
                       onChange={(syncEnabled) =>
                         setSettings((prev) =>
                           prev ? { ...prev, orgSync: { ...prev.orgSync, syncEnabled } } : prev
@@ -2078,11 +2140,12 @@ export const AdminSystemPage: React.FC = () => {
                       }
                     />
                   </div>
-                  <div className="grid grid-cols-1 gap-4 pt-4 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-4 pt-4 sm:grid-cols-2 lg:grid-cols-3">
                     <div>
                       <label className="mb-1.5 block font-medium text-slate-600">会话超时（分钟）</label>
                       <Select
                         className="w-full"
+                        aria-label="会话超时（分钟）" disabled={settingsSaving}
                         value={settings.security.sessionTimeoutMinutes}
                         onChange={(v) =>
                           setSettings((prev) =>
@@ -2101,6 +2164,7 @@ export const AdminSystemPage: React.FC = () => {
                       <label className="mb-1.5 block font-medium text-slate-600">密码最小长度</label>
                       <Select
                         className="w-full"
+                        aria-label="密码最小长度" disabled={settingsSaving}
                         value={settings.security.passwordMinLength}
                         onChange={(v) =>
                           setSettings((prev) =>
@@ -2118,6 +2182,7 @@ export const AdminSystemPage: React.FC = () => {
                       <label className="mb-1.5 block font-medium text-slate-600">错误锁定阈值</label>
                       <Select
                         className="w-full"
+                        aria-label="错误锁定阈值" disabled={settingsSaving}
                         value={settings.security.loginLockThreshold}
                         onChange={(v) =>
                           setSettings((prev) =>
@@ -2309,7 +2374,6 @@ export const AdminSystemPage: React.FC = () => {
 
         {/* 3. 通知与存储 */}
         {sub === 'integration-setting-external' && <ExternalConfigPage />}
-        {sub === 'integration-setting' && !settings && <PageSkeleton variant="cards" />}
         {sub === 'integration-setting' && settings && (
           <div>
             <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2.5">
@@ -2335,7 +2399,7 @@ export const AdminSystemPage: React.FC = () => {
                   className="oa-btn-ghost h-9 flex-1 px-3 text-xs md:h-8 md:flex-none"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${testingChannel ? 'animate-spin' : ''}`} />
-                  测试连接
+                  {testingChannel ? '检测中…' : '测试连接'}
                 </button>
                 <button
                   type="button"
@@ -2344,7 +2408,7 @@ export const AdminSystemPage: React.FC = () => {
                   className="oa-btn-brand h-9 flex-1 px-3.5 text-xs md:h-8 md:flex-none"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  保存配置
+                  {settingsSaving ? '保存中...' : '保存配置'}
                 </button>
               </div>
             </FilterToolbar>
@@ -2441,6 +2505,7 @@ export const AdminSystemPage: React.FC = () => {
                       <label className="mb-1.5 block font-medium text-slate-600">存储协议</label>
                       <Select
                         className="w-full"
+                        aria-label="存储协议" disabled={settingsSaving}
                         value={settings.storage.protocol}
                         onChange={(protocol) =>
                           setSettings((prev) =>
@@ -2457,6 +2522,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div>
                       <label className="mb-1.5 block font-medium text-slate-600">服务地址</label>
                       <input
+                        aria-label="服务地址" disabled={settingsSaving}
                         value={settings.storage.endpoint}
                         onChange={(e) =>
                           setSettings((prev) =>
@@ -2481,6 +2547,7 @@ export const AdminSystemPage: React.FC = () => {
                         </button>
                       </label>
                       <input
+                        aria-label="存储桶名称" disabled={settingsSaving}
                         value={settings.storage.bucket}
                         onChange={(e) =>
                           setSettings((prev) =>
@@ -2498,6 +2565,7 @@ export const AdminSystemPage: React.FC = () => {
                         min={5}
                         max={1024}
                         className="w-full"
+                        aria-label="单文件上限（MB）" disabled={settingsSaving}
                         value={settings.storage.maxFileSizeMb}
                         onChange={(v) =>
                           setSettings((prev) =>
@@ -2514,6 +2582,7 @@ export const AdminSystemPage: React.FC = () => {
                       </label>
                       <input
                         type={showStorageSecretInput ? 'text' : 'password'}
+                        aria-label="Access Key" disabled={settingsSaving}
                         value={newStorageAccessKey}
                         onChange={(e) => setNewStorageAccessKey(e.target.value)}
                         placeholder="留空保持当前凭据"
@@ -2526,7 +2595,7 @@ export const AdminSystemPage: React.FC = () => {
                         <span>Secret Key（{settings.storage.secretKeyMasked}）</span>
                         {!remote && <button
                           type="button"
-                          onClick={() => setShowStorageSecretInput((v) => !v)}
+                          aria-pressed={showStorageSecretInput} aria-label="显示或隐藏存储密钥" onClick={() => setShowStorageSecretInput((v) => !v)}
                           className="text-slate-400 hover:text-slate-800"
                         >
                           {showStorageSecretInput ? (
@@ -2538,6 +2607,7 @@ export const AdminSystemPage: React.FC = () => {
                       </label>
                       <input
                         type={showStorageSecretInput ? 'text' : 'password'}
+                        aria-label="Secret Key" disabled={settingsSaving}
                         value={newStorageSecretKey}
                         onChange={(e) => setNewStorageSecretKey(e.target.value)}
                         placeholder="留空保持当前密钥"
@@ -2548,7 +2618,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div className="flex items-center justify-between sm:col-span-2 border-t border-[#EDF2F7] pt-3">
                       <span className="font-medium text-slate-700">启用 TLS / SSL 加密传输</span>
                       <Switch
-                        checked={settings.storage.useSSL}
+                        aria-label="存储服务使用 SSL" disabled={settingsSaving} checked={settings.storage.useSSL}
                         onChange={(useSSL) =>
                           setSettings((prev) =>
                             prev ? { ...prev, storage: { ...prev.storage, useSSL } } : prev
@@ -2564,7 +2634,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div className="flex items-center justify-between">
                       <span className="text-[13px] font-medium text-slate-800">启用附件在线预览</span>
                       <Switch
-                        checked={settings.preview.enabled}
+                        aria-label="启用预览" disabled={settingsSaving} checked={settings.preview.enabled}
                         onChange={(enabled) =>
                           setSettings((prev) =>
                             prev ? { ...prev, preview: { ...prev.preview, enabled } } : prev
@@ -2575,6 +2645,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div>
                       <label className="mb-1.5 block font-medium text-slate-600">预览服务地址</label>
                       <input
+                        aria-label="预览服务地址" disabled={settingsSaving}
                         value={settings.preview.serviceUrl}
                         onChange={(e) =>
                           setSettings((prev) =>
@@ -2589,7 +2660,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-3">
                       <span className="font-medium text-slate-700">合同 / PDF 预览叠加防泄密水印</span>
                       <Switch
-                        checked={settings.preview.watermarkOnPreview}
+                        aria-label="预览时显示水印" disabled={settingsSaving} checked={settings.preview.watermarkOnPreview}
                         onChange={(watermarkOnPreview) =>
                           setSettings((prev) =>
                             prev
@@ -2607,6 +2678,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div>
                       <label className="mb-1.5 block font-medium text-slate-600">SMTP 服务器</label>
                       <input
+                        aria-label="SMTP 服务器" disabled={settingsSaving}
                         value={settings.mail.smtpHost}
                         onChange={(e) =>
                           setSettings((prev) =>
@@ -2622,6 +2694,7 @@ export const AdminSystemPage: React.FC = () => {
                         min={1}
                         max={65535}
                         className="w-full"
+                        aria-label="端口" disabled={settingsSaving}
                         value={settings.mail.smtpPort}
                         onChange={(v) =>
                           setSettings((prev) =>
@@ -2635,6 +2708,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div>
                       <label className="mb-1.5 block font-medium text-slate-600">系统发件人</label>
                       <input
+                        aria-label="系统发件人" disabled={settingsSaving}
                         value={settings.mail.sender}
                         onChange={(e) =>
                           setSettings((prev) =>
@@ -2649,7 +2723,7 @@ export const AdminSystemPage: React.FC = () => {
                         <span>发信授权码（{settings.mail.authSecretMasked}）</span>
                         {!remote && <button
                           type="button"
-                          onClick={() => setShowMailSecretInput((v) => !v)}
+                          aria-pressed={showMailSecretInput} aria-label="显示或隐藏邮箱授权码" onClick={() => setShowMailSecretInput((v) => !v)}
                           className="text-slate-400 hover:text-slate-800"
                         >
                           {showMailSecretInput ? (
@@ -2661,6 +2735,7 @@ export const AdminSystemPage: React.FC = () => {
                       </label>
                       <input
                         type={showMailSecretInput ? 'text' : 'password'}
+                        aria-label="邮箱授权码" disabled={settingsSaving}
                         value={newMailSecret}
                         onChange={(e) => setNewMailSecret(e.target.value)}
                         placeholder="留空保持当前授权码"
@@ -2671,7 +2746,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div className="flex items-center justify-between sm:col-span-2 border-t border-[#EDF2F7] pt-3">
                       <span className="font-medium text-slate-700">启用 SSL 加密连接</span>
                       <Switch
-                        checked={settings.mail.useSsl}
+                        aria-label="邮件服务使用 SSL" disabled={settingsSaving} checked={settings.mail.useSsl}
                         onChange={(useSsl) =>
                           setSettings((prev) =>
                             prev ? { ...prev, mail: { ...prev.mail, useSsl } } : prev
@@ -2699,7 +2774,7 @@ export const AdminSystemPage: React.FC = () => {
                       >
                         <span className="text-[13px] font-medium text-slate-800">{item.title}</span>
                         <Switch
-                          checked={settings.notify[item.key]}
+                          aria-label={item.title} disabled={settingsSaving} checked={settings.notify[item.key]}
                           onChange={(checked) =>
                             setSettings((prev) =>
                               prev
@@ -2722,6 +2797,12 @@ export const AdminSystemPage: React.FC = () => {
         {/* 4. 全宽数据字典（103 组无侧栏高密度工作台） */}
         {sub === 'dataDictionary' && (
           <div>
+            {dictFailed && (
+              <div role="alert" className="flex items-center justify-between gap-2 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+                字典加载失败
+                <button type="button" className="oa-btn-ghost h-8 px-3" disabled={dictLoading} onClick={() => void loadDictionaries()}>重试</button>
+              </div>
+            )}
             {/* 手机端黄金双行工具条 */}
             <FilterToolbar className="flex flex-col gap-2 md:hidden">
               <div className="flex w-full items-center gap-2">
@@ -2832,9 +2913,14 @@ export const AdminSystemPage: React.FC = () => {
 
             {/* 手机端数据字典商业卡片流 (<768px) */}
             <div className="space-y-2.5 p-3 pb-5 md:hidden">
-              {mobilePagedDicts.length === 0 && !dictLoading ? (
+              {dictLoading && !dicts.length ? (
+                <div aria-busy="true" className="oa-skeleton h-28 rounded-xl" />
+              ) : !mobilePagedDicts.length ? (
                 <div className="rounded-xl border border-[#E2E8F0] bg-white py-10 text-center text-xs text-slate-400">
-                  暂无匹配字典
+                  {dictFailed ? '暂时无法显示字典' : '暂无匹配字典'}
+                  {(dictKw || dictCategory || dictDomain !== 'all') && (
+                    <button type="button" onClick={clearDictFilters} className="oa-btn-ghost mx-auto mt-2 flex h-8 px-3">清空筛选</button>
+                  )}
                 </div>
               ) : (
                 <>
@@ -2877,7 +2963,7 @@ export const AdminSystemPage: React.FC = () => {
                             <Switch
                               size="small"
                               checked={rec.status === '有效'}
-                              onChange={(checked) => void handleToggleDictStatus(rec, checked)}
+                              aria-label={`启用字典 ${rec.name}`} onChange={(checked) => void handleToggleDictStatus(rec, checked)}
                             />
                           </div>
                         </div>
@@ -2938,12 +3024,14 @@ export const AdminSystemPage: React.FC = () => {
                 loading={dictLoading}
                 columns={dictColumns}
                 dataSource={visibleDicts}
-                scroll={isWideDesktop ? { x: 'max-content' } : undefined}
+                scroll={{ x: isWideDesktop ? 'max-content' : 900 }}
                 onRow={(record) => ({
                   onClick: () => openDictDrawer(record),
                   className: 'cursor-pointer',
                 })}
                 pagination={{
+                  current: dictPage,
+                  onChange: setDictPage,
                   defaultPageSize: 15,
                   showSizeChanger: true,
                   pageSizeOptions: ['15', '30', '50', '103'],
@@ -4127,6 +4215,7 @@ export const AdminSystemPage: React.FC = () => {
       <Drawer
         open={Boolean(activeDict)}
         onClose={() => {
+          if (dictBusy) return;
           setActiveDict(null);
           setEditingItemId(null);
         }}
@@ -4172,10 +4261,10 @@ export const AdminSystemPage: React.FC = () => {
                       选项编码
                     </label>
                     <input
-                      value={newEntryCode}
+                      id="newEntryCode" disabled={dictBusy} aria-label="选项编码" value={newEntryCode}
                       onChange={(e) => setNewEntryCode(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') void handleAddDictEntry();
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleAddDictEntry();
                       }}
                       placeholder="如 option_1"
                       className="oa-input font-mono"
@@ -4186,10 +4275,10 @@ export const AdminSystemPage: React.FC = () => {
                       显示名称
                     </label>
                     <input
-                      value={newEntryLabel}
+                      id="newEntryLabel" disabled={dictBusy} aria-label="显示名称" value={newEntryLabel}
                       onChange={(e) => setNewEntryLabel(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') void handleAddDictEntry();
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleAddDictEntry();
                       }}
                       placeholder="如 重点客户"
                       className="oa-input"
@@ -4202,7 +4291,7 @@ export const AdminSystemPage: React.FC = () => {
                     <InputNumber
                       min={1}
                       max={999}
-                      value={newEntrySort}
+                      id="newEntrySort" disabled={dictBusy} aria-label="排序号" value={newEntrySort}
                       onChange={(v) => setNewEntrySort(Number(v) || 1)}
                       placeholder="序号"
                       className="w-full tabular-nums"
@@ -4211,7 +4300,7 @@ export const AdminSystemPage: React.FC = () => {
                   <div className="sm:col-span-2">
                     <button
                       type="button"
-                      onClick={() => void handleAddDictEntry()}
+                      disabled={dictBusy} onClick={() => void handleAddDictEntry()}
                       className="oa-btn-brand h-[34px] w-full text-xs"
                     >
                       添加
@@ -4243,13 +4332,13 @@ export const AdminSystemPage: React.FC = () => {
                           <div className="space-y-2">
                             <div className="grid grid-cols-2 gap-2">
                               <input
-                                value={editItemCode}
+                                disabled={dictBusy} aria-label="编辑编码" value={editItemCode}
                                 onChange={(e) => setEditItemCode(e.target.value)}
                                 placeholder="编码"
                                 className="oa-input py-1.5 font-mono text-xs"
                               />
                               <input
-                                value={editItemLabel}
+                                disabled={dictBusy} aria-label="编辑显示名称" value={editItemLabel}
                                 onChange={(e) => setEditItemLabel(e.target.value)}
                                 placeholder="显示名称"
                                 className="oa-input py-1.5 text-xs"
@@ -4260,21 +4349,21 @@ export const AdminSystemPage: React.FC = () => {
                                 size="small"
                                 min={1}
                                 max={999}
-                                value={editItemSort}
+                                disabled={dictBusy} aria-label="编辑排序" value={editItemSort}
                                 onChange={(v) => setEditItemSort(Number(v) || 1)}
                                 style={{ width: 80 }}
                               />
                               <div className="flex items-center gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => setEditingItemId(null)}
+                                  disabled={dictBusy} onClick={() => setEditingItemId(null)}
                                   className="oa-btn-ghost h-8 px-2.5 text-xs"
                                 >
                                   取消
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => void handleSaveEditEntry(entry.id)}
+                                  disabled={dictBusy} onClick={() => void handleSaveEditEntry(entry.id)}
                                   className="oa-btn-brand h-8 px-3 text-xs"
                                 >
                                   保存
@@ -4303,7 +4392,7 @@ export const AdminSystemPage: React.FC = () => {
                               </div>
                               <Switch
                                 size="small"
-                                checked={entry.enabled}
+                                aria-label={`启用选项 ${entry.label}`} disabled={dictBusy} checked={entry.enabled}
                                 onChange={(checked) => void handleToggleDictEntry(entry, checked)}
                               />
                             </div>
@@ -4312,7 +4401,7 @@ export const AdminSystemPage: React.FC = () => {
                                 <span>排序 #{entry.sort}</span>
                                 <button
                                   type="button"
-                                  disabled={idx === 0}
+                                  disabled={dictBusy || idx === 0}
                                   onClick={() => void handleMoveDictEntry(idx, -1)}
                                   className="flex h-7 w-7 items-center justify-center rounded-md border border-[#E2E8F0] bg-white text-slate-500 disabled:opacity-35"
                                   title="上移"
@@ -4321,7 +4410,7 @@ export const AdminSystemPage: React.FC = () => {
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={idx === activeDict.entries.length - 1}
+                                  disabled={dictBusy || idx === activeDict.entries.length - 1}
                                   onClick={() => void handleMoveDictEntry(idx, 1)}
                                   className="flex h-7 w-7 items-center justify-center rounded-md border border-[#E2E8F0] bg-white text-slate-500 disabled:opacity-35"
                                   title="下移"
@@ -4332,7 +4421,7 @@ export const AdminSystemPage: React.FC = () => {
                               <div className="flex items-center gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => handleStartEditEntry(entry)}
+                                  disabled={dictBusy} onClick={() => handleStartEditEntry(entry)}
                                   className="inline-flex h-8 items-center gap-1 rounded-md border border-[#DCE3EE] bg-white px-2.5 text-[11px] font-medium text-slate-600"
                                 >
                                   <Pencil className="h-3 w-3" />
@@ -4343,7 +4432,7 @@ export const AdminSystemPage: React.FC = () => {
                                   okText="删除"
                                   cancelText="取消"
                                   okButtonProps={{ danger: true }}
-                                  onConfirm={() => handleDeleteDictEntry(entry.id)}
+                                  disabled={dictBusy} onConfirm={() => handleDeleteDictEntry(entry.id)}
                                 >
                                   <button
                                     type="button"
@@ -4391,7 +4480,7 @@ export const AdminSystemPage: React.FC = () => {
                               size="small"
                               min={1}
                               max={999}
-                              value={editItemSort}
+                              disabled={dictBusy} aria-label="编辑排序" value={editItemSort}
                               onChange={(v) => setEditItemSort(Number(v) || 1)}
                               style={{ width: 58 }}
                             />
@@ -4400,7 +4489,7 @@ export const AdminSystemPage: React.FC = () => {
                               <span className="w-5 text-center font-semibold">{entry.sort}</span>
                               <button
                                 type="button"
-                                disabled={idx === 0}
+                                disabled={dictBusy || idx === 0}
                                 onClick={() => void handleMoveDictEntry(idx, -1)}
                                 className="rounded p-0.5 text-slate-400 hover:bg-[#EEF3FF] hover:text-[#2356D8] disabled:opacity-30"
                                 title="上移"
@@ -4409,7 +4498,7 @@ export const AdminSystemPage: React.FC = () => {
                               </button>
                               <button
                                 type="button"
-                                disabled={idx === activeDict.entries.length - 1}
+                                disabled={dictBusy || idx === activeDict.entries.length - 1}
                                 onClick={() => void handleMoveDictEntry(idx, 1)}
                                 className="rounded p-0.5 text-slate-400 hover:bg-[#EEF3FF] hover:text-[#2356D8] disabled:opacity-30"
                                 title="下移"
@@ -4422,11 +4511,11 @@ export const AdminSystemPage: React.FC = () => {
                         <td className="py-2.5 pr-2">
                           {isEditing ? (
                             <input
-                              value={editItemCode}
+                              disabled={dictBusy} aria-label="编辑编码" value={editItemCode}
                               onChange={(e) => setEditItemCode(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') void handleSaveEditEntry(entry.id);
-                                if (e.key === 'Escape') setEditingItemId(null);
+                                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleSaveEditEntry(entry.id);
+                                if (e.key === 'Escape') { e.stopPropagation(); setEditingItemId(null); }
                               }}
                               className="oa-input py-1 font-mono text-xs"
                             />
@@ -4443,11 +4532,11 @@ export const AdminSystemPage: React.FC = () => {
                         <td className="py-2.5 pr-2">
                           {isEditing ? (
                             <input
-                              value={editItemLabel}
+                              disabled={dictBusy} aria-label="编辑显示名称" value={editItemLabel}
                               onChange={(e) => setEditItemLabel(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') void handleSaveEditEntry(entry.id);
-                                if (e.key === 'Escape') setEditingItemId(null);
+                                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleSaveEditEntry(entry.id);
+                                if (e.key === 'Escape') { e.stopPropagation(); setEditingItemId(null); }
                               }}
                               className="oa-input py-1 text-xs"
                             />
@@ -4464,7 +4553,7 @@ export const AdminSystemPage: React.FC = () => {
                         <td className="py-2.5 text-center">
                           <Switch
                             size="small"
-                            checked={entry.enabled}
+                            aria-label={`启用选项 ${entry.label}`} disabled={dictBusy} checked={entry.enabled}
                             onChange={(checked) => void handleToggleDictEntry(entry, checked)}
                           />
                         </td>
@@ -4473,7 +4562,7 @@ export const AdminSystemPage: React.FC = () => {
                             <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => void handleSaveEditEntry(entry.id)}
+                                disabled={dictBusy} onClick={() => void handleSaveEditEntry(entry.id)}
                                 className="flex h-6 w-6 items-center justify-center rounded-md bg-[#2356D8] text-white hover:bg-[#1B44B0]"
                                 title="保存"
                               >
@@ -4481,7 +4570,7 @@ export const AdminSystemPage: React.FC = () => {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setEditingItemId(null)}
+                                disabled={dictBusy} onClick={() => setEditingItemId(null)}
                                 className="flex h-6 w-6 items-center justify-center rounded-md border border-[#D8E0EB] bg-white text-slate-500 hover:text-slate-900"
                                 title="取消"
                               >
@@ -4492,7 +4581,7 @@ export const AdminSystemPage: React.FC = () => {
                             <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => handleStartEditEntry(entry)}
+                                disabled={dictBusy} onClick={() => handleStartEditEntry(entry)}
                                 className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-[#EEF3FF] hover:text-[#2356D8]"
                                 title="编辑"
                               >
@@ -4503,7 +4592,7 @@ export const AdminSystemPage: React.FC = () => {
                                 okText="删除"
                                 cancelText="取消"
                                 okButtonProps={{ danger: true }}
-                                onConfirm={() => handleDeleteDictEntry(entry.id)}
+                                disabled={dictBusy} onConfirm={() => handleDeleteDictEntry(entry.id)}
                               >
                                 <button
                                   type="button"
@@ -4775,15 +4864,15 @@ export const AdminSystemPage: React.FC = () => {
       {/* 弹窗 1：新增数据字典 */}
       <Modal
         open={newDictOpen}
-        onClose={() => setNewDictOpen(false)}
+        onClose={() => !creatingDict && setNewDictOpen(false)}
         title="新增数据字典"
         footer={
           <>
-            <button type="button" onClick={() => setNewDictOpen(false)} className="oa-btn-ghost text-xs">
+            <button type="button" disabled={creatingDict} onClick={() => setNewDictOpen(false)} className="oa-btn-ghost text-xs">
               取消
             </button>
-            <button type="button" onClick={() => void handleCreateDict()} className="oa-btn-brand text-xs">
-              创建并维护选项
+            <button type="button" disabled={creatingDict} onClick={() => void handleCreateDict()} className="oa-btn-brand text-xs">
+              {creatingDict ? '创建中…' : '创建并维护选项'}
             </button>
           </>
         }
@@ -4793,7 +4882,7 @@ export const AdminSystemPage: React.FC = () => {
             <div>
               <label className="mb-1 block font-medium text-slate-600">字典编码 *</label>
               <input
-                value={ndCode}
+                id="ndCode" disabled={creatingDict} autoFocus aria-label="字典编码" value={ndCode}
                 onChange={(e) => setNdCode(e.target.value)}
                 placeholder="例如 contractStage"
                 className="oa-input font-mono"
@@ -4802,7 +4891,7 @@ export const AdminSystemPage: React.FC = () => {
             <div>
               <label className="mb-1 block font-medium text-slate-600">字典名称 *</label>
               <input
-                value={ndName}
+                id="ndName" disabled={creatingDict} aria-label="字典名称" value={ndName}
                 onChange={(e) => setNdName(e.target.value)}
                 placeholder="例如 合同履约阶段"
                 className="oa-input"
@@ -4814,7 +4903,7 @@ export const AdminSystemPage: React.FC = () => {
                 showSearch
                 optionFilterProp="label"
                 className="w-full"
-                value={ndCategory}
+                id="ndCategory" disabled={creatingDict} aria-label="业务分类" value={ndCategory}
                 onChange={(v) => setNdCategory(v)}
                 options={allCategoryChoices.map((c) => ({ value: c, label: c }))}
               />
@@ -4823,7 +4912,7 @@ export const AdminSystemPage: React.FC = () => {
               <label className="mb-1 block font-medium text-slate-600">字典类型</label>
               <Select
                 className="w-full"
-                value={ndType}
+                id="ndType" disabled={creatingDict} aria-label="字典类型" value={ndType}
                 onChange={(v) => setNdType(v)}
                 options={[
                   { value: '简单键值', label: '简单键值' },
@@ -4838,7 +4927,7 @@ export const AdminSystemPage: React.FC = () => {
             </label>
             <textarea
               rows={4}
-              value={ndEntriesText}
+              id="ndEntriesText" disabled={creatingDict} aria-label="初始选项" value={ndEntriesText}
               onChange={(e) => setNdEntriesText(e.target.value)}
               placeholder={'OPT_1=待启动\nOPT_2=进行中\nOPT_3=已完成'}
               className="oa-input font-mono"

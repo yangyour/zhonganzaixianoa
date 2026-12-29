@@ -31,6 +31,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { Modal } from '@/components/common/Modal';
 import { Drawer } from '@/components/common/Drawer';
 import { ProgressBar, SegmentedTabs, STRIPE_TONE_CHIP, SurfaceCard } from '@/components/ui/StripeKit';
 import {
@@ -183,6 +184,18 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   const [ragSourceLabel, setRagSourceLabel] = useState<string>('');
   const [usageSummary, setUsageSummary] = useState<AiUsageSummary | null>(null);
   const [toolEndpointCopied, setToolEndpointCopied] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ kind: 'entry' | 'agent'; id: string; name: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const searchSeq = React.useRef(0);
+  const entryTitle = React.useRef<HTMLInputElement>(null);
+  const ragInput = React.useRef<HTMLInputElement>(null);
+  const clearPreview = () => {
+    ++searchSeq.current;
+    setRagLoading(false);
+    setRagHits(null);
+    setRagSourceLabel('');
+  };
+  useEffect(clearPreview, [selectedAgentId, ragScope]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -285,12 +298,12 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
 
   const removeAgent = async (agentId: string) => {
     const target = draft.agents.find((a) => a.id === agentId);
-    if (!target || target.builtIn) return;
+    if (!target || target.builtIn) return false;
     if (saved.agents.some((a) => a.id === agentId)) {
       const res = await aiAssistantApi.deleteAiAgentApi(agentId);
       if (res.source === 'fallback') {
         pushToast('删除失败，请重试', 'error');
-        return;
+        return false;
       }
       if (isRemoteApiMode()) {
         setSaved((prev) => ({ ...prev, agents: prev.agents.filter((a) => a.id !== agentId) }));
@@ -302,6 +315,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
     if (selectedAgentId === agentId) {
       setSelectedAgentId(nextAgents[0]?.id || '');
     }
+    return true;
   };
 
   const addKnowledgeEntry = () => {
@@ -318,6 +332,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
     updateAgent(activeAgent.id, {
       knowledgeItems: [entry, ...activeKnowledgeItems],
     });
+    setVisibilityFilter('all');
     setEditingEntryId(entry.id);
   };
 
@@ -391,12 +406,12 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   };
 
   const deleteKnowledgeEntry = async (entryId: string) => {
-    if (!activeAgent) return;
+    if (!activeAgent) return false;
     if (saved.agents.find((a) => a.id === activeAgent.id)?.knowledgeItems.some((k) => k.id === entryId)) {
       const res = await aiAssistantApi.deleteAiKnowledgeEntry(activeAgent.id, entryId);
       if (res.source === 'fallback') {
         pushToast('删除失败，请重试', 'error');
-        return;
+        return false;
       }
       if (isRemoteApiMode()) {
         setSaved((prev) => ({
@@ -411,6 +426,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
       knowledgeItems: activeKnowledgeItems.filter((k) => k.id !== entryId),
     });
     if (editingEntryId === entryId) setEditingEntryId(null);
+    return true;
   };
 
   const runRagPreview = async (overrideQuery?: string) => {
@@ -421,6 +437,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
       return;
     }
     if (overrideQuery !== undefined) setRagQuery(overrideQuery);
+    const request = ++searchSeq.current;
     setRagLoading(true);
     try {
       const res = await aiAssistantApi.searchAiRag({
@@ -431,6 +448,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
         includeArticles: draft.llm.includeCompanyArticles,
         topK: 4,
       });
+      if (request !== searchSeq.current) return;
       if (res.source === 'fallback') {
         setRagHits(null);
         setRagSourceLabel('');
@@ -441,8 +459,33 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
       setRagSourceLabel(
         res.source === 'remote' ? '知识库检索' : '本地知识匹配'
       );
+    } catch {
+      if (request === searchSeq.current) {
+        setRagHits(null);
+        setRagSourceLabel('');
+        pushToast('检索失败，请重试', 'error');
+      }
     } finally {
-      setRagLoading(false);
+      if (request === searchSeq.current) setRagLoading(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget || deleting || saving) return;
+    setDeleting(true);
+    try {
+      const removed = deleteTarget.kind === 'agent'
+        ? await removeAgent(deleteTarget.id)
+        : await deleteKnowledgeEntry(deleteTarget.id);
+      if (removed) {
+        setDeleteTarget(null);
+        clearPreview();
+        pushToast('已删除', 'success');
+      }
+    } catch {
+      pushToast('删除失败，请重试', 'error');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -585,14 +628,37 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
 
   return (
     <div className={compact ? 'space-y-3.5 text-xs' : 'space-y-4 p-3.5 text-xs sm:p-5 lg:p-6'}>
+      <Modal
+        open={Boolean(deleteTarget)}
+        title={deleteTarget?.kind === 'agent' ? '删除助理' : '删除知识问答'}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        tone="rose"
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <button type="button" autoFocus className="oa-btn-ghost text-xs" disabled={deleting} onClick={() => setDeleteTarget(null)}>取消</button>
+            <button type="button" className="oa-btn-destroy text-xs" disabled={deleting} onClick={() => void confirmDelete()}>
+              {deleting ? '删除中…' : '确认删除'}
+            </button>
+          </>
+        }
+      >
+        <p className="break-words text-[13px] leading-relaxed">确认删除「{deleteTarget?.name}」？删除后无法恢复。</p>
+      </Modal>
+      {modelError && tab !== 'llm' && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-4 py-2 text-xs text-amber-900">
+          {modelError}
+          <button type="button" className="oa-btn-ghost h-8 px-3" onClick={() => setTab('llm')}>检查模型配置</button>
+        </div>
+      )}
       {/* 顶部保存与切换工具条 */}
       <div className="flex flex-col gap-2.5 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
-        <div className="no-scrollbar max-w-full overflow-x-auto">
+        <div className="sidebar-scroll min-w-0 max-w-full overflow-x-auto py-0.5">
           <SegmentedTabs
             layoutId={compact ? 'ai-cfg-drawer-tab' : 'ai-cfg-admin-tab'}
             value={tab}
             onChange={(v) => setTab(v as typeof tab)}
-            className="w-max flex-nowrap sm:flex-wrap"
+            className="w-max !flex-nowrap"
             options={[
               {
                 value: 'knowledge',
@@ -743,12 +809,14 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
           return (
             <motion.button
               key={ag.id}
+              aria-pressed={active}
               type="button"
               whileHover={{ y: -1.5 }}
               whileTap={{ scale: 0.985 }}
               transition={{ type: 'spring', stiffness: 460, damping: 34 }}
               onClick={() => {
                 setSelectedAgentId(ag.id);
+                setVisibilityFilter('all');
                 setEditingEntryId(null);
               }}
               className={`relative overflow-hidden rounded-xl border p-2.5 text-left transition-colors ${
@@ -925,7 +993,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                     <button
                       key={item.key}
                       type="button"
-                      onClick={() => setVisibilityFilter(item.key)}
+                      aria-pressed={visibilityFilter === item.key} onClick={() => setVisibilityFilter(item.key)}
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition active:scale-[0.97] ${
                         active
                           ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
@@ -971,6 +1039,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 sm:px-5">
                       <button
                         type="button"
+                        aria-expanded={expanded}
                         onClick={() =>
                           setEditingEntryId((cur) => (cur === entry.id ? null : entry.id))
                         }
@@ -1016,9 +1085,9 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => void deleteKnowledgeEntry(entry.id)}
+                          disabled={saving || deleting} onClick={() => setDeleteTarget({ kind: 'entry', id: entry.id, name: entry.title })}
                           className="rounded-md p-1 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
-                          title="删除条目"
+                          aria-label={`删除知识问答 ${entry.title}`} title="删除条目"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -1061,7 +1130,10 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                                 知识标题
                               </label>
                               <input
-                                value={entry.title}
+                                ref={entryTitle}
+                                autoFocus
+                                onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'nearest' })}
+                                aria-label="问题标题" value={entry.title}
                                 onChange={(e) =>
                                   updateKnowledgeEntry(entry.id, { title: e.target.value })
                                 }
@@ -1073,7 +1145,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                                 分类标签
                               </label>
                               <input
-                                value={entry.category}
+                                aria-label="分类" value={entry.category}
                                 onChange={(e) =>
                                   updateKnowledgeEntry(entry.id, { category: e.target.value })
                                 }
@@ -1121,7 +1193,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                               </label>
                               <textarea
                                 rows={5}
-                                value={entry.answer}
+                                aria-label="回答" value={entry.answer}
                                 onChange={(e) =>
                                   updateKnowledgeEntry(entry.id, { answer: e.target.value })
                                 }
@@ -1150,7 +1222,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
               <div className="inline-flex items-center gap-1 rounded-lg bg-[#F1F5F9] p-0.5 text-[11px]">
                 <button
                   type="button"
-                  onClick={() => setRagScope('current')}
+                  aria-pressed={ragScope === 'current'} onClick={() => setRagScope('current')}
                   className={`rounded-md px-2 py-0.5 font-medium transition ${
                     ragScope === 'current'
                       ? 'bg-white text-[#1D46B8] shadow-xs'
@@ -1161,7 +1233,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setRagScope('all')}
+                  aria-pressed={ragScope === 'all'} onClick={() => setRagScope('all')}
                   className={`rounded-md px-2 py-0.5 font-medium transition ${
                     ragScope === 'all'
                       ? 'bg-white text-[#1D46B8] shadow-xs'
@@ -1185,7 +1257,9 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
                     value={ragQuery}
-                    onChange={(e) => setRagQuery(e.target.value)}
+                    ref={ragInput}
+                    aria-label="测试知识检索"
+                    onChange={(e) => { setRagQuery(e.target.value); clearPreview(); }}
                     placeholder="输入常见问法测试命中，如：转正条件..."
                     className="oa-input h-9 w-full pl-8 pr-7 text-xs sm:h-8"
                   />
@@ -1194,7 +1268,8 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                       type="button"
                       onClick={() => {
                         setRagQuery('');
-                        setRagHits(null);
+                        clearPreview();
+                        ragInput.current?.focus();
                       }}
                       className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                     >
@@ -1216,6 +1291,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                   <button
                     key={sample}
                     type="button"
+                    disabled={ragLoading}
                     onClick={() => void runRagPreview(sample)}
                     className="rounded-full border border-[#DCE3EE] bg-[#FAFBFD] px-2.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-[#2356D8] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
                   >
@@ -1273,7 +1349,8 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                             <button
                               type="button"
                               onClick={() => {
-                                setSelectedAgentId(hit.agentId!);
+                                setVisibilityFilter('all');
+                              setSelectedAgentId(hit.agentId!);
                                 setEditingEntryId(hit.id);
                               }}
                               className="text-[11px] font-semibold text-[#2356D8] hover:underline"
@@ -1310,6 +1387,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                aria-pressed={activeAgent.enabled}
                 onClick={() => updateAgent(activeAgent.id, { enabled: !activeAgent.enabled })}
                 className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
                   activeAgent.enabled
@@ -1323,7 +1401,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
               {!activeAgent.builtIn && (
                 <button
                   type="button"
-                  onClick={() => void removeAgent(activeAgent.id)}
+                  disabled={saving || deleting} onClick={() => setDeleteTarget({ kind: 'agent', id: activeAgent.id, name: activeAgent.name })}
                   className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-[#DC2626] transition hover:bg-rose-100"
                 >
                   删除助理
@@ -1336,7 +1414,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             <div>
               <label className="mb-1 block font-medium text-slate-600">数字助理名称</label>
               <input
-                value={activeAgent.name}
+                aria-label="助理名称" value={activeAgent.name}
                 onChange={(e) => updateAgent(activeAgent.id, { name: e.target.value })}
                 className="oa-input"
               />
@@ -1372,7 +1450,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             <div>
               <label className="mb-1 block font-medium text-slate-600">部门展示标签</label>
               <input
-                value={activeAgent.department}
+                aria-label="部门标签" value={activeAgent.department}
                 onChange={(e) => updateAgent(activeAgent.id, { department: e.target.value })}
                 className="oa-input"
               />
@@ -1380,7 +1458,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             <div className="sm:col-span-3">
               <label className="mb-1 block font-medium text-slate-600">职责一句话简介</label>
               <input
-                value={activeAgent.tagline}
+                aria-label="职责简介" value={activeAgent.tagline}
                 onChange={(e) => updateAgent(activeAgent.id, { tagline: e.target.value })}
                 className="oa-input"
               />
@@ -1389,7 +1467,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
               <label className="mb-1 block font-medium text-slate-600">欢迎开场白</label>
               <textarea
                 rows={2}
-                value={activeAgent.welcomeMessage}
+                aria-label="欢迎语" value={activeAgent.welcomeMessage}
                 onChange={(e) => updateAgent(activeAgent.id, { welcomeMessage: e.target.value })}
                 className="oa-input"
               />
@@ -1404,7 +1482,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
               </div>
               <textarea
                 rows={3}
-                value={activeAgent.systemPrompt}
+                aria-label="人设提示词" value={activeAgent.systemPrompt}
                 onChange={(e) => updateAgent(activeAgent.id, { systemPrompt: e.target.value })}
                 className="oa-input"
               />
@@ -1504,7 +1582,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                     <div>
                       <label className="mb-1 block font-medium text-slate-600">接口地址</label>
                       <input
-                        value={draft.llm.endpointUrl}
+                        aria-label="接口地址" value={draft.llm.endpointUrl}
                         onChange={(e) =>
                           setDraft((p) => ({ ...p, llm: { ...p.llm, endpointUrl: e.target.value } }))
                         }
@@ -1515,7 +1593,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                     <div>
                       <label className="mb-1 block font-medium text-slate-600">模型名称</label>
                       <input
-                        value={draft.llm.modelName}
+                        aria-label="模型名称" value={draft.llm.modelName}
                         onChange={(e) =>
                           setDraft((p) => ({ ...p, llm: { ...p.llm, modelName: e.target.value } }))
                         }
@@ -1536,7 +1614,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                                 setClearApiKeyFlag(true);
                                 setNewApiKeyInput('');
                               }}
-                              title="清除已保存密钥"
+                              aria-label="清除已保存密钥" title="清除已保存密钥"
                               className="ml-0.5 rounded-full text-emerald-700 hover:text-[#DC2626]"
                             >
                               <X className="h-2.5 w-2.5" />
@@ -1549,7 +1627,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                         <input
                           type="password"
                           autoComplete="new-password"
-                          value={newApiKeyInput}
+                          aria-label="API Key" value={newApiKeyInput}
                           onChange={(e) => {
                             setNewApiKeyInput(e.target.value);
                             if (clearApiKeyFlag) setClearApiKeyFlag(false);
@@ -1562,6 +1640,12 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                           className="oa-input pl-8 font-mono"
                         />
                       </div>
+                      {clearApiKeyFlag && (
+                        <div role="status" className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800">
+                          保存后将清除密钥
+                          <button type="button" className="font-medium text-[#2356D8]" onClick={() => setClearApiKeyFlag(false)}>撤销清除</button>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1575,7 +1659,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                     <button
                       type="button"
                       role="switch"
-                      aria-checked={Boolean(draft.llm.allowPrivateNetwork)}
+                      aria-label="允许内网私有化地址" aria-checked={Boolean(draft.llm.allowPrivateNetwork)}
                       onClick={() =>
                         setDraft((p) => ({
                           ...p,
@@ -1606,7 +1690,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={Boolean(draft.llm.includeCompanyArticles)}
+                  aria-label="自动检索公告与知识库" aria-checked={Boolean(draft.llm.includeCompanyArticles)}
                   onClick={() =>
                     setDraft((p) => ({
                       ...p,
@@ -1632,7 +1716,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={Boolean(draft.llm.includeLiveBusinessData)}
+                  aria-label="读取实时业务数据" aria-checked={Boolean(draft.llm.includeLiveBusinessData)}
                   onClick={() =>
                     setDraft((p) => ({
                       ...p,

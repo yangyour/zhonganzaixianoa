@@ -1204,6 +1204,8 @@ export const OverviewScene: React.FC<OverviewSceneProps> = ({
                         <button
                           key={it.name}
                           type="button"
+                          onFocus={() => setHoveredSlice(idx)}
+                          onBlur={() => setHoveredSlice(null)}
                           onMouseEnter={() => setHoveredSlice(idx)}
                           onMouseLeave={() => setHoveredSlice(null)}
                           onClick={() => handleStructClick(it.key)}
@@ -1319,7 +1321,7 @@ export const OverviewScene: React.FC<OverviewSceneProps> = ({
           <ScreenCard
             tokens={tokens}
             delay={0.17}
-            title={rankTab === 'brand' ? '上游厂家品牌产出榜' : '各大区真实战力榜'}
+            title={rankTab === 'brand' ? '原厂品牌业绩' : '大区业绩'}
             icon={
               rankTab === 'brand' ? (
                 <Layers className={`h-3.5 w-3.5 ${toneTextClass('sky', darkMode)}`} />
@@ -1366,6 +1368,8 @@ export const OverviewScene: React.FC<OverviewSceneProps> = ({
                         <button
                           key={b.brand}
                           type="button"
+                          onFocus={() => setHoveredRankKey(`b-${b.brand}`)}
+                          onBlur={() => setHoveredRankKey(null)}
                           onMouseEnter={() => setHoveredRankKey(`b-${b.brand}`)}
                           onClick={() =>
                             onDrilldown({
@@ -1473,6 +1477,9 @@ export const OverviewScene: React.FC<OverviewSceneProps> = ({
                 onMouseLeave={() => setHoveredRankKey(null)}
               >
                 {/* 四大区空间快捷锁定微胶囊 */}
+                {!snap.regionRanking.length && (
+                  <p role="status" className={`py-8 text-center text-xs ${tokens.mutedTextClass}`}>暂无大区业绩</p>
+                )}
                 <div className="grid shrink-0 grid-cols-4 gap-1.5">
                   {snap.regionRanking.map((r) => {
                     const selected = activeRegion === r.region;
@@ -1482,6 +1489,8 @@ export const OverviewScene: React.FC<OverviewSceneProps> = ({
                         key={`pill-${r.region}`}
                         type="button"
                         whileTap={{ scale: 0.95 }}
+                        aria-pressed={selected}
+                        aria-label={r.region}
                         onClick={() => onSelectRegion(selected ? '全部大区' : r.region)}
                         className={`flex items-center justify-center gap-1.5 rounded-lg py-1 text-[10.5px] font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 ${
                           selected
@@ -1503,68 +1512,78 @@ export const OverviewScene: React.FC<OverviewSceneProps> = ({
                     const isHover = hoveredRankKey === `r-${r.region}`;
                     const pct = maxRegionWan > 0 ? Math.round((r.amountWan / maxRegionWan) * 100) : 0;
                     return (
-                      <button
-                        key={r.region}
-                        type="button"
-                        onMouseEnter={() => setHoveredRankKey(`r-${r.region}`)}
-                        onClick={() => onSelectRegion(selected ? '全部大区' : r.region)}
-                        onDoubleClick={() =>
-                          onDrilldown({
-                            type: 'region',
-                            item: r,
-                            contracts: snap.recentContracts.filter((c) => c.region === r.region),
-                          })
-                        }
-                        className={`relative flex w-full flex-col gap-1.5 rounded-lg px-2 py-2 text-left transition ${
-                          selected
-                            ? darkMode
-                              ? 'bg-[#2356D8]/20'
-                              : 'bg-[#EEF3FF]'
-                            : ''
-                        }`}
-                      >
-                        {isHover && !selected && (
-                          <motion.span
-                            layoutId="rank-hover-pill"
-                            transition={{ type: 'spring', stiffness: 480, damping: 36 }}
-                            className={`pointer-events-none absolute inset-0 rounded-lg ${
-                              darkMode ? 'bg-white/[0.055]' : 'bg-[#EEF3FF]/80'
-                            }`}
-                          />
-                        )}
-                        <div className="relative z-10 flex items-center justify-between gap-2 text-xs">
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <span
-                              className={`w-4 text-center font-mono text-[11px] font-bold tabular-nums ${
-                                idx === 0 ? toneTextClass('sky', darkMode) : tokens.mutedTextClass
+                      <div key={r.region} className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          aria-pressed={selected}
+                          onFocus={() => setHoveredRankKey(`r-${r.region}`)}
+                          onBlur={() => setHoveredRankKey(null)}
+                          onMouseEnter={() => setHoveredRankKey(`r-${r.region}`)}
+                          onClick={() => onSelectRegion(selected ? '全部大区' : r.region)}
+                          className={`relative flex min-w-0 flex-1 flex-col gap-1.5 rounded-lg px-2 py-2 text-left transition ${
+                            selected
+                              ? darkMode
+                                ? 'bg-[#2356D8]/20'
+                                : 'bg-[#EEF3FF]'
+                              : ''
+                          }`}
+                        >
+                          {isHover && !selected && (
+                            <motion.span
+                              layoutId="rank-hover-pill"
+                              transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                              className={`pointer-events-none absolute inset-0 rounded-lg ${
+                                darkMode ? 'bg-white/[0.055]' : 'bg-[#EEF3FF]/80'
                               }`}
-                            >
-                              0{idx + 1}
-                            </span>
-                            <span className="font-semibold">{r.region}</span>
-                            <span className={`text-[10.5px] tabular-nums ${tokens.mutedTextClass}`}>
-                              在跟 {r.projectCount} 项
-                              {snap.channelEnabled ? ` · 渠道 ${r.channelCount} 家` : ''}
-                            </span>
-                          </div>
-                          <div className="flex shrink-0 items-baseline gap-2.5 tabular-nums">
-                            <span className={`text-xs font-bold ${r.amountWan > 0 ? toneTextClass('sky', darkMode) : tokens.mutedTextClass}`}>
-                              ¥{formatWan(r.amountWan)}万
-                            </span>
-                            {r.targetWan > 0 && (
-                              <span className={`text-[10.5px] font-semibold ${toneTextClass(r.achieveRate >= 80 ? 'emerald' : 'amber', darkMode)}`}>
-                                {r.achieveRate.toFixed(0)}%
+                            />
+                          )}
+                          <div className="relative z-10 flex items-center justify-between gap-2 text-xs">
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className={`w-4 text-center font-mono text-[11px] font-bold tabular-nums ${
+                                  idx === 0 ? toneTextClass('sky', darkMode) : tokens.mutedTextClass
+                                }`}
+                              >
+                                0{idx + 1}
                               </span>
-                            )}
+                              <span className="font-semibold">{r.region}</span>
+                              <span className={`truncate text-[10.5px] tabular-nums ${tokens.mutedTextClass}`}>
+                                在跟 {r.projectCount} 项
+                                {snap.channelEnabled ? ` · 渠道 ${r.channelCount} 家` : ''}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-baseline gap-2.5 tabular-nums">
+                              <span className={`text-xs font-bold ${r.amountWan > 0 ? toneTextClass('sky', darkMode) : tokens.mutedTextClass}`}>
+                                ¥{formatWan(r.amountWan)}万
+                              </span>
+                              {r.targetWan > 0 && (
+                                <span className={`text-[10.5px] font-semibold ${toneTextClass(r.achieveRate >= 80 ? 'emerald' : 'amber', darkMode)}`}>
+                                  {r.achieveRate.toFixed(0)}%
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                        <div className="relative z-10 ml-6">
-                          <PrecisionBar
-                            pct={r.amountWan > 0 ? Math.max(4, pct) : 0}
-                            sheen={r.amountWan > 0}
-                          />
-                        </div>
-                      </button>
+                          <div className="relative z-10 ml-6">
+                            <PrecisionBar
+                              pct={r.amountWan > 0 ? Math.max(4, pct) : 0}
+                              sheen={r.amountWan > 0}
+                            />
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg focus-visible:ring-2 focus-visible:ring-sky-400 hover:bg-sky-400/10"
+                          onClick={() => onDrilldown({
+                            type: 'region', item: r,
+                            contracts: snap.recentContracts.filter((c) => c.region === r.region),
+                          })}
+                          aria-haspopup="dialog"
+                          aria-label={`查看${r.region}明细`}
+                          title="查看大区明细"
+                        >
+                          <ChevronRight className="h-4 w-4" />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -1616,6 +1635,7 @@ export const OverviewScene: React.FC<OverviewSceneProps> = ({
               <div className={`flex flex-1 flex-col items-center justify-center gap-1.5 text-xs ${tokens.mutedTextClass}`}>
                 <ShieldCheck className={`h-6 w-6 opacity-70 ${toneTextClass('emerald', darkMode)}`} />
                 <span>当前分类无异常经营风险</span>
+              {riskFilter !== 'all' && <button type="button" className="rounded px-2 py-1 font-medium underline" onClick={() => setRiskFilter('all')}>查看全部</button>}
               </div>
             ) : (
               <div
@@ -1629,6 +1649,8 @@ export const OverviewScene: React.FC<OverviewSceneProps> = ({
                       <button
                         key={item.id}
                         type="button"
+                        onFocus={() => setHoveredRiskId(item.id)}
+                        onBlur={() => setHoveredRiskId(null)}
                         onMouseEnter={() => setHoveredRiskId(item.id)}
                         onClick={() => onDrilldown({ type: 'risk', item })}
                         className={`relative flex min-h-[44px] w-full items-center justify-between gap-3 rounded-lg px-2 text-left transition active:scale-[0.994] lg:min-h-0 ${
@@ -1715,8 +1737,9 @@ export const OverviewScene: React.FC<OverviewSceneProps> = ({
             }
           >
             {filteredEvents.length === 0 ? (
-              <div className={`flex flex-1 items-center justify-center text-xs ${tokens.mutedTextClass}`}>
+              <div className={`flex flex-1 flex-col items-center justify-center gap-1 text-xs ${tokens.mutedTextClass}`}>
                 暂无匹配经营动态
+              {streamFilter !== '全部' && <button type="button" className="rounded px-2 py-1 font-medium underline" onClick={() => setStreamFilter('全部')}>查看全部</button>}
               </div>
             ) : (
               /* 垂直遥测时间轴：悬停自动锁定阅读焦点 + 点击下钻 + 流光光滴 */
@@ -1753,6 +1776,8 @@ export const OverviewScene: React.FC<OverviewSceneProps> = ({
                       <button
                         key={ev.id}
                         type="button"
+                        onFocus={() => setHoveredEventIdx(idx)}
+                        onBlur={() => setHoveredEventIdx(null)}
                         onMouseEnter={() => setHoveredEventIdx(idx)}
                         onClick={() => {
                           if (ev.tag === '交付') onSwitchScene('delivery');

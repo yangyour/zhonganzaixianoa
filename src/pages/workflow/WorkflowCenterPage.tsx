@@ -2002,26 +2002,28 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
         {(filterTemplate || filterInitiator) && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             {filterTemplate && (
-              <span className="ax-filter-chip">
+              <span className="ax-filter-chip max-w-full">
                 <span className="text-[#2356D8]/70">模板:</span>
-                <span>{filterTemplate}</span>
+                <span className="min-w-0 truncate" title={filterTemplate}>{filterTemplate}</span>
                 <button
                   type="button"
-                  onClick={() => setFilterTemplate('')}
-                  className="rounded-full p-0.5 text-[#2356D8]/70 hover:bg-[#2356D8]/10 hover:text-[#2356D8]"
+                  aria-label="清除模板筛选"
+                  onClick={() => { setFilterTemplate(''); setPage(1); }}
+                  className="-my-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#2356D8] hover:bg-[#2356D8]/10 hover:text-[#2356D8]"
                 >
                   <X className="h-3 w-3" />
                 </button>
               </span>
             )}
             {filterInitiator && (
-              <span className="ax-filter-chip">
+              <span className="ax-filter-chip max-w-full">
                 <span className="text-[#2356D8]/70">发起人:</span>
-                <span>{filterInitiator}</span>
+                <span className="min-w-0 truncate" title={filterInitiator}>{filterInitiator}</span>
                 <button
                   type="button"
-                  onClick={() => setFilterInitiator('')}
-                  className="rounded-full p-0.5 text-[#2356D8]/70 hover:bg-[#2356D8]/10 hover:text-[#2356D8]"
+                  aria-label="清除发起人筛选"
+                  onClick={() => { setFilterInitiator(''); setPage(1); }}
+                  className="-my-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#2356D8] hover:bg-[#2356D8]/10 hover:text-[#2356D8]"
                 >
                   <X className="h-3 w-3" />
                 </button>
