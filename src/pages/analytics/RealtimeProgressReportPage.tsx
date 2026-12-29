@@ -542,7 +542,33 @@ export const RealtimeProgressReportPage: React.FC = () => {
       )}
       noPadding
     >
-      {deptStats.length > 0 ? (
+      {isMobile && deptStats.length > 0 ? (
+        <div role="group" aria-label="部门进度" className="px-3 py-1.5">
+          {deptStats.map(({ department, avgProgress }) => {
+            const selected = deptFilter === department;
+            return (
+              <button
+                key={department}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => setDeptFilter(selected ? '全部' : department)}
+                className={`grid min-h-10 w-full grid-cols-[minmax(0,40%)_1fr_40px] items-center gap-2 rounded-lg px-2 text-left text-xs transition-colors active:bg-[#EEF3FF] ${
+                  selected ? 'bg-[#EEF3FF] text-[#1B44B0]' : 'text-slate-700'
+                }`}
+              >
+                <span className="break-words py-1.5">{department}</span>
+                <span aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-slate-100">
+                  <span
+                    className="block h-full rounded-full bg-[#2356D8] motion-safe:transition-[width]"
+                    style={{ width: `${Math.max(0, Math.min(100, avgProgress))}%` }}
+                  />
+                </span>
+                <span className="text-right font-semibold tabular-nums">{avgProgress}%</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : deptStats.length > 0 ? (
         <div className="rp-departments m-2 overflow-x-auto sm:mx-3">
           <div style={{ minWidth: deptStats.length * (compactChart ? 48 : 72) + 56 }}>
             <EChart option={deptBarOption} height={isMobile ? 216 : 224} dotGrid onEvents={deptEvents} />

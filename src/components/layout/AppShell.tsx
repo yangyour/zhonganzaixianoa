@@ -459,10 +459,11 @@ export const AppShell: React.FC = () => {
               closeAllMenus();
               setMobileSidebarOpen(true);
             }}
+            aria-label={currentPageLabel}
             className="flex min-w-0 items-center gap-1.5 rounded-lg px-1 py-1 text-left transition active:bg-white/75"
           >
             <span
-              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] ${activeModuleAccent.solidBg} shadow-xs`}
+              className={`hidden h-6 w-6 shrink-0 items-center justify-center rounded-[7px] min-[390px]:flex ${activeModuleAccent.solidBg} shadow-xs`}
             >
               <ActiveModuleIcon className="h-3.5 w-3.5" strokeWidth={2.1} />
             </span>
@@ -771,7 +772,7 @@ export const AppShell: React.FC = () => {
 
         {/* 右侧工具区 */}
         <div className="flex shrink-0 items-center gap-1 md:gap-1.5">
-          <OrgModeSwitcherPill />
+          {!isMobile && <OrgModeSwitcherPill />}
           <LicenseAndUpdateBanner slot="header" />
           <OfflineSyncPill />
           <button
@@ -1302,6 +1303,9 @@ export const AppShell: React.FC = () => {
               transition={{ type: 'spring', stiffness: 430, damping: 38 }}
               className="oa-safe-top oa-safe-bottom relative z-10 flex h-full w-[min(300px,84vw)] flex-col overflow-hidden border-r border-[#D4DFEE] bg-[#F3F6FA] shadow-2xl"
             >
+              <div className="flex shrink-0 items-center justify-center bg-white px-3 py-2 empty:hidden">
+                <OrgModeSwitcherPill />
+              </div>
               {/* 顶部快捷域切换横滑条（带右缘渐隐提示） */}
               <div className="relative shrink-0 border-b border-[#E2E8F0] bg-white/90">
                 <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-3 py-2 pr-7">
