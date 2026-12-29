@@ -216,6 +216,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
 
   // 服务端真实数据覆盖层（remote 模式 HTTP 200 后完全消费后端数据）
   const [remoteOrders, setRemoteOrders] = useState<HubRow[] | null>(null);
+  const [ordersFailed, setOrdersFailed] = useState(false);
   const [remoteLoading, setRemoteLoading] = useState(API_MODE === 'remote');
 
   // 抽屉与弹窗状态
@@ -356,6 +357,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
     }
     const controller = new AbortController();
     let alive = true;
+    setOrdersFailed(false);
     setRemoteLoading(true);
 
     listPmpOrders(hub, {}, { fallbackRows: storeRowsRef.current, signal: controller.signal })
@@ -370,7 +372,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
       .catch(() => {
         if (alive) {
           setRemoteOrders([]);
-          pushToast('清单加载失败，请刷新重试', 'error');
+          setOrdersFailed(true);
         }
       })
       .finally(() => {
@@ -980,6 +982,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
     (isDelivery && ironEnabled && onlyIronDelivery ? 1 : 0) +
     (onlyRisk ? 1 : 0);
 
+  const retryOrders = () => setRevision((v) => v + 1);
   const hasProjectFilter = Boolean(mobileExtraFilterCount || keyword.trim() || stageTab !== '全部');
   const clearProjectFilters = () => {
     setServiceMode('全部');
@@ -1311,7 +1314,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
         {/* 手机端（<768px）精工交付卡片流 */}
         <div className="divide-y divide-[#EDF2F7] md:hidden">
           {filteredRows.length === 0 ? (
-            remote && remoteOrders === null && remoteLoading ? (
+            remote && (remoteOrders === null || !remoteOrders.length) && remoteLoading ? (
               <div className="divide-y divide-[#EDF2F7]" aria-busy="true">
                 {[0, 1, 2].map((i) => (
                   <div key={i} className="space-y-2.5 bg-white px-3.5 py-3.5">
@@ -1328,10 +1331,10 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
               </div>
             ) : (
               <div className="px-4 py-12 text-center text-xs text-slate-400">
-                <div>{isDelivery ? '暂无匹配的交付项目' : '暂无匹配的测试项目'}</div>
-            {hasProjectFilter && (
-              <button type="button" onClick={clearProjectFilters} className="oa-btn-ghost mt-3 min-h-9 px-3 text-xs">
-                清空筛选条件
+            <div role="status">{ordersFailed ? '交付项目加载失败' : '暂无匹配的交付项目'}</div>
+            {(ordersFailed || hasProjectFilter) && (
+              <button type="button" onClick={ordersFailed ? retryOrders : clearProjectFilters} className="oa-btn-ghost mt-3 min-h-9 px-3 text-xs">
+                {ordersFailed ? '重新加载' : '清空筛选条件'}
               </button>
             )}
               </div>
@@ -1472,13 +1475,14 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
             </thead>
             <tbody>
               {filteredRows.length === 0 ? (
-                remote && remoteOrders === null && remoteLoading ? (
+                remote && (remoteOrders === null || !remoteOrders.length) && remoteLoading ? (
                   <TableSkeletonRows cols={5} rows={6} />
                 ) : (
                   <TableEmptyState
                     colSpan={5}
-                    title={isDelivery ? '暂无匹配的交付项目' : '暂无匹配的测试项目'}
-                    onReset={hasProjectFilter ? clearProjectFilters : undefined}
+                    title={ordersFailed ? '交付项目加载失败' : '暂无匹配的交付项目'}
+                    onReset={ordersFailed ? retryOrders : hasProjectFilter ? clearProjectFilters : undefined}
+                    resetLabel={ordersFailed ? '重新加载' : '清空筛选条件'}
                   />
                 )
               ) : (
@@ -2866,7 +2870,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                       <DrawerSection
                         title="启动会排期与技术负责人"
                         extra={remote && activeRow.status !== '完成' ? (
-                          <button className="oa-btn-brand text-xs" disabled={!!submittingKey} onClick={handleSaveSchedule}>保存排期</button>
+                          <button type="button" aria-busy={submittingKey === 'schedule'} className="oa-btn-brand text-xs" disabled={!!submittingKey} onClick={handleSaveSchedule}>{submittingKey === 'schedule' ? '保存中' : '保存排期'}</button>
                         ) : undefined}
                         icon={<Layers className="h-3.5 w-3.5" />}
                         tone="brand"
@@ -2903,12 +2907,16 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                             <label className="mb-1 block text-[11px] text-slate-500">计划验收</label>
                             <input aria-label="计划验收"
                               type="date"
+                              min={activeRow.pmpStartDate || activeRow.date}
                               value={activeRow.pmpEndDate || activeRow.date}
                               onChange={(e) =>
                                 patchOrderRow(activeRow.id, { pmpEndDate: e.target.value })
                               }
                               className="oa-input h-8 py-1 text-xs tabular-nums"
                             />
+                            {(activeRow.pmpEndDate || activeRow.date) < (activeRow.pmpStartDate || activeRow.date) && (
+                              <div role="alert" className="mt-1 text-xs text-[#DC2626]">验收日期不能早于开始日期</div>
+                            )}
                           </div>
                           <div className="sm:col-span-2">
                             <label className="mb-1 block text-[11px] text-slate-500">
@@ -2941,13 +2949,15 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                               </select>
                             ) : (
                             <input
+                              aria-label="技术负责人"
                               value={techLeadDraft}
                               onChange={(e) => setTechLeadDraft(e.target.value)}
                               onBlur={() => handleAssignTechLead(techLeadDraft, techLeadDraft)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  handleAssignTechLead(techLeadDraft, techLeadDraft);
-                                }
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            e.currentTarget.blur();
+                          }
                               }}
                               className="oa-input h-8 py-1 text-xs"
                             />
