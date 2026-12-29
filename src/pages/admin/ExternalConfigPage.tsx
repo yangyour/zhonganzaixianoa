@@ -63,6 +63,12 @@ export const ExternalConfigPage: React.FC = () => {
   const [keyword, setKeyword] = useState('');
   const [testingId, setTestingId] = useState<string | null>(null);
   const [mobilePage, setMobilePage] = useState(1);
+  const [desktopPage, setDesktopPage] = useState(1);
+  const [loadFailed, setLoadFailed] = useState(false);
+  useEffect(() => {
+    setMobilePage(1);
+    setDesktopPage(1);
+  }, [keyword, typeFilter]);
   const MOBILE_PAGE_SIZE = 8;
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -84,6 +90,7 @@ export const ExternalConfigPage: React.FC = () => {
   // 众安在线 MOP 运维平台对接配置
   const [mopConfig, setMopConfig] = useState<MopIntegrationConfig>(() => getMopIntegrationConfig());
   const [mopSecretDraft, setMopSecretDraft] = useState('');
+  const savedEndpoint = React.useRef(mopConfig.endpoint);
   const [mopTesting, setMopTesting] = useState(false);
   const [mopSaving, setMopSaving] = useState(false);
 
@@ -128,6 +135,7 @@ export const ExternalConfigPage: React.FC = () => {
           );
         });
       }
+      savedEndpoint.current = saved.endpoint;
       setMopConfig(saved);
       setMopSecretDraft('');
       pushToast('众安在线 MOP 配置已保存', 'success');
@@ -140,8 +148,8 @@ export const ExternalConfigPage: React.FC = () => {
 
   const handleTestMop = async () => {
     if (mopTesting || mopSaving) return;
-    if (mopSecretDraft.trim()) {
-      pushToast('检测到未保存的新签名密钥，请先点击「保存」后再检测', 'warning');
+    if (mopSecretDraft.trim() || mopConfig.endpoint.trim() !== savedEndpoint.current.trim()) {
+      pushToast('请先保存接口地址和密钥，再检测连接', 'warning');
       return;
     }
     setMopTesting(true);
@@ -175,8 +183,10 @@ export const ExternalConfigPage: React.FC = () => {
     try {
       const data = await listExternalIntegrations();
       setItems(data);
+      setLoadFailed(false);
       const remoteMop = data.find((i) => i.code === 'mop_zhonganzaixian' || i.code === 'mop_online_service');
       if (remoteMop) {
+        if (remoteMop.endpoint) savedEndpoint.current = remoteMop.endpoint;
         setMopConfig((prev) => ({
           ...prev,
           endpoint: remoteMop.endpoint || prev.endpoint,
@@ -186,6 +196,7 @@ export const ExternalConfigPage: React.FC = () => {
         }));
       }
     } catch (e) {
+      setLoadFailed(true);
       pushToast(e instanceof Error ? e.message : '加载外部对接配置失败', 'error');
     } finally {
       setLoading(false);
@@ -281,6 +292,8 @@ export const ExternalConfigPage: React.FC = () => {
   const handleSave = async () => {
     if (saving || updating) return;
     if (!formCode.trim() || !formName.trim() || !formProvider.trim() || !formEndpoint.trim()) {
+      const missing = !formCode.trim() ? 'formCode' : !formName.trim() ? 'formName' : !formProvider.trim() ? 'formProvider' : 'formEndpoint';
+      document.getElementById(`external-${missing}`)?.focus();
       pushToast('请填写编码、名称、服务商和接口地址', 'warning');
       return;
     }
@@ -290,6 +303,7 @@ export const ExternalConfigPage: React.FC = () => {
         if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.port ||
             /[?#]/.test(formEndpoint)) throw new Error();
       } catch {
+        document.getElementById('external-formEndpoint')?.focus();
         pushToast('请输入不含凭据和参数的 HTTPS 地址', 'warning');
         return;
       }
@@ -435,13 +449,14 @@ export const ExternalConfigPage: React.FC = () => {
             size="small"
             checked={val}
             disabled={updating || !!testingId}
-            onChange={(checked) => void handleToggleEnabled(rec, checked)}
+            aria-label={`启用${rec.name}`} onChange={(checked) => void handleToggleEnabled(rec, checked)}
           />
         ),
       },
       {
         title: '操作',
         key: 'action',
+        fixed: 'right',
         width: 132,
         align: 'right',
         render: (_, rec) => (
@@ -469,6 +484,18 @@ export const ExternalConfigPage: React.FC = () => {
     return visibleItems.slice(start, start + MOBILE_PAGE_SIZE);
   }, [visibleItems, safeMobilePage]);
 
+  const emptyServices = (
+    <div className="flex flex-col items-center gap-3 py-10 text-center text-xs text-slate-500">
+      <span>{loadFailed ? '暂时无法显示外部服务' : items.length ? '没有匹配的服务' : '暂无外部服务对接记录'}</span>
+      {(typeFilter !== '全部' || keyword.trim()) && (
+        <button type="button" className="oa-btn-ghost h-8 px-3" onClick={() => {
+          setTypeFilter('全部');
+          setKeyword('');
+        }}>清空筛选</button>
+      )}
+    </div>
+  );
+
   return (
     <PageShell>
       {/* 手机端黄金双行工具条 */}
@@ -481,7 +508,7 @@ export const ExternalConfigPage: React.FC = () => {
               setMobilePage(1);
             }}
             placeholder="编码 / 服务名称 / 地址"
-            widthClass="flex-1 min-w-0"
+            className="flex-1" widthClass="w-full"
           />
           <button
             type="button"
@@ -535,6 +562,12 @@ export const ExternalConfigPage: React.FC = () => {
         </div>
       </FilterToolbar>
 
+      {loadFailed && (
+        <div role="alert" className="flex items-center justify-between gap-3 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          外部服务加载失败
+          <button type="button" className="oa-btn-ghost h-8 px-3" disabled={loading} onClick={() => void loadData()}>重新加载</button>
+        </div>
+      )}
       {/* 众安在线 MOP 运维平台对接专属配置白卡 */}
       <div className="px-3 pt-3 md:px-6 md:pt-4">
         <SurfaceCard
@@ -583,7 +616,7 @@ export const ExternalConfigPage: React.FC = () => {
             <div className="md:col-span-5">
               <label className="mb-1 block font-medium text-slate-600">接口地址</label>
               <input
-                value={mopConfig.endpoint}
+                aria-label="MOP 接口地址" disabled={mopSaving || mopTesting} value={mopConfig.endpoint}
                 onChange={(e) => setMopConfig((p) => ({ ...p, endpoint: e.target.value }))}
                 placeholder="https://mop.zhonganzaixian.cn/api/v1/health/live"
                 className="oa-input font-mono"
@@ -595,7 +628,7 @@ export const ExternalConfigPage: React.FC = () => {
               </label>
               <input
                 type="password"
-                value={mopSecretDraft}
+                aria-label="签名密钥" disabled={mopSaving || mopTesting} value={mopSecretDraft}
                 onChange={(e) => setMopSecretDraft(e.target.value)}
                 placeholder="留空保持当前密钥"
                 autoComplete="new-password"
@@ -606,8 +639,8 @@ export const ExternalConfigPage: React.FC = () => {
               <div className="font-medium text-slate-700">按 SN / 合同归集渠道</div>
               <Switch
                 size="small"
-                disabled={mopSaving}
-                checked={mopConfig.autoBindChannelBySn}
+                disabled={mopSaving || mopTesting}
+                aria-label="按 SN 或合同归集渠道" checked={mopConfig.autoBindChannelBySn}
                 onChange={(checked) => void handleSaveMopConfig({ autoBindChannelBySn: checked })}
               />
             </div>
@@ -620,8 +653,8 @@ export const ExternalConfigPage: React.FC = () => {
               </div>
               <Switch
                 size="small"
-                disabled={mopSaving}
-                checked={mopConfig.enabled}
+                disabled={mopSaving || mopTesting}
+                aria-label="启用 MOP 对接" checked={mopConfig.enabled}
                 onChange={(checked) => void handleSaveMopConfig({ enabled: checked })}
               />
             </div>
@@ -631,16 +664,16 @@ export const ExternalConfigPage: React.FC = () => {
 
       {/* 手机端外部服务卡片流 (<768px) */}
       <div className="space-y-2.5 p-3 pb-5 md:hidden">
-        {mobilePagedItems.length === 0 && !loading ? (
-          <div className="rounded-xl border border-[#E2E8F0] bg-white py-10 text-center text-xs text-slate-400">
-            暂无外部服务对接记录
-          </div>
+        {loading && !mobilePagedItems.length ? (
+          <div aria-busy="true" className="oa-skeleton h-32 rounded-xl" />
+        ) : !mobilePagedItems.length ? (
+          emptyServices
         ) : (
           <>
             {mobilePagedItems.map((rec) => (
               <div
                 key={rec.id}
-                onClick={() => openEditor(rec)}
+                onClick={() => { if (!updating && !testingId) openEditor(rec); }}
                 className="rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:scale-[0.995]"
               >
                 <div className="flex items-start justify-between gap-2">
@@ -669,7 +702,7 @@ export const ExternalConfigPage: React.FC = () => {
                       size="small"
                       checked={rec.enabled}
                       disabled={updating || !!testingId}
-                      onChange={(checked) => void handleToggleEnabled(rec, checked)}
+                      aria-label={`启用${rec.name}`} onChange={(checked) => void handleToggleEnabled(rec, checked)}
                     />
                   </div>
                 </div>
@@ -742,8 +775,11 @@ export const ExternalConfigPage: React.FC = () => {
           loading={loading}
           columns={columns}
           dataSource={visibleItems}
-          scroll={isWideDesktop ? { x: 'max-content' } : undefined}
+          locale={{ emptyText: emptyServices }}
+          scroll={{ x: isWideDesktop ? 'max-content' : 850 }}
           pagination={{
+            current: desktopPage,
+            onChange: setDesktopPage,
             pageSize: 10,
             showSizeChanger: false,
             showTotal: (t) => `共 ${t} 项`,
@@ -755,7 +791,7 @@ export const ExternalConfigPage: React.FC = () => {
         open={drawerOpen}
         onClose={() => { if (!saving && !updating) closeEditor(); }}
         title={editingItem ? `${editingItem.name} (${editingItem.code})` : '新增外部服务对接'}
-        subtitle={editingItem ? `${editingItem.lastTestedAt}` : undefined}
+        subtitle={editingItem?.lastTestedAt ? `最近检测 ${editingItem.lastTestedAt}` : undefined}
         badge={
           editingItem ? <StatusBadge value={editingItem.enabled ? '生效中' : '已停用'} /> : undefined
         }
@@ -804,9 +840,9 @@ export const ExternalConfigPage: React.FC = () => {
           <DrawerSection title="基础接入信息" tone="brand">
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block font-medium text-slate-600">配置编码 *</label>
+                <label htmlFor="external-formCode" className="mb-1 block font-medium text-slate-600">配置编码 *</label>
                 <input
-                  value={formCode}
+                  id="external-formCode" aria-required="true" autoFocus={!editingItem} value={formCode}
                   disabled={Boolean(editingItem)}
                   onChange={(e) => setFormCode(e.target.value)}
                   placeholder="例如 amap_map"
@@ -814,50 +850,50 @@ export const ExternalConfigPage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-600">服务名称 *</label>
+                <label htmlFor="external-formName" className="mb-1 block font-medium text-slate-600">服务名称 *</label>
                 <input
-                  value={formName}
+                  id="external-formName" aria-required="true" autoFocus={Boolean(editingItem)} value={formName}
                   onChange={(e) => setFormName(e.target.value)}
                   placeholder="例如 高德地图服务"
                   className="oa-input"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-600">服务商 *</label>
+                <label htmlFor="external-formProvider" className="mb-1 block font-medium text-slate-600">服务商 *</label>
                 <input
-                  value={formProvider}
+                  id="external-formProvider" aria-required="true" value={formProvider}
                   onChange={(e) => setFormProvider(e.target.value)}
                   placeholder="例如 高德开放平台"
                   className="oa-input"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-600">服务类别</label>
+                <label htmlFor="external-formServiceType" className="mb-1 block font-medium text-slate-600">服务类别</label>
                 <Select
                   className="w-full"
                   aria-label="服务类别"
-                  value={formServiceType}
+                  id="external-formServiceType" value={formServiceType}
                   onChange={setFormServiceType}
                   options={SERVICE_TYPE_OPTIONS.map((t) => ({ value: t, label: t }))}
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-600">鉴权方式</label>
+                <label htmlFor="external-formAuthType" className="mb-1 block font-medium text-slate-600">鉴权方式</label>
                 <Select
                   className="w-full"
-                  value={formAuthType}
+                  id="external-formAuthType" value={formAuthType}
                   onChange={setFormAuthType}
                   options={AUTH_TYPE_OPTIONS.map((a) => ({ value: a, label: a }))}
                 />
               </div>
               <div className="flex items-end justify-between rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] px-3 py-2">
                 <span className="font-medium text-slate-700">启用状态</span>
-                <Switch checked={formEnabled} onChange={setFormEnabled} />
+                <Switch aria-label="启用状态" checked={formEnabled} onChange={setFormEnabled} />
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block font-medium text-slate-600">接口地址 *</label>
+                <label htmlFor="external-formEndpoint" className="mb-1 block font-medium text-slate-600">接口地址 *</label>
                 <input
-                  value={formEndpoint}
+                  id="external-formEndpoint" aria-required="true" value={formEndpoint}
                   onChange={(e) => setFormEndpoint(e.target.value)}
                   placeholder="https://"
                   className="oa-input font-mono"
@@ -866,9 +902,9 @@ export const ExternalConfigPage: React.FC = () => {
                   <p className="mt-1 text-xs text-amber-700">更换地址后需重新填写凭据</p>}
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block font-medium text-slate-600">用途说明</label>
+                <label htmlFor="external-formRemark" className="mb-1 block font-medium text-slate-600">用途说明</label>
                 <input
-                  value={formRemark}
+                  id="external-formRemark" value={formRemark}
                   onChange={(e) => setFormRemark(e.target.value)}
                   placeholder="简述该接口服务的业务用途"
                   className="oa-input"
@@ -908,7 +944,8 @@ export const ExternalConfigPage: React.FC = () => {
                   <span>API Key{editingItem ? `（${editingItem.apiKeyMasked}）` : ''}</span>
                   {API_MODE === 'mock' && <button
                     type="button"
-                    onClick={() => setShowSecretInput((v) => !v)}
+                    aria-label={showSecretInput ? '隐藏凭据' : '显示凭据'} aria-pressed={showSecretInput}
+                      onClick={() => setShowSecretInput((v) => !v)}
                     className="text-slate-400 hover:text-slate-800"
                   >
                     {showSecretInput ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -916,7 +953,7 @@ export const ExternalConfigPage: React.FC = () => {
                 </label>
                 <input
                   type={showSecretInput ? 'text' : 'password'}
-                  value={formApiKeyPlain}
+                  aria-label="API Key" value={formApiKeyPlain}
                   onChange={(e) => setFormApiKeyPlain(e.target.value)}
                   placeholder="留空保持当前 Key"
                   autoComplete="new-password"
@@ -929,7 +966,7 @@ export const ExternalConfigPage: React.FC = () => {
                 </label>
                 <input
                   type={showSecretInput ? 'text' : 'password'}
-                  value={formApiSecretPlain}
+                  aria-label="API Secret" value={formApiSecretPlain}
                   onChange={(e) => setFormApiSecretPlain(e.target.value)}
                   placeholder="留空保持当前 Secret"
                   autoComplete="new-password"
