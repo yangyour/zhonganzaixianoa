@@ -21,9 +21,10 @@ import {
   Smartphone,
   Sparkles,
   UserCheck,
-  X,
 } from 'lucide-react';
 import { BrandLogoLockup } from '@/components/common/BrandCrest';
+import { copyTextToClipboard } from '@/utils/clipboard';
+import { Modal } from '@/components/common/Modal';
 import { BRAND_CONFIG } from '@/config/brand';
 import { VendorLogo, isKnownVendor } from '@/components/common/VendorLogo';
 import { API_MODE } from '@/services/http';
@@ -90,6 +91,10 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
 }) => {
   const params = useParams<{ spaceToken?: string }>();
   const spaceToken = propToken || params.spaceToken || 'demo-ka';
+  return <ClientSpaceContent key={spaceToken} spaceToken={spaceToken} />;
+};
+
+const ClientSpaceContent: React.FC<{ spaceToken: string }> = ({ spaceToken }) => {
 
   const [session, setSession] = useState<ClientSpaceSession | null>(() =>
     getClientSpaceSession(spaceToken)
@@ -117,10 +122,10 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
   const [copiedInquiryId, setCopiedInquiryId] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    setSession(getClientSpaceSession(spaceToken));
-    setVerifyError(null);
-  }, [spaceToken]);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const inquiryName = useRef<HTMLInputElement>(null);
+  const inquiryNote = useRef<HTMLTextAreaElement>(null);
+  const overviewVersion = useRef(0);
 
   useEffect(() => {
     document.title = overview?.customerName
@@ -136,16 +141,18 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
 
   const loadOverview = useCallback(
     async (activeSession: ClientSpaceSession, signal?: AbortSignal) => {
+      const version = ++overviewVersion.current;
       setLoading(true);
       setLoadError(null);
       try {
         const data = await getClientSpaceOverview(activeSession.sessionToken, signal);
-        if (!signal?.aborted) setOverview(data);
+        if (!signal?.aborted && version === overviewVersion.current) setOverview(data);
       } catch (err) {
-        if (signal?.aborted) return;
+        if (signal?.aborted || version !== overviewVersion.current) return;
         const msg = err instanceof Error ? err.message : '加载服务空间失败';
         if (msg.includes('过期') || msg.includes('无效') || msg.includes('401')) {
           clearClientSpaceSession(spaceToken);
+          setInquiryOpen(false);
           setSession(null);
           setVerifyError('访问会话已过期，请重新验证身份');
           setVerifyErrorSeq((s) => s + 1);
@@ -153,7 +160,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
           setLoadError(msg);
         }
       } finally {
-        if (!signal?.aborted) setLoading(false);
+        if (!signal?.aborted && version === overviewVersion.current) setLoading(false);
       }
     },
     [spaceToken]
@@ -204,6 +211,13 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
   };
 
   const handleLogout = () => {
+    ++overviewVersion.current;
+    setContactName('');
+    setRequirementNote('');
+    setInquiryOpen(false);
+    setInquiryReceipt(null);
+    setSelectedAssetIds([]);
+    setSection('all');
     clearClientSpaceSession(spaceToken);
     setSession(null);
     setOverview(null);
@@ -211,27 +225,20 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
     setAccessPin('');
   };
 
-  useEffect(() => {
-    if (!inquiryOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setInquiryOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inquiryOpen]);
-
   const openInquiryModal = (type: ClientSpaceInquiryType, presetAssetId?: string) => {
     setInquiryType(type);
     setSelectedAssetIds(presetAssetId ? [presetAssetId] : []);
     setInquiryError(null);
     setInquiryReceipt(null);
     setCopiedInquiryId(false);
+    setCopyFailed(false);
     setInquiryOpen(true);
   };
 
-  const handleCopyInquiryId = (id: string) => {
-    navigator.clipboard?.writeText(id).catch(() => {});
-    setCopiedInquiryId(true);
+  const handleCopyInquiryId = async (id: string) => {
+    const copied = await copyTextToClipboard(id);
+    setCopiedInquiryId(copied);
+    setCopyFailed(!copied);
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     copyTimerRef.current = window.setTimeout(() => {
       setCopiedInquiryId(false);
@@ -243,11 +250,13 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
     e.preventDefault();
     if (!session || submittingInquiry) return;
     if (!contactName.trim()) {
+      inquiryName.current?.focus();
       setInquiryError('请填写联系人姓名');
       return;
     }
     if (!requirementNote.trim()) {
-      setInquiryError('请简述续保或扩容需求');
+      inquiryNote.current?.focus();
+      setInquiryError('请简述服务需求');
       return;
     }
     setSubmittingInquiry(true);
@@ -259,6 +268,8 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
         contactName: contactName.trim(),
         requirementNote: requirementNote.trim(),
       });
+      setCopyFailed(false);
+      setCopiedInquiryId(false);
       setInquiryReceipt(res);
       setRequirementNote('');
     } catch (err) {
@@ -293,7 +304,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
   };
 
   return (
-    <div className="relative min-h-dvh overflow-x-hidden bg-[#F7F9FC] text-slate-900">
+    <div className="relative min-h-dvh overflow-x-clip bg-[#F7F9FC] text-slate-900">
       {/* 顶部柔和工程蓝铂背景光场 */}
       <div
         aria-hidden="true"
@@ -321,6 +332,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
               </button>
               <button
                 type="button"
+                disabled={!overview || loading}
                 onClick={() => openInquiryModal('renewal')}
                 className="oa-btn-primary h-8 px-3 text-xs"
               >
@@ -330,6 +342,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
               <button
                 type="button"
                 onClick={handleLogout}
+                aria-label="退出当前空间"
                 title="退出当前空间"
                 className="oa-btn-ghost h-8 px-2.5 text-xs"
               >
@@ -377,7 +390,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
               </div>
               <form onSubmit={handleVerify} className="space-y-4 p-5" noValidate>
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  <label htmlFor="space-phoneTail" className="mb-1.5 block text-xs font-semibold text-slate-700">
                     联系人手机后 4 位
                   </label>
                   <div className="group relative">
@@ -387,7 +400,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
                       type="text"
                       inputMode="numeric"
                       maxLength={4}
-                      value={phoneTail}
+                      id="space-phoneTail" aria-required="true" value={phoneTail}
                       onChange={(e) => {
                         const next = e.target.value.replace(/\D/g, '').slice(0, 4);
                         setPhoneTail(next);
@@ -414,7 +427,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  <label htmlFor="space-accessPin" className="mb-1.5 block text-xs font-semibold text-slate-700">
                     6 位访问口令
                   </label>
                   <div className="group relative">
@@ -424,7 +437,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
                       type="text"
                       inputMode="numeric"
                       maxLength={6}
-                      value={accessPin}
+                      id="space-accessPin" aria-required="true" autoComplete="one-time-code" value={accessPin}
                       onChange={(e) => {
                         setAccessPin(e.target.value.replace(/\D/g, '').slice(0, 6));
                         setVerifyError(null);
@@ -500,7 +513,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
               </form>
             </motion.section>
           </div>
-        ) : loading && !overview ? (
+        ) : !overview && (loading || !loadError) ? (
           <div className="space-y-4" aria-busy="true">
             <div className="oa-skeleton h-28 rounded-2xl border border-[#E2E8F0]" />
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -508,7 +521,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
               <div className="oa-skeleton h-60 rounded-2xl border border-[#E2E8F0]" />
             </div>
           </div>
-        ) : loadError || !overview ? (
+        ) : !overview ? (
           <motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
@@ -531,6 +544,12 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
           </motion.div>
         ) : (
           <div className="space-y-4">
+            {loadError && (
+              <div role="alert" className="flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-4 py-2 text-xs text-amber-900">
+                刷新失败，当前显示上次的数据
+                <button type="button" className="oa-btn-ghost h-8 px-3" onClick={() => void loadOverview(session)}>重试</button>
+              </div>
+            )}
             <motion.section
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
@@ -559,7 +578,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
                       <button
                         key={tab.key}
                         type="button"
-                        onClick={() => setSection(tab.key)}
+                        aria-pressed={active} onClick={() => setSection(tab.key)}
                         className={`relative shrink-0 whitespace-nowrap rounded-[7px] px-2.5 py-1 text-xs transition ${
                           active
                             ? 'font-semibold text-[#1D46B8]'
@@ -622,7 +641,7 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
                     <button
                       key={tile.key}
                       type="button"
-                      onClick={() => toggleMetricFilter(tile.key)}
+                      aria-pressed={active} onClick={() => toggleMetricFilter(tile.key)}
                       className={`oa-metric-interactive relative px-4 py-3 text-left transition-colors sm:px-5 ${
                         active ? 'bg-[#EEF3FF]/45' : 'hover:bg-[#FAFBFD]'
                       }`}
@@ -959,225 +978,168 @@ export const ClientServiceSpacePage: React.FC<ClientServiceSpacePageProps> = ({
         )}
       </main>
 
-      <AnimatePresence>
-        {inquiryOpen && (
+      <Modal
+        open={inquiryOpen}
+        title={inquiryReceipt ? '询价回执' : '申请续保 / 扩容询价'}
+        icon={<Send className="h-4 w-4" />}
+        onClose={() => !submittingInquiry && setInquiryOpen(false)}
+        maxWidthClass="max-w-[480px]"
+        footer={inquiryReceipt ? (
+          <>
+            <button type="button" onClick={() => setInquiryReceipt(null)} className="oa-btn-ghost h-9 px-4 text-xs">继续提交</button>
+            <button type="button" autoFocus onClick={() => setInquiryOpen(false)} className="oa-btn-brand h-9 px-5 text-xs">完成</button>
+          </>
+        ) : (
+          <>
+            <button type="button" disabled={submittingInquiry} onClick={() => setInquiryOpen(false)} className="oa-btn-ghost h-9 px-4 text-xs">取消</button>
+            <button type="submit" form="space-inquiry" disabled={submittingInquiry} className="oa-btn-brand h-9 px-4 text-xs">
+              {submittingInquiry ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+              {submittingInquiry ? '提交中...' : '提交询价'}
+            </button>
+          </>
+        )}
+      >
+        {inquiryReceipt ? (
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
-            onClick={() => setInquiryOpen(false)}
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.22, ease: SPACE_EASE }}
+            className="space-y-3.5 py-2 text-center"
           >
-            <motion.div
-              role="dialog"
-              aria-modal="true"
-              aria-label="申请续保或扩容询价"
-              initial={{ opacity: 0, y: 24, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 16, scale: 0.98 }}
-              transition={{ type: 'spring', stiffness: 440, damping: 36 }}
-              onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-[480px] overflow-hidden rounded-t-2xl border border-[#DCE3EE] bg-white shadow-[0_24px_64px_rgba(15,23,42,0.18)] sm:rounded-2xl"
-            >
+            <div className="relative mx-auto flex h-14 w-14 items-center justify-center">
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]"
+                className="oa-pulse-ring pointer-events-none absolute inset-0 rounded-full bg-emerald-400/25"
               />
-              <div className="flex justify-center pb-0.5 pt-2.5 sm:hidden" aria-hidden="true">
-                <span className="h-1 w-10 rounded-full bg-slate-300/85" />
-              </div>
-              <div className="flex items-center justify-between border-b border-[#EDF2F7] px-5 py-3.5">
-                <span className="text-sm font-bold text-slate-900">申请续保 / 扩容询价</span>
-                <button
-                  type="button"
-                  onClick={() => setInquiryOpen(false)}
-                  aria-label="关闭"
-                  className="oa-close-key !h-7 !w-7"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              {inquiryReceipt ? (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.96 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  transition={{ duration: 0.22, ease: SPACE_EASE }}
-                  className="space-y-3.5 p-6 text-center"
-                >
-                  <div className="relative mx-auto flex h-14 w-14 items-center justify-center">
-                    <span
-                      aria-hidden="true"
-                      className="oa-pulse-ring pointer-events-none absolute inset-0 rounded-full bg-emerald-400/25"
-                    />
-                    <span className="relative z-10 flex h-11 w-11 items-center justify-center rounded-full bg-[#0F8A5F] text-white shadow-[0_6px_16px_-4px_rgba(15,138,95,0.40)]">
-                      <CheckCircle2 className="h-5 w-5" />
-                    </span>
-                  </div>
-                  <div className="text-[15px] font-bold text-slate-900">
-                    需求已直达专属客户经理
-                  </div>
-                  <div className="inline-flex items-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] px-3 py-1.5 font-mono text-xs text-slate-600 tabular-nums">
-                    <span>受理编号：{inquiryReceipt.inquiryId}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyInquiryId(inquiryReceipt.inquiryId)}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#DCE4F0] bg-white px-1.5 py-0.5 font-sans text-[11px] font-medium text-slate-600 transition hover:border-[#93B4FD] hover:text-[#2356D8]"
-                    >
-                      {copiedInquiryId ? (
-                        <>
-                          <Check className="h-3 w-3 text-[#0F8A5F]" />
-                          <span className="text-[#0F8A5F]">已复制</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3 w-3" />
-                          <span>复制</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-center gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setInquiryReceipt(null)}
-                      className="oa-btn-ghost h-9 px-4 text-xs"
-                    >
-                      继续提交
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setInquiryOpen(false)}
-                      className="oa-btn-brand h-9 px-5 text-xs"
-                    >
-                      完成
-                    </button>
-                  </div>
-                </motion.div>
-              ) : (
-                <form onSubmit={handleSubmitInquiry} className="space-y-3.5 p-5" noValidate>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      需求类型
-                    </label>
-                    <div className="ax-segmented grid w-full grid-cols-3 gap-1 !rounded-[10px] !p-1">
-                      {INQUIRY_OPTIONS.map((opt) => {
-                        const active = inquiryType === opt.value;
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            onClick={() => setInquiryType(opt.value)}
-                            className={`relative rounded-[7px] py-1.5 text-xs transition ${
-                              active
-                                ? 'font-semibold text-[#1D46B8]'
-                                : 'font-medium text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            {active && (
-                              <motion.span
-                                layoutId="client-space-inquiry-type"
-                                transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-                                className="absolute inset-0 rounded-[7px] border border-[#D4DFEE] bg-white shadow-xs"
-                              />
-                            )}
-                            <span className="relative z-10">{opt.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  {overview && overview.coveredAssets.length > 0 && (
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                        关联在保资产（可选）
-                      </label>
-                      <div className="max-h-28 space-y-1 overflow-y-auto rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-2">
-                        {overview.coveredAssets.map((a) => (
-                          <label
-                            key={a.id}
-                            className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-xs text-slate-700 transition hover:bg-white"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={selectedAssetIds.includes(a.id)}
-                              onChange={() =>
-                                setSelectedAssetIds((prev) =>
-                                  prev.includes(a.id)
-                                    ? prev.filter((id) => id !== a.id)
-                                    : [...prev, a.id]
-                                )
-                              }
-                              className="h-3.5 w-3.5 rounded border-slate-300 text-[#2356D8]"
-                            />
-                            <span className="min-w-0 truncate">{a.name}</span>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      联系人姓名 *
-                    </label>
-                    <input
-                      type="text"
-                      value={contactName}
-                      onChange={(e) => {
-                        setContactName(e.target.value);
-                        setInquiryError(null);
-                      }}
-                      placeholder="请输入您的姓名"
-                      className="oa-input h-9 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      需求说明 *
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={requirementNote}
-                      onChange={(e) => {
-                        setRequirementNote(e.target.value);
-                        setInquiryError(null);
-                      }}
-                      placeholder="例如：防火墙续保 1 年，另需增购 200 点终端授权"
-                      className="oa-input text-xs leading-relaxed"
-                    />
-                  </div>
-                  {inquiryError && (
-                    <div className="rounded-lg border border-[#F9B5C4] bg-[#FFF5F7] px-3 py-2 text-xs font-medium text-[#BE123C]">
-                      {inquiryError}
-                    </div>
-                  )}
-                  <div className="oa-safe-bottom flex items-center justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setInquiryOpen(false)}
-                      className="oa-btn-ghost h-9 px-4 text-xs"
-                    >
-                      取消
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={submittingInquiry}
-                      className="oa-btn-brand h-9 px-4 text-xs"
-                    >
-                      {submittingInquiry ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Send className="h-3.5 w-3.5" />
-                      )}
-                      <span>{submittingInquiry ? '提交中...' : '提交询价'}</span>
-                    </button>
-                  </div>
-                </form>
-              )}
-            </motion.div>
+              <span className="relative z-10 flex h-11 w-11 items-center justify-center rounded-full bg-[#0F8A5F] text-white shadow-[0_6px_16px_-4px_rgba(15,138,95,0.40)]">
+                <CheckCircle2 className="h-5 w-5" />
+              </span>
+            </div>
+            <div className="text-[15px] font-bold text-slate-900">
+              询价已提交
+            </div>
+            <div className="inline-flex max-w-full items-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] px-3 py-1.5 font-mono text-xs text-slate-600 tabular-nums">
+              <span className="select-all break-all">受理编号：{inquiryReceipt.inquiryId}</span>
+              <button
+                type="button"
+                onClick={() => handleCopyInquiryId(inquiryReceipt.inquiryId)}
+                className="inline-flex items-center gap-1 rounded-md border border-[#DCE4F0] bg-white px-1.5 py-0.5 font-sans text-[11px] font-medium text-slate-600 transition hover:border-[#93B4FD] hover:text-[#2356D8]"
+              >
+                {copiedInquiryId ? (
+                  <>
+                    <Check className="h-3 w-3 text-[#0F8A5F]" />
+                    <span className="text-[#0F8A5F]">已复制</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>复制</span>
+                  </>
+                )}
+              </button>
+            </div>
+            {copyFailed && <p role="alert" className="text-xs text-amber-800">复制失败，请手动复制受理编号</p>}
           </motion.div>
+        ) : (
+          <form id="space-inquiry" aria-busy={submittingInquiry} onSubmit={handleSubmitInquiry} className="space-y-4" noValidate>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                需求类型
+              </label>
+              <div className="ax-segmented grid w-full grid-cols-3 gap-1 !rounded-[10px] !p-1">
+                {INQUIRY_OPTIONS.map((opt) => {
+                  const active = inquiryType === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={active} disabled={submittingInquiry} onClick={() => setInquiryType(opt.value)}
+                      className={`relative rounded-[7px] py-1.5 text-xs transition ${
+                        active
+                          ? 'font-semibold text-[#1D46B8]'
+                          : 'font-medium text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="client-space-inquiry-type"
+                          transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                          className="absolute inset-0 rounded-[7px] border border-[#D4DFEE] bg-white shadow-xs"
+                        />
+                      )}
+                      <span className="relative z-10">{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {overview && overview.coveredAssets.length > 0 && (
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  关联在保资产（可选）
+                </label>
+                <div className="max-h-28 space-y-1 overflow-y-auto rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-2">
+                  {overview.coveredAssets.map((a) => (
+                    <label
+                      key={a.id}
+                      className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-xs text-slate-700 transition hover:bg-white"
+                    >
+                      <input
+                        disabled={submittingInquiry} type="checkbox"
+                        checked={selectedAssetIds.includes(a.id)}
+                        onChange={() =>
+                          setSelectedAssetIds((prev) =>
+                            prev.includes(a.id)
+                              ? prev.filter((id) => id !== a.id)
+                              : [...prev, a.id]
+                          )
+                        }
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-[#2356D8]"
+                      />
+                      <span className="min-w-0 truncate">{a.name}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div>
+              <label htmlFor="space-contactName" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                联系人姓名 *
+              </label>
+              <input
+                type="text"
+                id="space-contactName" aria-required="true" ref={inquiryName} disabled={submittingInquiry} value={contactName}
+                onChange={(e) => {
+                  setContactName(e.target.value);
+                  setInquiryError(null);
+                }}
+                placeholder="请输入您的姓名"
+                className="oa-input h-9 text-xs"
+              />
+            </div>
+            <div>
+              <label htmlFor="space-requirementNote" className="mb-1.5 block text-xs font-semibold text-slate-700">
+                需求说明 *
+              </label>
+              <textarea
+                rows={3}
+                id="space-requirementNote" aria-required="true" ref={inquiryNote} disabled={submittingInquiry} value={requirementNote}
+                onChange={(e) => {
+                  setRequirementNote(e.target.value);
+                  setInquiryError(null);
+                }}
+                placeholder="例如：防火墙续保 1 年，另需增购 200 点终端授权"
+                className="oa-input text-xs leading-relaxed"
+              />
+            </div>
+            {inquiryError && (
+              <div role="alert" className="rounded-lg border border-[#F9B5C4] bg-[#FFF5F7] px-3 py-2 text-xs font-medium text-[#BE123C]">
+                {inquiryError}
+              </div>
+            )}
+          </form>
         )}
-      </AnimatePresence>
+      </Modal>
     </div>
   );
 };
