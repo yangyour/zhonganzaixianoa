@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Input, InputNumber, Select, Switch } from 'antd';
-import { ChevronDown, ChevronRight, Layers, Loader2 } from 'lucide-react';
+import { ChevronRight, Copy, Layers, Loader2, RefreshCw } from 'lucide-react';
 import {
   ApartmentOutlined,
   CheckOutlined,
@@ -12,6 +12,7 @@ import {
   SwapOutlined,
   UserOutlined,
 } from '@ant-design/icons';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import { BRAND_CONFIG } from '@/config/brand';
 import { IS_DMP } from '@/config/productLine';
 import { AdminSidebar } from '@/components/layout/AdminSidebar';
@@ -23,7 +24,7 @@ import {
   EmployeeSelect,
   matchPinyinQuery,
 } from '@/components/ui/OrgEnterprisePickers';
-import { AvatarChip } from '@/components/ui/StripeKit';
+import { AvatarChip, EmptyState, PageSkeleton } from '@/components/ui/StripeKit';
 import { CodeChip } from '@/components/ui/TableKit';
 import { EnterprisePeoplePickerPanel } from '@/components/admin/EnterprisePeoplePickerModal';
 import { OrgMembersWorkspace } from '@/components/admin/OrgMembersWorkspace';
@@ -92,11 +93,33 @@ function getUserStatusLabel(status: OrgUserStatus): string {
   return '已离职';
 }
 
+function handleDialogKeys(event: React.KeyboardEvent<HTMLDivElement>) {
+  const target = event.target as HTMLElement;
+  const dialog = target.closest('[role="dialog"]');
+  if (!dialog || event.defaultPrevented || event.nativeEvent.isComposing) return;
+  if (event.key === 'Escape' && target.closest('.ant-select-open')) {
+    event.stopPropagation();
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
+    'button:enabled, input:enabled, textarea:enabled, select:enabled, a[href], [tabindex="0"]'
+  )).filter((node) => node.tabIndex >= 0 && node.getClientRects().length > 0);
+  if (!controls.length) return;
+  const first = controls[0];
+  const last = controls[controls.length - 1];
+  if (event.shiftKey ? target === first || target === dialog : target === last) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
+}
+
 export const AdminOrgPage: React.FC = () => {
   const { sub = 'orguser' } = useParams();
   const activeSub =
     sub === 'orgrole' ? 'orgrole' : sub === 'post' || sub === 'orgpost' ? 'post' : 'orguser';
   const navigate = useNavigate();
+  const reduceMotion = useReducedMotion();
 
   const {
     user,
@@ -129,7 +152,11 @@ export const AdminOrgPage: React.FC = () => {
   const [sharingPolicy, setSharingPolicy] = useState<OrgSharingPolicy>(DEFAULT_ORG_SHARING_POLICY);
   const [sharingModalOpen, setSharingModalOpen] = useState(false);
   const [postCount, setPostCount] = useState<number | undefined>(undefined);
-  const [loadingOrg, setLoadingOrg] = useState(false);
+  const [loadingOrg, setLoadingOrg] = useState(true);
+  const [loadedOrgMode, setLoadedOrgMode] = useState<OrgMode | null>(null);
+  const orgLoaded = loadedOrgMode === orgMode;
+  const orgLoadRequest = useRef(0);
+  const [orgLoadFailed, setOrgLoadFailed] = useState(false);
 
   // 部门与成员视图状态
   const [selectedDeptId, setSelectedDeptId] = useState<string | null>(null);
@@ -147,6 +174,8 @@ export const AdminOrgPage: React.FC = () => {
   const [deptFormLeaderId, setDeptFormLeaderId] = useState<string | null>(null);
   const [deptFormSortOrder, setDeptFormSortOrder] = useState<number>(10);
   const [savingDept, setSavingDept] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<OrgDeptNode | null>(null);
+  const [deletingDept, setDeletingDept] = useState(false);
 
   // 成员新建 / 编辑抽屉
   const [userDrawerOpen, setUserDrawerOpen] = useState(false);
@@ -209,6 +238,17 @@ export const AdminOrgPage: React.FC = () => {
   const [rScope, setRScope] = useState<DataScopeMode>('DEPT_AND_SUB');
   const [savingRole, setSavingRole] = useState(false);
 
+  const lastTrigger = useRef<HTMLElement | null>(null);
+  const dialogOpen = Boolean(
+    deptModalOpen || deleteTarget || userDrawerOpen || resetTarget || handoverOpen ||
+    resignConfirmUser || overrideEmp || roleModalOpen || sharingModalOpen
+  );
+  useLayoutEffect(() => {
+    if (!dialogOpen && lastTrigger.current?.isConnected) {
+      lastTrigger.current.focus({ preventScroll: true });
+    }
+  }, [dialogOpen]);
+
   useEffect(() => {
     const label =
       activeSub === 'orgrole' ? '角色管理' : activeSub === 'post' ? '岗位管理' : '部门与成员';
@@ -223,6 +263,7 @@ export const AdminOrgPage: React.FC = () => {
   const otherOrgMode: OrgMode = orgMode === 'distributor' ? 'reseller' : 'distributor';
 
   const loadAllOrgData = useCallback(async () => {
+    const requestId = ++orgLoadRequest.current;
     setLoadingOrg(true);
     try {
       const [deptTree, otherTree, orgUserRes, companyUserRes, roleList, policy] = await Promise.all([
@@ -233,16 +274,22 @@ export const AdminOrgPage: React.FC = () => {
         listOrgRoles(),
         getOrgSharingPolicy(),
       ]);
+      // 切换体系后，较晚返回的旧请求不能替换当前组织。
+      if (requestId !== orgLoadRequest.current) return;
       setDepts(deptTree);
       setOtherOrgDepts(otherTree);
       setAllUsers(orgUserRes.items);
       setCompanyUsers(companyUserRes.items);
       setRoles(roleList);
       setSharingPolicy(policy);
+      setLoadedOrgMode(orgMode);
+      setOrgLoadFailed(false);
     } catch (err) {
+      if (requestId !== orgLoadRequest.current) return;
+      setOrgLoadFailed(true);
       pushToast(err instanceof Error ? err.message : '组织数据加载失败', 'error');
     } finally {
-      setLoadingOrg(false);
+      if (requestId === orgLoadRequest.current) setLoadingOrg(false);
     }
   }, [orgMode, otherOrgMode, pushToast]);
 
@@ -347,7 +394,9 @@ export const AdminOrgPage: React.FC = () => {
   };
 
   const handleSaveDept = async () => {
+    if (savingDept) return;
     if (!deptFormName.trim()) {
+      document.getElementById('org-deptFormName')?.focus();
       pushToast('请输入部门名称', 'warning');
       return;
     }
@@ -384,14 +433,20 @@ export const AdminOrgPage: React.FC = () => {
     }
   };
 
-  const handleDeleteDept = async (dept: OrgDeptNode) => {
+  const handleDeleteDept = async () => {
+    if (!deleteTarget || deletingDept) return;
+    const dept = deleteTarget;
+    setDeletingDept(true);
     try {
       await deleteOrgDept(dept.id);
+      setDeleteTarget(null);
       if (selectedDeptId === dept.id) setSelectedDeptId(null);
       await loadAllOrgData();
       pushToast(`已删除部门「${dept.name}」`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '无法删除部门', 'error');
+    } finally {
+      setDeletingDept(false);
     }
   };
 
@@ -495,11 +550,14 @@ export const AdminOrgPage: React.FC = () => {
   };
 
   const handleSaveUser = async () => {
+    if (savingUser) return;
     if (!uName.trim()) {
+      document.getElementById('org-uName')?.focus();
       pushToast('请输入成员姓名', 'warning');
       return;
     }
     if (!editingUser && !uUsername.trim()) {
+      document.getElementById('org-uUsername')?.focus();
       pushToast('请输入登录账号', 'warning');
       return;
     }
@@ -508,11 +566,12 @@ export const AdminOrgPage: React.FC = () => {
       return;
     }
     if (dualPostingEnabled && !dualDeptId) {
-      pushToast('请选择跨组织兼岗部门', 'warning');
+      setPostingSectionOpen(true);
+      pushToast(IS_DMP ? '请选择跨组织兼岗部门' : '请检查成员任职信息', 'warning');
       return;
     }
     if (loadingPostings) {
-      pushToast('正在读取兼岗配置，请稍候保存', 'info');
+      pushToast(IS_DMP && sharingPolicy.enableDualOrg ? '正在读取兼岗配置，请稍候保存' : '正在读取成员信息，请稍候保存', 'info');
       return;
     }
     setSavingUser(true);
@@ -591,7 +650,7 @@ export const AdminOrgPage: React.FC = () => {
       await saveUserPostings(savedUser.id, nextPostings);
       pushToast(
         editingUser
-          ? `已保存 ${uName.trim()} 的岗位与兼岗信息`
+          ? `已保存 ${uName.trim()} 的${IS_DMP && sharingPolicy.enableDualOrg ? '岗位与兼岗信息' : '成员信息'}`
           : `成员 ${uName.trim()} 已创建`,
         'success'
       );
@@ -606,7 +665,7 @@ export const AdminOrgPage: React.FC = () => {
 
   const handleToggleUserStatus = async (targetUser: OrgUserItem, enabled: boolean) => {
     if (!enabled && isProtectedAdminUser(targetUser)) {
-      pushToast('超级管理员不可停用', 'warning');
+      pushToast('此账号受保护，无法停用', 'warning');
       return;
     }
     try {
@@ -634,8 +693,10 @@ export const AdminOrgPage: React.FC = () => {
       await loadAllOrgData();
       const targetDept = findDeptById(depts, targetDeptId);
       pushToast(`已将 ${userIds.length} 名成员调岗至「${targetDept?.name || '目标部门'}」`, 'success');
+      return true;
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '批量调部门失败', 'error');
+      return false;
     }
   };
 
@@ -644,8 +705,10 @@ export const AdminOrgPage: React.FC = () => {
       await Promise.all(userIds.map((id) => updateOrgUser(id, { roleIds, orgMode })));
       await loadAllOrgData();
       pushToast(`已为 ${userIds.length} 名成员批量更新角色`, 'success');
+      return true;
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '批量改角色失败', 'error');
+      return false;
     }
   };
 
@@ -656,15 +719,17 @@ export const AdminOrgPage: React.FC = () => {
       return target && !isProtectedAdminUser(target);
     });
     if (allowed.length === 0) {
-      pushToast('所选账号均受超管保护，无法停用', 'warning');
-      return;
+      pushToast('所选账号受保护，无法停用', 'warning');
+      return false;
     }
     try {
       await Promise.all(allowed.map((id) => updateOrgUser(id, { status: 'disabled' })));
       await loadAllOrgData();
       pushToast(`已批量停用 ${allowed.length} 个账号`, 'info');
+      return true;
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '批量停用失败', 'error');
+      return false;
     }
   };
 
@@ -678,17 +743,20 @@ export const AdminOrgPage: React.FC = () => {
           : `已恢复 ${target.name} 在职状态`,
         'success'
       );
+      return true;
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '操作失败', 'error');
+      return false;
     }
   };
 
   const handleConfirmResign = async () => {
-    if (!resignConfirmUser) return;
+    if (!resignConfirmUser || submittingResign) return;
     setSubmittingResign(true);
     try {
-      await handleChangeEmploymentStatus(resignConfirmUser, 'resigned');
-      setResignConfirmUser(null);
+      if (await handleChangeEmploymentStatus(resignConfirmUser, 'resigned')) {
+        setResignConfirmUser(null);
+      }
     } finally {
       setSubmittingResign(false);
     }
@@ -701,11 +769,19 @@ export const AdminOrgPage: React.FC = () => {
     setResetResult(null);
   };
 
+  const closeResetPwdModal = () => {
+    if (resettingPwd) return;
+    setResetTarget(null);
+    setResetCustomPwd('');
+    setResetResult(null);
+  };
+
   const handleConfirmResetPwd = async () => {
-    if (!resetTarget) return;
+    if (!resetTarget || resettingPwd) return;
     setResettingPwd(true);
     try {
       const res = await resetOrgUserPassword(resetTarget.id, resetCustomPwd.trim() || undefined);
+      setResetCustomPwd('');
       setResetResult(res);
       pushToast(`已重置 ${resetTarget.name} 登录密码`, 'success');
     } catch (err) {
@@ -741,12 +817,13 @@ export const AdminOrgPage: React.FC = () => {
   };
 
   const handleSubmitHandover = async () => {
+    if (submittingHandover) return;
     if (handoverSourceIds.length === 0) {
       pushToast('请先选择待交接成员', 'warning');
       return;
     }
     if (!handoverTargetId) {
-      pushToast('请选择交接接收人', 'warning');
+      pushToast('请选择接收人', 'warning');
       return;
     }
     if (handoverScopes.length === 0) {
@@ -797,7 +874,9 @@ export const AdminOrgPage: React.FC = () => {
   };
 
   const handleSaveRole = async () => {
+    if (savingRole) return;
     if (!rName.trim()) {
+      document.getElementById('org-rName')?.focus();
       pushToast('请输入角色名称', 'warning');
       return;
     }
@@ -870,13 +949,31 @@ export const AdminOrgPage: React.FC = () => {
   };
 
   const orgNavItems = [
-    { id: 'orguser', label: '部门与成员', icon: 'UsersRound', count: activeGroupCount },
-    { id: 'orgrole', label: '角色管理', icon: 'Shield', count: roles.length },
+    { id: 'orguser', label: '部门与成员', icon: 'UsersRound', count: orgLoaded ? activeGroupCount : undefined },
+    { id: 'orgrole', label: '角色管理', icon: 'Shield', count: orgLoaded ? roles.length : undefined },
     { id: 'post', label: '岗位管理', icon: 'Briefcase', count: postCount },
   ];
 
+  const retryButton = (
+    <button
+      type="button"
+      className="oa-btn-ghost h-8 px-3 text-xs"
+      disabled={loadingOrg}
+      onClick={() => void loadAllOrgData()}
+    >
+      <RefreshCw className={`h-3.5 w-3.5 ${loadingOrg ? 'motion-safe:animate-spin' : ''}`} />
+      {loadingOrg ? '加载中…' : '重新加载'}
+    </button>
+  );
+
   return (
-    <div className="flex h-full w-full overflow-hidden bg-[#F7F9FC]">
+    <div
+      className="flex h-full w-full overflow-hidden bg-[#F7F9FC]"
+      onKeyDown={activeSub === 'post' ? undefined : handleDialogKeys}
+      onFocusCapture={(event) => {
+        if (activeSub !== 'post' && event.currentTarget.contains(event.target)) lastTrigger.current = event.target;
+      }}
+    >
       <AdminSidebar
         title="组织与岗位"
         icon="Users"
@@ -887,91 +984,130 @@ export const AdminOrgPage: React.FC = () => {
         items={orgNavItems}
       />
 
-      {/* ===================== 视图 1：部门与成员（方案 A · 现代通讯录工作台） ===================== */}
-      {activeSub === 'orguser' && (
-        <OrgMembersWorkspace
-          orgMode={IS_DMP ? orgMode : undefined}
-          distributorLabel={sharingPolicy.distributorLabel}
-          resellerLabel={sharingPolicy.resellerLabel}
-          onChangeOrgMode={
-            IS_DMP && sharingPolicy.enableDualOrg
-              ? (nextMode) => {
-                  setOrgMode(nextMode);
-                  setSelectedDeptId(null);
-                }
-              : undefined
-          }
-          onOpenSharingPolicy={IS_DMP ? () => setSharingModalOpen(true) : undefined}
-          depts={depts}
-          allUsers={allUsers}
-          filteredUsers={filteredUsers}
-          roles={roles}
-          loading={loadingOrg}
-          selectedDeptId={selectedDeptId}
-          selectedDept={selectedDept}
-          includeSubDept={includeSubDept}
-          empTab={empTab}
-          empKeyword={empKeyword}
-          activeGroupCount={activeGroupCount}
-          resignedCount={resignedCount}
-          isProtectedAdminUser={isProtectedAdminUser}
-          onSelectDept={setSelectedDeptId}
-          onToggleIncludeSubDept={() => setIncludeSubDept((prev) => !prev)}
-          onChangeEmpTab={setEmpTab}
-          onChangeEmpKeyword={setEmpKeyword}
-          onAddDept={(parent) => openDeptModal('create', parent)}
-          onEditDept={(dept) => openDeptModal('edit', dept)}
-          onDeleteDept={(dept) => void handleDeleteDept(dept)}
-          onMoveDeptSort={(dept, dir) => void handleMoveDeptSort(dept, dir)}
-          onDropDept={(info) => void handleDropDept(info)}
-          onOpenUserDrawer={openUserDrawer}
-          onOpenHandover={openHandoverModal}
-          onOpenResetPwd={openResetPwdModal}
-          onOpenOverride={setOverrideEmp}
-          onOpenResignConfirm={setResignConfirmUser}
-          onToggleUserStatus={handleToggleUserStatus}
-          onRestoreResigned={(target) => handleChangeEmploymentStatus(target, 'active')}
-          onQuickUpdateUserRoles={handleQuickUpdateUserRoles}
-          onBatchMoveDept={handleBatchMoveDept}
-          onBatchAssignRoles={handleBatchAssignRoles}
-          onBatchDisable={handleBatchDisable}
-          onNotify={pushToast}
-        />
+      {activeSub !== 'post' && !orgLoaded && (
+        <div className="min-w-0 flex-1 overflow-auto">
+          {orgLoadFailed && !loadingOrg ? (
+            <EmptyState icon={<ExclamationCircleOutlined />} title="组织数据加载失败" action={retryButton} />
+          ) : (
+            <PageSkeleton variant="table" />
+          )}
+        </div>
+      )}
+      {activeSub !== 'post' && orgLoaded && (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {orgLoadFailed && (
+            <div role="alert" className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs text-amber-900">
+              刷新失败，当前显示上次加载的数据
+              {retryButton}
+            </div>
+          )}
+          {activeSub === 'orguser' ? (
+            <OrgMembersWorkspace
+              key={orgMode}
+              orgMode={IS_DMP ? orgMode : undefined}
+              distributorLabel={sharingPolicy.distributorLabel}
+              resellerLabel={sharingPolicy.resellerLabel}
+              onChangeOrgMode={
+                IS_DMP && sharingPolicy.enableDualOrg
+                  ? (nextMode) => {
+                      setOrgMode(nextMode);
+                      setSelectedDeptId(null);
+                    }
+                  : undefined
+              }
+              onOpenSharingPolicy={IS_DMP ? () => setSharingModalOpen(true) : undefined}
+              depts={depts}
+              allUsers={allUsers}
+              filteredUsers={filteredUsers}
+              roles={roles}
+              loading={loadingOrg}
+              selectedDeptId={selectedDeptId}
+              selectedDept={selectedDept}
+              includeSubDept={includeSubDept}
+              empTab={empTab}
+              empKeyword={empKeyword}
+              activeGroupCount={activeGroupCount}
+              resignedCount={resignedCount}
+              isProtectedAdminUser={isProtectedAdminUser}
+              onSelectDept={setSelectedDeptId}
+              onToggleIncludeSubDept={() => setIncludeSubDept((prev) => !prev)}
+              onChangeEmpTab={setEmpTab}
+              onChangeEmpKeyword={setEmpKeyword}
+              onAddDept={(parent) => openDeptModal('create', parent)}
+              onEditDept={(dept) => openDeptModal('edit', dept)}
+              onDeleteDept={setDeleteTarget}
+              onMoveDeptSort={(dept, dir) => void handleMoveDeptSort(dept, dir)}
+              onDropDept={(info) => void handleDropDept(info)}
+              onOpenUserDrawer={openUserDrawer}
+              onOpenHandover={openHandoverModal}
+              onOpenResetPwd={openResetPwdModal}
+              onOpenOverride={setOverrideEmp}
+              onOpenResignConfirm={setResignConfirmUser}
+              onToggleUserStatus={handleToggleUserStatus}
+              onRestoreResigned={(target) => handleChangeEmploymentStatus(target, 'active')}
+              onQuickUpdateUserRoles={handleQuickUpdateUserRoles}
+              onBatchMoveDept={handleBatchMoveDept}
+              onBatchAssignRoles={handleBatchAssignRoles}
+              onBatchDisable={handleBatchDisable}
+              onNotify={pushToast}
+            />
+          ) : (
+            <OrgRoleGovernanceStudio
+              roles={roles}
+              allUsers={companyUsers.length ? companyUsers : allUsers}
+              depts={combinedDepts.length ? combinedDepts : depts}
+              loading={loadingOrg}
+              userActionOverrides={userActionOverrides}
+              isProtectedAdminUser={isProtectedAdminUser}
+              onOpenRoleModal={openRoleModal}
+              onSelectRoleScope={handleSelectRoleScope}
+              onAssignRoleMembers={handleAssignRoleMembers}
+              onOpenOverride={setOverrideEmp}
+              onNavigateAuthCenter={() => navigate('/admin/system/portal-auth')}
+              onNotify={pushToast}
+            />
+          )}
+        </div>
       )}
 
-      {/* ===================== 视图 2：角色管理（R2 + R3 全景矩阵 × 拖拽棋盘 × 血缘图谱） ===================== */}
-      {activeSub === 'orgrole' && (
-        <OrgRoleGovernanceStudio
-          roles={roles}
-          allUsers={companyUsers.length ? companyUsers : allUsers}
-          depts={combinedDepts.length ? combinedDepts : depts}
-          loading={loadingOrg}
-          userActionOverrides={userActionOverrides}
-          isProtectedAdminUser={isProtectedAdminUser}
-          onOpenRoleModal={openRoleModal}
-          onSelectRoleScope={handleSelectRoleScope}
-          onAssignRoleMembers={handleAssignRoleMembers}
-          onOpenOverride={setOverrideEmp}
-          onNavigateAuthCenter={() => navigate('/admin/system/portal-auth')}
-          onNotify={pushToast}
-        />
-      )}
-
-      {/* ===================== 视图 3：岗位管理 (post) ===================== */}
+      {/* 岗位管理 */}
       {activeSub === 'post' && (
         <div className="min-w-0 flex-1 overflow-y-auto bg-[#F7F9FC]">
           <AdminPostManagePage onCountChange={setPostCount} />
         </div>
       )}
 
-      {/* ===================== 弹窗 1：新增 / 编辑部门 ===================== */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => !deletingDept && setDeleteTarget(null)}
+        title="删除部门"
+        icon={<ExclamationCircleOutlined />}
+        tone="rose"
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <button type="button" autoFocus disabled={deletingDept} onClick={() => setDeleteTarget(null)} className="oa-btn-ghost text-xs">
+              取消
+            </button>
+            <button type="button" disabled={deletingDept} onClick={() => void handleDeleteDept()} className="oa-btn-destroy text-xs">
+              {deletingDept ? '删除中…' : '确认删除'}
+            </button>
+          </>
+        }
+      >
+        <p className="break-words text-[13px] leading-relaxed text-slate-700">
+          确认删除「{deleteTarget?.name}」？删除后无法恢复。
+        </p>
+      </Modal>
+
+      {/* 新增或编辑部门 */}
       <Modal
         open={deptModalOpen}
         onClose={() => !savingDept && setDeptModalOpen(false)}
         title={deptModalMode === 'create' ? '新增部门' : `编辑部门 · ${editingDept?.name || ''}`}
         badge={
           IS_DMP ? (
-            <span className="rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-medium text-[#1D46B8]">
+            <span className="max-w-full truncate rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-medium text-[#1D46B8]">
               {orgMode === 'distributor' ? sharingPolicy.distributorLabel : sharingPolicy.resellerLabel}
             </span>
           ) : undefined
@@ -988,18 +1124,26 @@ export const AdminOrgPage: React.FC = () => {
               取消
             </button>
             <button
-              type="button"
+              type="submit"
               disabled={savingDept}
-              onClick={() => void handleSaveDept()}
+              form="org-dept-form"
               className="oa-btn-brand text-xs"
             >
-              {savingDept && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {savingDept && <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />}
               <span>{savingDept ? '保存中...' : '保存'}</span>
             </button>
           </>
         }
       >
-        <div className="space-y-4 text-xs">
+        <form
+          id="org-dept-form"
+          className="space-y-4 text-xs"
+          aria-busy={savingDept}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleSaveDept();
+          }}
+        >
           <div>
             <label className="mb-1.5 block font-medium text-slate-600">上级部门</label>
             <DeptTreeSelect
@@ -1014,16 +1158,20 @@ export const AdminOrgPage: React.FC = () => {
 
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block font-medium text-slate-600">部门名称 *</label>
+              <label htmlFor="org-deptFormName" className="mb-1.5 block font-medium text-slate-600">部门名称 *</label>
               <Input
+                id="org-deptFormName"
+                aria-required="true"
+                autoFocus
                 value={deptFormName}
                 onChange={(e) => setDeptFormName(e.target.value)}
                 placeholder="例如：华南政企销售部"
               />
             </div>
             <div>
-              <label className="mb-1.5 block font-medium text-slate-600">部门编码</label>
+              <label htmlFor="org-deptFormCode" className="mb-1.5 block font-medium text-slate-600">部门编码</label>
               <Input
+                id="org-deptFormCode"
                 value={deptFormCode}
                 onChange={(e) => setDeptFormCode(e.target.value)}
                 placeholder="留空自动生成"
@@ -1043,17 +1191,18 @@ export const AdminOrgPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="mb-1.5 block font-medium text-slate-600">同级排序号</label>
+              <label htmlFor="org-deptFormSortOrder" className="mb-1.5 block font-medium text-slate-600">同级排序号</label>
               <InputNumber
                 min={0}
                 max={9999}
+                id="org-deptFormSortOrder"
                 value={deptFormSortOrder}
                 onChange={(v) => setDeptFormSortOrder(Number(v ?? 0))}
                 className="w-full tabular-nums"
               />
             </div>
           </div>
-        </div>
+        </form>
       </Modal>
 
       {/* ===================== 抽屉：新建成员 / 完整编辑与调岗 ===================== */}
@@ -1073,7 +1222,7 @@ export const AdminOrgPage: React.FC = () => {
         allowFullscreen={false}
         footer={
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
-            <div className="text-xs text-slate-400">
+            <div className="text-xs text-slate-500">
               {editingUser ? `入职日期：${editingUser.joinDate || '-'}` : '创建后可通过“重置密码”设置登录密码'}
             </div>
             <div className="ml-auto flex items-center gap-2">
@@ -1086,32 +1235,45 @@ export const AdminOrgPage: React.FC = () => {
                 取消
               </button>
               <button
-                type="button"
+                type="submit"
                 disabled={savingUser || loadingPostings}
-                onClick={() => void handleSaveUser()}
+                form="org-user-form"
                 className="oa-btn-brand min-h-[36px] text-xs md:min-h-0"
               >
-                {(savingUser || loadingPostings) && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                <span>{savingUser ? '保存中...' : loadingPostings ? '加载兼岗...' : '保存'}</span>
+                {(savingUser || loadingPostings) && <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />}
+                <span>{savingUser ? '保存中...' : loadingPostings ? '读取中…' : '保存'}</span>
               </button>
             </div>
           </div>
         }
       >
-        <div className="space-y-4 text-xs">
+        <form
+          id="org-user-form"
+          className="space-y-4 text-xs"
+          aria-busy={savingUser}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleSaveUser();
+          }}
+        >
           <DrawerSection title="基本信息" icon={<UserOutlined className="text-xs" />}>
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">姓名 *</label>
+                <label htmlFor="org-uName" className="mb-1.5 block font-medium text-slate-600">姓名 *</label>
                 <Input
+                  id="org-uName"
+                  aria-required="true"
+                  autoFocus
                   value={uName}
                   onChange={(e) => setUName(e.target.value)}
                   placeholder="请输入姓名"
                 />
               </div>
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">登录账号 *</label>
+                <label htmlFor="org-uUsername" className="mb-1.5 block font-medium text-slate-600">登录账号 *</label>
                 <Input
+                  id="org-uUsername"
+                  aria-required="true"
                   value={uUsername}
                   disabled={Boolean(editingUser)}
                   onChange={(e) => setUUsername(e.target.value)}
@@ -1120,8 +1282,10 @@ export const AdminOrgPage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">手机号</label>
+                <label htmlFor="org-uPhone" className="mb-1.5 block font-medium text-slate-600">手机号</label>
                 <Input
+                  id="org-uPhone"
+                  inputMode="tel"
                   value={uPhone}
                   onChange={(e) => setUPhone(e.target.value)}
                   placeholder="11位手机号"
@@ -1129,8 +1293,10 @@ export const AdminOrgPage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">企业邮箱</label>
+                <label htmlFor="org-uEmail" className="mb-1.5 block font-medium text-slate-600">企业邮箱</label>
                 <Input
+                  id="org-uEmail"
+                  inputMode="email"
                   value={uEmail}
                   onChange={(e) => setUEmail(e.target.value)}
                   placeholder="name@zhonganoa.cn"
@@ -1156,8 +1322,9 @@ export const AdminOrgPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block font-medium text-slate-600">岗位名称</label>
+                  <label htmlFor="org-uTitle" className="mb-1.5 block font-medium text-slate-600">岗位名称</label>
                   <Input
+                    id="org-uTitle"
                     value={uTitle}
                     onChange={(e) => setUTitle(e.target.value)}
                     placeholder="例如：高级客户经理"
@@ -1177,11 +1344,13 @@ export const AdminOrgPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">组织角色</label>
+                <label htmlFor="org-uRoleIds" className="mb-1.5 block font-medium text-slate-600">组织角色</label>
                 <Select
                   mode="multiple"
                   allowClear
                   className="w-full"
+                  id="org-uRoleIds"
+                  optionFilterProp="label"
                   value={uRoleIds}
                   onChange={(vals) => setURoleIds(vals)}
                   placeholder="分配组织角色"
@@ -1193,8 +1362,9 @@ export const AdminOrgPage: React.FC = () => {
               </div>
 
               <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-3">
-                <span className="font-medium text-slate-600">账号状态</span>
+                <label htmlFor="org-uStatus" className="font-medium text-slate-600">账号状态</label>
                 <Select
+                  id="org-uStatus"
                   value={uStatus}
                   disabled={Boolean(editingUser && isProtectedAdminUser(editingUser))}
                   onChange={(val) => setUStatus(val)}
@@ -1210,134 +1380,140 @@ export const AdminOrgPage: React.FC = () => {
           </DrawerSection>
 
           {IS_DMP && sharingPolicy.enableDualOrg && (
-          <div className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-3">
-            <button
-              type="button"
-              onClick={() => setPostingSectionOpen((v) => !v)}
-              className="flex w-full items-center justify-between rounded-lg py-0.5 text-left transition hover:text-[#1D46B8]"
-            >
-              <span className="flex items-center gap-2 font-semibold text-slate-800">
-                {postingSectionOpen ? (
-                  <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5 text-slate-500" />
-                )}
-                <Layers className="h-3.5 w-3.5 text-[#2356D8]" />
-                <span>跨组织兼岗任职</span>
-              </span>
-              <span
-                className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
-                  loadingPostings
-                    ? 'bg-slate-100 text-slate-500'
-                    : dualPostingEnabled
-                    ? 'bg-[#EEF3FF] text-[#1D46B8]'
-                    : 'bg-slate-100 text-slate-500'
-                }`}
+            <div className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-3">
+              <button
+                type="button"
+                aria-expanded={postingSectionOpen}
+                aria-controls={postingSectionOpen ? 'org-postings' : undefined}
+                disabled={loadingPostings || savingUser}
+                onClick={() => setPostingSectionOpen((v) => !v)}
+                className="flex min-h-8 w-full items-center justify-between gap-2 rounded-lg text-left transition hover:text-[#2356D8] disabled:cursor-wait"
               >
-                {loadingPostings
-                  ? '读取中...'
-                  : dualPostingEnabled
-                  ? `已兼任 · ${otherOrgMode === 'distributor' ? sharingPolicy.distributorLabel : sharingPolicy.resellerLabel}`
-                  : '未配置'}
-              </span>
-            </button>
-
-            <AnimatePresence initial={false}>
-              {postingSectionOpen && (
-                <motion.div
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: 'auto', opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                  className="overflow-hidden"
+                <span className="flex shrink-0 items-center gap-2 font-semibold text-slate-800">
+                  <ChevronRight className={`h-3.5 w-3.5 text-slate-500 motion-safe:transition-transform ${postingSectionOpen ? 'rotate-90' : ''}`} />
+                  <Layers className="h-3.5 w-3.5 text-[#2356D8]" />
+                  <span>跨组织兼岗</span>
+                </span>
+                <span
+                  className={`min-w-0 truncate rounded-md px-2 py-1 text-[11px] font-medium ${
+                    loadingPostings
+                      ? 'bg-slate-100 text-slate-500'
+                      : dualPostingEnabled
+                      ? 'bg-[#EEF3FF] text-[#1D46B8]'
+                      : 'bg-slate-100 text-slate-500'
+                  }`}
                 >
-                  <div className="space-y-3.5 pt-3">
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-slate-700">
-                        兼任「{otherOrgMode === 'distributor' ? sharingPolicy.distributorLabel : sharingPolicy.resellerLabel}」岗位
-                      </span>
-                      <Switch
-                        size="small"
-                        checked={dualPostingEnabled}
-                        onChange={(checked) => setDualPostingEnabled(checked)}
-                      />
-                    </div>
+                  {loadingPostings
+                    ? '读取中...'
+                    : dualPostingEnabled
+                    ? `已兼任 · ${otherOrgMode === 'distributor' ? sharingPolicy.distributorLabel : sharingPolicy.resellerLabel}`
+                    : '未配置'}
+                </span>
+              </button>
 
-                    {dualPostingEnabled && (
-                      <div className="space-y-3 border-t border-[#EDF2F7] pt-3">
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <div>
-                            <label className="mb-1.5 block font-medium text-slate-600">兼岗部门 *</label>
-                            <DeptTreeSelect
-                              depts={otherOrgDepts}
-                              value={dualDeptId}
-                              onChange={(val) => setDualDeptId(typeof val === 'string' ? val : null)}
-                              placeholder="选择第二组织部门"
-                            />
-                          </div>
-                          <div>
-                            <label className="mb-1.5 block font-medium text-slate-600">兼岗岗位名称</label>
-                            <Input
-                              value={dualPostTitle}
-                              onChange={(e) => setDualPostTitle(e.target.value)}
-                              placeholder="例如：华南核心渠道经理"
-                            />
-                          </div>
-                        </div>
+              <AnimatePresence initial={false}>
+                {postingSectionOpen && (
+                  <motion.div
+                    id="org-postings"
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: reduceMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="overflow-hidden"
+                  >
+                    <div className="space-y-3.5 pt-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <span id="org-dual-label" className="min-w-0 break-words font-medium text-slate-700">
+                          兼任「{otherOrgMode === 'distributor' ? sharingPolicy.distributorLabel : sharingPolicy.resellerLabel}」岗位
+                        </span>
+                        <Switch
+                          size="small"
+                          aria-labelledby="org-dual-label"
+                          disabled={savingUser || loadingPostings}
+                          checked={dualPostingEnabled}
+                          onChange={(checked) => setDualPostingEnabled(checked)}
+                        />
+                      </div>
 
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <div>
-                            <label className="mb-1.5 block font-medium text-slate-600">兼岗直属上级</label>
-                            <EmployeeSelect
-                              users={companyUsers.length ? companyUsers : allUsers}
-                              value={dualManagerId}
-                              onChange={(val) => setDualManagerId(typeof val === 'string' ? val : null)}
-                              excludeUserIds={editingUser ? [editingUser.id] : []}
-                              placeholder="选择直属上级"
-                            />
+                      {dualPostingEnabled && (
+                        <div className="space-y-3 border-t border-[#EDF2F7] pt-3">
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <div>
+                              <label className="mb-1.5 block font-medium text-slate-600">兼岗部门 *</label>
+                              <DeptTreeSelect
+                                depts={otherOrgDepts}
+                                value={dualDeptId}
+                                onChange={(val) => setDualDeptId(typeof val === 'string' ? val : null)}
+                                placeholder="选择第二组织部门"
+                              />
+                            </div>
+                            <div>
+                              <label htmlFor="org-dualPostTitle" className="mb-1.5 block font-medium text-slate-600">兼岗岗位名称</label>
+                              <Input
+                                id="org-dualPostTitle"
+                                value={dualPostTitle}
+                                onChange={(e) => setDualPostTitle(e.target.value)}
+                                placeholder="例如：华南核心渠道经理"
+                              />
+                            </div>
                           </div>
+
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <div>
+                              <label className="mb-1.5 block font-medium text-slate-600">兼岗直属上级</label>
+                              <EmployeeSelect
+                                users={companyUsers.length ? companyUsers : allUsers}
+                                value={dualManagerId}
+                                onChange={(val) => setDualManagerId(typeof val === 'string' ? val : null)}
+                                excludeUserIds={editingUser ? [editingUser.id] : []}
+                                placeholder="选择直属上级"
+                              />
+                            </div>
+                            <div>
+                              <label htmlFor="org-dualDataScope" className="mb-1.5 block font-medium text-slate-600">兼岗数据范围</label>
+                              <Select
+                                className="w-full"
+                                id="org-dualDataScope"
+                                value={dualDataScope}
+                                onChange={(val) => setDualDataScope(val)}
+                                options={DATA_SCOPE_OPTIONS.map((opt) => ({
+                                  value: opt.code,
+                                  label: opt.label,
+                                }))}
+                              />
+                            </div>
+                          </div>
+
                           <div>
-                            <label className="mb-1.5 block font-medium text-slate-600">兼岗数据范围</label>
+                            <label htmlFor="org-dualRoleIds" className="mb-1.5 block font-medium text-slate-600">兼岗角色</label>
                             <Select
+                              mode="multiple"
+                              allowClear
                               className="w-full"
-                              value={dualDataScope}
-                              onChange={(val) => setDualDataScope(val)}
-                              options={DATA_SCOPE_OPTIONS.map((opt) => ({
-                                value: opt.code,
-                                label: opt.label,
+                              id="org-dualRoleIds"
+                              optionFilterProp="label"
+                              value={dualRoleIds}
+                              onChange={(vals) => setDualRoleIds(vals)}
+                              placeholder="分配第二组织角色"
+                              options={roles.map((r) => ({
+                                value: r.id,
+                                label: `${r.name} · ${DATA_SCOPE_META[r.dataScope].label}`,
                               }))}
                             />
                           </div>
                         </div>
-
-                        <div>
-                          <label className="mb-1.5 block font-medium text-slate-600">兼岗角色</label>
-                          <Select
-                            mode="multiple"
-                            allowClear
-                            className="w-full"
-                            value={dualRoleIds}
-                            onChange={(vals) => setDualRoleIds(vals)}
-                            placeholder="分配第二组织角色"
-                            options={roles.map((r) => ({
-                              value: r.id,
-                              label: `${r.name} · ${DATA_SCOPE_META[r.dataScope].label}`,
-                            }))}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           )}
-        </div>
+        </form>
       </Drawer>
 
       <OrgSharingPolicyModal
-        open={sharingModalOpen}
+        open={IS_DMP && sharingModalOpen}
         policy={sharingPolicy}
         onClose={() => setSharingModalOpen(false)}
         onSaved={(next) => {
@@ -1354,7 +1530,7 @@ export const AdminOrgPage: React.FC = () => {
       {/* ===================== 弹窗 2：一键重置密码 ===================== */}
       <Modal
         open={Boolean(resetTarget)}
-        onClose={() => !resettingPwd && setResetTarget(null)}
+        onClose={closeResetPwdModal}
         title={resetTarget ? `重置密码 · ${resetTarget.name}` : '重置密码'}
         icon={<KeyOutlined />}
         tone="amber"
@@ -1363,7 +1539,8 @@ export const AdminOrgPage: React.FC = () => {
           resetResult ? (
             <button
               type="button"
-              onClick={() => setResetTarget(null)}
+              onClick={closeResetPwdModal}
+              autoFocus
               className="oa-btn-brand text-xs"
             >
               完成
@@ -1373,7 +1550,7 @@ export const AdminOrgPage: React.FC = () => {
               <button
                 type="button"
                 disabled={resettingPwd}
-                onClick={() => setResetTarget(null)}
+                onClick={closeResetPwdModal}
                 className="oa-btn-ghost text-xs"
               >
                 取消
@@ -1384,7 +1561,7 @@ export const AdminOrgPage: React.FC = () => {
                 onClick={() => void handleConfirmResetPwd()}
                 className="oa-btn-brand text-xs"
               >
-                {resettingPwd && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {resettingPwd && <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />}
                 <span>{resettingPwd ? '处理中...' : '确认重置'}</span>
               </button>
             </>
@@ -1393,34 +1570,56 @@ export const AdminOrgPage: React.FC = () => {
       >
         {resetTarget && !resetResult && (
           <div className="space-y-3.5 text-xs">
-            <div className="flex items-center justify-between rounded-lg bg-[#F8FAFC] px-3.5 py-2.5">
-              <AvatarChip name={resetTarget.name} showName />
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#F8FAFC] px-3.5 py-2.5">
+              <span className="flex min-w-0 items-center gap-2">
+                <AvatarChip name={resetTarget.name} />
+                <span className="truncate">{resetTarget.name}</span>
+              </span>
               <CodeChip value={resetTarget.username} copyable={false} />
             </div>
             <div>
-              <label className="mb-1.5 block font-medium text-slate-600">
+              <label htmlFor="org-password" className="mb-1.5 block font-medium text-slate-600">
                 新密码
               </label>
               <Input.Password
+                id="org-password"
+                autoFocus
+                autoComplete="new-password"
+                aria-describedby="org-password-hint"
+                disabled={resettingPwd}
                 value={resetCustomPwd}
                 onChange={(e) => setResetCustomPwd(e.target.value)}
-                placeholder="留空自动生成临时密码，自定义需至少 8 位字母与数字"
+                placeholder="至少 8 位字母与数字组合"
               />
+              <p id="org-password-hint" className="mt-1.5 text-slate-500">留空将生成临时密码</p>
             </div>
           </div>
         )}
 
         {resetResult && (
           <div className="space-y-3 text-xs">
-            <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
+            <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-3">
               <span className="font-medium text-[#0F8A5F]">
                 {resetResult.temporaryPassword ? '临时密码已生效' : '新密码已生效'}
               </span>
               {resetResult.temporaryPassword && (
-                <CodeChip
-                  value={resetResult.temporaryPassword}
-                  onCopied={() => pushToast('临时密码已复制', 'success')}
-                />
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <code className="select-all break-all text-sm text-slate-900">{resetResult.temporaryPassword}</code>
+                  <button
+                    type="button"
+                    aria-label="复制临时密码"
+                    title="复制临时密码"
+                    className="oa-icon-key shrink-0"
+                    onClick={async (event) => {
+                      const trigger = event.currentTarget;
+                      const copied = await copyTextToClipboard(resetResult.temporaryPassword);
+                      if (document.activeElement === document.body) trigger.focus({ preventScroll: true });
+                      pushToast(copied ? '临时密码已复制' : '复制失败，请手动复制', copied ? 'success' : 'warning');
+                    }}
+                  >
+                    <Copy className="h-4 w-4" />
+                  </button>
+                </div>
               )}
             </div>
             {resetResult.mustChangeOnNextLogin && (
@@ -1442,13 +1641,14 @@ export const AdminOrgPage: React.FC = () => {
         maxWidthClass="max-w-3xl"
         footerLeft={
           <span className="tabular-nums">
-            已选待交接 {handoverSourceIds.length} 人 · 移交范围 {handoverScopes.length} 项
+            已选 {handoverSourceIds.length} 人 · {handoverScopes.length} 项业务
           </span>
         }
         footer={
           <>
             <button
               type="button"
+              autoFocus
               disabled={submittingHandover}
               onClick={() => setHandoverOpen(false)}
               className="oa-btn-ghost text-xs"
@@ -1461,20 +1661,21 @@ export const AdminOrgPage: React.FC = () => {
               onClick={() => void handleSubmitHandover()}
               className="oa-btn-brand text-xs"
             >
-              {submittingHandover ? '交接处理中...' : '确认执行交接'}
+              {submittingHandover ? '交接中…' : '确认交接'}
             </button>
           </>
         }
       >
-        <div className="space-y-4 pb-6 text-xs">
+        <div className="space-y-4 text-xs" aria-busy={submittingHandover}>
           <EnterprisePeoplePickerPanel
             users={companyUsers.length ? companyUsers : allUsers}
             depts={combinedDepts.length ? combinedDepts : depts}
             selectedIds={handoverSourceIds}
             onlyActive
-            emptyRightText="点击中间同事加入待交接清单"
+            emptyRightText="请选择交接成员"
             heightClass="h-[268px] md:h-[296px]"
             onChange={(nextKeys) => {
+              if (submittingHandover) return;
               setHandoverSourceIds(nextKeys);
               if (handoverTargetId && nextKeys.includes(handoverTargetId)) {
                 setHandoverTargetId(null);
@@ -1484,18 +1685,21 @@ export const AdminOrgPage: React.FC = () => {
 
           <div className="grid grid-cols-1 gap-4 border-t border-[#EDF2F7] pt-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block font-medium text-slate-600">交接接收人 *</label>
+              <label className="mb-1.5 block font-medium text-slate-600">接收人 *</label>
               <EmployeeSelect
                 users={activeOnlyUsers}
+                disabled={submittingHandover}
                 value={handoverTargetId}
                 onChange={(val) => setHandoverTargetId(typeof val === 'string' ? val : null)}
                 excludeUserIds={handoverSourceIds}
-                placeholder="选择在职接收同事"
+                placeholder="选择在职成员"
               />
             </div>
             <div>
-              <label className="mb-1.5 block font-medium text-slate-600">交接备注</label>
+              <label htmlFor="org-handoverRemark" className="mb-1.5 block font-medium text-slate-600">交接备注</label>
               <Input
+                id="org-handoverRemark"
+                disabled={submittingHandover}
                 value={handoverRemark}
                 onChange={(e) => setHandoverRemark(e.target.value)}
                 placeholder="例如：调岗至华东区 / 离职交接"
@@ -1512,6 +1716,8 @@ export const AdminOrgPage: React.FC = () => {
                   <button
                     key={item.key}
                     type="button"
+                    aria-pressed={active}
+                    disabled={submittingHandover}
                     onClick={() => toggleHandoverScope(item.key)}
                     className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition md:min-h-0 ${
                       active
@@ -1519,7 +1725,7 @@ export const AdminOrgPage: React.FC = () => {
                         : 'border-[#E2E8F0] bg-white text-slate-600 hover:border-[#CBD5E1]'
                     }`}
                   >
-                    {active && <CheckOutlined className="text-[11px]" />}
+                    <CheckOutlined className={`text-[11px] ${active ? '' : 'invisible'}`} />
                     <span>{item.label}</span>
                   </button>
                 );
@@ -1527,10 +1733,12 @@ export const AdminOrgPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-6 border-t border-[#EDF2F7] pt-3.5">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-[#EDF2F7] pt-3.5">
             <label className="inline-flex cursor-pointer items-center gap-2 text-slate-700">
               <Switch
                 size="small"
+                aria-label="交接后停用原账号"
+                disabled={handoverMarkResigned || submittingHandover}
                 checked={handoverFreeze}
                 onChange={(checked) => setHandoverFreeze(checked)}
               />
@@ -1539,6 +1747,8 @@ export const AdminOrgPage: React.FC = () => {
             <label className="inline-flex cursor-pointer items-center gap-2 text-slate-700">
               <Switch
                 size="small"
+                aria-label="同步办理离职"
+                disabled={submittingHandover}
                 checked={handoverMarkResigned}
                 onChange={(checked) => {
                   setHandoverMarkResigned(checked);
@@ -1569,21 +1779,32 @@ export const AdminOrgPage: React.FC = () => {
               取消
             </button>
             <button
-              type="button"
+              type="submit"
               disabled={savingRole}
-              onClick={() => void handleSaveRole()}
+              form="org-role-form"
               className="oa-btn-brand text-xs"
             >
-              {savingRole && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {savingRole && <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />}
               <span>{savingRole ? '保存中...' : '保存'}</span>
             </button>
           </>
         }
       >
-        <div className="space-y-3.5 text-xs">
+        <form
+          id="org-role-form"
+          className="space-y-3.5 text-xs"
+          aria-busy={savingRole}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleSaveRole();
+          }}
+        >
           <div>
-            <label className="mb-1.5 block font-medium text-slate-600">角色名称 *</label>
+            <label htmlFor="org-rName" className="mb-1.5 block font-medium text-slate-600">角色名称 *</label>
             <Input
+              id="org-rName"
+              aria-required="true"
+              autoFocus
               value={rName}
               onChange={(e) => setRName(e.target.value)}
               placeholder="例如：大区销售总监"
@@ -1591,8 +1812,9 @@ export const AdminOrgPage: React.FC = () => {
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block font-medium text-slate-600">角色编码</label>
+              <label htmlFor="org-rCode" className="mb-1.5 block font-medium text-slate-600">角色编码</label>
               <Input
+                id="org-rCode"
                 value={rCode}
                 onChange={(e) => setRCode(e.target.value)}
                 placeholder="留空自动生成"
@@ -1600,9 +1822,10 @@ export const AdminOrgPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="mb-1.5 block font-medium text-slate-600">所属分组</label>
+              <label htmlFor="org-rGroup" className="mb-1.5 block font-medium text-slate-600">所属分组</label>
               <Select
                 className="w-full"
+                id="org-rGroup"
                 value={rGroup}
                 onChange={(val) => setRGroup(val)}
                 options={availableRoleGroups.map((g) => ({ value: g, label: g }))}
@@ -1610,9 +1833,10 @@ export const AdminOrgPage: React.FC = () => {
             </div>
           </div>
           <div>
-            <label className="mb-1.5 block font-medium text-slate-600">默认数据范围</label>
+            <label htmlFor="org-rScope" className="mb-1.5 block font-medium text-slate-600">默认数据范围</label>
             <Select
               className="w-full"
+              id="org-rScope"
               value={rScope}
               onChange={(val) => setRScope(val)}
               options={DATA_SCOPE_OPTIONS.map((opt) => ({
@@ -1621,7 +1845,7 @@ export const AdminOrgPage: React.FC = () => {
               }))}
             />
           </div>
-        </div>
+        </form>
       </Modal>
 
       {/* ===================== 弹窗 5：成员个人权限微调 ===================== */}
@@ -1654,11 +1878,13 @@ export const AdminOrgPage: React.FC = () => {
                   className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <span className="font-medium text-slate-800">{perm.label}</span>
-                  <div className="grid grid-cols-3 gap-1.5 sm:flex sm:items-center sm:gap-1">
+                  <div role="group" aria-label={perm.label} className="grid grid-cols-3 gap-1.5 sm:flex sm:items-center sm:gap-1">
                     {(['DEFAULT', 'ALLOW', 'DENY'] as const).map((eff) => (
                       <button
                         key={eff}
                         type="button"
+                        autoFocus={perm === USER_OVERRIDE_PERMS[0] && cur === eff}
+                        aria-pressed={cur === eff}
                         onClick={() =>
                           setUserActionOverride(
                             overrideEmp.id,
@@ -1701,6 +1927,7 @@ export const AdminOrgPage: React.FC = () => {
           <>
             <button
               type="button"
+              autoFocus
               disabled={submittingResign}
               onClick={() => setResignConfirmUser(null)}
               className="oa-btn-ghost text-xs"
@@ -1711,7 +1938,7 @@ export const AdminOrgPage: React.FC = () => {
               type="button"
               disabled={submittingResign}
               onClick={() => {
-                if (!resignConfirmUser) return;
+                if (!resignConfirmUser || submittingResign) return;
                 const target = resignConfirmUser;
                 setResignConfirmUser(null);
                 openHandoverModal([target], { markResigned: true });
@@ -1719,7 +1946,7 @@ export const AdminOrgPage: React.FC = () => {
               className="oa-btn-subtle text-xs"
             >
               <SwapOutlined className="text-xs" />
-              先去工作交接
+              先交接
             </button>
             <button
               type="button"
@@ -1754,7 +1981,7 @@ export const AdminOrgPage: React.FC = () => {
               <CodeChip value={resignConfirmUser.username} copyable={false} />
             </div>
             <p className="leading-relaxed text-slate-600">
-              办理离职后，该成员账号将立即停用并移入离职列表。若名下仍有在跟客户、商机或待办审批，建议先完成工作交接。
+              离职后账号将立即停用，并移入离职列表。如有客户、商机或待办审批，请先交接。
             </p>
           </div>
         )}

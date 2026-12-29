@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   DndContext,
   DragOverlay,
@@ -11,7 +11,7 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
-import { Empty, Tooltip } from 'antd';
+import { Tooltip } from 'antd';
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -25,6 +25,7 @@ import {
   GripVertical,
   Kanban,
   Lock,
+  LoaderCircle,
   Network,
   Pencil,
   Plus,
@@ -44,8 +45,11 @@ import {
 } from '@/components/admin/AdminCraftKit';
 import { EnterprisePeoplePickerModal } from '@/components/admin/EnterprisePeoplePickerModal';
 import { Drawer } from '@/components/common/Drawer';
+import { useMediaQuery } from '@/hooks/useViewport';
 import { matchPinyinQuery } from '@/components/ui/OrgEnterprisePickers';
 import {
+  EmptyState,
+  FilterToolbar,
   SearchPillInput,
   SegmentedTabs,
   getAvatarTone,
@@ -248,13 +252,15 @@ const DraggableEmployeePill: React.FC<{
 
   return (
     <Tooltip
-      title={`${user.name} · ${user.deptName}（点击透视已持角色，拖拽至下方卡片分配）`}
+      title={`${user.name} · ${user.deptName}`}
       mouseEnterDelay={0.45}
     >
-      <div
+      <button
+        type="button"
         ref={setNodeRef}
         {...listeners}
         {...attributes}
+        aria-pressed={focused}
         onClick={() => onToggleFocus?.()}
         className={`group inline-flex shrink-0 cursor-grab items-center gap-1.5 rounded-full border py-1 pl-1.5 pr-2.5 text-xs transition active:cursor-grabbing ${
           focused
@@ -276,13 +282,13 @@ const DraggableEmployeePill: React.FC<{
         {roleCount > 0 && (
           <span
             className={`text-[10.5px] tabular-nums ${
-              focused ? 'font-semibold text-[#2356D8]' : 'text-slate-400'
+              focused ? 'font-semibold text-[#2356D8]' : 'text-slate-500'
             }`}
           >
             {roleCount}
           </span>
         )}
-      </div>
+      </button>
     </Tooltip>
   );
 };
@@ -381,7 +387,7 @@ const DroppableRoleCard: React.FC<{
             <div className="mt-1 flex items-center gap-2 text-[11px]">
               <ScopeTierPopover value={role.dataScope} onChange={onChangeScope} />
               <span className="text-slate-300">·</span>
-              <span className="tabular-nums text-slate-400">
+              <span className="tabular-nums text-slate-500">
                 {grant ? `${grantCount} 项授权` : '—'}
               </span>
             </div>
@@ -391,7 +397,8 @@ const DroppableRoleCard: React.FC<{
             <button
               type="button"
               onClick={onEditRole}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 opacity-0 transition hover:bg-[#F3F6FA] hover:text-[#2356D8] group-hover/card:opacity-100"
+              aria-label={`编辑角色 ${role.name}`}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-500 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
             >
               <Pencil className="h-3.5 w-3.5" />
             </button>
@@ -414,8 +421,8 @@ const DroppableRoleCard: React.FC<{
               <span>松开纳入「{role.name}」</span>
             </div>
           ) : members.length === 0 ? (
-            <div className="flex h-[30px] items-center text-[11.5px] text-slate-400">
-              拖入成员或点选人添加
+            <div className="flex h-[30px] items-center text-[11.5px] text-slate-500">
+              暂无成员
             </div>
           ) : (
             <div className="flex flex-wrap gap-1.5">
@@ -424,7 +431,7 @@ const DroppableRoleCard: React.FC<{
                 return (
                   <span
                     key={u.id}
-                    className="inline-flex items-center gap-1 rounded-full bg-[#F3F6FA] py-0.5 pl-1 pr-2 text-[11.5px] font-medium text-slate-800 transition hover:bg-[#EEF3FF]"
+                    className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#F3F6FA] py-0.5 pl-1 pr-2 text-[11.5px] font-medium text-slate-800 transition hover:bg-[#EEF3FF]"
                   >
                     <span
                       className={`inline-flex h-4 w-4 items-center justify-center rounded-full text-[9.5px] font-semibold ${getAvatarTone(
@@ -433,14 +440,15 @@ const DroppableRoleCard: React.FC<{
                     >
                       {u.name.slice(0, 1)}
                     </span>
-                    <span>{u.name}</span>
+                    <span className="truncate" title={u.name}>{u.name}</span>
                     {locked ? (
                       <Lock className="h-2.5 w-2.5 text-[#2356D8]" />
                     ) : (
                       <button
                         type="button"
+                        disabled={busy}
                         onClick={() => onRemoveMember(u)}
-                        className="ml-0.5 rounded-full text-slate-400 transition hover:text-[#DC2626]"
+                        className="ml-0.5 rounded-full text-slate-500 transition hover:text-[#DC2626]"
                         aria-label={`将${u.name}移出${role.name}`}
                       >
                         <X className="h-3 w-3" />
@@ -460,6 +468,7 @@ const DroppableRoleCard: React.FC<{
         <div className="flex items-center gap-1">
           <button
             type="button"
+            disabled={busy}
             onClick={onOpenPicker}
             className="inline-flex h-6 items-center gap-1 rounded-md px-2 font-medium text-[#2356D8] transition hover:bg-[#EEF3FF]"
           >
@@ -469,6 +478,7 @@ const DroppableRoleCard: React.FC<{
           <Tooltip title="对比角色差异">
             <button
               type="button"
+              aria-label={`对比角色 ${role.name}`}
               onClick={onCompareWith}
               className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
             >
@@ -478,6 +488,7 @@ const DroppableRoleCard: React.FC<{
           <Tooltip title="配置菜单与按钮权限">
             <button
               type="button"
+              aria-label="配置菜单与按钮权限"
               onClick={onNavigateAuth}
               className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
             >
@@ -509,6 +520,8 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
   onNotify,
 }) => {
   const [viewMode, setViewMode] = useState<'matrix' | 'board' | 'graph'>('matrix');
+  const compactTabs = useMediaQuery('(max-width: 839px)');
+  const reduceMotion = useReducedMotion();
   const [scopeFilter, setScopeFilter] = useState<'ALL_FILTER' | DataScopeMode>('ALL_FILTER');
   const [keyword, setKeyword] = useState('');
   const [onlyPopulatedRoles, setOnlyPopulatedRoles] = useState(false);
@@ -523,6 +536,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
   const [pickerRole, setPickerRole] = useState<OrgRoleItem | null>(null);
 
   // Refs for horizontal scroll polish
+  const diffRef = useRef<HTMLElement>(null);
   const matrixScrollRef = useRef<HTMLDivElement | null>(null);
   const dockScrollRef = useRef<HTMLDivElement | null>(null);
   const deptStripRef = useRef<HTMLDivElement | null>(null);
@@ -555,21 +569,28 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
   // Mobile (<768px) & Tablet (<1024px) dedicated states
   const [mobileSelectedRoleId, setMobileSelectedRoleId] = useState<string>('');
   const [mobileRoleDrawerOpen, setMobileRoleDrawerOpen] = useState(false);
+  const roleTrigger = useRef<HTMLButtonElement>(null);
   const [mobileMatrixMode, setMobileMatrixMode] = useState<'cards' | 'grid'>('cards');
   const [mobileSimDrawerOpen, setMobileSimDrawerOpen] = useState(false);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (diffOpen) {
-        setDiffOpen(false);
-      } else if (focusedDockUserId) {
-        setFocusedDockUserId(null);
-      }
+    if (!diffOpen) return;
+    const previous = document.activeElement;
+    diffRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [diffOpen, focusedDockUserId]);
+  }, [diffOpen]);
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (pickerRole || mobileRoleDrawerOpen || mobileSimDrawerOpen) return;
+    const target = event.target as HTMLElement;
+    if (!event.currentTarget.contains(target)) return;
+    if (diffOpen) setDiffOpen(false);
+    else if (target.tagName === 'INPUT' && keyword) setKeyword('');
+    else if (viewMode === 'board') setFocusedDockUserId(null);
+  };
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
@@ -614,8 +635,10 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
       const pool = populated.length >= 2 ? populated : sortedRoles;
       setDiffLeftId(pool[0]?.id || sortedRoles[0].id);
       setDiffRightId(pool[1]?.id || sortedRoles[Math.min(1, sortedRoles.length - 1)].id);
+    } else if (sortedRoles.length > 1 && (diffLeftId === diffRightId || !sortedRoles.some((r) => r.id === diffRightId))) {
+      setDiffRightId(sortedRoles.find((r) => r.id !== diffLeftId)!.id);
     }
-  }, [sortedRoles, diffLeftId]);
+  }, [sortedRoles, diffLeftId, diffRightId]);
 
   // 单一真相源初始化：默认聚焦第一位在职成员（图谱与右侧有效权限预览首帧 100% 同步）
   useEffect(() => {
@@ -632,7 +655,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
     const el = graphContainerRef.current;
     if (!el || viewMode !== 'graph') return;
     const update = () => {
-      const w = el.clientWidth - 16;
+      const w = el.clientWidth - 32;
       if (w >= 360) setGraphContainerW(w);
     };
     update();
@@ -729,10 +752,14 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
   }, [filteredUsers, depts, deptDepthMap]);
 
   const handleToggleMembership = async (role: OrgRoleItem, targetUser: OrgUserItem) => {
+    if (busyRoleId) {
+      onNotify('正在保存角色成员，请稍候', 'info');
+      return;
+    }
     const currentIds = getRoleActiveMemberIds(role);
     const has = currentIds.includes(targetUser.id);
     if (has && isProtectedAdminUser(targetUser) && isSuperRole(role)) {
-      onNotify(`防自锁保护：禁止将超级管理员「${targetUser.name}」移出「${role.name}」`, 'warning');
+      onNotify(`「${targetUser.name}」受保护，无法移出「${role.name}」`, 'warning');
       return;
     }
     const nextIds = has
@@ -761,6 +788,10 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
     const user = active.data.current?.user as OrgUserItem | undefined;
     const role = over.data.current?.role as OrgRoleItem | undefined;
     if (!user || !role) return;
+    if (busyRoleId) {
+      onNotify('正在保存角色成员，请稍候', 'info');
+      return;
+    }
 
     const currentIds = getRoleActiveMemberIds(role);
     if (currentIds.includes(user.id)) {
@@ -907,6 +938,17 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
   const diffRightRole =
     sortedRoles.find((r) => r.id === diffRightId) || sortedRoles[1] || sortedRoles[0] || null;
 
+  const compareWith = (role: OrgRoleItem) => {
+    const other = sortedRoles.find((item) => item.id !== role.id);
+    if (!other) {
+      onNotify('至少需要两个角色才能对比', 'info');
+      return;
+    }
+    setDiffLeftId(role.id);
+    if (role.id === diffRightRole?.id) setDiffRightId(other.id);
+    setDiffOpen(true);
+  };
+
   const diffSummary = useMemo(() => {
     if (!diffLeftRole || !diffRightRole) return null;
     const leftSet = new Set(getRoleActiveMemberIds(diffLeftRole));
@@ -926,8 +968,8 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
       leftSens,
       rightSens,
       diffCount,
-      leftGrantCount: grantCache[diffLeftRole.id]?.menuIds.length ?? 0,
-      rightGrantCount: grantCache[diffRightRole.id]?.menuIds.length ?? 0,
+      leftGrantCount: grantCache[diffLeftRole.id]?.menuIds.length ?? '—',
+      rightGrantCount: grantCache[diffRightRole.id]?.menuIds.length ?? '—',
     };
   }, [diffLeftRole, diffRightRole, activeUsers, grantCache]);
 
@@ -956,7 +998,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
     const dTotal = DOMAIN_BUCKETS.length * (D_H + D_GAP) - D_GAP;
     const height = Math.max(396, uTotal + 28, rTotal + 28, dTotal + 28);
 
-    const width = Math.max(540, Math.min(880, graphContainerW));
+    const width = Math.max(500, Math.min(880, graphContainerW));
     const padX = width < 580 ? 12 : 18;
     const colGap = Math.max(40, Math.min(96, Math.floor((width - padX * 2) * 0.125)));
     const colW = Math.floor((width - padX * 2 - colGap * 2) / 3);
@@ -1088,9 +1130,8 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
     () =>
       filteredRoles.find((r) => r.id === mobileSelectedRoleId) ||
       filteredRoles[0] ||
-      sortedRoles[0] ||
       null,
-    [filteredRoles, sortedRoles, mobileSelectedRoleId]
+    [filteredRoles, mobileSelectedRoleId]
   );
 
   const mobileFocusedRoleMembers = useMemo(() => {
@@ -1098,6 +1139,51 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
     const ids = new Set(getRoleActiveMemberIds(mobileFocusedRole));
     return activeUsers.filter((u) => ids.has(u.id));
   }, [mobileFocusedRole, activeUsers, activeUserIdSet]);
+
+  const mobileRoleIndex = filteredRoles.findIndex((item) => item.id === mobileFocusedRole?.id);
+  useEffect(() => {
+    if (mobileMatrixMode !== 'grid' || mobileRoleIndex < 0 || mobileRoleDrawerOpen || viewMode !== 'matrix') return;
+    const grid = matrixScrollRef.current;
+    const header = grid?.querySelector('thead tr');
+    const columns = header?.querySelectorAll('th');
+    if (!grid || !columns?.length) return;
+    const column = columns[mobileRoleIndex + 1];
+    if (column) {
+      const left = grid.scrollLeft + column.getBoundingClientRect().left - columns[0].getBoundingClientRect().right;
+      grid.scrollTo({ left, behavior: reduceMotion ? 'auto' : 'smooth' });
+    }
+  }, [viewMode, mobileMatrixMode, mobileRoleDrawerOpen, mobileRoleIndex, reduceMotion]);
+
+  const pickerIds = useMemo(
+    () => pickerRole ? getRoleActiveMemberIds(pickerRole) : [],
+    [pickerRole, activeUserIdSet]
+  );
+
+  const resetFilters = () => {
+    setKeyword('');
+    setScopeFilter('ALL_FILTER');
+    setOnlyPopulatedRoles(false);
+    setFocusedDockUserId(null);
+    setDockDeptFilter('ALL');
+  };
+
+  const emptyRoles = (
+    <EmptyState
+      icon={<Shield className="h-5 w-5" />}
+      title={roles.length ? '没有匹配的角色' : '暂无角色'}
+      action={roles.length > 0 && (
+        <button type="button" onClick={resetFilters} className="oa-btn-ghost h-8 px-3 text-xs">
+          清空筛选
+        </button>
+      )}
+    />
+  );
+
+  const viewMotion = {
+    initial: { opacity: 0, y: reduceMotion ? 0 : 5 },
+    animate: { opacity: 1, y: 0 },
+    transition: { duration: reduceMotion ? 0 : 0.16, ease: 'easeOut' as const },
+  };
 
   const renderEffectivePermissionBody = () => (
     <>
@@ -1112,7 +1198,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
               {simAggregation.heldRoles.length} 角色叠加
             </span>
           ) : (
-            <span className="text-[11px] text-slate-400">
+            <span className="text-[11px] text-slate-500">
               {simAggregation?.heldRoles.length === 1 ? '单角色' : '未分配'}
             </span>
           )}
@@ -1152,7 +1238,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
             className="sidebar-scroll flex-1 divide-y divide-[#F1F5F9] overflow-y-auto px-4 text-xs"
           >
             <div className="space-y-2 py-3.5">
-              <div className="text-[11px] font-semibold tracking-wide text-slate-400">数据视野</div>
+              <div className="text-[11px] font-semibold tracking-wide text-slate-500">数据范围</div>
               <div className="flex items-baseline justify-between gap-2">
                 <span
                   style={{ color: SCOPE_TIER[simAggregation.maxScope].color }}
@@ -1160,13 +1246,13 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                 >
                   {DATA_SCOPE_META[simAggregation.maxScope].label}
                 </span>
-                <span className="text-[11px] text-slate-400">
+                <span className="text-[11px] text-slate-500">
                   源自 {simAggregation.maxScopeSource}
                 </span>
               </div>
               <div className="flex flex-wrap gap-1.5 pt-0.5">
                 {simAggregation.heldRoles.length === 0 ? (
-                  <span className="text-[11px] text-slate-400">未分配角色</span>
+                  <span className="text-[11px] text-slate-500">未分配角色</span>
                 ) : (
                   simAggregation.heldRoles.map((r) => (
                     <button
@@ -1186,8 +1272,8 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
             </div>
 
             <div className="space-y-2 py-3.5">
-              <div className="text-[11px] font-semibold tracking-wide text-slate-400">
-                可触达业务域
+              <div className="text-[11px] font-semibold tracking-wide text-slate-500">
+                可访问的业务
               </div>
               <div className="grid grid-cols-2 gap-x-3 gap-y-2">
                 {DOMAIN_BUCKETS.filter((d) => d.id !== 'dom-sensitive').map((dom) => {
@@ -1196,7 +1282,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                     <div
                       key={dom.id}
                       className={`inline-flex items-center gap-1.5 truncate text-[12px] ${
-                        hit ? 'font-medium text-slate-800' : 'text-slate-400'
+                        hit ? 'font-medium text-slate-800' : 'text-slate-500'
                       }`}
                     >
                       {hit ? (
@@ -1213,7 +1299,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
 
             <div className="py-3.5">
               <div className="mb-2 flex items-center justify-between">
-                <span className="text-[11px] font-semibold tracking-wide text-slate-400">
+                <span className="text-[11px] font-semibold tracking-wide text-slate-500">
                   敏感操作权限
                 </span>
                 <span className="tabular-nums text-[11px] text-slate-500">
@@ -1230,7 +1316,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                         <div className="truncate text-[12px] font-medium text-slate-800">
                           {item.label}
                         </div>
-                        <div className="mt-0.5 truncate text-[10.5px] text-slate-400">
+                        <div className="mt-0.5 truncate text-[10.5px] text-slate-500">
                           {item.overrideTag === 'ALLOW' ? (
                             <span className="font-medium text-[#0F8A5F]">个人特批允许</span>
                           ) : item.overrideTag === 'DENY' ? (
@@ -1244,7 +1330,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                       </div>
                       <span
                         className={`inline-flex shrink-0 items-center gap-1 text-[11px] font-medium ${
-                          allowed ? 'text-[#DC2626]' : 'text-slate-400'
+                          allowed ? 'text-[#DC2626]' : 'text-slate-500'
                         }`}
                       >
                         {allowed && <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626]" />}
@@ -1272,7 +1358,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
           </div>
         </>
       ) : (
-        <div className="flex flex-1 items-center justify-center p-6 text-xs text-slate-400">
+        <div className="flex flex-1 items-center justify-center p-6 text-xs text-slate-500">
           暂无在职成员
         </div>
       )}
@@ -1280,51 +1366,26 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
   );
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#F7F9FC] md:bg-white">
-      {/* 手机端黄金双行命令条 (<768px) */}
-      <div className="shrink-0 space-y-2 border-b border-[#E2E8F0] bg-white px-3 py-2.5 md:hidden">
-        <div className="flex items-center gap-2">
-          <SearchPillInput
-            value={keyword}
-            onChange={setKeyword}
-            placeholder="搜角色或成员"
-            widthClass="flex-1 min-w-0"
-          />
-          <button
-            type="button"
-            onClick={() => setDiffOpen((v) => !v)}
-            className={`inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition ${
-              diffOpen
-                ? 'border-[#93B4FD] bg-[#EEF3FF] font-semibold text-[#1D46B8]'
-                : 'border-[#DCE3EE] bg-[#F8FAFC] text-slate-700'
-            }`}
-          >
-            <GitCompare className="h-3.5 w-3.5" />
-            <span>对比</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenRoleModal(null)}
-            className="oa-btn-brand h-9 shrink-0 px-3 text-xs"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>新建</span>
-          </button>
-        </div>
-
-        <div className="no-scrollbar -mx-1 flex items-center justify-between gap-2 overflow-x-auto px-1">
+    <div
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#F7F9FC] md:bg-white [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]"
+      onKeyDown={handleKeyDown}
+    >
+      <FilterToolbar className="flex shrink-0 flex-col gap-2 !px-3 md:flex-row md:items-center md:justify-between xl:!px-4">
+        <div className="no-scrollbar order-last flex min-w-0 items-center justify-between gap-1 overflow-x-auto py-0.5 md:order-first md:justify-start md:gap-2">
           <SegmentedTabs
-            layoutId="org-role-studio-mode-m"
-            className="!flex-nowrap shrink-0"
+            layoutId="org-role-studio-mode"
+            className="!flex-nowrap shrink-0 [&_button]:px-2 [&_svg]:hidden xl:[&_svg]:block"
             value={viewMode}
-            onChange={(v) => setViewMode(v as 'matrix' | 'board' | 'graph')}
+            onChange={(v) => {
+              if (v === 'graph') setOnlyPopulatedRoles(false);
+              setViewMode(v as 'matrix' | 'board' | 'graph');
+            }}
             options={[
-              { value: 'matrix', label: '角色矩阵', icon: <Grid3X3 className="h-3.5 w-3.5" /> },
-              { value: 'board', label: '棋盘', icon: <Kanban className="h-3.5 w-3.5" /> },
-              { value: 'graph', label: '流向', icon: <Network className="h-3.5 w-3.5" /> },
+              { value: 'matrix', label: compactTabs ? '矩阵' : '角色矩阵', icon: <Grid3X3 className="h-3.5 w-3.5" /> },
+              { value: 'board', label: compactTabs ? '看板' : '分配看板', icon: <Kanban className="h-3.5 w-3.5" /> },
+              { value: 'graph', label: compactTabs ? '流向' : '权限流向', icon: <Network className="h-3.5 w-3.5" /> },
             ]}
           />
-
           <CraftCombobox
             value={scopeFilter}
             searchable={false}
@@ -1333,124 +1394,83 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
             onClear={() => setScopeFilter('ALL_FILTER')}
             align="right"
             panelWidth={196}
-            className="w-[96px] shrink-0"
+            className={`w-[98px] shrink-0 xl:w-[120px] ${viewMode === 'graph' ? 'max-md:!hidden' : ''}`}
             options={[
-              { value: 'ALL_FILTER', label: '全部范围', subLabel: '显示所有数据视野角色' },
-              { value: 'ALL', label: '全公司', subLabel: '全局可见', dotColor: '#2356D8' },
-              { value: 'DEPT_AND_SUB', label: '本部门及下级', subLabel: '部门树管理', dotColor: '#4338CA' },
-              { value: 'BUSINESS_RELATED', label: '业务关联', subLabel: '铁三角协作', dotColor: '#0E7490' },
-              { value: 'SELF_ONLY', label: '仅本人', subLabel: '个人单据', dotColor: '#475569' },
+              { value: 'ALL_FILTER', label: '全部范围' },
+              { value: 'ALL', label: '全公司', dotColor: '#2356D8' },
+              { value: 'DEPT_AND_SUB', label: '本部门及下级', dotColor: '#4338CA' },
+              { value: 'BUSINESS_RELATED', label: '业务关联', dotColor: '#0E7490' },
+              { value: 'SELF_ONLY', label: '仅本人', dotColor: '#475569' },
             ]}
           />
-        </div>
-      </div>
-
-      {/* 平板与桌面端 48px 单行命令条 (>=768px) */}
-      <div className="no-scrollbar hidden h-12 shrink-0 flex-nowrap items-center justify-between gap-1.5 overflow-x-auto border-b border-[#E2E8F0] bg-white px-3.5 md:flex xl:gap-2 xl:px-5">
-        <div className="flex shrink-0 items-center gap-1.5 xl:gap-2">
-          <SegmentedTabs
-            layoutId="org-role-studio-mode"
-            className="!flex-nowrap shrink-0"
-            value={viewMode}
-            onChange={(v) => setViewMode(v as 'matrix' | 'board' | 'graph')}
-            options={[
-              { value: 'matrix', label: '全景矩阵', icon: <Grid3X3 className="h-3.5 w-3.5" /> },
-              { value: 'board', label: '拖拽棋盘', icon: <Kanban className="h-3.5 w-3.5" /> },
-              { value: 'graph', label: '权限流向', icon: <Network className="h-3.5 w-3.5" /> },
-            ]}
-          />
-
-          <CraftCombobox
-            value={scopeFilter}
-            searchable={false}
-            onChange={(v) => setScopeFilter(v as 'ALL_FILTER' | DataScopeMode)}
-            activeAccent={scopeFilter !== 'ALL_FILTER'}
-            onClear={() => setScopeFilter('ALL_FILTER')}
-            panelWidth={196}
-            className="w-[94px] shrink-0 xl:w-[106px]"
-            options={[
-              { value: 'ALL_FILTER', label: '全部范围', subLabel: '显示所有数据视野角色' },
-              { value: 'ALL', label: '全公司', subLabel: '全局可见', dotColor: '#2356D8' },
-              { value: 'DEPT_AND_SUB', label: '本部门及下级', subLabel: '部门树管理', dotColor: '#4338CA' },
-              { value: 'BUSINESS_RELATED', label: '业务关联', subLabel: '铁三角协作', dotColor: '#0E7490' },
-              { value: 'SELF_ONLY', label: '仅本人', subLabel: '个人单据', dotColor: '#475569' },
-            ]}
-          />
-
           {viewMode !== 'graph' && (
             <div
               onClick={() => setOnlyPopulatedRoles((v) => !v)}
-              className={`inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 text-xs font-medium transition xl:px-2 ${
-                onlyPopulatedRoles
-                  ? 'bg-[#EEF3FF] text-[#1D46B8]'
-                  : 'text-slate-600 hover:bg-[#F3F6FA] hover:text-slate-900'
-              }`}
+              className="inline-flex h-8 shrink-0 cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded-lg px-1 text-xs font-medium text-slate-600 transition hover:bg-[#F3F6FA]"
             >
               <CraftCheckbox
                 size="sm"
                 checked={onlyPopulatedRoles}
-                ariaLabel="仅看有人角色"
+                ariaLabel="仅看有成员的角色"
                 onClick={(e) => {
                   e.stopPropagation();
                   setOnlyPopulatedRoles((v) => !v);
                 }}
               />
-              <span className="xl:hidden">有人</span>
-              <span className="hidden xl:inline">仅看有人</span>
+              {compactTabs ? '有人' : '仅看有人'}
             </div>
           )}
         </div>
-
-        <div className="flex shrink-0 items-center justify-end gap-1 xl:gap-1.5">
+        <div className="flex shrink-0 items-center justify-end gap-1.5 md:gap-1 xl:gap-2">
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="搜角色/成员"
-            widthClass="w-[116px] xl:w-44"
+            placeholder="搜角色或成员"
+            className={`flex-1 md:flex-none ${viewMode === 'graph' ? 'max-md:hidden' : ''}`}
+            widthClass="w-full md:w-32 xl:w-48"
           />
-
           <button
             type="button"
-            onClick={() => setDiffOpen((v) => !v)}
-            className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-medium transition active:scale-[0.98] xl:px-2.5 ${
-              diffOpen
-                ? 'border-[#93B4FD] bg-[#EEF3FF] font-semibold text-[#1D46B8]'
-                : 'border-transparent bg-[#F3F6FA] text-slate-700 hover:border-[#D8E0EB] hover:bg-white hover:text-slate-900'
-            }`}
+            onClick={() => setDiffOpen(true)}
+            disabled={roles.length < 2}
+            title={roles.length < 2 ? '至少需要两个角色' : '对比角色权限'}
+            aria-label="对比角色权限"
+            aria-haspopup="dialog"
+            className="oa-btn-ghost h-9 shrink-0 px-2.5 text-xs md:h-8"
           >
             <GitCompare className="h-3.5 w-3.5" />
-            <span>对比</span>
+            <span className="hidden min-[410px]:inline">对比</span>
           </button>
-
-          <Tooltip title="前往权限套餐细配菜单与按钮">
-            <button
-              type="button"
-              onClick={onNavigateAuthCenter}
-              className="flex h-8 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-[#F3F6FA] hover:text-slate-700 xl:w-8"
-              aria-label="前往权限套餐"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-            </button>
-          </Tooltip>
-
+          <button
+            type="button"
+            onClick={onNavigateAuthCenter}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
+            title="前往权限套餐"
+            aria-label="前往权限套餐"
+          >
+            <ExternalLink className="h-4 w-4" />
+          </button>
           <button
             type="button"
             onClick={() => onOpenRoleModal(null)}
-            className="oa-btn-brand h-8 shrink-0 px-2.5 text-xs xl:px-3"
+            className="oa-btn-brand h-9 shrink-0 px-2.5 text-xs md:h-8 xl:px-3"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>新建角色</span>
           </button>
         </div>
-      </div>
+      </FilterToolbar>
 
-      {/* ===================== 视图 1：成员 × 角色 全景交叉矩阵 (R2) ===================== */}
+      {/* 成员角色矩阵 */}
       {viewMode === 'matrix' && (
-        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F7F9FC] md:bg-white">
+        <motion.div {...viewMotion} className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F7F9FC] md:bg-white">
           {/* 手机端顶部当前角色选择栏 + 卡片/矩阵模式切换 (<768px) */}
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0] bg-white px-3 py-2 md:hidden">
             <button
               type="button"
+              aria-haspopup="dialog"
+              ref={roleTrigger}
+              disabled={!mobileFocusedRole}
               onClick={() => setMobileRoleDrawerOpen(true)}
               className="flex min-h-[38px] min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border border-[#DCE3EE] bg-[#F8FAFC] px-3 py-1.5 text-left transition active:scale-[0.99]"
             >
@@ -1468,7 +1488,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                     {mobileFocusedRole?.name || '选择角色'}
                   </span>
                   {mobileFocusedRole && (
-                    <span className="block truncate text-[10.5px] tabular-nums text-slate-400">
+                    <span className="block truncate text-[10.5px] tabular-nums text-slate-500">
                       {DATA_SCOPE_META[mobileFocusedRole.dataScope].label} ·{' '}
                       {mobileFocusedRoleMembers.length} 人
                     </span>
@@ -1484,6 +1504,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
             <div className="inline-flex shrink-0 rounded-lg bg-[#F3F6FA] p-0.5 text-[11px]">
               <button
                 type="button"
+                aria-pressed={mobileMatrixMode === 'cards'}
                 onClick={() => setMobileMatrixMode('cards')}
                 className={`h-8 rounded-md px-2.5 font-medium transition ${
                   mobileMatrixMode === 'cards'
@@ -1495,6 +1516,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
               </button>
               <button
                 type="button"
+                aria-pressed={mobileMatrixMode === 'grid'}
                 onClick={() => setMobileMatrixMode('grid')}
                 className={`h-8 rounded-md px-2.5 font-medium transition ${
                   mobileMatrixMode === 'grid'
@@ -1511,12 +1533,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
           {mobileMatrixMode === 'cards' && (
             <div className="sidebar-scroll flex-1 space-y-3 overflow-y-auto p-3 pb-5 md:hidden">
               {!mobileFocusedRole ? (
-                <div className="rounded-xl border border-[#E2E8F0] bg-white py-10">
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description={<span className="text-xs text-slate-400">暂无匹配角色</span>}
-                  />
-                </div>
+                emptyRoles
               ) : (
                 <>
                   {/* 当前聚焦角色概览卡 */}
@@ -1527,7 +1544,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                           <span className="truncate text-[14px] font-bold text-slate-900">
                             {mobileFocusedRole.name}
                           </span>
-                          <span className="rounded bg-[#F3F6FA] px-1.5 py-0.5 font-mono text-[10.5px] text-slate-500">
+                          <span title={mobileFocusedRole.code} className="max-w-[45%] truncate rounded bg-[#F3F6FA] px-1.5 py-0.5 font-mono text-[10.5px] text-slate-500">
                             {mobileFocusedRole.code}
                           </span>
                         </div>
@@ -1540,7 +1557,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                           <span className="tabular-nums text-slate-500">
                             授权{' '}
                             <strong className="font-semibold text-slate-800">
-                              {grantCache[mobileFocusedRole.id]?.menuIds.length ?? 0}
+                              {grantCache[mobileFocusedRole.id]?.menuIds.length ?? '—'}
                             </strong>{' '}
                             项
                           </span>
@@ -1559,6 +1576,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#EDF2F7] pt-3">
                       <button
                         type="button"
+                        disabled={Boolean(busyRoleId)}
                         onClick={() => setPickerRole(mobileFocusedRole)}
                         className="oa-btn-brand h-9 flex-1 text-xs"
                       >
@@ -1584,10 +1602,8 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                       </span>
                       <button
                         type="button"
-                        onClick={() => {
-                          setDiffLeftId(mobileFocusedRole.id);
-                          setDiffOpen(true);
-                        }}
+                        disabled={roles.length < 2}
+                        onClick={() => compareWith(mobileFocusedRole)}
                         className="text-[11.5px] font-medium text-[#2356D8]"
                       >
                         对比权限
@@ -1595,7 +1611,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                     </div>
 
                     {mobileFocusedRoleMembers.length === 0 ? (
-                      <div className="rounded-xl border border-[#E2E8F0] bg-white py-8 text-center text-xs text-slate-400">
+                      <div className="rounded-xl border border-[#E2E8F0] bg-white py-8 text-center text-xs text-slate-500">
                         该角色暂未分配在职成员
                       </div>
                     ) : (
@@ -1619,7 +1635,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                                 <div className="truncate text-[13px] font-semibold text-slate-900">
                                   {u.name}
                                 </div>
-                                <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                                <div className="mt-0.5 truncate text-[11px] text-slate-500">
                                   {u.deptName}
                                   {u.title ? ` · ${u.title}` : ''}
                                 </div>
@@ -1631,22 +1647,24 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                                 onClick={() => onOpenOverride(u)}
                                 className="inline-flex h-8 items-center rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] px-2.5 text-[11px] font-medium text-slate-700"
                               >
-                                特例
+                                权限
                               </button>
                               {locked ? (
-                                <span className="inline-flex h-8 items-center gap-1 rounded-lg bg-slate-100 px-2 text-[11px] text-slate-400">
+                                <span className="inline-flex h-8 items-center gap-1 rounded-lg bg-slate-100 px-2 text-[11px] text-slate-500">
                                   <Lock className="h-3 w-3" />
                                   锁定
                                 </span>
                               ) : (
                                 <button
                                   type="button"
+                                  disabled={Boolean(busyRoleId)}
+                                  aria-label={`将${u.name}移出${mobileFocusedRole.name}`}
                                   onClick={() =>
                                     void handleToggleMembership(mobileFocusedRole, u)
                                   }
                                   className="inline-flex h-8 items-center rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 text-[11px] font-medium text-[#DC2626]"
                                 >
-                                  移出
+                                  {busyCellKey === `${mobileFocusedRole.id}:${u.id}` ? '移出中…' : '移出'}
                                 </button>
                               )}
                             </div>
@@ -1676,19 +1694,16 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
               ))}
             </div>
           ) : filteredRoles.length === 0 || activeUsers.length === 0 ? (
-            <div className="flex h-full items-center justify-center py-12">
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={<span className="text-xs text-slate-400">暂无匹配角色或成员</span>}
-              />
+            <div className="flex-1 overflow-auto">
+              {!filteredRoles.length ? emptyRoles : <EmptyState icon={<Users className="h-5 w-5" />} title="暂无在职成员" />}
             </div>
           ) : (
             <div className="relative flex min-h-0 flex-1 overflow-hidden">
               <div ref={matrixScrollRef} className="sidebar-scroll flex-1 overflow-auto">
-                <table className="w-full border-collapse text-left text-xs">
+                <table aria-label="成员角色矩阵" aria-busy={Boolean(busyRoleId)} className="w-full border-separate border-spacing-0 text-left text-xs">
                   <thead className="sticky top-0 z-20 border-b border-[#E2E8F0] bg-[#FAFBFD]">
                     <tr>
-                      <th className="sticky left-0 z-30 w-[138px] min-w-[138px] border-r border-[#E2E8F0] bg-[#FAFBFD] py-2.5 pl-3 pr-2 text-[11.5px] font-semibold text-slate-500 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.06)] md:w-[232px] md:min-w-[232px] md:pl-5 md:pr-3">
+                      <th scope="col" className="sticky left-0 z-30 w-[138px] min-w-[138px] border-r border-[#E2E8F0] bg-[#FAFBFD] py-2.5 pl-3 pr-2 text-[11.5px] font-semibold text-slate-500 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.06)] md:w-[232px] md:min-w-[232px] md:pl-5 md:pr-3">
                         成员 · {filteredUsers.length}
                       </th>
                       {filteredRoles.map((role) => {
@@ -1698,17 +1713,19 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                         return (
                           <th
                             key={role.id}
+                            scope="col"
                             onMouseEnter={() => setHoveredMatrixRoleId(role.id)}
                             onMouseLeave={() =>
                               setHoveredMatrixRoleId((cur) => (cur === role.id ? null : cur))
                             }
-                            className={`group/col min-w-[96px] border-r border-[#F1F5F9] px-2 py-2.5 text-center align-top transition-colors last:border-r-0 md:min-w-[126px] md:px-2.5 ${
+                            className={`group/col min-w-[148px] border-b border-r border-[#E2E8F0] px-2 py-2 text-center align-top transition-colors last:border-r-0 md:min-w-[158px] ${
                               colHov ? 'bg-[#EEF3FF]/70' : ''
                             }`}
                           >
-                            <div className="flex items-center justify-center gap-1">
+                            <div className="flex items-center justify-center gap-0.5">
                               <span
-                                className={`max-w-[92px] truncate text-[12px] font-semibold transition-colors ${
+                                title={role.name}
+                                className={`max-w-[88px] truncate text-[12px] font-semibold transition-colors ${
                                   colHov ? 'text-[#1D46B8]' : 'text-slate-900'
                                 }`}
                               >
@@ -1717,7 +1734,8 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                               <button
                                 type="button"
                                 onClick={() => onOpenRoleModal(role)}
-                                className="hidden h-4 w-4 items-center justify-center rounded text-slate-400 hover:bg-white hover:text-[#2356D8] group-hover/col:inline-flex"
+                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-white hover:text-[#2356D8]"
+                                aria-label={`编辑角色 ${role.name}`}
                                 title="编辑角色"
                               >
                                 <Pencil className="h-3 w-3" />
@@ -1726,10 +1744,12 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                                 type="button"
                                 onClick={() => {
                                   setGraphFocus({ type: 'role', id: role.id });
+                                  setOnlyPopulatedRoles(false);
                                   setViewMode('graph');
                                 }}
-                                className="hidden h-4 w-4 items-center justify-center rounded text-slate-400 hover:bg-white hover:text-[#2356D8] group-hover/col:inline-flex"
-                                title="在权限流向中追踪该角色"
+                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-white hover:text-[#2356D8]"
+                                aria-label={`查看${role.name}的权限流向`}
+                                title="查看权限流向"
                               >
                                 <Network className="h-3 w-3" />
                               </button>
@@ -1741,8 +1761,8 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                                 triggerClassName="text-[10.5px]"
                               />
                               <span className="text-slate-300">·</span>
-                              <span className="tabular-nums font-medium text-slate-400">
-                                {count}
+                              <span className="whitespace-nowrap tabular-nums font-medium text-slate-500">
+                                {count} 人
                               </span>
                             </div>
                           </th>
@@ -1757,12 +1777,9 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                           <td
                             colSpan={filteredRoles.length + 1}
                             style={{ paddingLeft: `${20 + Math.min(group.depth, 2) * 14}px` }}
-                            className="sticky left-0 py-1.5 text-[11px] font-semibold text-slate-500"
+                            className="border-y border-[#EDF2F7] bg-[#F3F6FA] py-2 text-[11.5px] font-semibold text-slate-600"
                           >
-                            {group.depth >= 2 && (
-                              <span className="mr-1 text-slate-300">└</span>
-                            )}
-                            {group.deptName} · {group.items.length}
+                            <span className="sticky left-4 inline-block max-w-[60vw] truncate align-middle">{group.deptName} · {group.items.length}</span>
                           </td>
                         </tr>
                         {group.items.map((u) => {
@@ -1772,7 +1789,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                               key={u.id}
                               className="group/row border-b border-[#F1F5F9] transition-colors hover:bg-[#F5F8FF]/65"
                             >
-                              <td className="sticky left-0 z-10 border-r border-[#E2E8F0] bg-white py-2 pl-3 pr-2 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.05)] group-hover/row:bg-[#F8FAFF] md:pl-5 md:pr-3">
+                              <th scope="row" className="sticky left-0 z-10 border-b border-r font-normal border-[#E2E8F0] bg-white py-2 pl-3 pr-2 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.05)] group-hover/row:bg-[#F8FAFF] md:pl-5 md:pr-3">
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex min-w-0 items-center gap-2">
                                     <span
@@ -1786,20 +1803,20 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                                       <div className="truncate text-[12px] font-semibold text-slate-900">
                                         {u.name}
                                       </div>
-                                      <div className="truncate text-[10.5px] text-slate-400">
+                                      <div className="truncate text-[10.5px] text-slate-500">
                                         {u.title || u.username}
                                       </div>
                                     </div>
                                   </div>
-                                  <span className="shrink-0 tabular-nums text-[10.5px] font-medium text-slate-400">
+                                  <span className="shrink-0 tabular-nums text-[10.5px] font-medium text-slate-500">
                                     {userRoleCount}
                                   </span>
                                 </div>
-                              </td>
+                              </th>
 
                               {filteredRoles.map((role) => {
                                 const has = role.memberIds.includes(u.id);
-                                const locked = isProtectedAdminUser(u) && isSuperRole(role);
+                                const locked = has && isProtectedAdminUser(u) && isSuperRole(role);
                                 const cellKey = `${role.id}:${u.id}`;
                                 const busy = busyCellKey === cellKey;
                                 const colHov = hoveredMatrixRoleId === role.id;
@@ -1812,14 +1829,14 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                                         cur === role.id ? null : cur
                                       )
                                     }
-                                    className={`border-r border-[#F8FAFC] px-2 py-1.5 text-center transition-colors last:border-r-0 ${
+                                    className={`border-b border-r border-[#EDF2F7] px-2 py-1.5 text-center transition-colors last:border-r-0 ${
                                       colHov ? 'bg-[#F5F8FF]/75' : ''
                                     }`}
                                   >
                                     <Tooltip
                                       title={
                                         locked
-                                          ? '超管受保护，不可移出总经理'
+                                          ? '该账号受保护，无法移出此角色'
                                           : has
                                           ? `取消 ${u.name} 的「${role.name}」`
                                           : `授予 ${u.name}「${role.name}」`
@@ -1828,16 +1845,20 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                                     >
                                       <button
                                         type="button"
-                                        disabled={busy}
+                                        disabled={busy || locked}
+                                        aria-pressed={has}
+                                        aria-busy={busy}
                                         onClick={() => void handleToggleMembership(role, u)}
                                         className={`group/cell mx-auto flex h-9 w-9 items-center justify-center rounded-lg transition-all duration-150 md:h-7 md:w-7 ${
                                           has
                                             ? 'bg-[#2356D8] text-white shadow-[0_2px_8px_rgba(35,86,216,0.22)] hover:bg-[#1B44B0]'
                                             : 'text-transparent hover:bg-[#EEF3FF] hover:text-[#2356D8]'
-                                        } ${busy ? 'scale-95 opacity-50' : ''}`}
+                                        } ${busy ? '!bg-[#EEF3FF] !shadow-none' : ''}`}
                                         aria-label={`${u.name}-${role.name}`}
                                       >
-                                        {has ? (
+                                        {busy ? (
+                                          <LoaderCircle className="h-4 w-4 text-[#2356D8] motion-safe:animate-spin" />
+                                        ) : has ? (
                                           locked ? (
                                             <Lock className="h-3.5 w-3.5" />
                                           ) : (
@@ -1845,8 +1866,8 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                                           )
                                         ) : (
                                           <>
-                                            <span className="h-1 w-1 rounded-full bg-slate-200 transition group-hover/row:bg-slate-300 group-hover/cell:hidden" />
-                                            <Plus className="hidden h-3.5 w-3.5 group-hover/cell:block" />
+                                            <span className="h-1.5 w-1.5 rounded-full bg-[#CBD5E1] transition group-hover/row:bg-slate-400 group-hover/cell:hidden group-focus-visible/cell:hidden" />
+                                            <Plus className="hidden h-3.5 w-3.5 text-[#2356D8] group-hover/cell:block group-focus-visible/cell:block" />
                                           </>
                                         )}
                                       </button>
@@ -1862,10 +1883,6 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                   </tbody>
                 </table>
               </div>
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute bottom-0 right-0 top-0 z-10 w-8 bg-gradient-to-l from-white/95 to-transparent"
-              />
             </div>
           )}
 
@@ -1878,9 +1895,9 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
               <button
                 type="button"
                 onClick={() =>
-                  matrixScrollRef.current?.scrollBy({ left: -360, behavior: 'smooth' })
+                  matrixScrollRef.current?.scrollBy({ left: -360, behavior: reduceMotion ? 'auto' : 'smooth' })
                 }
-                className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-[#2356D8] md:h-6 md:w-6"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-white hover:text-[#2356D8] md:h-6 md:w-6"
                 title="向左查看角色列"
                 aria-label="向左查看角色列"
               >
@@ -1889,9 +1906,9 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
               <button
                 type="button"
                 onClick={() =>
-                  matrixScrollRef.current?.scrollBy({ left: 360, behavior: 'smooth' })
+                  matrixScrollRef.current?.scrollBy({ left: 360, behavior: reduceMotion ? 'auto' : 'smooth' })
                 }
-                className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-[#2356D8] md:h-6 md:w-6"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-white hover:text-[#2356D8] md:h-6 md:w-6"
                 title="向右查看角色列"
                 aria-label="向右查看角色列"
               >
@@ -1900,22 +1917,23 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
             </div>
           </div>
           </div>
-        </div>
+        </motion.div>
       )}
 
-      {/* ===================== 视图 2：@dnd-kit 拖拽分派角色棋盘 (R2) ===================== */}
+      {/* 角色分配看板 */}
       {viewMode === 'board' && (
         <DndContext
           sensors={sensors}
           onDragStart={handleDragStart}
+          onDragCancel={() => setDraggingUser(null)}
           onDragEnd={(e) => void handleDragEnd(e)}
         >
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#F7F9FC]">
+          <motion.div {...viewMotion} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#F7F9FC]">
             {/* 极简全出血拖拽停靠带（严格 min-w-0 防窄屏顶出 + 悬停才显抓手） */}
             <div className="min-w-0 shrink-0 space-y-2 border-b border-[#E2E8F0] bg-[#FAFBFD] px-3 py-2.5 md:px-5">
               <div className="flex min-w-0 items-center gap-2 text-xs">
                 <span className="shrink-0 font-semibold text-slate-600">
-                  <span className="md:hidden">按人透视</span>
+                  <span className="md:hidden">成员</span>
                   <span className="hidden md:inline">拖拽分配</span>
                 </span>
                 {focusedDockUserId && (() => {
@@ -1923,15 +1941,15 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                   if (!focusedUser) return null;
                   const heldCnt = roles.filter((r) => r.memberIds.includes(focusedUser.id)).length;
                   return (
-                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#EEF3FF] py-0.5 pl-2 pr-1.5 text-[11px] font-medium text-[#1D46B8]">
-                      <span>
-                        正在透视 {focusedUser.name} ({heldCnt} 角色)
+                    <span className="inline-flex max-w-[38%] shrink-0 items-center gap-1.5 rounded-full bg-[#EEF3FF] py-0.5 pl-2 pr-1.5 text-[11px] font-medium text-[#1D46B8]">
+                      <span className="truncate">
+                        {focusedUser.name} · {heldCnt} 个角色
                       </span>
                       <button
                         type="button"
                         onClick={() => setFocusedDockUserId(null)}
                         className="flex h-4 w-4 items-center justify-center rounded-full text-[#1D46B8]/70 transition hover:bg-white hover:text-[#1D46B8]"
-                        aria-label="退出成员透视"
+                        aria-label="取消高亮"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -1979,9 +1997,9 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                   <button
                     type="button"
                     onClick={() =>
-                      deptStripRef.current?.scrollBy({ left: -200, behavior: 'smooth' })
+                      deptStripRef.current?.scrollBy({ left: -200, behavior: reduceMotion ? 'auto' : 'smooth' })
                     }
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-[#2356D8]"
+                    className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
                     aria-label="向左浏览部门"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
@@ -1989,9 +2007,9 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                   <button
                     type="button"
                     onClick={() =>
-                      deptStripRef.current?.scrollBy({ left: 200, behavior: 'smooth' })
+                      deptStripRef.current?.scrollBy({ left: 200, behavior: reduceMotion ? 'auto' : 'smooth' })
                     }
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-[#2356D8]"
+                    className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
                     aria-label="向右浏览部门"
                   >
                     <ChevronRight className="h-3.5 w-3.5" />
@@ -2010,6 +2028,9 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                   }}
                   className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 pr-8"
                 >
+                  {dockUsers.length === 0 && (
+                    <span className="py-1.5 text-xs text-slate-500">暂无匹配成员</span>
+                  )}
                   {dockUsers.map((u) => (
                     <DraggableEmployeePill
                       key={u.id}
@@ -2026,9 +2047,9 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                   <button
                     type="button"
                     onClick={() =>
-                      dockScrollRef.current?.scrollBy({ left: -240, behavior: 'smooth' })
+                      dockScrollRef.current?.scrollBy({ left: -240, behavior: reduceMotion ? 'auto' : 'smooth' })
                     }
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-[#2356D8]"
+                    className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
                     aria-label="向左浏览成员"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
@@ -2036,9 +2057,9 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                   <button
                     type="button"
                     onClick={() =>
-                      dockScrollRef.current?.scrollBy({ left: 240, behavior: 'smooth' })
+                      dockScrollRef.current?.scrollBy({ left: 240, behavior: reduceMotion ? 'auto' : 'smooth' })
                     }
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-[#2356D8]"
+                    className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
                     aria-label="向右浏览成员"
                   >
                     <ChevronRight className="h-3.5 w-3.5" />
@@ -2049,6 +2070,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
 
             {/* 角色泳道卡片网格（单层白卡、宽松呼吸感） */}
             <div className="sidebar-scroll min-w-0 flex-1 overflow-y-auto p-3 md:p-5">
+              {!filteredRoles.length && emptyRoles}
               <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
                 {filteredRoles.map((role) => {
                   const memberIds = getRoleActiveMemberIds(role);
@@ -2080,17 +2102,14 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                       onChangeScope={(sc) => void onSelectRoleScope(role, sc)}
                       onOpenPicker={() => setPickerRole(role)}
                       onRemoveMember={(u) => void handleToggleMembership(role, u)}
-                      onCompareWith={() => {
-                        setDiffLeftId(role.id);
-                        setDiffOpen(true);
-                      }}
+                      onCompareWith={() => compareWith(role)}
                       onNavigateAuth={onNavigateAuthCenter}
                     />
                   );
                 })}
               </div>
             </div>
-          </div>
+          </motion.div>
 
           <DragOverlay>
             {draggingUser ? (
@@ -2111,7 +2130,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
 
       {/* ===================== 视图 3：三层权限流向图谱 + 去套盒有效权限预览 (R3) ===================== */}
       {viewMode === 'graph' && (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        <motion.div {...viewMotion} className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
           {/* 手机端 (<768px)：原生三段纵向权限血缘流（彻底告别 3 列 SVG 截断） */}
           <div className="sidebar-scroll flex-1 space-y-3 overflow-y-auto bg-[#F7F9FC] p-3 pb-6 md:hidden">
             {/* 成员选择器 */}
@@ -2119,7 +2138,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
               <div className="mb-2 flex items-center justify-between text-xs">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
                   <Sparkles className="h-3.5 w-3.5 text-[#2356D8]" />
-                  <span>选择成员追踪权限血缘</span>
+                  <span>查看成员权限</span>
                 </span>
                 {simAggregation && (
                   <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#1D46B8]">
@@ -2161,7 +2180,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                     </span>
                     <div className="min-w-0 leading-tight">
                       <div className="truncate font-semibold text-slate-900">{simUser.name}</div>
-                      <div className="truncate text-[10.5px] text-slate-400">
+                      <div className="truncate text-[10.5px] text-slate-500">
                         {simUser.deptName}
                         {simUser.title ? ` · ${simUser.title}` : ''}
                       </div>
@@ -2182,7 +2201,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
 
             {simUser && simAggregation && (
               <>
-                <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-400">
+                <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-500">
                   <span className="h-4 w-px bg-[#CBD5E1]" />
                   <span>关联角色 ({simAggregation.heldRoles.length})</span>
                 </div>
@@ -2190,7 +2209,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                 {/* 第 2 层：所持角色卡片 */}
                 <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#DCE4F0] bg-white">
                   {simAggregation.heldRoles.length === 0 ? (
-                    <div className="py-6 text-center text-xs text-slate-400">暂未分配组织角色</div>
+                    <div className="py-6 text-center text-xs text-slate-500">暂未分配组织角色</div>
                   ) : (
                     simAggregation.heldRoles.map((role) => {
                       const sc = SCOPE_TIER[role.dataScope];
@@ -2228,14 +2247,14 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                   )}
                 </div>
 
-                <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-400">
+                <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-500">
                   <span className="h-4 w-px bg-[#CBD5E1]" />
-                  <span>聚合生效业务域与敏感权限</span>
+                  <span>业务范围与敏感权限</span>
                 </div>
 
                 {/* 第 3 层：业务域 + 敏感权限 */}
                 <div className="rounded-xl border border-[#DCE4F0] bg-white p-3.5 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-                  <div className="mb-2 text-[11px] font-semibold text-slate-400">可触达业务域</div>
+                  <div className="mb-2 text-[11px] font-semibold text-slate-500">可访问的业务</div>
                   <div className="grid grid-cols-2 gap-2">
                     {DOMAIN_BUCKETS.filter((d) => d.id !== 'dom-sensitive').map((dom) => {
                       const hit = simAggregation.reachedDomains.has(dom.id);
@@ -2245,7 +2264,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                           className={`flex items-center gap-1.5 rounded-lg px-2.5 py-2 ${
                             hit
                               ? 'bg-[#F8FAFC] font-medium text-slate-800'
-                              : 'bg-[#FAFBFD] text-slate-400'
+                              : 'bg-[#FAFBFD] text-slate-500'
                           }`}
                         >
                           {hit ? (
@@ -2264,7 +2283,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
 
                   <div className="mt-3.5 border-t border-[#EDF2F7] pt-3">
                     <div className="mb-2 flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-slate-400">敏感操作权限</span>
+                      <span className="text-[11px] font-semibold text-slate-500">敏感操作权限</span>
                       <span className="tabular-nums text-[11px] text-slate-500">
                         {simAggregation.sensitiveTrace.filter((s) => s.effective === 'ALLOW').length}{' '}
                         / {SENSITIVE_PERMS.length} 允许
@@ -2282,7 +2301,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                               <div className="truncate font-medium text-slate-800">
                                 {item.label}
                               </div>
-                              <div className="mt-0.5 truncate text-[10.5px] text-slate-400">
+                              <div className="mt-0.5 truncate text-[10.5px] text-slate-500">
                                 {item.overrideTag === 'ALLOW'
                                   ? '个人特批允许'
                                   : item.overrideTag === 'DENY'
@@ -2294,7 +2313,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                             </div>
                             <span
                               className={`shrink-0 text-[11px] font-semibold ${
-                                allowed ? 'text-[#DC2626]' : 'text-slate-400'
+                                allowed ? 'text-[#DC2626]' : 'text-slate-500'
                               }`}
                             >
                               {allowed ? '允许' : '禁止'}
@@ -2348,14 +2367,14 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
           <div className="relative hidden min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#FAFBFD] md:flex">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-white/85 px-3.5 py-2 text-xs backdrop-blur-sm md:px-5">
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-slate-800">权限流向</span>
-                <span className="text-[11px] tabular-nums text-slate-400">
+                <span className="text-[11px] tabular-nums text-slate-500">
                   成员 ({graphUsers.length}/{activeUsers.length}) · 角色 ({graphRoles.length}/{roles.length})
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
+                  aria-pressed={graphShowAll}
                   onClick={() => setGraphShowAll((v) => !v)}
                   className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
                     graphShowAll
@@ -2363,7 +2382,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                       : 'text-slate-500 hover:bg-[#F3F6FA] hover:text-slate-900'
                   }`}
                 >
-                  {graphShowAll ? '收起至聚焦' : '展开更多'}
+                  {graphShowAll ? '收起' : '展开更多'}
                 </button>
                 {graphFocus && (
                   <button
@@ -2372,7 +2391,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                     className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
                   >
                     <RotateCcw className="h-3 w-3" />
-                    <span>全览</span>
+                    <span>取消聚焦</span>
                   </button>
                 )}
               </div>
@@ -2386,12 +2405,13 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
               }}
               className="sidebar-scroll relative flex-1 overflow-auto p-3 md:p-4"
             >
+              {!filteredRoles.length && emptyRoles}
               <div
                 style={{
                   width: `${graphLayout.width}px`,
                   height: `${graphLayout.height}px`,
                 }}
-                className="relative mx-auto"
+                className={filteredRoles.length ? 'relative mx-auto' : 'hidden'}
               >
                 <svg
                   className="pointer-events-none absolute inset-0 h-full w-full"
@@ -2446,7 +2466,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                         <div className="truncate text-xs font-semibold text-slate-900">
                           {u.name}
                         </div>
-                        <div className="mt-0.5 truncate text-[10.5px] text-slate-400">
+                        <div className="mt-0.5 truncate text-[10.5px] text-slate-500">
                           {u.deptName}
                         </div>
                       </div>
@@ -2503,7 +2523,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                           >
                             <Plus className="h-3 w-3" />
                           </button>
-                          <span className="tabular-nums text-[10.5px] font-medium text-slate-400">
+                          <span className="tabular-nums text-[10.5px] font-medium text-slate-500">
                             {mCount}人
                           </span>
                         </div>
@@ -2564,7 +2584,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                         />
                         <span className="truncate whitespace-nowrap">{dom.title}</span>
                       </div>
-                      <div className="truncate text-[10.5px] text-slate-400" title={dom.sub}>
+                      <div className="truncate text-[10.5px] text-slate-500" title={dom.sub}>
                         {dom.sub}
                       </div>
                     </button>
@@ -2578,10 +2598,10 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
           <aside className="hidden w-[276px] shrink-0 flex-col overflow-hidden border-l border-[#E2E8F0] bg-white lg:flex xl:w-[312px]">
             {renderEffectivePermissionBody()}
           </aside>
-        </div>
+        </motion.div>
       )}
 
-      {/* ===================== 侧滑双角色并排 Diff 抽屉（带遮罩 + 角色色条 + 同源实时数据） ===================== */}
+      {/* 角色权限对比 */}
       <AnimatePresence>
         {diffOpen && diffLeftRole && diffRightRole && diffSummary && (
           <>
@@ -2592,18 +2612,22 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}
               onClick={() => setDiffOpen(false)}
-              className="fixed inset-0 z-40 bg-slate-900/25 backdrop-blur-[1.5px] md:absolute md:z-20 md:rounded-xl md:bg-slate-900/12 md:backdrop-blur-[1px]"
+              className="fixed inset-0 z-40 bg-slate-900/25 backdrop-blur-[1.5px] md:absolute md:z-20 md:rounded-xl md:bg-slate-900/[0.12] md:backdrop-blur-[1px]"
             />
             <motion.aside
               key="role-diff-drawer"
-              initial={{ opacity: 0, x: 28 }}
+              ref={diffRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-label="角色权限对比"
+              initial={{ opacity: 0, x: reduceMotion ? 0 : 28 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 28 }}
-              transition={{ type: 'spring', stiffness: 460, damping: 38 }}
-              className="fixed inset-0 z-50 flex w-full flex-col overflow-hidden bg-white shadow-[0_22px_54px_rgba(15,23,42,0.2)] md:absolute md:inset-auto md:bottom-4 md:right-4 md:top-4 md:z-30 md:w-[460px] md:max-w-[calc(100%-2rem)] md:rounded-2xl md:border md:border-[#CBD5E1]"
+              exit={{ opacity: 0, x: reduceMotion ? 0 : 28 }}
+              transition={reduceMotion ? { duration: 0 } : { type: 'spring', stiffness: 460, damping: 38 }}
+              className="fixed inset-0 z-50 flex w-full flex-col overflow-hidden bg-white outline-none shadow-[0_22px_54px_rgba(15,23,42,0.2)] md:absolute md:inset-auto md:bottom-4 md:right-4 md:top-4 md:z-30 md:w-[460px] md:max-w-[calc(100%-2rem)] md:rounded-2xl md:border md:border-[#CBD5E1]"
             >
               <div className="flex items-center justify-between border-b border-[#EDF2F7] bg-[#FAFBFD] px-4 py-3">
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <GitCompare className="h-4 w-4 text-[#2356D8]" />
                   <span className="text-[13.5px] font-semibold text-slate-900">角色权限对比</span>
                   <span
@@ -2619,7 +2643,8 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                 <button
                   type="button"
                   onClick={() => setDiffOpen(false)}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-[#EDF2F7] hover:text-slate-700"
+                  aria-label="关闭角色权限对比"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-[#EDF2F7] hover:text-slate-700"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -2629,7 +2654,10 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
               <div className="flex items-center gap-2 border-b border-[#EDF2F7] px-4 py-3">
                 <CraftCombobox
                   value={diffLeftRole.id}
-                  onChange={setDiffLeftId}
+                  onChange={(id) => {
+                    if (id === diffRightRole.id) setDiffRightId(diffLeftRole.id);
+                    setDiffLeftId(id);
+                  }}
                   variant="soft"
                   panelWidth={228}
                   searchPlaceholder="搜索左侧对比角色..."
@@ -2656,7 +2684,10 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                 </button>
                 <CraftCombobox
                   value={diffRightRole.id}
-                  onChange={setDiffRightId}
+                  onChange={(id) => {
+                    if (id === diffLeftRole.id) setDiffLeftId(diffRightRole.id);
+                    setDiffRightId(id);
+                  }}
                   variant="soft"
                   align="right"
                   panelWidth={228}
@@ -2690,8 +2721,8 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                             idx === 0 ? 'bg-[#2356D8]' : 'bg-[#4338CA]'
                           }`}
                         />
-                        <div className="truncate font-semibold text-slate-900">{r.name}</div>
-                        <div className="mt-2 flex items-center justify-between">
+                        <div className="break-all font-semibold text-slate-900">{r.name}</div>
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-1">
                           <span
                             style={{ backgroundColor: sc.bg, color: sc.color }}
                             className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
@@ -2737,7 +2768,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                               className={`w-11 rounded-full py-0.5 text-center text-[10.5px] font-semibold ${
                                 lHas
                                   ? 'bg-emerald-50 text-[#0F8A5F]'
-                                  : 'bg-slate-100 text-slate-400'
+                                  : 'bg-slate-100 text-slate-500'
                               }`}
                             >
                               {lHas ? '允许' : '禁止'}
@@ -2747,7 +2778,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                               className={`w-11 rounded-full py-0.5 text-center text-[10.5px] font-semibold ${
                                 rHas
                                   ? 'bg-emerald-50 text-[#0F8A5F]'
-                                  : 'bg-slate-100 text-slate-400'
+                                  : 'bg-slate-100 text-slate-500'
                               }`}
                             >
                               {rHas ? '允许' : '禁止'}
@@ -2766,7 +2797,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                       <Users className="h-3.5 w-3.5 text-[#2356D8]" />
                       <span>成员差异</span>
                     </span>
-                    <span className="tabular-nums text-[11px] text-slate-400">
+                    <span className="tabular-nums text-[11px] text-slate-500">
                       共同 {diffSummary.common.length} 人
                     </span>
                   </div>
@@ -2777,17 +2808,19 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {diffSummary.onlyLeft.length === 0 ? (
-                          <span className="text-[11px] text-slate-400">无独有成员</span>
+                          <span className="text-[11px] text-slate-500">无独有成员</span>
                         ) : (
                           diffSummary.onlyLeft.map((u) => (
                             <button
                               key={u.id}
                               type="button"
+                              aria-label={`将${u.name}加入${diffRightRole.name}`}
+                              disabled={Boolean(busyRoleId)}
                               onClick={() => void handleToggleMembership(diffRightRole, u)}
                               title={`同步加入「${diffRightRole.name}」`}
-                              className="group/sync inline-flex items-center gap-1 rounded-full border border-[#D8E0EB] bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 transition hover:border-[#2356D8] hover:text-[#2356D8]"
+                              className="group/sync inline-flex max-w-full items-center gap-1 rounded-full border border-[#D8E0EB] bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 transition hover:border-[#2356D8] hover:text-[#2356D8]"
                             >
-                              <span>{u.name}</span>
+                              <span className="truncate">{u.name}</span>
                               <ArrowRight className="h-2.5 w-2.5 opacity-45 group-hover/sync:opacity-100" />
                             </button>
                           ))
@@ -2800,17 +2833,19 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {diffSummary.onlyRight.length === 0 ? (
-                          <span className="text-[11px] text-slate-400">无独有成员</span>
+                          <span className="text-[11px] text-slate-500">无独有成员</span>
                         ) : (
                           diffSummary.onlyRight.map((u) => (
                             <button
                               key={u.id}
                               type="button"
+                              aria-label={`将${u.name}加入${diffLeftRole.name}`}
+                              disabled={Boolean(busyRoleId)}
                               onClick={() => void handleToggleMembership(diffLeftRole, u)}
                               title={`同步加入「${diffLeftRole.name}」`}
-                              className="group/sync inline-flex items-center gap-1 rounded-full border border-[#D8E0EB] bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 transition hover:border-[#2356D8] hover:text-[#2356D8]"
+                              className="group/sync inline-flex max-w-full items-center gap-1 rounded-full border border-[#D8E0EB] bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 transition hover:border-[#2356D8] hover:text-[#2356D8]"
                             >
-                              <span>{u.name}</span>
+                              <span className="truncate">{u.name}</span>
                               <ArrowRight className="h-2.5 w-2.5 rotate-180 opacity-45 group-hover/sync:opacity-100" />
                             </button>
                           ))
@@ -2828,7 +2863,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                   className="oa-btn-subtle h-7 px-3 text-xs"
                 >
                   <Shield className="h-3.5 w-3.5" />
-                  <span>前往权限套餐细配</span>
+                  <span>前往权限套餐</span>
                 </button>
               </div>
             </motion.aside>
@@ -2839,7 +2874,10 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
       {/* 手机端滑出角色选择抽屉 */}
       <Drawer
         open={mobileRoleDrawerOpen}
-        onClose={() => setMobileRoleDrawerOpen(false)}
+        onClose={() => {
+          setMobileRoleDrawerOpen(false);
+          roleTrigger.current?.focus({ preventScroll: true });
+        }}
         title="选择组织角色"
         subtitle={`共 ${filteredRoles.length} 个角色`}
         widthClass="max-w-sm"
@@ -2855,9 +2893,12 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
               <button
                 key={role.id}
                 type="button"
+                autoFocus={active}
+                aria-pressed={active}
                 onClick={() => {
                   setMobileSelectedRoleId(role.id);
                   setMobileRoleDrawerOpen(false);
+                  roleTrigger.current?.focus({ preventScroll: true });
                 }}
                 className={`flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition ${
                   active
@@ -2873,7 +2914,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
                     />
                     <span className="truncate text-[13px] font-semibold">{role.name}</span>
                   </div>
-                  <div className="mt-0.5 pl-4 text-[11px] text-slate-400">
+                  <div className="mt-0.5 pl-4 text-[11px] text-slate-500">
                     {DATA_SCOPE_META[role.dataScope].label}
                   </div>
                 </div>
@@ -2906,7 +2947,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
         title={pickerRole ? `为「${pickerRole.name}」分配成员` : '分配角色成员'}
         users={allUsers}
         depts={depts}
-        initialSelectedIds={pickerRole ? getRoleActiveMemberIds(pickerRole) : []}
+        initialSelectedIds={pickerIds}
         confirmLabel="保存角色成员"
         onConfirm={async (nextIds) => {
           if (!pickerRole) return;
@@ -2918,7 +2959,7 @@ export const OrgRoleGovernanceStudio: React.FC<OrgRoleGovernanceStudioProps> = (
               !nextIds.includes(u.id)
           );
           if (protectedInRole.length > 0) {
-            onNotify('防自锁保护：超级管理员不可移出总经理角色，已自动保留', 'warning');
+            onNotify('已保留受保护的账号', 'warning');
             const safeIds = Array.from(
               new Set([...nextIds, ...protectedInRole.map((u) => u.id)])
             );
