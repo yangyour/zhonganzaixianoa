@@ -848,6 +848,17 @@ export const PurchaseContractBoardPage: React.FC<{
     );
   }
 
+  const displayAmount = (amount: number) => {
+    const compact = Math.abs(amount) >= 10000;
+    return {
+      value: compact ? `¥${(amount / 10000).toFixed(1)}` : `¥${amount.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`,
+      unit: compact ? '万' : '',
+    };
+  };
+  const totalPurchase = displayAmount(metrics.totalAmt);
+  const totalPaid = displayAmount(metrics.paidAmt);
+  const totalUnpaid = displayAmount(Math.max(0, metrics.totalAmt - metrics.paidAmt));
+  const totalInvoiced = displayAmount(metrics.invAmt);
   return (
     <PageShell>
       {/* 顶部 4 栏上游采购核心指标（手机端紧凑 2×2，桌面端 4 列） */}
@@ -857,8 +868,8 @@ export const PurchaseContractBoardPage: React.FC<{
       >
         <MetricTile
           label="已审批采购总额"
-          value={canUnmaskAmount ? `¥${(metrics.totalAmt / 10000).toFixed(1)}` : '¥ **.*'}
-          unit={canUnmaskAmount ? '万' : undefined}
+          value={canUnmaskAmount ? totalPurchase.value : '¥ **.*'}
+          unit={canUnmaskAmount ? totalPurchase.unit : undefined}
           subLabel={canUnmaskAmount ? `共 ${metrics.bookedCount} 单` : '底价已隐藏'}
           icon={canUnmaskAmount ? <ShoppingCart className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
           tone="brand"
@@ -867,11 +878,11 @@ export const PurchaseContractBoardPage: React.FC<{
         />
         <MetricTile
           label="付款核销进度"
-          value={canUnmaskAmount ? `¥${(metrics.paidAmt / 10000).toFixed(1)}` : '—'}
-          unit={canUnmaskAmount ? '万' : undefined}
+          value={canUnmaskAmount ? totalPaid.value : '—'}
+          unit={canUnmaskAmount ? totalPaid.unit : undefined}
           subLabel={
             canUnmaskAmount
-              ? `待付 ¥${(Math.max(0, metrics.totalAmt - metrics.paidAmt) / 10000).toFixed(1)}万`
+              ? `待付 ${totalUnpaid.value}${totalUnpaid.unit}`
               : '金额已隐藏'
           }
           icon={<Wallet className="h-3.5 w-3.5" />}
@@ -894,7 +905,7 @@ export const PurchaseContractBoardPage: React.FC<{
             value={canUnmaskAmount ? `${metrics.invRate}%` : '—'}
             subLabel={
               canUnmaskAmount
-                ? `已收票 ¥${(metrics.invAmt / 10000).toFixed(1)}万 · ERP ${metrics.synced}/${filtered.length}`
+                ? `已收票 ${totalInvoiced.value}${totalInvoiced.unit} · ERP ${metrics.synced}/${filtered.length}`
                 : `ERP 已同步 ${metrics.synced}/${filtered.length}`
             }
             icon={<FileSpreadsheet className="h-3.5 w-3.5" />}
@@ -906,7 +917,7 @@ export const PurchaseContractBoardPage: React.FC<{
           <MetricTile
             label="进项专票收票进度"
             value={canUnmaskAmount ? `${metrics.invRate}%` : '—'}
-            subLabel={canUnmaskAmount ? `已收 ¥${(metrics.invAmt / 10000).toFixed(1)}万` : '金额已隐藏'}
+            subLabel={canUnmaskAmount ? `已收 ${totalInvoiced.value}${totalInvoiced.unit}` : '金额已隐藏'}
             icon={<FileSpreadsheet className="h-3.5 w-3.5" />}
             tone="amber"
             progress={canUnmaskAmount ? metrics.invRate : undefined}
@@ -1345,7 +1356,7 @@ export const PurchaseContractBoardPage: React.FC<{
                       </span>
                     </div>
                     <div className="mt-1 truncate text-[11.5px] font-semibold tabular-nums text-slate-800">
-                      {maskMoneyText(paid, canUnmaskAmount, 'wan')}
+                      {canUnmaskAmount && paid < 10000 ? displayAmount(paid).value : maskMoneyText(paid, canUnmaskAmount, 'wan')}
                     </div>
                     <div className="mt-1.5 h-[4px] w-full overflow-hidden rounded-full bg-[#E2E8F0]">
                       <div
@@ -1360,7 +1371,7 @@ export const PurchaseContractBoardPage: React.FC<{
 
                 {/* 底行：责任人与操作热区（>= 40px） */}
                 <div
-                  className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5"
+                  className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="flex min-w-0 items-center gap-2">
@@ -1371,16 +1382,14 @@ export const PurchaseContractBoardPage: React.FC<{
                       </span>
                     )}
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="ml-auto flex shrink-0 items-center gap-2">
                     {erpEnabled && !row.erpSynced && (
-                      <button
-                        type="button"
-                        disabled={API_MODE === 'remote'}
-                        onClick={() => syncContractToErp(row.id, 'purchaseContracts')}
-                        className="inline-flex min-h-[40px] items-center rounded-lg bg-amber-50 px-3 text-xs font-semibold text-[#B45309] ring-1 ring-amber-200/80 transition active:bg-amber-100 disabled:opacity-60"
-                      >
-                        {API_MODE === 'remote' ? '待同步' : '推 ERP'}
-                      </button>
+                      API_MODE === 'remote' ? (
+                        <span className="text-[11px] font-medium text-[#B45309]">ERP 待同步</span>
+                      ) : (
+                        <button type="button" onClick={() => syncContractToErp(row.id, 'purchaseContracts')}
+                          className="oa-btn-ghost min-h-9 px-2.5 text-xs">推 ERP</button>
+                      )
                     )}
                     <button
                       type="button"
@@ -1400,13 +1409,13 @@ export const PurchaseContractBoardPage: React.FC<{
         {/* 移动端列表汇总底栏 */}
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE4F0] bg-white px-3.5 py-2.5 text-xs text-slate-500 tabular-nums">
           <span>
-            共 <strong className="font-semibold text-slate-900">{filtered.length}</strong> / {purchases.length} 单
+            共 <strong className="font-semibold text-slate-900">{filtered.length}</strong> 单
           </span>
           <div className="flex items-center gap-3">
             <span>
               总额{' '}
               <strong className="font-semibold text-[#2356D8]">
-                {maskMoneyText(metrics.totalAmt, canUnmaskAmount, 'wan')}
+                {canUnmaskAmount ? totalPurchase.value + totalPurchase.unit : maskMoneyText(metrics.totalAmt, canUnmaskAmount, 'wan')}
               </strong>
             </span>
             <span className="text-slate-300">|</span>
@@ -1564,9 +1573,9 @@ export const PurchaseContractBoardPage: React.FC<{
                       </td>
 
                       <td className="whitespace-nowrap px-1.5 py-2.5 xl:px-2.5">
-                        <div className="w-[80px] lg:w-[88px] xl:w-[104px]">
+                        <div className="min-w-[80px] lg:min-w-[88px] xl:min-w-[104px]">
                           <div className="flex items-baseline justify-between gap-1 font-semibold tabular-nums text-slate-800">
-                            <span>{maskMoneyText(paid, canUnmaskAmount, 'wan')}</span>
+                            <span>{canUnmaskAmount && paid < 10000 ? displayAmount(paid).value : maskMoneyText(paid, canUnmaskAmount, 'wan')}</span>
                             {canUnmaskAmount && (
                               <span className="text-[10.5px] font-normal text-slate-400">
                                 {payPct}%
@@ -1602,15 +1611,11 @@ export const PurchaseContractBoardPage: React.FC<{
                                   <CheckCircle2 className="h-2.5 w-2.5" />
                                   ERP
                                 </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={API_MODE === 'remote'}
-                                  onClick={() => syncContractToErp(row.id, 'purchaseContracts')}
-                                  className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309] transition hover:bg-amber-100"
-                                >
-                                  {API_MODE === 'remote' ? '待同步' : '推 ERP'}
-                                </button>
+                            ) : API_MODE === 'remote' ? (
+                              <span className="text-[11px] font-medium text-[#B45309]">ERP 待同步</span>
+                            ) : (
+                              <button type="button" onClick={() => syncContractToErp(row.id, 'purchaseContracts')}
+                                className="min-h-7 rounded-lg px-2 text-[11px] font-medium text-[#2356D8] hover:bg-[#EEF3FF]">推 ERP</button>
                               ))}
                             <span className="text-[10px] font-medium tabular-nums text-slate-500 xl:hidden">
                               {inbound.label}
@@ -1638,7 +1643,7 @@ export const PurchaseContractBoardPage: React.FC<{
           summaryMetrics={[
             {
               label: '采购总额',
-              value: maskMoneyText(metrics.totalAmt, canUnmaskAmount, 'wan'),
+              value: canUnmaskAmount ? totalPurchase.value + totalPurchase.unit : maskMoneyText(metrics.totalAmt, canUnmaskAmount, 'wan'),
               tone: 'brand',
             },
             { label: '付款率', value: canUnmaskAmount ? `${metrics.payRate}%` : '—', tone: 'emerald' },
@@ -2358,6 +2363,11 @@ export const PurchaseContractBoardPage: React.FC<{
                               维保期至 {inboundWarrantyPreview}
                             </span>
                           </div>
+                          {API_MODE === 'remote' && activeRow.status !== '待入库' && (
+                            <div className="flex items-center gap-1.5 text-xs text-slate-600">
+                              <Lock className="h-3.5 w-3.5" />仅待入库的采购单可登记入库
+                            </div>
+                          )}
                           <SnBarcodeScannerInput
                             contractId={activeRow.id}
                             value={inboundSns}
@@ -2445,6 +2455,11 @@ export const PurchaseContractBoardPage: React.FC<{
 
                       {detailTab === 'outbound' && (
                         <div className="space-y-3.5">
+                          {API_MODE === 'remote' && activeRow.status !== '待出库' && (
+                            <div className="flex items-center gap-1.5 text-xs text-slate-600">
+                              <Lock className="h-3.5 w-3.5" />仅待出库的采购单可登记出库
+                            </div>
+                          )}
                           <SnBarcodeScannerInput
                             contractId={activeRow.id}
                             value={outboundSns}
