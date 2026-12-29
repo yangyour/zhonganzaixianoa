@@ -1218,7 +1218,8 @@ export const InfoReleasePage: React.FC = () => {
       <div
         className="contents"
         onKeyDown={(event) => {
-          if (createOpen || deletingId || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+          if (createOpen || deletingId || event.nativeEvent.isComposing || event.repeat || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+          if (event.target instanceof Element && event.target.closest('.ant-popover')) return;
           if (window.getSelection()?.isCollapsed === false) return;
           const dir = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
           if (!dir) return;
@@ -1235,14 +1236,9 @@ export const InfoReleasePage: React.FC = () => {
         title="资讯详情"
         subtitle={readingArticle?.category}
 
-
-
-
         badge={
           readingArticle ? (
             <div className="flex items-center gap-1.5">
-
-
 
               {(!readingArticle.unread || Boolean(localReadByMe[readingArticle.id])) && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
@@ -1564,14 +1560,14 @@ export const InfoReleasePage: React.FC = () => {
                   cancelText="取消"
                   onConfirm={() => applyTemplate(tpl)}
                 >
-                <button
-                  disabled={publishing}
-                  type="button"
-                  onClick={() => !hasDraft && applyTemplate(tpl)}
-                  className="rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FF] active:scale-[0.98]"
-                >
-                  {tpl.label}
-                </button>
+                  <button
+                    disabled={publishing}
+                    type="button"
+                    onClick={() => !hasDraft && applyTemplate(tpl)}
+                    className="rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FF] active:scale-[0.98]"
+                  >
+                    {tpl.label}
+                  </button>
                 </Popconfirm>
               ))}
             </div>
