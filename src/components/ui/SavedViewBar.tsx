@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Bookmark, Check, Loader2, Plus, X } from 'lucide-react';
+import { Modal } from '@/components/common/Modal';
 import { API_MODE, getAuthToken, request } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 
@@ -81,6 +82,8 @@ export function SavedViewBar<T extends Record<string, unknown> = Record<string, 
   const [views, setViews] = useState<SavedViewItem[]>(() => readLocalViews(localKey));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<SavedViewItem | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [viewName, setViewName] = useState('');
   const [invalidName, setInvalidName] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -112,7 +115,6 @@ export function SavedViewBar<T extends Record<string, unknown> = Record<string, 
 
   useEffect(() => {
     if (!creating) return;
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 30);
     const onPointerDown = (ev: MouseEvent) => {
       if (
         creatorBoxRef.current &&
@@ -126,7 +128,6 @@ export function SavedViewBar<T extends Record<string, unknown> = Record<string, 
     };
     document.addEventListener('mousedown', onPointerDown);
     return () => {
-      window.clearTimeout(timer);
       document.removeEventListener('mousedown', onPointerDown);
     };
   }, [creating, saving, viewName]);
@@ -146,6 +147,7 @@ export function SavedViewBar<T extends Record<string, unknown> = Record<string, 
   }, [activeViewId, currentFingerprint, selectedId, views]);
 
   const handleSave = useCallback(async () => {
+    if (saving) return;
     const trimmed = viewName.trim();
     if (!trimmed) {
       setInvalidName(true);
@@ -203,11 +205,10 @@ export function SavedViewBar<T extends Record<string, unknown> = Record<string, 
     } finally {
       setSaving(false);
     }
-  }, [currentFilters, localKey, maxViews, pageCode, pushToast, user?.id, viewName, views]);
+  }, [currentFilters, localKey, maxViews, pageCode, pushToast, saving, user?.id, viewName, views]);
 
   const handleDelete = useCallback(
-    async (e: React.MouseEvent, target: SavedViewItem) => {
-      e.stopPropagation();
+    async (target: SavedViewItem) => {
       if (canUseRemoteSavedViews(user?.id) && !target.id.startsWith('local-view-')) {
         try {
           await request(`/user-preferences/saved-views/${encodeURIComponent(target.id)}`, {
@@ -219,6 +220,7 @@ export function SavedViewBar<T extends Record<string, unknown> = Record<string, 
         }
       }
       const next = views.filter((v) => v.id !== target.id);
+      setRemoveTarget(null);
       setViews(next);
       writeLocalViews(localKey, next);
       if (selectedId === target.id) setSelectedId(null);
@@ -266,6 +268,7 @@ export function SavedViewBar<T extends Record<string, unknown> = Record<string, 
             >
               <button
                 type="button"
+                aria-pressed={isActive}
                 onClick={() => handleApply(view)}
                 className="inline-flex max-w-[136px] items-center gap-1.5 truncate leading-none outline-none focus-visible:underline active:scale-[0.98]"
                 title={view.viewName}
@@ -275,9 +278,9 @@ export function SavedViewBar<T extends Record<string, unknown> = Record<string, 
               </button>
               <button
                 type="button"
-                onClick={(e) => void handleDelete(e, view)}
+                onClick={() => setRemoveTarget(view)}
                 aria-label={`删除视图 ${view.viewName}`}
-                className={`ml-1 inline-flex h-4 w-4 items-center justify-center rounded-full transition active:scale-90 ${
+                className={`ml-1 inline-flex h-6 w-6 items-center justify-center rounded-full transition active:scale-90 ${
                   isActive
                     ? 'text-[#2356D8]/70 hover:bg-[#DCE7FE] hover:text-[#1D46B8]'
                     : 'text-slate-300 opacity-70 hover:bg-slate-100 hover:text-slate-600 group-hover:opacity-100'
@@ -307,12 +310,17 @@ export function SavedViewBar<T extends Record<string, unknown> = Record<string, 
           >
             <input
               ref={inputRef}
+              autoFocus
+              aria-label="视图名称"
+              aria-invalid={invalidName}
+              disabled={saving}
               value={viewName}
               onChange={(e) => {
                 setViewName(e.target.value);
                 if (invalidName) setInvalidName(false);
               }}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || saving) return;
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   void handleSave();
@@ -368,6 +376,26 @@ export function SavedViewBar<T extends Record<string, unknown> = Record<string, 
           </motion.button>
         )}
       </AnimatePresence>
+      <Modal
+        open={!!removeTarget}
+        title="删除常用视图？"
+        onClose={() => { if (!removing) setRemoveTarget(null); }}
+        tone="rose"
+        maxWidthClass="max-w-sm"
+        footer={
+          <>
+            <button type="button" className="oa-btn-ghost text-xs" disabled={removing} onClick={() => setRemoveTarget(null)}>取消</button>
+            <button type="button" className="oa-btn-reject text-xs" disabled={removing}
+              onClick={() => {
+                if (!removeTarget || removing) return;
+                setRemoving(true);
+                void handleDelete(removeTarget).finally(() => setRemoving(false));
+              }}>{removing ? '删除中…' : '确认删除'}</button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-600">删除「{removeTarget?.viewName}」不会删除业务记录。</p>
+      </Modal>
     </div>
   );
 }

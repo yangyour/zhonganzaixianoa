@@ -255,6 +255,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [hiddenCols, setHiddenCols] = useState<Record<string, boolean>>(() => initialPref.hiddenCols);
   const [colMenuOpen, setColMenuOpen] = useState(false);
+  const moreTrigger = React.useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [density, setDensity] = useState<TableDensity>(() => initialPref.density);
@@ -1057,6 +1058,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                 }}
                 className="oa-btn-ghost h-9 w-9 p-0 md:h-8 md:w-8"
                 title="更多操作"
+                ref={moreTrigger}
                 aria-expanded={moreOpen}
                 aria-label="更多操作"
               >
@@ -1089,6 +1091,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                           type="button"
                           onClick={() => {
                             setMoreOpen(false);
+                            moreTrigger.current?.focus();
                             setImportOpen(true);
                           }}
                           className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-medium text-slate-800 transition hover:bg-[#F0F7FF] hover:text-[#1D4ED8]"
@@ -1101,6 +1104,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                         type="button"
                         onClick={() => {
                           setMoreOpen(false);
+                          moreTrigger.current?.focus();
                           setQrOpen(true);
                         }}
                         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-medium text-slate-800 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
@@ -1869,7 +1873,11 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
       >
         <label htmlFor={`${formId}-batch`} className="mb-2 block text-xs leading-5 text-slate-600">
           每行一条，按以下顺序用逗号或制表符分隔
-          <span className="mt-1 block font-medium text-slate-800">{schema.columns.map((col) => col.label).join(' / ')}</span>
+          <span className="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-medium text-slate-800">
+            {schema.columns.map((col, index) => (
+              <span className="whitespace-nowrap" key={col.key}><span className="mr-1 text-slate-500">{index + 1}.</span>{col.label}</span>
+            ))}
+          </span>
         </label>
         <textarea
           id={`${formId}-batch`}
