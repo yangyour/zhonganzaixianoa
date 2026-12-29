@@ -94,6 +94,7 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
   const [unreadCount, setUnreadCount] = useState(0);
   const [categoryUnread, setCategoryUnread] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const inboxRequest = useRef(0);
   const [markingAll, setMarkingAll] = useState(false);
   const [markingId, setMarkingId] = useState<string | null>(null);
@@ -101,6 +102,7 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
   const loadInbox = useCallback(
     async () => {
       const request = ++inboxRequest.current;
+      setLoadFailed(false);
       setLoading(true);
       setItems([]);
       try {
@@ -122,9 +124,9 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
           }
           setCategoryUnread(counts);
         }
-      } catch (err) {
+      } catch {
         if (request === inboxRequest.current) {
-          pushToast(err instanceof Error ? err.message : '加载通知失败', 'error');
+          setLoadFailed(true);
         }
       } finally {
         if (request === inboxRequest.current) setLoading(false);
@@ -146,7 +148,7 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
     e?: React.MouseEvent
   ): Promise<void> => {
     e?.stopPropagation();
-    if (item.isRead || markingId === item.id) return;
+    if (item.isRead || markingId || markingAll) return;
     setMarkingId(item.id);
     try {
       await markNotificationRead(item.id);
@@ -172,7 +174,7 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
   };
 
   const handleMarkAllRead = async () => {
-    if (unreadCount <= 0 || markingAll) return;
+    if (unreadCount <= 0 || markingAll || markingId || loading) return;
     setMarkingAll(true);
     try {
       await markAllNotificationsRead();
@@ -230,7 +232,7 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
       widthClass="max-w-lg"
       allowFullscreen={false}
       badge={
-        unreadCount > 0 ? (
+        loading || loadFailed ? null : unreadCount > 0 ? (
           <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#BE123C] ring-1 ring-inset ring-rose-200/80">
             未读 {unreadCount}
           </span>
@@ -244,7 +246,7 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            disabled={unreadCount <= 0 || markingAll}
+            disabled={loading || loadFailed || unreadCount <= 0 || !!markingId || markingAll}
             onClick={() => void handleMarkAllRead()}
             className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:border-[#BFD5FE] hover:bg-[#EEF3FF] hover:text-[#1D46B8] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
           >
@@ -268,6 +270,7 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
         <div className="flex w-full items-center justify-between gap-2 text-xs">
           <button
             type="button"
+            aria-pressed={unreadOnly}
             onClick={() => setUnreadOnly((v) => !v)}
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 font-medium transition ${
               unreadOnly
@@ -329,6 +332,12 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
                 </div>
               ))}
             </div>
+          ) : loadFailed ? (
+            <EmptyState
+              icon={<AlertTriangle className="h-5 w-5 text-amber-600" />}
+              title="通知加载失败"
+              action={<button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => void loadInbox()}>重试</button>}
+            />
           ) : items.length === 0 ? (
             <EmptyState
               icon={<Bell className="h-5 w-5 text-[#2356D8]" />}
@@ -361,21 +370,18 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, height: 0, overflow: 'hidden' }}
                       transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => void handleOpenItem(item)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          void handleOpenItem(item);
-                        }
-                      }}
                       className={`group relative cursor-pointer px-4 py-3.5 outline-none transition-colors focus-visible:bg-[#EEF3FF]/70 ${
                         item.isRead
                           ? 'bg-white hover:bg-[#F8FAFC]'
                           : 'bg-[#F8FAFF]/80 shadow-[inset_3px_0_0_#2356D8] hover:bg-[#EEF3FF]/60'
                       }`}
                     >
+                      <button
+                        type="button"
+                        aria-label={`打开通知 ${item.title}`}
+                        onClick={() => void handleOpenItem(item)}
+                        className="absolute inset-0 z-[1] h-full w-full rounded-md"
+                      />
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           {!item.isRead && (
@@ -416,9 +422,9 @@ export const NotificationInboxDrawer: React.FC<NotificationInboxDrawerProps> = (
                         <div className="mt-2 flex items-center justify-end">
                           <button
                             type="button"
-                            disabled={markingId === item.id}
+                            disabled={!!markingId || markingAll}
                             onClick={(e) => void handleMarkOneRead(item, e)}
-                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#2356D8] transition hover:bg-white hover:ring-1 hover:ring-[#C7D8FE] active:scale-[0.98]"
+                            className="relative z-10 inline-flex min-h-8 items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium text-[#2356D8] transition hover:bg-white hover:ring-1 hover:ring-[#C7D8FE] active:scale-[0.98]"
                           >
                             <Check className="h-3 w-3" />
                             <span>{markingId === item.id ? '处理中' : '标为已读'}</span>
