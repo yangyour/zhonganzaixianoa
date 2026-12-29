@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Sparkles,
   Wrench,
+  X,
 } from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import {
@@ -121,6 +122,7 @@ export const ProductBrandOperationPage: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [tableSort, setTableSort] = useState<SortState | null>(null);
   const [submittingAction, setSubmittingAction] = useState<BrandBatchActionType | null>(null);
+  const [updatingMatrix, setUpdatingMatrix] = useState(false);
   const [matrixFailed, setMatrixFailed] = useState(false);
   const [revision, reload] = useState(0);
   const [remoteMatrix, setRemoteMatrix] = useState<UpstreamVendorMatrixData | null>(null);
@@ -212,6 +214,7 @@ export const ProductBrandOperationPage: React.FC = () => {
       return;
     }
     const controller = new AbortController();
+    setUpdatingMatrix(true);
     setMatrixFailed(false);
     getUpstreamVendorMatrix(
       {
@@ -235,6 +238,9 @@ export const ProductBrandOperationPage: React.FC = () => {
       })
       .catch(() => {
         if (!controller.signal.aborted) { setRemoteMatrix(null); setMatrixFailed(true); }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setUpdatingMatrix(false);
       });
     return () => controller.abort();
   }, [sortBy, matrixPage, selectedBrand, sourceType, keyword, user?.id, revision]);
@@ -679,11 +685,17 @@ export const ProductBrandOperationPage: React.FC = () => {
     return localMatrix.detailRows.filter((r) => r.brand === activeVendorBrand);
   }, [activeVendorBrand, matrix.detailRows, localMatrix.detailRows]);
 
+  const certificationRows = vendorReadinessList.filter((row) => row.requiredCertCount > 0);
+  const resetDetails = () => {
+    setSelectedBrand('全部');
+    setSourceType('all');
+    setKeyword('');
+  };
   if (API_MODE === 'remote' && !remoteMatrix) {
     return <PageShell>
       <div className="flex items-center justify-center gap-3 py-12 text-sm text-slate-600" role="status">
         {matrixFailed ? '原厂矩阵加载失败' : '正在读取原厂矩阵'}
-        {matrixFailed && <button className="oa-btn-ghost" onClick={() => reload(n => n+1)}>重新加载</button>}
+        {matrixFailed && <button type="button" className="oa-btn-ghost" onClick={() => reload(n => n+1)}>重新加载</button>}
       </div>
     </PageShell>;
   }
@@ -743,23 +755,20 @@ export const ProductBrandOperationPage: React.FC = () => {
       <div className="px-3.5 pt-1 sm:px-4 lg:px-6">
         <SurfaceCard
           title="上游原厂销量矩阵"
-          badge={
-            selectedBrand === '全部'
-              ? '共 20 家'
-              : `已筛 ${selectedBrand}`
-          }
+          badge={`共 ${matrix.summary.totalVendors} 家`}
           noPadding
           extra={
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
               {selectedBrand !== '全部' && (
                 <button
                   type="button"
+                  aria-label={`清除原厂筛选 ${selectedBrand}`}
                   onClick={() => setSelectedBrand('全部')}
                   className="inline-flex h-7 items-center gap-1.5 rounded-full bg-[#EEF3FF] px-2.5 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#E0E9FF]"
                 >
                   <VendorLogo brand={selectedBrand} size="xs" />
                   <span>{selectedBrand}</span>
-                  <span className="text-[#2356D8]/70">×</span>
+                  <X className="h-3 w-3 text-[#2356D8]" />
                 </button>
               )}
 
@@ -805,7 +814,7 @@ export const ProductBrandOperationPage: React.FC = () => {
                 </span>
                 <button
                   type="button"
-                  disabled={matrixPage === 1}
+                  disabled={matrixPage === 1 || matrix.summary.totalVendors <= 10}
                   onClick={() => handlePageSwitch(1)}
                   className="rounded-md p-1 text-slate-600 transition hover:bg-white hover:text-[#2356D8] disabled:cursor-not-allowed disabled:opacity-35"
                   aria-label="下一页"
@@ -838,7 +847,7 @@ export const ProductBrandOperationPage: React.FC = () => {
                 type="button"
                 disabled={matrixPage === 0}
                 onClick={() => handlePageSwitch(0)}
-                className="rounded-md p-1 text-slate-600 transition hover:bg-[#F3F6FA] hover:text-[#2356D8] disabled:cursor-not-allowed disabled:opacity-35"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 transition hover:bg-[#F3F6FA] hover:text-[#2356D8] disabled:cursor-not-allowed disabled:opacity-35"
                 aria-label="上一页"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
@@ -848,9 +857,9 @@ export const ProductBrandOperationPage: React.FC = () => {
               </span>
               <button
                 type="button"
-                disabled={matrixPage === 1}
+                disabled={matrixPage === 1 || matrix.summary.totalVendors <= 10}
                 onClick={() => handlePageSwitch(1)}
-                className="rounded-md p-1 text-slate-600 transition hover:bg-[#F3F6FA] hover:text-[#2356D8] disabled:cursor-not-allowed disabled:opacity-35"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 transition hover:bg-[#F3F6FA] hover:text-[#2356D8] disabled:cursor-not-allowed disabled:opacity-35"
                 aria-label="下一页"
               >
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -858,7 +867,14 @@ export const ProductBrandOperationPage: React.FC = () => {
             </div>
           </div>
 
-          {matrixView === 'chart' ? (
+          {matrix.pageVendors.length === 0 ? (
+            <div role="status" className="flex flex-col items-center gap-3 px-4 py-10 text-xs text-slate-500">
+              {updatingMatrix ? '正在加载原厂数据' : '本页暂无原厂数据'}
+              {matrixPage === 1 && (
+                <button type="button" onClick={() => handlePageSwitch(0)} className="oa-btn-subtle min-h-8">返回第一页</button>
+              )}
+            </div>
+          ) : matrixView === 'chart' ? (
             <div className="p-3.5 sm:p-4">
               <EChart
                 option={vendorChartOption}
@@ -918,6 +934,9 @@ export const ProductBrandOperationPage: React.FC = () => {
                     <button
                       key={v.brand}
                       type="button"
+                      aria-pressed={isMobile ? undefined : active}
+                      aria-haspopup={isMobile ? 'dialog' : undefined}
+                      title={isMobile ? `查看${v.brand}详情` : active ? `取消筛选${v.brand}` : `筛选${v.brand}明细`}
                       onClick={() => {
                         if (isMobile) {
                           setActiveVendorBrand(v.brand);
@@ -925,7 +944,7 @@ export const ProductBrandOperationPage: React.FC = () => {
                           setSelectedBrand((cur) => (cur === v.brand ? '全部' : v.brand));
                         }
                       }}
-                      className={`group relative flex flex-col justify-between p-3 text-left transition-colors lg:p-2.5 xl:p-3.5 ${
+                      className={`group relative flex min-w-0 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#2356D8] flex-col justify-between p-3 text-left transition-colors lg:p-2.5 xl:p-3.5 ${
                         active
                           ? 'z-10 bg-[#EEF3FF]/75 ring-2 ring-inset ring-[#2356D8]'
                           : 'bg-white hover:bg-[#F8FAFC]'
@@ -962,7 +981,7 @@ export const ProductBrandOperationPage: React.FC = () => {
                           >
                             {contractWan !== null
                               ? `¥${contractWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万`
-                              : '权限脱敏'}
+                              : '金额已隐藏'}
                           </span>
                           <span className="shrink-0 text-[10px] tabular-nums text-slate-400 sm:text-[10.5px]">
                             {v.contractCount} 合同
@@ -1009,7 +1028,7 @@ export const ProductBrandOperationPage: React.FC = () => {
                       ) : null}
 
                       {rebateItem && (
-                        <div className="mt-1.5 flex items-center justify-between gap-1 border-t border-[#EDF2F7] pt-1.5 text-[10px] tabular-nums">
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 border-t border-[#EDF2F7] pt-1.5 text-[10px] tabular-nums">
                           {rebateMasked ? (
                             <>
                               <span className="truncate text-slate-500">返点进度 {rebatePct}%</span>
@@ -1048,6 +1067,7 @@ export const ProductBrandOperationPage: React.FC = () => {
                 {/* 平板竖屏 4 列布局收尾平衡格（10 家 = 4+4+2 + 翻页切页卡，消除空白死角） */}
                 <button
                   type="button"
+                  disabled={matrix.summary.totalVendors <= 10 && matrixPage === 0}
                   onClick={() => handlePageSwitch(matrixPage === 0 ? 1 : 0)}
                   className="col-span-2 hidden flex-col items-center justify-center gap-1.5 bg-[#FAFBFD] p-4 text-center transition hover:bg-[#EEF3FF]/60 md:flex lg:hidden"
                 >
@@ -1060,12 +1080,12 @@ export const ProductBrandOperationPage: React.FC = () => {
                     ) : (
                       <>
                         <ChevronLeft className="h-3.5 w-3.5" />
-                        <span>返回 TOP 1–10 主力原厂</span>
+                        <span>返回前 10 名原厂</span>
                       </>
                     )}
                   </span>
                   <span className="text-[11px] tabular-nums text-slate-400">
-                    共 20 家上游生态原厂 · 当前第 {matrixPage + 1}/2 页
+                    共 {matrix.summary.totalVendors} 家原厂
                   </span>
                 </button>
               </motion.div>
@@ -1078,16 +1098,17 @@ export const ProductBrandOperationPage: React.FC = () => {
       <FilterToolbar className="mt-4">
         {/* 手机端紧凑工具条 */}
         <div className="space-y-2 md:hidden">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <SearchPillInput
               value={keyword}
               onChange={setKeyword}
               placeholder="搜客户、SN 或合同号"
               widthClass="w-full"
-              className="min-w-0 flex-1"
+              className="min-w-[144px] flex-1"
             />
             <button
               type="button"
+              aria-haspopup="dialog"
               onClick={() => setRebateDrawerOpen(true)}
               className="oa-btn-ghost h-9 shrink-0 px-2.5 text-xs"
             >
@@ -1102,6 +1123,7 @@ export const ProductBrandOperationPage: React.FC = () => {
             {hrCoreEnabled && (
               <button
                 type="button"
+                aria-haspopup="dialog"
                 onClick={() => setCertRadarOpen(true)}
                 className="oa-btn-ghost h-9 shrink-0 px-2.5 text-xs"
               >
@@ -1117,11 +1139,7 @@ export const ProductBrandOperationPage: React.FC = () => {
             {hasDetailFilter && (
               <button
                 type="button"
-                onClick={() => {
-                  setSelectedBrand('全部');
-                  setSourceType('all');
-                  setKeyword('');
-                }}
+                  onClick={resetDetails}
                 className="oa-btn-ghost h-9 shrink-0 px-2 text-xs"
                 title="清空筛选"
               >
@@ -1145,40 +1163,46 @@ export const ProductBrandOperationPage: React.FC = () => {
             />
           </div>
 
-          <div className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5 no-scrollbar">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              aria-busy={submittingAction === 'ticket'}
+              title={selectedIds.length ? undefined : '请先勾选客户或设备'}
               disabled={submittingAction !== null}
               onClick={() => handleBatchAction('ticket')}
               className="oa-btn-ghost h-8 shrink-0 px-2.5 text-[11.5px]"
             >
               <Wrench className="h-3.5 w-3.5" />
-              <span>派 400 巡检{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
+              <span>{submittingAction === 'ticket' ? '处理中' : '派 400 巡检'}{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
             </button>
             <button
               type="button"
+              aria-busy={submittingAction === 'operate'}
+              title={selectedIds.length ? undefined : '请先勾选客户或设备'}
               disabled={submittingAction !== null}
               onClick={() => handleBatchAction('operate')}
               className="oa-btn-ghost h-8 shrink-0 px-2.5 text-[11.5px]"
             >
               <ArrowUpRight className="h-3.5 w-3.5" />
-              <span>转客户运营{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
+              <span>{submittingAction === 'operate' ? '处理中' : '转客户运营'}{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
             </button>
             <button
               type="button"
+              aria-busy={submittingAction === 'lead'}
+              title={selectedIds.length ? undefined : '请先勾选客户或设备'}
               disabled={submittingAction !== null}
               onClick={() => handleBatchAction('lead')}
               className="oa-btn-brand h-8 shrink-0 px-3 text-[11.5px]"
             >
               <Send className="h-3.5 w-3.5" />
-              <span>转销售线索{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
+              <span>{submittingAction === 'lead' ? '处理中' : '转销售线索'}{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
             </button>
           </div>
         </div>
 
         {/* 平板两行左右齐平 / 桌面单行完整工具条 */}
-        <div className="hidden flex-col gap-2 md:flex xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex w-full items-center gap-2 xl:w-auto">
+        <div className="hidden flex-col gap-2 md:flex xl:flex-row xl:flex-wrap xl:items-center xl:justify-between">
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 xl:w-auto">
             <FilterPillGroup
               layoutId="brand-source-pills"
               value={sourceType}
@@ -1195,16 +1219,12 @@ export const ProductBrandOperationPage: React.FC = () => {
               onChange={setKeyword}
               placeholder="搜客户、SN 或合同号"
               widthClass="w-full xl:w-56"
-              className="min-w-0 flex-1 xl:flex-none"
+              className="min-w-[168px] flex-1 xl:flex-none"
             />
             {hasDetailFilter && (
               <button
                 type="button"
-                onClick={() => {
-                  setSelectedBrand('全部');
-                  setSourceType('all');
-                  setKeyword('');
-                }}
+                  onClick={resetDetails}
                 className="oa-btn-ghost h-[30px] shrink-0 px-2 text-xs"
                 title="清空筛选"
               >
@@ -1213,9 +1233,10 @@ export const ProductBrandOperationPage: React.FC = () => {
             )}
           </div>
 
-          <div className="flex w-full items-center gap-2 xl:w-auto xl:shrink-0">
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 xl:w-auto">
             <button
               type="button"
+              aria-haspopup="dialog"
               onClick={() => setRebateDrawerOpen(true)}
               className="oa-btn-ghost h-8 shrink-0 text-xs"
             >
@@ -1230,6 +1251,7 @@ export const ProductBrandOperationPage: React.FC = () => {
             {hrCoreEnabled && (
               <button
                 type="button"
+                aria-haspopup="dialog"
                 onClick={() => setCertRadarOpen(true)}
                 className="oa-btn-ghost h-8 shrink-0 text-xs"
               >
@@ -1244,30 +1266,36 @@ export const ProductBrandOperationPage: React.FC = () => {
             )}
             <button
               type="button"
+              aria-busy={submittingAction === 'ticket'}
+              title={selectedIds.length ? undefined : '请先勾选客户或设备'}
               disabled={submittingAction !== null}
               onClick={() => handleBatchAction('ticket')}
               className="oa-btn-ghost h-8 shrink-0 text-xs"
             >
               <Wrench className="h-3.5 w-3.5" />
-              <span>派 400 巡检{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
+              <span>{submittingAction === 'ticket' ? '处理中' : '派 400 巡检'}{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
             </button>
             <button
               type="button"
+              aria-busy={submittingAction === 'operate'}
+              title={selectedIds.length ? undefined : '请先勾选客户或设备'}
               disabled={submittingAction !== null}
               onClick={() => handleBatchAction('operate')}
               className="oa-btn-ghost h-8 shrink-0 text-xs"
             >
               <ArrowUpRight className="h-3.5 w-3.5" />
-              <span>转客户运营{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
+              <span>{submittingAction === 'operate' ? '处理中' : '转客户运营'}{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
             </button>
             <button
               type="button"
+              aria-busy={submittingAction === 'lead'}
+              title={selectedIds.length ? undefined : '请先勾选客户或设备'}
               disabled={submittingAction !== null}
               onClick={() => handleBatchAction('lead')}
               className="ml-auto inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] bg-[#2356D8] px-3.5 text-xs font-semibold text-white transition hover:bg-[#1B44B0] disabled:opacity-45 xl:ml-0"
             >
               <Send className="h-3.5 w-3.5" />
-              <span>转销售线索{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
+              <span>{submittingAction === 'lead' ? '处理中' : '转销售线索'}{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
             </button>
           </div>
         </div>
@@ -1275,6 +1303,17 @@ export const ProductBrandOperationPage: React.FC = () => {
 
       {/* 下半区：客户 × 合同 × 设备明细（手机端精工卡片流 + 平板列分层 + 桌面全量表） */}
       <DataTableCard>
+        {sortedDetailRows.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] px-3.5 py-2 text-xs md:hidden">
+            <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 text-slate-700">
+              <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll}
+                ref={(el) => { if (el) el.indeterminate = !!selectedIds.length && !allVisibleSelected; }}
+                className="h-4 w-4 rounded border-[#CBD5E1] accent-[#2356D8]" />
+              全选当前列表
+            </label>
+            <span role="status" className="tabular-nums text-slate-500">已选 {selectedIds.length} / {sortedDetailRows.length}</span>
+          </div>
+        )}
         {/* 手机端（<768px）精工商业卡片流 */}
         <div className="divide-y divide-[#EDF2F7] md:hidden">
           {sortedDetailRows.length === 0 ? (
@@ -1287,11 +1326,7 @@ export const ProductBrandOperationPage: React.FC = () => {
               {hasDetailFilter && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedBrand('全部');
-                    setSourceType('all');
-                    setKeyword('');
-                  }}
+                  onClick={resetDetails}
                   className="oa-btn-ghost mt-3 h-8 px-3 text-xs"
                 >
                   清空筛选
@@ -1299,7 +1334,7 @@ export const ProductBrandOperationPage: React.FC = () => {
               )}
             </div>
           ) : (
-            sortedDetailRows.map((row) => {
+            isMobile && sortedDetailRows.map((row) => {
               const checked = selectedIds.includes(row.id);
               return (
                 <div
@@ -1365,7 +1400,7 @@ export const ProductBrandOperationPage: React.FC = () => {
                     </div>
                     <div className="shrink-0 text-right">
                       {row.sourceType === 'contract' && toNullableNumber(row.amount) === null ? (
-                        <span className="text-[11px] text-slate-400">权限脱敏</span>
+                        <span className="text-[11px] text-slate-400">金额已隐藏</span>
                       ) : (toNullableNumber(row.amount) ?? 0) > 0 ? (
                         <AmountCell value={toNullableNumber(row.amount)} tone="brand" />
                       ) : row.qty ? (
@@ -1395,6 +1430,8 @@ export const ProductBrandOperationPage: React.FC = () => {
                   <input
                     type="checkbox"
                     aria-label="全选当前列表"
+                    disabled={!sortedDetailRows.length}
+                    ref={(el) => { if (el) el.indeterminate = !!selectedIds.length && !allVisibleSelected; }}
                     checked={allVisibleSelected}
                     onChange={toggleSelectAll}
                     className="h-3.5 w-3.5 rounded border-[#CBD5E1] accent-[#2356D8]"
@@ -1445,14 +1482,10 @@ export const ProductBrandOperationPage: React.FC = () => {
                       ? '暂无匹配的客户与设备明细'
                       : `暂无「${selectedBrand}」对应客户与设备明细`
                   }
-                  onReset={() => {
-                    setSelectedBrand('全部');
-                    setSourceType('all');
-                    setKeyword('');
-                  }}
+                    onReset={hasDetailFilter ? resetDetails : undefined}
                 />
               ) : (
-                sortedDetailRows.map((row) => {
+                !isMobile && sortedDetailRows.map((row) => {
                   const checked = selectedIds.includes(row.id);
                   return (
                     <tr
@@ -1519,7 +1552,7 @@ export const ProductBrandOperationPage: React.FC = () => {
                       </td>
                       <td className="whitespace-nowrap px-2.5 py-3 text-right lg:px-3">
                         {row.sourceType === 'contract' && toNullableNumber(row.amount) === null ? (
-                          <span className="text-slate-400">权限脱敏</span>
+                          <span className="text-slate-400">金额已隐藏</span>
                         ) : (toNullableNumber(row.amount) ?? 0) > 0 ? (
                           <AmountCell value={toNullableNumber(row.amount)} />
                         ) : row.qty ? (
@@ -1551,7 +1584,7 @@ export const ProductBrandOperationPage: React.FC = () => {
               label: '筛选合同额',
               value:
                 amountMasked || hasMaskedContractDetail
-                  ? '权限脱敏'
+                  ? '金额已隐藏'
                   : `¥${(filteredContractAmount / 10000).toFixed(1)}万`,
               tone: 'brand',
             },
@@ -1592,10 +1625,11 @@ export const ProductBrandOperationPage: React.FC = () => {
         bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
         footer={
           activeVendorMetric ? (
-            <div className="flex w-full items-center justify-between gap-2">
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
               {hrCoreEnabled && (
                 <button
                   type="button"
+                  aria-haspopup="dialog"
                   onClick={() => {
                     setActiveVendorBrand(null);
                     setCertRadarOpen(true);
@@ -1613,7 +1647,7 @@ export const ProductBrandOperationPage: React.FC = () => {
                   setSelectedBrand((cur) => (cur === target ? '全部' : target));
                   setActiveVendorBrand(null);
                 }}
-                className="ml-auto inline-flex h-9 flex-1 items-center justify-center whitespace-nowrap rounded-[9px] bg-[#2356D8] px-3.5 text-xs font-semibold text-white transition hover:bg-[#1B44B0] sm:h-8 sm:flex-none"
+                className="ml-auto inline-flex h-9 flex-1 items-center justify-center break-words rounded-[9px] bg-[#2356D8] px-3.5 text-xs font-semibold text-white transition hover:bg-[#1B44B0] sm:h-8 sm:flex-none"
               >
                 {selectedBrand === activeVendorMetric.brand
                   ? '取消明细筛选'
@@ -1641,13 +1675,13 @@ export const ProductBrandOperationPage: React.FC = () => {
                   <div className="min-w-0">
                     <div className="text-[11px] text-slate-400">生效合同总额</div>
                     <div className="mt-0.5 text-[16px] font-bold text-[#2356D8]">
-                      {contractWan !== null ? `¥${contractWan.toFixed(1)}万` : '权限脱敏'}
+                      {contractWan !== null ? `¥${contractWan.toFixed(1)}万` : '金额已隐藏'}
                     </div>
                   </div>
                   <div className="min-w-0">
                     <div className="text-[11px] text-slate-400">在途商机盘</div>
                     <div className="mt-0.5 text-[16px] font-bold text-[#0F8A5F]">
-                      {pipelineWan !== null ? `¥${pipelineWan.toFixed(1)}万` : '权限脱敏'}
+                      {pipelineWan !== null ? `¥${pipelineWan.toFixed(1)}万` : '金额已隐藏'}
                     </div>
                   </div>
                   <div className="min-w-0 border-t border-[#EDF2F7] pt-2.5">
@@ -1740,7 +1774,7 @@ export const ProductBrandOperationPage: React.FC = () => {
                                 setActiveVendorBrand(null);
                                 openEmployee360(nm);
                               }}
-                              className="inline-flex h-7 items-center rounded-md border border-[#DCE3EE] bg-[#F8FAFC] px-2.5 text-[11.5px] font-medium text-slate-700 transition hover:border-[#93B4FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                              className="inline-flex min-h-8 items-center rounded-md border border-[#DCE3EE] bg-[#F8FAFC] px-2.5 text-[11.5px] font-medium text-slate-700 transition hover:border-[#93B4FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
                             >
                               {nm}
                             </button>
@@ -1778,12 +1812,12 @@ export const ProductBrandOperationPage: React.FC = () => {
                     {activeVendorDetailRows.slice(0, 8).map((item) => (
                       <div key={item.id} className="px-3.5 py-2.5">
                         <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1 font-semibold text-slate-900">
+                          <div className="min-w-0 flex-1 break-words font-semibold text-slate-900">
                             {item.title}
                           </div>
                           <StatusBadge value={item.status} />
                         </div>
-                        <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
+                        <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
                           <span className="truncate">{item.customer}</span>
                           <span className="shrink-0 font-semibold text-[#2356D8]">
                             {item.sourceType === 'contract' && toNullableNumber(item.amount) === null
@@ -1822,10 +1856,11 @@ export const ProductBrandOperationPage: React.FC = () => {
               noPadding
             >
               {/* 手机端诊断单列卡片流（与单原厂诊断抽屉一致的极简扁平视觉语言） */}
+              {certificationRows.length === 0 && (
+                <div role="status" className="px-4 py-10 text-center text-xs text-slate-500">暂无需要保级的原厂</div>
+              )}
               <div className="divide-y divide-[#EDF2F7] md:hidden">
-                {vendorReadinessList
-                  .filter((r) => r.requiredCertCount > 0)
-                  .map((r) => (
+              {certificationRows.map((r) => (
                     <div key={r.brand} className="space-y-2.5 px-3.5 py-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <VendorLogo brand={r.brand} size="sm" showName />
@@ -1852,7 +1887,7 @@ export const ProductBrandOperationPage: React.FC = () => {
                           <div className="text-[10.5px] text-slate-400">签约 / 商机盘</div>
                           <div className="mt-0.5 font-bold text-slate-900">
                             {amountMasked
-                              ? '权限脱敏'
+                              ? '金额已隐藏'
                               : `¥${(toNullableNumber(r.contractAmountWan) ?? 0).toFixed(1)}万 / ¥${(toNullableNumber(r.pipelineAmountWan) ?? 0).toFixed(0)}万`}
                           </div>
                         </div>
@@ -1885,7 +1920,7 @@ export const ProductBrandOperationPage: React.FC = () => {
                                   setCertRadarOpen(false);
                                   openEmployee360(nm);
                                 }}
-                                className="inline-flex h-6 items-center rounded-md border border-[#DCE3EE] bg-[#F8FAFC] px-2 text-[11px] font-medium text-slate-700 transition hover:border-[#93B4FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                                className="inline-flex min-h-8 items-center rounded-md border border-[#DCE3EE] bg-[#F8FAFC] px-2 text-[11px] font-medium text-slate-700 transition hover:border-[#93B4FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
                               >
                                 {nm}
                               </button>
@@ -1902,8 +1937,8 @@ export const ProductBrandOperationPage: React.FC = () => {
               </div>
 
               {/* 平板与桌面诊断完整表 */}
-              <div className="hidden overflow-x-auto md:block">
-                <table className="oa-table text-xs">
+              <div role="region" tabIndex={0} aria-label="原厂保级诊断表" className={certificationRows.length ? 'hidden overflow-x-auto md:block' : 'hidden'}>
+                <table className="oa-table min-w-[700px] text-xs">
                   <thead>
                     <tr>
                       <th className="px-4 py-2.5">原厂品牌</th>
@@ -1915,9 +1950,7 @@ export const ProductBrandOperationPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {vendorReadinessList
-                      .filter((r) => r.requiredCertCount > 0)
-                      .map((r) => (
+                  {certificationRows.map((r) => (
                         <tr key={r.brand} className="oa-row">
                           <td className="px-4 py-3">
                             <VendorLogo brand={r.brand} size="xs" variant="pill" />
@@ -1926,7 +1959,7 @@ export const ProductBrandOperationPage: React.FC = () => {
                             {amountMasked ? (
                               <>
                                 <div className="font-semibold text-slate-400">—</div>
-                                <div className="text-[11px] text-slate-400">权限脱敏</div>
+                                <div className="text-[11px] text-slate-400">金额已隐藏</div>
                               </>
                             ) : (
                               <>
