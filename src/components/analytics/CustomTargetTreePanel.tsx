@@ -92,7 +92,7 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) pushToast('加载多级产品线目标树失败', 'error');
+        if (!controller.signal.aborted) pushToast('目标加载失败', 'error');
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -124,10 +124,10 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
   };
 
   const commitInlineEdit = async () => {
-    if (!editingCell || savingCell) return;
-    const val = Number(editingCell.value);
+    if (!canManage || !editingCell || savingCell) return;
+    const val = editingCell.value.trim() ? Number(editingCell.value) : NaN;
     if (!Number.isFinite(val) || val < 0) {
-      setEditingCell(null);
+      pushToast('请输入非负目标金额', 'warning');
       return;
     }
     setSavingCell(true);
@@ -148,12 +148,12 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
           completionPct: root.completionPct,
         });
       }
-      pushToast('目标额已更新并汇总至上级节点', 'success');
+      setEditingCell(null);
+      pushToast('目标额已保存', 'success');
     } catch {
       pushToast('目标保存失败，请重试', 'error');
     } finally {
       setSavingCell(false);
-      setEditingCell(null);
     }
   };
 
@@ -186,7 +186,10 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
 
   const handleRenameLine = async (line: CustomTargetProductLine) => {
     const trimmed = renameDraft.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      pushToast('请输入产品线名称', 'warning');
+      return;
+    }
     try {
       await saveCustomTargetProductLine({ ...line, name: trimmed });
       setRenamingId(null);
@@ -271,6 +274,7 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
           <div className="inline-flex rounded-lg border border-[#DCE4F0] bg-[#F3F6FA] p-0.5 text-[11.5px]">
             <button
               type="button"
+              aria-pressed={metricView === 'compare'}
               onClick={() => setMetricView('compare')}
               className={`rounded-md px-2.5 py-1 font-medium transition ${
                 metricView === 'compare'
@@ -282,6 +286,7 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
             </button>
             <button
               type="button"
+              aria-pressed={metricView === 'gap'}
               onClick={() => setMetricView('gap')}
               className={`rounded-md px-2.5 py-1 font-medium transition ${
                 metricView === 'gap'
@@ -294,11 +299,11 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="产品线目标明细" aria-busy={loading}>
           <table className="oa-table w-full min-w-[1040px] text-xs">
             <thead>
               <tr>
-                <th className="sticky left-0 z-10 min-w-[216px] bg-[#FAFBFD] py-2.5 pl-4 pr-2">
+                <th className="sm:sticky sm:left-0 sm:z-10 min-w-[216px] bg-[#FAFBFD] py-2.5 pl-4 pr-2">
                   组织架构 / 销售人员
                 </th>
                 <th className="whitespace-nowrap px-2.5 py-2.5 text-right">年度总目标(万)</th>
@@ -336,7 +341,7 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
 
                   return (
                     <tr key={node.id} className={`oa-row group/row ${rowBg}`}>
-                      <td className={`sticky left-0 z-10 py-2.5 pl-3 pr-2 transition-colors shadow-[4px_0_8px_-4px_rgba(15,23,42,0.06)] ${stickyBg}`}>
+                      <td className={`sm:sticky sm:left-0 sm:z-10 py-2.5 pl-3 pr-2 transition-colors shadow-[4px_0_8px_-4px_rgba(15,23,42,0.06)] ${stickyBg}`}>
                       <div
                         className="flex items-center gap-1.5"
                         style={{ paddingLeft: `${depth * 18}px` }}
@@ -344,6 +349,8 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
                         {hasChildren ? (
                           <button
                             type="button"
+                            aria-expanded={isExpanded}
+                            aria-label={`${isExpanded ? '收起' : '展开'}${node.name}`}
                             onClick={() => toggleExpand(node.id)}
                             className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-[#E2E8F0]/60"
                           >
@@ -417,6 +424,8 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
                           {isEditing ? (
                             <div className="inline-flex items-center gap-1">
                               <input
+                                aria-label={`${node.name}的${line.name}目标（万）`}
+                                disabled={savingCell}
                                 autoFocus
                                 type="number"
                                 min={0}
@@ -425,38 +434,45 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
                                 onChange={(e) =>
                                   setEditingCell({ ...editingCell, value: e.target.value })
                                 }
-                                onBlur={() => void commitInlineEdit()}
+                                onBlur={(e) => {
+                                  if (!e.currentTarget.parentElement?.contains(e.relatedTarget)) void commitInlineEdit();
+                                }}
                                 onKeyDown={(e) => {
-                                  if (e.key === 'Enter') void commitInlineEdit();
+                                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) void commitInlineEdit();
                                   if (e.key === 'Escape') setEditingCell(null);
                                 }}
-                                className="oa-input h-6 w-16 px-1.5 text-right text-xs font-semibold tabular-nums"
+                                className="oa-input h-8 w-24 px-1.5 text-right text-xs font-semibold tabular-nums"
                               />
                               <button
                                 type="button"
+                                aria-label="保存目标"
+                                disabled={savingCell}
                                 onMouseDown={(e) => e.preventDefault()}
                                 onClick={() => void commitInlineEdit()}
-                                className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#2356D8] text-white"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded bg-[#2356D8] text-white"
                               >
                                 <Check className="h-3 w-3" />
                               </button>
                             </div>
                           ) : metricView === 'compare' ? (
-                            <div
+                            <button
+                              type="button"
+                              disabled={!isPerson || !canManage || savingCell}
+                              aria-label={isPerson ? `${node.name}的${line.name}目标 ${fmtWan(t)} 万，实际 ${fmtWan(a)} 万` : undefined}
                               onClick={() => {
-                                if (!isPerson) return;
+                                if (!isPerson || !canManage) return;
                                 setEditingCell({
                                   nodeId: node.id,
                                   code: line.code,
                                   value: String(t),
                                 });
                               }}
-                              className={`inline-flex flex-col items-end rounded px-1.5 py-0.5 ${
-                                isPerson
+                              className={`inline-flex flex-col items-end rounded disabled:cursor-default focus-visible:ring-2 focus-visible:ring-brand-500 px-1.5 py-0.5 ${
+                                isPerson && canManage
                                   ? 'cursor-pointer hover:bg-[#EEF3FF] hover:ring-1 hover:ring-[#C7D8FE]'
                                   : ''
                               }`}
-                              title={isPerson ? '点击内联编辑该产品线目标额' : undefined}
+                              title={isPerson && canManage ? '编辑目标金额' : undefined}
                             >
                               <span className="font-semibold text-slate-900">{fmtWan(t)}</span>
                               <span
@@ -466,7 +482,7 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
                               >
                                 实 {fmtWan(a)}
                               </span>
-                            </div>
+                            </button>
                           ) : (
                             <span
                               className={`font-semibold ${
@@ -509,21 +525,23 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
         <div className="space-y-4 text-xs">
           <div className="grid grid-cols-12 gap-2">
             <input
+              aria-label="新增产品线名称"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              placeholder="新增产品线名称（如 XDR / AI安全）"
-              className="oa-input col-span-6 h-8 text-xs"
+              placeholder="产品线名称"
+              className="oa-input col-span-12 h-9 text-xs sm:col-span-6 sm:h-8"
             />
             <input
+              aria-label="产品线编码"
               value={newCode}
               onChange={(e) => setNewCode(e.target.value)}
               placeholder="编码（如 XDR）"
-              className="oa-input col-span-3 h-8 font-mono text-xs uppercase"
+              className="oa-input col-span-7 h-9 font-mono text-xs uppercase sm:col-span-3 sm:h-8"
             />
             <button
               type="button"
               onClick={() => void handleAddLine()}
-              className="oa-btn-brand col-span-3 h-8 justify-center text-xs"
+              className="oa-btn-brand col-span-5 h-9 justify-center text-xs sm:col-span-3 sm:h-8"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>新增列</span>
@@ -532,19 +550,20 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
 
           <div className="divide-y divide-[#EDF2F7] rounded-xl border border-[#DCE4F0] bg-white">
             {(treeData?.lines || []).map((line, idx) => (
-              <div key={line.id} className="flex items-center justify-between gap-2 px-3 py-2">
+              <div key={line.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:flex-nowrap">
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-slate-600">
+                  <span title={line.code} className="max-w-24 truncate rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
                     {line.code}
                   </span>
                   {renamingId === line.id ? (
                     <div className="flex items-center gap-1">
                       <input
+                        aria-label="产品线名称"
                         autoFocus
                         value={renameDraft}
                         onChange={(e) => setRenameDraft(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleRenameLine(line);
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleRenameLine(line);
                           if (e.key === 'Escape') {
                             e.stopPropagation();
                             setRenamingId(null);
@@ -562,7 +581,7 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
                     </div>
                   ) : (
                     <span
-                      className={`font-semibold ${
+                      className={`truncate font-semibold ${
                         line.enabled ? 'text-slate-900' : 'text-slate-400 line-through'
                       }`}
                     >
@@ -571,7 +590,7 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
                   )}
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="ml-auto flex shrink-0 items-center gap-1 [&>button]:min-h-8 [&>button]:min-w-8" role="group" aria-label={line.name}>
                   <button
                     type="button"
                     aria-label="上移"

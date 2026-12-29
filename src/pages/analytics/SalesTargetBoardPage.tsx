@@ -105,6 +105,12 @@ export const SalesTargetBoardPage: React.FC = () => {
   const [year, setYear] = useState(currentYear);
   const [targetViewMode, setTargetViewMode] = useState<'tree' | 'sandbox'>('tree');
   const [productLineConfigOpen, setProductLineConfigOpen] = useState(false);
+  const [treeSummary, setTreeSummary] = useState<{
+    totalTarget: number;
+    totalActual: number;
+    totalGap: number;
+    completionPct: number;
+  } | null>(null);
   const [month, setMonth] = useState(() => new Date().getMonth() + 1);
   const [period, setPeriod] = useState<SalesTargetPeriod>('YEAR');
   const [deptFilter, setDeptFilter] = useState('全部部门');
@@ -144,6 +150,7 @@ export const SalesTargetBoardPage: React.FC = () => {
 
   useEffect(() => {
     setEditing(null);
+    setTreeSummary(null);
     setDepartments([]);
     setRemoteSandbox(null);
     setDeptFilter('全部部门');
@@ -418,6 +425,8 @@ export const SalesTargetBoardPage: React.FC = () => {
         pushToast('销售目标已保存', 'success');
       } else upsertSalesTarget(res.data);
       setEditing(null);
+    } catch {
+      pushToast('目标保存失败，请重试', 'error');
     } finally {
       setSaving(false);
     }
@@ -439,6 +448,8 @@ export const SalesTargetBoardPage: React.FC = () => {
       }
       pushToast(`已删除 ${deletingTarget.owner} 的 ${deletingTarget.year} 年度目标`, 'success');
       setDeletingTarget(null);
+    } catch {
+      pushToast('删除失败，请重试', 'error');
     } finally {
       setDeletingBusy(false);
     }
@@ -458,18 +469,15 @@ export const SalesTargetBoardPage: React.FC = () => {
     });
   };
 
-  const [treeSummary, setTreeSummary] = useState<{
-    totalTarget: number;
-    totalActual: number;
-    totalGap: number;
-    completionPct: number;
-  } | null>(null);
 
   const isTreeMode = targetViewMode === 'tree';
   const bandTargetWan = isTreeMode && treeSummary ? treeSummary.totalTarget : summary.totalTargetWan;
   const bandSignedWan = isTreeMode && treeSummary ? treeSummary.totalActual : summary.totalSignedWan;
   const bandAchievePct = isTreeMode && treeSummary ? treeSummary.completionPct : summary.achievePct;
   const bandGapWan = isTreeMode && treeSummary ? Math.max(0, -treeSummary.totalGap) : summary.totalGapWan;
+
+  const resetFilters = () => { setKeyword(''); setDeptFilter('全部部门'); };
+  const hasFilters = deptFilter !== '全部部门' || !!keyword.trim();
 
   return (
     <PageShell>
@@ -486,7 +494,7 @@ export const SalesTargetBoardPage: React.FC = () => {
           }
           value={`¥${bandTargetWan.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
           unit="万"
-          subLabel={isTreeMode ? '各产品线汇总目标' : '含新签与续费目标'}
+          subLabel={isTreeMode ? undefined : '含新签与续费目标'}
           icon={<Target className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
@@ -503,10 +511,10 @@ export const SalesTargetBoardPage: React.FC = () => {
           className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
         />
         <MetricTile
-          label="待冲刺缺口"
+          label="目标缺口"
           value={`¥${bandGapWan.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
           unit="万"
-          subLabel={bandGapWan > 0 ? '待补齐差额' : '已完成目标'}
+          subLabel={bandGapWan > 0 ? undefined : '已完成目标'}
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone={bandGapWan > 0 ? 'amber' : 'emerald'}
           className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
@@ -558,7 +566,7 @@ export const SalesTargetBoardPage: React.FC = () => {
             ]}
           />
           <select aria-label="目标年度" className="oa-input h-8 w-auto shrink-0 py-1 text-xs"
-            value={year} onChange={(e) => setYear(Number(e.target.value))}>
+            value={year} onChange={(e) => { setTreeSummary(null); setYear(Number(e.target.value)); }}>
             {[currentYear + 1, currentYear, currentYear - 1].map(y => <option key={y} value={y}>{y} 年</option>)}
           </select>
           {targetViewMode === 'sandbox' && (
@@ -612,8 +620,8 @@ export const SalesTargetBoardPage: React.FC = () => {
           <select
             aria-label="筛选部门"
             value={deptFilter}
-            onChange={(e) => setDeptFilter(e.target.value)}
-            className="oa-input h-8 max-w-[104px] w-auto shrink-0 py-1 text-xs sm:max-w-none"
+            onChange={(e) => { setTreeSummary(null); setDeptFilter(e.target.value); }}
+            className="oa-input h-8 max-w-[104px] w-auto shrink-0 py-1 text-xs sm:max-w-[180px]"
           >
             {(departments.length ? departments : deptOptions).map((d) => (
               <option key={d} value={d}>
@@ -641,8 +649,9 @@ export const SalesTargetBoardPage: React.FC = () => {
 
       {/* 多级产品线差距表视图 */}
       {targetViewMode === 'tree' && (
-        <div className="pt-3 pb-6">
+        <div className="pb-6">
           <CustomTargetTreePanel
+            key={`${year}:${deptFilter}`}
             year={year}
             deptFilter={deptFilter}
             canManage={canManage}
@@ -657,7 +666,7 @@ export const SalesTargetBoardPage: React.FC = () => {
       {targetViewMode === 'sandbox' && enrichedRows.length > 0 && (
         <div className="px-3 pt-3 sm:px-4 lg:px-6">
           <SurfaceCard
-            title={`个人目标 · 已签约 · 必签商机与 ${coverageThreshold}x 覆盖线`}
+            title="个人目标与商机覆盖"
             icon={<BarChart3 className="h-3.5 w-3.5" />}
             tone="brand"
           >
@@ -672,7 +681,10 @@ export const SalesTargetBoardPage: React.FC = () => {
         {/* 手机端商业卡片流 (<768px) */}
         <div className="divide-y divide-[#EDF2F7] md:hidden">
           {enrichedRows.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-400">暂无匹配的销售目标记录</div>
+            <div role="status" className="py-12 text-center text-xs text-slate-500">
+              <p>暂无匹配的销售目标记录</p>
+              {hasFilters && <button type="button" className="oa-btn-ghost mt-3 h-9" onClick={resetFilters}>清空筛选</button>}
+            </div>
           ) : (
             enrichedRows.map((row) => (
               <div key={row.record.id} className="space-y-2.5 px-3.5 py-3.5">
@@ -830,7 +842,7 @@ export const SalesTargetBoardPage: React.FC = () => {
             </thead>
             <tbody>
               {enrichedRows.length === 0 ? (
-                <TableEmptyState colSpan={8} title="暂无匹配的销售目标记录" />
+                <TableEmptyState colSpan={8} title="暂无匹配的销售目标记录" onReset={hasFilters ? resetFilters : undefined} />
               ) : (
                 enrichedRows.map((row) => (
                   <tr key={row.record.id} className="oa-row">
@@ -941,7 +953,8 @@ export const SalesTargetBoardPage: React.FC = () => {
                           </ActionPill>
                           <button
                             type="button"
-                            title="删除目标"
+                            aria-label={`删除${row.record.owner}的目标`}
+                              title="删除目标"
                             onClick={() => setDeletingTarget(row.record)}
                             className="rounded-md p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
                           >
@@ -994,7 +1007,7 @@ export const SalesTargetBoardPage: React.FC = () => {
       {/* 目标与品牌拆解编辑弹窗 */}
       <Modal
         open={Boolean(editing)}
-        onClose={() => setEditing(null)}
+        onClose={() => !saving && setEditing(null)}
         title={editing?.owner ? `目标拆解 · ${editing.owner}` : '新增销售目标'}
         icon={<Target className="h-4 w-4" />}
         maxWidthClass="max-w-xl"
@@ -1026,6 +1039,7 @@ export const SalesTargetBoardPage: React.FC = () => {
               <div>
                 <label className="mb-1 block font-medium text-slate-700">销售姓名</label>
                 <input
+                  aria-label="销售姓名"
                   value={editing.owner} readOnly={Boolean(editing.ownerId)}
                   onChange={(e) => setEditing({ ...editing, owner: e.target.value })}
                   className="oa-input h-9 sm:h-8"
@@ -1035,6 +1049,7 @@ export const SalesTargetBoardPage: React.FC = () => {
               <div>
                 <label className="mb-1 block font-medium text-slate-700">所属部门</label>
                 <input
+                  aria-label="所属部门"
                   value={editing.dept}
                   readOnly={API_MODE === 'remote'}
                   onChange={(e) => setEditing({ ...editing, dept: e.target.value })}
@@ -1058,6 +1073,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                   <input
                     type="number"
                     min={0} step={0.000001}
+                    aria-label="年度新签目标（万）"
                     value={editing.productTargetWan}
                     onChange={(e) =>
                       setEditing({ ...editing, productTargetWan: Math.max(0, Number(e.target.value) || 0) })
@@ -1092,6 +1108,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                   <input
                     type="number"
                     min={0} step={0.000001}
+                    aria-label="年度续费目标（万）"
                     value={editing.renewTargetWan}
                     onChange={(e) =>
                       setEditing({ ...editing, renewTargetWan: Math.max(0, Number(e.target.value) || 0) })
@@ -1148,7 +1165,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                   <div className="divide-y divide-[#EDF2F7]">
                     {editing.brandTargets.length === 0 ? (
                       <div className="px-3.5 py-5 text-center text-[11px] text-slate-400">
-                        暂未拆解原厂品牌，请在下方选择品牌添加
+                        暂未添加品牌
                       </div>
                     ) : (
                       editing.brandTargets.map((bt, idx) => (
@@ -1176,7 +1193,8 @@ export const SalesTargetBoardPage: React.FC = () => {
                               type="number"
                               min={0}
                               step={0.000001}
-                              value={bt.targetWan}
+                              aria-label={`${bt.brand}目标（万）`}
+                          value={bt.targetWan}
                               onChange={(e) => {
                                 const next = [...editing.brandTargets];
                                 next[idx] = {
@@ -1206,7 +1224,8 @@ export const SalesTargetBoardPage: React.FC = () => {
                   </div>
                   <div className="flex items-center gap-2 border-t border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5">
                     <select
-                      value={newBrandName}
+                      aria-label="选择原厂品牌"
+                  value={newBrandName}
                       onChange={(e) => setNewBrandName(e.target.value)}
                       className="oa-input h-9 flex-1 bg-white py-0 text-xs sm:h-7"
                     >
@@ -1233,7 +1252,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                       }}
                       className="oa-btn-ghost h-9 shrink-0 bg-white px-3 text-[11px] active:scale-[0.98] sm:h-7 sm:px-2.5"
                     >
-                      + 添加品牌
+                      <Plus className="h-3.5 w-3.5" />添加品牌
                     </button>
                   </div>
                 </div>

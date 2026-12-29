@@ -198,7 +198,11 @@ export const KaClientTargetPage: React.FC = () => {
   const summary = { ...data.summary, lagCount: rows.filter(row => row.isLagging).length };
 
   const commitInlineEdit = async (customerId: string) => {
-    if (!canManage || savingId || !validDraft) return;
+    if (!canManage || savingId) return;
+    if (!validDraft) {
+      pushToast('请输入非负金额，最多 6 位小数', 'warning');
+      return;
+    }
     const ann = Number(annualDraft);
     const qtr = Number(quarterDraft);
     setSavingId(customerId);
@@ -219,6 +223,8 @@ export const KaClientTargetPage: React.FC = () => {
         updateKaClientTarget(res.data.customerId, res.data.annualTargetWan, res.data.quarterTargetWan);
       }
       setEditingId(null);
+    } catch {
+      pushToast('目标保存失败，请重试', 'error');
     } finally {
       setSavingId(null);
     }
@@ -240,10 +246,15 @@ export const KaClientTargetPage: React.FC = () => {
       }
       pushToast(`已删除「${deletingTarget.name}」的 ${year} 年度目标`, 'success');
       setDeletingTarget(null);
+    } catch {
+      pushToast('删除失败，请重试', 'error');
     } finally {
       setDeletingBusy(false);
     }
   };
+
+  const resetFilters = () => { setTierFilter('全部'); setOnlyIron(false); setKeyword(''); };
+  const hasFilters = tierFilter !== '全部' || onlyIron || !!keyword.trim();
 
   return (
     <PageShell>
@@ -334,6 +345,7 @@ export const KaClientTargetPage: React.FC = () => {
           {ironEnabled && (
             <button
               type="button"
+              aria-pressed={onlyIron}
               onClick={() => setOnlyIron((v) => !v)}
               className={`hidden md:inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-medium transition ${
                 onlyIron
@@ -358,6 +370,7 @@ export const KaClientTargetPage: React.FC = () => {
           {ironEnabled && (
             <button
               type="button"
+              aria-pressed={onlyIron}
               onClick={() => setOnlyIron((v) => !v)}
               className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-medium transition md:hidden ${
                 onlyIron
@@ -377,7 +390,10 @@ export const KaClientTargetPage: React.FC = () => {
         {/* 手机端卡片流 (<768px) */}
         <div className="divide-y divide-[#EDF2F7] md:hidden">
           {rows.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-400">暂无匹配的 KA 客户目标记录</div>
+            <div role="status" className="py-12 text-center text-xs text-slate-500">
+              <p>暂无匹配的 KA 客户目标记录</p>
+              {hasFilters && <button type="button" className="oa-btn-ghost mt-3 h-9" onClick={resetFilters}>清空筛选</button>}
+            </div>
           ) : (
             rows.map((row) => {
               const c = row.customer;
@@ -392,7 +408,7 @@ export const KaClientTargetPage: React.FC = () => {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className="truncate text-[13px] font-bold text-slate-900">{c.name}</span>
+                        <button type="button" aria-haspopup="dialog" disabled={isEditing} className="truncate rounded text-left text-[13px] font-bold text-slate-900 focus-visible:ring-2 focus-visible:ring-brand-500">{c.name}</button>
                         {ironEnabled && c.isIronTriangle && (
                           <IronTriangleBadge
                             compact
@@ -434,7 +450,12 @@ export const KaClientTargetPage: React.FC = () => {
                   {isEditing ? (
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="space-y-2 rounded-lg bg-[#F8FAFC] p-2.5"
+                      onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || savingId) return;
+                          if (e.key === 'Escape') setEditingId(null);
+                          if (e.key === 'Enter' && e.target instanceof HTMLInputElement) void commitInlineEdit(c.id);
+                        }}
+                        className="space-y-2 rounded-lg bg-[#F8FAFC] p-2.5"
                     >
                       <div className="grid grid-cols-2 gap-2">
                         <div>
@@ -445,6 +466,8 @@ export const KaClientTargetPage: React.FC = () => {
                             type="number"
                             min={0}
                             step={0.000001}
+                            aria-label="年度目标（万）"
+                            aria-invalid={!validDraft}
                             value={annualDraft}
                             disabled={savingId !== null}
                             onChange={(e) => setAnnualDraft(e.target.value)}
@@ -459,6 +482,8 @@ export const KaClientTargetPage: React.FC = () => {
                             type="number"
                             min={0}
                             step={0.000001}
+                            aria-label="Q4 目标（万）"
+                            aria-invalid={!validDraft}
                             value={quarterDraft}
                             disabled={savingId !== null}
                             onChange={(e) => setQuarterDraft(e.target.value)}
@@ -466,7 +491,8 @@ export const KaClientTargetPage: React.FC = () => {
                           />
                         </div>
                       </div>
-                      <div className="flex items-center justify-end gap-2">
+                      {!validDraft && <p role="alert" className="text-xs text-rose-700">请输入非负金额，最多 6 位小数</p>}
+                        <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => setEditingId(null)}
@@ -612,7 +638,7 @@ export const KaClientTargetPage: React.FC = () => {
             </thead>
             <tbody>
               {rows.length === 0 ? (
-                <TableEmptyState colSpan={7} title="暂无匹配的 KA 客户目标记录" />
+                <TableEmptyState colSpan={7} title="暂无匹配的 KA 客户目标记录" onReset={hasFilters ? resetFilters : undefined} />
               ) : (
                 rows.map((row) => {
                   const c = row.customer;
@@ -625,9 +651,9 @@ export const KaClientTargetPage: React.FC = () => {
                     >
                       <td className="max-w-[184px] pl-3 pr-2 py-2.5 lg:max-w-[200px] lg:pl-4">
                         <div className="flex items-center gap-1.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                          <span className="truncate" title={c.name}>
+                          <button type="button" aria-haspopup="dialog" disabled={isEditing} className="truncate rounded text-left hover:text-brand-500 focus-visible:ring-2 focus-visible:ring-brand-500" title={c.name}>
                             {c.name}
-                          </span>
+                          </button>
                           {ironEnabled && c.isIronTriangle && (
                             <IronTriangleBadge
                               compact
@@ -658,6 +684,8 @@ export const KaClientTargetPage: React.FC = () => {
                               autoFocus
                               min={0}
                               step={0.000001}
+                              aria-label="年度目标（万）"
+                              aria-invalid={!validDraft}
                               value={annualDraft}
                               disabled={savingId !== null}
                               onChange={(e) => setAnnualDraft(e.target.value)}
@@ -675,6 +703,8 @@ export const KaClientTargetPage: React.FC = () => {
                               type="number"
                               min={0}
                               step={0.000001}
+                              aria-label="Q4 目标（万）"
+                              aria-invalid={!validDraft}
                               value={quarterDraft}
                               disabled={savingId !== null}
                               onChange={(e) => setQuarterDraft(e.target.value)}
