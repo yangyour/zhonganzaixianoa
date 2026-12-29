@@ -12,6 +12,7 @@ import {
 
 interface Props {
   open: boolean;
+  channelEnabled: boolean;
   onClose: () => void;
   operatorName: string;
   onSaved?: (template: DeliveryStageTemplate) => void;
@@ -32,13 +33,19 @@ const toEditableStages = (list: DeliveryStageDef[]): EditableStage[] =>
 
 export const DeliveryStageTemplateModal: React.FC<Props> = ({
   open,
+  channelEnabled,
   onClose,
   operatorName,
   onSaved,
   onNotify,
 }) => {
+  const serviceTypes = DISTRIBUTOR_SERVICE_TYPES.filter(
+    (type) => channelEnabled || (type !== '总代服务' && type !== '渠道服务')
+  );
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [templates, setTemplates] = useState<DeliveryStageTemplate[]>([]);
-  const [serviceType, setServiceType] = useState<DistributorServiceType>('总代服务');
+  const [serviceType, setServiceType] = useState<DistributorServiceType>(channelEnabled ? '总代服务' : '服务中心');
   const [stages, setStages] = useState<EditableStage[]>([]);
   const [newCheckDrafts, setNewCheckDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
@@ -47,26 +54,27 @@ export const DeliveryStageTemplateModal: React.FC<Props> = ({
   useEffect(() => {
     if (!open) return;
     let alive = true;
+    setFailed(false);
     setLoading(true);
     setNewCheckDrafts({});
     void getDeliveryStageTemplates()
       .then((list) => {
         if (!alive) return;
         setTemplates(list);
-        const current = list.find((t) => t.serviceType === serviceType) || list[0];
-        if (current) {
-          setServiceType(current.serviceType);
-          setStages(toEditableStages(current.stages));
-        }
+        const visible = list.filter((template) => serviceTypes.includes(template.serviceType));
+        const current = visible.find((template) => template.serviceType === serviceType) || visible[0];
+        setServiceType(current?.serviceType ?? (channelEnabled ? '总代服务' : '服务中心'));
+        setStages(current ? toEditableStages(current.stages) : []);
       })
       .catch((err) => {
+        if (alive) setFailed(true);
         if (alive) onNotify(err instanceof Error ? err.message : '加载阶段模板失败', 'error');
       })
       .finally(() => {
         if (alive) setLoading(false);
       });
     return () => { alive = false; };
-  }, [open]);
+  }, [open, channelEnabled, retry]);
 
   const handleSelectServiceType = (nextType: DistributorServiceType) => {
     if (nextType === serviceType) return;
@@ -190,20 +198,27 @@ export const DeliveryStageTemplateModal: React.FC<Props> = ({
       footer={
         <>
           <button type="button" disabled={saving} onClick={onClose} className="oa-btn-ghost text-xs">取消</button>
-          <button type="button" disabled={saving || loading} onClick={() => void handleSave()} className="oa-btn-brand text-xs">
+          <button type="button" disabled={saving || loading || failed} onClick={() => void handleSave()} className="oa-btn-brand text-xs">
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
             {saving ? '保存中...' : '保存配置'}
           </button>
         </>
       }
     >
-      <fieldset disabled={saving} className="space-y-4 text-xs disabled:opacity-75">
+      {failed && (
+        <div role="alert" className="mb-3 flex items-center justify-between gap-2 text-xs text-[#B45309]">
+          阶段配置加载失败
+          <button type="button" onClick={() => setRetry((n) => n + 1)} className="oa-btn-ghost min-h-8">重试</button>
+        </div>
+      )}
+      <fieldset disabled={saving || loading || failed} className="space-y-4 text-xs disabled:opacity-75">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            {DISTRIBUTOR_SERVICE_TYPES.map((st) => (
+            {serviceTypes.map((st) => (
               <button
                 key={st}
                 type="button"
+                aria-pressed={serviceType === st}
                 onClick={() => handleSelectServiceType(st)}
                 className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                   serviceType === st
@@ -215,7 +230,7 @@ export const DeliveryStageTemplateModal: React.FC<Props> = ({
               </button>
             ))}
           </div>
-          <button type="button" onClick={addStage} className="oa-btn-subtle h-7 px-2.5 text-[11px]">
+          <button type="button" onClick={addStage} className="oa-btn-subtle min-h-8 px-2.5 text-[11px]">
             <Plus className="h-3.5 w-3.5" />
             新增阶段
           </button>
@@ -235,12 +250,14 @@ export const DeliveryStageTemplateModal: React.FC<Props> = ({
                   {idx + 1}
                 </span>
                 <input
+                  aria-label={`第 ${idx + 1} 阶段阶段简称`}
                   value={st.code}
                   onChange={(e) => setStages((p) => p.map((x) => (x._uid === st._uid ? { ...x, code: e.target.value } : x)))}
                   placeholder="阶段简称"
                   className="oa-input w-24"
                 />
                 <input
+                  aria-label={`第 ${idx + 1} 阶段阶段名称`}
                   value={st.label}
                   onChange={(e) => setStages((p) => p.map((x) => (x._uid === st._uid ? { ...x, label: e.target.value } : x)))}
                   placeholder="阶段名称 *"
@@ -250,6 +267,7 @@ export const DeliveryStageTemplateModal: React.FC<Props> = ({
                   <button
                     type="button"
                     disabled={idx === 0}
+                    aria-label={`第 ${idx + 1} 阶段上移`}
                     onClick={() => moveStage(idx, -1)}
                     className="rounded-md border border-[#E2E8F0] p-1 text-slate-500 hover:bg-[#F3F6FA] disabled:opacity-35"
                     title="上移"
@@ -259,6 +277,7 @@ export const DeliveryStageTemplateModal: React.FC<Props> = ({
                   <button
                     type="button"
                     disabled={idx === stages.length - 1}
+                    aria-label={`第 ${idx + 1} 阶段下移`}
                     onClick={() => moveStage(idx, 1)}
                     className="rounded-md border border-[#E2E8F0] p-1 text-slate-500 hover:bg-[#F3F6FA] disabled:opacity-35"
                     title="下移"
@@ -268,6 +287,7 @@ export const DeliveryStageTemplateModal: React.FC<Props> = ({
                   <button
                     type="button"
                     disabled={stages.length <= 1}
+                    aria-label={`第 ${idx + 1} 阶段移除阶段`}
                     onClick={() => removeStage(idx)}
                     className="rounded-md border border-[#E2E8F0] p-1 text-slate-400 hover:border-rose-200 hover:text-[#DC2626] disabled:cursor-not-allowed disabled:opacity-35"
                     title={stages.length <= 1 ? '至少保留 1 个阶段' : '删除阶段'}
@@ -281,13 +301,13 @@ export const DeliveryStageTemplateModal: React.FC<Props> = ({
                 {st.checks.map((chk, cIdx) => (
                   <span
                     key={`${st._uid}-chk-${cIdx}`}
-                    className="inline-flex items-center gap-1 rounded-full bg-[#F3F6FA] px-2.5 py-0.5 text-[11px] text-slate-700"
+                    className="inline-flex max-w-full break-words items-center gap-1 rounded-full bg-[#F3F6FA] px-2.5 py-0.5 text-[11px] text-slate-700"
                   >
-                    <span>{chk}</span>
+                    <span className="min-w-0 break-all">{chk}</span>
                     <button
                       type="button"
                       onClick={() => removeCheckItem(st._uid, cIdx)}
-                      className="text-slate-400 hover:text-[#DC2626]"
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center text-slate-500 hover:text-[#DC2626]"
                       aria-label={`移除 ${chk}`}
                     >
                       <X className="h-3 w-3" />
@@ -296,17 +316,18 @@ export const DeliveryStageTemplateModal: React.FC<Props> = ({
                 ))}
                 <div className="inline-flex items-center gap-1">
                   <input
+                    aria-label={`第 ${idx + 1} 阶段新增检查项`}
                     value={newCheckDrafts[st._uid] || ''}
                     onChange={(e) => setNewCheckDrafts((p) => ({ ...p, [st._uid]: e.target.value }))}
-                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCheckItem(st._uid); } }}
+                    onKeyDown={(e) => { if (!e.nativeEvent.isComposing && e.key === 'Enter') { e.preventDefault(); addCheckItem(st._uid); } }}
                     placeholder="添加检查项，回车确认"
-                    className="h-6 w-36 rounded-md border border-[#DCE4F0] bg-white px-2 text-[11px] outline-none focus:border-[#2356D8]"
+                    className="h-8 w-36 rounded-md border border-[#DCE4F0] bg-white px-2 text-[11px] outline-none focus:border-[#2356D8]"
                   />
                   <button
                     type="button"
                     disabled={!(newCheckDrafts[st._uid] || '').trim()}
                     onClick={() => addCheckItem(st._uid)}
-                    className="h-6 rounded-md bg-[#EEF3FF] px-2 text-[11px] font-medium text-[#2356D8] hover:bg-[#DCE7FF] disabled:opacity-45"
+                    className="h-8 rounded-md bg-[#EEF3FF] px-2 text-[11px] font-medium text-[#2356D8] hover:bg-[#DCE7FF] disabled:opacity-45"
                   >
                     添加
                   </button>

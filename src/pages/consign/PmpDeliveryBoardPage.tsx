@@ -980,6 +980,14 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
     (isDelivery && ironEnabled && onlyIronDelivery ? 1 : 0) +
     (onlyRisk ? 1 : 0);
 
+  const hasProjectFilter = Boolean(mobileExtraFilterCount || keyword.trim() || stageTab !== '全部');
+  const clearProjectFilters = () => {
+    setServiceMode('全部');
+    setStageTab('全部');
+    setOnlyIronDelivery(false);
+    setOnlyRisk(false);
+    setKeyword('');
+  };
   return (
     <PageShell>
       {/* 顶部 4 栏交付 / 测试全景指标带（手机/平板竖屏 2×2 紧凑矩阵） */}
@@ -1045,6 +1053,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
             {isDelivery && (
               <button
                 type="button"
+                aria-expanded={mobileFilterOpen}
                 onClick={() => setMobileFilterOpen((v) => !v)}
                 className={`relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[9px] border px-2.5 text-xs font-semibold transition ${
                   mobileFilterOpen || mobileExtraFilterCount > 0
@@ -1115,6 +1124,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                   {ironEnabled && (
                     <button
                       type="button"
+                      aria-pressed={onlyIronDelivery}
                       onClick={() => setOnlyIronDelivery((v) => !v)}
                       className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
                         onlyIronDelivery
@@ -1128,6 +1138,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                   )}
                   <button
                     type="button"
+                    aria-pressed={onlyRisk}
                     onClick={() => setOnlyRisk((v) => !v)}
                     className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
                       onlyRisk
@@ -1172,9 +1183,9 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                 className="hidden h-8 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-xs font-medium text-slate-700 outline-none transition hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white xl:block"
               >
                 <option value="全部">全部服务</option>
-                <option value="总代服务">总代服务</option>
+                {channelEnabled && <option value="总代服务">总代服务</option>}
                 <option value="服务中心">服务中心</option>
-                <option value="渠道服务">渠道服务</option>
+                {channelEnabled && <option value="渠道服务">渠道服务</option>}
                 <option value="原厂服务">原厂服务</option>
                 <option value="无服务">无服务</option>
               </select>
@@ -1183,6 +1194,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
             {isDelivery && ironEnabled && (
               <button
                 type="button"
+                aria-pressed={onlyIronDelivery}
                 onClick={() => setOnlyIronDelivery((v) => !v)}
                 className={`hidden h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition xl:inline-flex ${
                   onlyIronDelivery
@@ -1229,6 +1241,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
               {isDelivery && ironEnabled && (
                 <button
                   type="button"
+                  aria-pressed={onlyIronDelivery}
                   onClick={() => setOnlyIronDelivery((v) => !v)}
                   className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
                     onlyIronDelivery
@@ -1316,23 +1329,15 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
             ) : (
               <div className="px-4 py-12 text-center text-xs text-slate-400">
                 <div>{isDelivery ? '暂无匹配的交付项目' : '暂无匹配的测试项目'}</div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setServiceMode('全部');
-                    setStageTab('全部');
-                    setOnlyIronDelivery(false);
-                    setOnlyRisk(false);
-                    setKeyword('');
-                  }}
-                  className="oa-btn-ghost mt-3 h-8 px-3 text-xs active:scale-[0.98]"
-                >
-                  清空筛选条件
-                </button>
+            {hasProjectFilter && (
+              <button type="button" onClick={clearProjectFilters} className="oa-btn-ghost mt-3 min-h-9 px-3 text-xs">
+                清空筛选条件
+              </button>
+            )}
               </div>
             )
           ) : (
-            filteredRows.map((row) => {
+            isMobile && filteredRows.map((row) => {
               const chk = summarizePmpChecklist(row, hub, deliveryRules);
               const openRisks = (row.pmpRisks || []).filter((rk) => rk.status === '跟进中');
               const grade = isDelivery ? resolveDeliveryGrade(row, deliveryRules.gradeThresholdsWan) : null;
@@ -1349,9 +1354,9 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                 >
                   {/* 顶行：项目名 + SS/S/A/标准定级徽章 */}
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1 line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
+                    <button type="button" aria-haspopup="dialog" className="max-w-full rounded text-left min-w-0 flex-1 line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
                       {row.title}
-                    </div>
+                    </button>
                     <div className="shrink-0">
                       {grade ? (
                         <DeliveryGradeBadge grade={grade} />
@@ -1473,17 +1478,11 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                   <TableEmptyState
                     colSpan={5}
                     title={isDelivery ? '暂无匹配的交付项目' : '暂无匹配的测试项目'}
-                    onReset={() => {
-                      setServiceMode('全部');
-                      setStageTab('全部');
-                      setOnlyIronDelivery(false);
-                      setOnlyRisk(false);
-                      setKeyword('');
-                    }}
+                    onReset={hasProjectFilter ? clearProjectFilters : undefined}
                   />
                 )
               ) : (
-                filteredRows.map((row) => {
+                !isMobile && filteredRows.map((row) => {
                   const chk = summarizePmpChecklist(row, hub, deliveryRules);
                   const openRisks = (row.pmpRisks || []).filter((rk) => rk.status === '跟进中');
                   const grade = isDelivery ? resolveDeliveryGrade(row, deliveryRules.gradeThresholdsWan) : null;
@@ -1497,12 +1496,12 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                       className="oa-row group cursor-pointer"
                     >
                       <td className="max-w-[270px] py-2.5 pl-4 pr-2 xl:max-w-[360px]">
-                        <div
-                          className="truncate font-semibold text-slate-900 transition-colors group-hover:text-[#2356D8]"
+                        <button type="button" aria-haspopup="dialog"
+                          className="max-w-full rounded text-left truncate font-semibold text-slate-900 transition-colors group-hover:text-[#2356D8]"
                           title={row.title}
                         >
                           {row.title}
-                        </div>
+                        </button>
                         <div className="mt-1 flex flex-wrap items-center gap-1">
                           <CodeChip value={row.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
                           {row.brand && <VendorLogo brand={row.brand} size="xs" variant="pill" />}
@@ -1788,7 +1787,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
             <div className="space-y-4 text-xs">
               {/* 手机端快捷动作条（克制柔色语义按钮，一键上报风险 / 升级 / 转商机） */}
               {(!remote || activeRow.status !== '完成') && (
-                <div className="flex items-center gap-2 sm:hidden">
+                <div className="flex flex-wrap items-center gap-2 sm:hidden">
                   <button
                     type="button"
                     onClick={() => {
@@ -2170,6 +2169,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                         <div key={kcp.key} className="bg-white">
                           <button
                             type="button"
+                            aria-expanded={expanded}
                             onClick={() =>
                               setOpenKcpKey((cur) => (cur === kcp.key ? null : kcp.key))
                             }
@@ -2240,6 +2240,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                                   <button
                                     type="button"
                                     disabled={disabled}
+                                    aria-pressed={passed}
                                     onClick={() => handleToggleKcp(activeRow, kcp.key)}
                                     className={`mt-1 flex h-9 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition disabled:opacity-50 ${
                                       passed
@@ -2278,6 +2279,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                           key={kcp.key}
                           type="button"
                           disabled={!!submittingKey || (remote && nextGateInfo?.gate.key !== kcp.key)}
+                          aria-pressed={passed}
                           onClick={() => handleToggleKcp(activeRow, kcp.key)}
                           title={`${kcp.criteria}（留证：${kcp.evidence}）`}
                           className={`group rounded-xl border p-2.5 text-left transition ${
@@ -2335,12 +2337,12 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
               )}
 
               {/* 抽屉内页签（手机单行无滚动条横滑） */}
-              <div className="-mx-0.5 overflow-x-auto px-0.5 no-scrollbar">
+              <div className="-mx-0.5 min-w-0 overflow-x-auto px-0.5">
                 <SegmentedTabs
                   layoutId="pmp-drawer-tabs"
                   value={drawerTab}
                   onChange={(v) => setDrawerTab(v as DrawerTabKey)}
-                  className="!flex-nowrap w-max sm:w-auto"
+                  className="!flex-nowrap max-w-full [&_button]:min-h-8 [&_button]:focus-visible:ring-inset"
                   options={[
                     { value: 'checklist', label: `执行清单 (${chk.done}/${chk.total})` },
                     ...(showHandoverTab ? [{ value: 'handover', label: '三方交接' }] : []),
@@ -2457,8 +2459,9 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                               <button
                                 key={mode}
                                 type="button"
+                                aria-pressed={checkFilter === mode}
                                 onClick={() => setCheckFilter(mode)}
-                                className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                                className={`min-h-8 rounded-md px-2 py-0.5 font-semibold transition ${
                                   checkFilter === mode
                                     ? 'bg-white text-[#1D46B8] shadow-sm'
                                     : 'text-slate-500 hover:text-slate-800'
@@ -2504,6 +2507,8 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                                 <div key={group.phase} className="first:pt-0 sm:border-0">
                                   <button
                                     type="button"
+                                    aria-expanded={phaseOpen}
+                                    disabled={!isMobile || checkFilter !== 'all'}
                                     onClick={() => {
                                       if (!isMobile) return;
                                       setOpenPhaseMap((prev) => ({
@@ -2531,11 +2536,9 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                                       >
                                         {groupDone}/{allGroupItems.length}
                                       </span>
-                                      <ChevronDown
-                                        className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-200 sm:hidden ${
-                                          phaseOpen ? 'rotate-180' : ''
-                                        }`}
-                                      />
+                        {isMobile && checkFilter === 'all' && (
+                          <ChevronDown className={`h-3.5 w-3.5 text-slate-500 transition-transform duration-200 ${phaseOpen ? 'rotate-180' : ''}`} />
+                        )}
                                     </div>
                                   </button>
 
@@ -2614,6 +2617,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                       <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
                         <button
                           type="button"
+                          aria-expanded={execPanelOpen}
                           onClick={() => setExecPanelOpen((v) => !v)}
                           className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition hover:bg-[#FAFBFD]"
                         >
@@ -2654,7 +2658,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                                   </span>
                                   <div className="flex items-center gap-1.5 text-[11px]">
                                     <span className="text-slate-500">实际耗用</span>
-                                    <input
+                                    <input aria-label="实际投入人天"
                                       type="number"
                                       min={0}
                                       step={0.5}
@@ -2677,6 +2681,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                                       <button
                                         key={key}
                                         type="button"
+                                        aria-pressed={on}
                                         onClick={() =>
                                           patchOrderRow(activeRow.id, {
                                             pmpExecSwitches: {
@@ -2708,10 +2713,11 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
 
                                 <div className="border-t border-[#EDF2F7] pt-3">
                                   <div className="flex gap-2">
-                                    <input
+                                    <input aria-label="今日实施进展"
                                       value={followDraft}
                                       onChange={(e) => setFollowDraft(e.target.value)}
                                       onKeyDown={(e) => {
+                                        if (e.nativeEvent.isComposing) return;
                                         if (e.key === 'Enter' && followDraft.trim()) {
                                           const text = followDraft.trim();
                                           if (remoteOrders !== null) {
@@ -2868,7 +2874,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                           <div>
                             <label className="mb-1 block text-[11px] text-slate-500">会议方式</label>
-                            <select
+                            <select aria-label="会议方式"
                               value={activeRow.pmpMeetingMode || '现场会议'}
                               onChange={(e) =>
                                 patchOrderRow(activeRow.id, {
@@ -2884,7 +2890,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                           </div>
                           <div>
                             <label className="mb-1 block text-[11px] text-slate-500">计划开始</label>
-                            <input
+                            <input aria-label="计划开始"
                               type="date"
                               value={activeRow.pmpStartDate || activeRow.date}
                               onChange={(e) =>
@@ -2895,7 +2901,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                           </div>
                           <div>
                             <label className="mb-1 block text-[11px] text-slate-500">计划验收</label>
-                            <input
+                            <input aria-label="计划验收"
                               type="date"
                               value={activeRow.pmpEndDate || activeRow.date}
                               onChange={(e) =>
@@ -2963,6 +2969,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                                 <button
                                   key={rec.empId}
                                   type="button"
+                                  aria-pressed={selected}
                                   onClick={() => handleAssignTechLead(rec.empId, rec.name)}
                                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 transition ${
                                     selected
@@ -2984,7 +2991,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
 
                       {!remote && <>
                         <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-[#EDF2F7] pt-3 sm:grid-cols-2">
-                          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-dashed border-[#C7D8FE] bg-[#F8FAFF] px-3 py-2 transition hover:bg-[#EEF3FF]">
+                          <label className="flex cursor-pointer focus-within:ring-2 focus-within:ring-[#2356D8] items-center justify-between gap-2 rounded-lg border border-dashed border-[#C7D8FE] bg-[#F8FAFF] px-3 py-2 transition hover:bg-[#EEF3FF]">
                             <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium text-slate-700">
                               {activeRow.pmpTopologyFile ? (
                                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
@@ -2998,11 +3005,12 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                             <span className="shrink-0 rounded bg-white px-2 py-0.5 text-[10.5px] font-semibold text-[#2356D8] ring-1 ring-[#C7D8FE]">
                               {activeRow.pmpTopologyFile ? '替换' : '上传'}
                             </span>
-                            <input
+                            <input aria-label="选择现网拓扑图"
                               type="file"
-                              className="hidden"
+                              className="sr-only"
                               onChange={(e) => {
                                 const f = e.target.files?.[0];
+                                e.currentTarget.value = '';
                                 if (!f) return;
                                 patchOrderRow(activeRow.id, {
                                   pmpTopologyFile: f.name,
@@ -3015,11 +3023,11 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                                     checked: true,
                                   });
                                 }
-                                pushToast(`已归档现网拓扑图：${f.name}`, 'success');
+                                pushToast(`已选择现网拓扑图：${f.name}`, 'success');
                               }}
                             />
                           </label>
-                          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-dashed border-[#C7D8FE] bg-[#F8FAFF] px-3 py-2 transition hover:bg-[#EEF3FF]">
+                          <label className="flex cursor-pointer focus-within:ring-2 focus-within:ring-[#2356D8] items-center justify-between gap-2 rounded-lg border border-dashed border-[#C7D8FE] bg-[#F8FAFF] px-3 py-2 transition hover:bg-[#EEF3FF]">
                             <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium text-slate-700">
                               {activeRow.pmpPlanFile ? (
                                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
@@ -3033,11 +3041,12 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                             <span className="shrink-0 rounded bg-white px-2 py-0.5 text-[10.5px] font-semibold text-[#2356D8] ring-1 ring-[#C7D8FE]">
                               {activeRow.pmpPlanFile ? '替换' : '上传'}
                             </span>
-                            <input
+                            <input aria-label="选择实施方案"
                               type="file"
-                              className="hidden"
+                              className="sr-only"
                               onChange={(e) => {
                                 const f = e.target.files?.[0];
+                                e.currentTarget.value = '';
                                 if (!f) return;
                                 patchOrderRow(activeRow.id, {
                                   pmpPlanFile: f.name,
@@ -3050,7 +3059,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                                     checked: true,
                                   });
                                 }
-                                pushToast(`已归档实施方案：${f.name}`, 'success');
+                                pushToast(`已选择实施方案：${f.name}`, 'success');
                               }}
                             />
                           </label>
@@ -3077,6 +3086,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                             )}
                             <button
                               type="button"
+                              aria-expanded={addStakeholderOpen}
                               onClick={() => setAddStakeholderOpen((v) => !v)}
                               className="oa-btn-ghost h-7 px-2 text-[11px]"
                             >
@@ -3108,8 +3118,8 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                               transition={{ duration: 0.16 }}
                               className="overflow-hidden border-b border-[#EDF2F7] bg-[#FAFBFD]"
                             >
-                              <div className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-6">
-                                <select
+                              <div className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-3">
+                                <select aria-label="干系人所属方"
                                   value={newShSide}
                                   onChange={(e) => setNewShSide(e.target.value as '客户' | '内部')}
                                   className="oa-input h-9 py-1 text-xs sm:h-8"
@@ -3117,25 +3127,27 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                                   <option value="客户">客户</option>
                                   <option value="内部">内部</option>
                                 </select>
-                                <input
+                                <input aria-label="项目角色"
                                   value={newShRole}
                                   onChange={(e) => setNewShRole(e.target.value)}
                                   placeholder="角色（如客户PM）"
                                   className="oa-input h-9 py-1 text-xs sm:h-8"
                                 />
-                                <input
+                                <input aria-label="干系人姓名"
                                   value={newShName}
                                   onChange={(e) => setNewShName(e.target.value)}
                                   placeholder="姓名"
                                   className="oa-input h-9 py-1 text-xs sm:h-8"
                                 />
-                                <input
+                                <input aria-label="干系人手机号"
+                                  inputMode="tel"
                                   value={newShPhone}
                                   onChange={(e) => setNewShPhone(e.target.value)}
                                   placeholder="手机号"
                                   className="oa-input h-9 py-1 text-xs sm:h-8"
                                 />
-                                <input
+                                <input aria-label="干系人邮箱"
+                                  inputMode="email"
                                   value={newShEmail}
                                   onChange={(e) => setNewShEmail(e.target.value)}
                                   placeholder="邮箱"
@@ -3207,7 +3219,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
 
                         {/* 平板与桌面干系人表格 */}
                         <div className="hidden overflow-x-auto sm:block">
-                        <table className="oa-table text-xs">
+                        <table className="oa-table min-w-[570px] text-xs">
                           <thead>
                             <tr>
                               <th className="py-2 pl-4 pr-2.5">归属 / 角色</th>
@@ -3299,6 +3311,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                                 <button
                                   key={doc}
                                   type="button"
+                                  aria-pressed={checked}
                                   onClick={() => {
                                     if (remoteOrders !== null) {
                                       const next = [...(activeRow.deliveryChecks || [false, false, false, false])];
@@ -3361,7 +3374,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                             return (
                               <label
                                 key={slot}
-                                className={`flex cursor-pointer flex-col justify-between rounded-xl border p-3 transition ${
+                                className={`flex cursor-pointer focus-within:ring-2 focus-within:ring-[#2356D8] flex-col justify-between rounded-xl border p-3 transition ${
                                   fileVal
                                     ? 'border-emerald-200 bg-emerald-50/40'
                                     : 'border-dashed border-[#CBD5E1] bg-[#FAFBFD] hover:border-[#2356D8]'
@@ -3382,10 +3395,12 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                                   )}
                                 </span>
                                 <input
+                                  aria-label={`选择${label}`}
                                   type="file"
-                                  className="hidden"
+                                  className="sr-only"
                                   onChange={(e) => {
                                     const f = e.target.files?.[0];
+                                    e.currentTarget.value = '';
                                     if (!f) return;
                                     patchOrderRow(activeRow.id, {
                                       pmpClosureFiles: {
@@ -3394,7 +3409,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                                         signDate: activeRow.pmpClosureFiles?.signDate || getTodayStr(),
                                       },
                                     });
-                                    pushToast(`已归档「${label}」：${f.name}`, 'success');
+                                    pushToast(`已选择「${label}」：${f.name}`, 'success');
                                   }}
                                 />
                               </label>
@@ -3442,6 +3457,8 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                                     </span>
                                   </div>
                                   <input
+                                    aria-label={dim.label}
+                                    aria-valuetext={`${dim.score} 分`}
                                     type="range" disabled={reviewLocked}
                                     min={1}
                                     max={5}
@@ -3482,8 +3499,8 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
       <Modal open={creating} title={isDelivery ? '新增交付' : '新增测试'}
         onClose={() => { if (!submittingKey) setCreating(false); }}
         footer={<>
-          <button className="oa-btn-ghost" disabled={!!submittingKey} onClick={() => setCreating(false)}>取消</button>
-          <button className="oa-btn-brand" onClick={handleCreate}
+          <button type="button" className="oa-btn-ghost" disabled={!!submittingKey} onClick={() => setCreating(false)}>取消</button>
+          <button type="button" className="oa-btn-brand" onClick={handleCreate}
             disabled={!!submittingKey || !name.trim() || !clientId || !/^[0-9]{1,12}([.][0-9]{1,2})?$/.test(amount)}>
             {submittingKey === 'create' ? '创建中' : '创建'}
           </button>
@@ -3494,10 +3511,14 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
             <option value="">请选择</option>
             {clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
           </select></label>
-          <label>合同金额（元）<input className="oa-input mt-1" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} /></label>
+          <label>合同金额（元）<input aria-invalid={Boolean(amount && !/^[0-9]{1,12}([.][0-9]{1,2})?$/.test(amount))} className="oa-input mt-1" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} /></label>
           <label>服务方式<select className="oa-input mt-1" value={provider} onChange={e => setProvider(e.target.value)}>
+            <option value="我司服务">我司服务</option>
             {channelEnabled && <option>总代服务</option>}<option>服务中心</option>{channelEnabled && <option>渠道服务</option>}<option>原厂服务</option><option>无服务</option>
           </select></label>
+          {amount && !/^[0-9]{1,12}([.][0-9]{1,2})?$/.test(amount) && (
+            <div role="alert" className="text-xs text-[#DC2626] sm:col-span-2">合同金额最多 12 位整数、2 位小数</div>
+          )}
         </fieldset>
       </Modal>
 
@@ -3534,6 +3555,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
                 <button
                   key={lv}
                   type="button"
+                  aria-pressed={riskLevel === lv}
                   onClick={() => setRiskLevel(lv)}
                   className={`rounded-lg border py-1.5 font-semibold transition ${
                     riskLevel === lv
@@ -3550,7 +3572,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-700">风险描述</label>
-            <textarea
+            <textarea aria-label="风险描述"
               rows={3}
               value={riskTitle}
               onChange={(e) => setRiskTitle(e.target.value)}
@@ -3561,7 +3583,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-700">预计影响工期（天）</label>
-              <input
+              <input aria-label="预计影响工期（天）"
                 type="number"
                 min={1}
                 value={riskDays}
@@ -3571,7 +3593,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-700">责任人</label>
-              <input
+              <input aria-label="风险责任人"
                 value={riskOwner}
                 onChange={(e) => setRiskOwner(e.target.value)}
                 className="oa-input"
@@ -3583,6 +3605,7 @@ const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
 
       <DeliveryStageTemplateModal
         open={stageTemplateOpen}
+        channelEnabled={channelEnabled}
         onClose={() => setStageTemplateOpen(false)}
         operatorName={user?.name || '管理员'}
         onSaved={() => {
@@ -4001,7 +4024,7 @@ function PocLoans({ id }: { id: string }) {
                             type="checkbox"
                             checked={item.returned}
                             onChange={(e) => update(i, { returned: e.target.checked })}
-                            className="h-3.5 w-3.5 rounded border-slate-300 text-[#0F8A5F]"
+                            className="h-4 w-4 rounded border-slate-300 text-[#0F8A5F]"
                           />
                           已归还
                         </label>
@@ -4110,7 +4133,7 @@ function PocLoans({ id }: { id: string }) {
                               type="checkbox"
                               checked={item.returned}
                               onChange={(e) => update(i, { returned: e.target.checked })}
-                              className="h-3.5 w-3.5 rounded border-slate-300 text-[#0F8A5F]"
+                              className="h-4 w-4 rounded border-slate-300 text-[#0F8A5F]"
                             />
                             已归还
                           </label>
