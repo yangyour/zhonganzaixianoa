@@ -15,9 +15,9 @@ import {
   type FulfillmentMode,
 } from '@/services/api/commerceUpgrade.api';
 import { generateIdempotencyKey, saleApproved } from '@/services/api/commerce.api';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Select } from 'antd';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowRight,
@@ -28,6 +28,7 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  Copy,
   FileCheck2,
   FileSignature,
   FileText,
@@ -45,7 +46,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useViewport } from '@/hooks/useViewport';
+import { useMediaQuery, useViewport } from '@/hooks/useViewport';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
 import { VendorLogo } from '@/components/common/VendorLogo';
@@ -57,6 +58,7 @@ import {
   ActionPill,
   AvatarChip,
   DataTableCard,
+  EmptyState,
   FilterToolbar,
   MetricBand,
   MetricTile,
@@ -109,13 +111,43 @@ import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { API_MODE } from '@/services/http';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
 import type { ContractExecRecord, HubRow } from '@/types/oa';
+import { copyText } from '@/utils/copyText';
 import { getTodayStr } from '@/utils/date';
 
 const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 const WAREHOUSE_OPTIONS = ['深圳总部主仓', '华东分仓', '项目直发仓'] as const;
 const INVOICE_TYPE_OPTIONS = ['数电专票 13%', '数电专票 6%', '电子普票'] as const;
 const KPI_TILE_CLS =
-  'min-w-0 !px-2.5 !py-2 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5 [&_.oa-metric-val]:!text-[18.5px] sm:[&_.oa-metric-val]:!text-[22px] xl:[&_.oa-metric-val]:!text-[25px]';
+  'min-w-0 !px-2.5 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5 [&_.oa-metric-val]:!text-[18px] sm:[&_.oa-metric-val]:!text-[22px] xl:[&_.oa-metric-val]:!text-[25px] [&_.text-slate-400]:text-slate-500';
+
+// 小额用元显示，避免非零金额四舍五入为“0.0 万”。
+function moneyParts(amount: number) {
+  const abs = Math.abs(amount);
+  if (abs >= 1e8) return { value: (amount / 1e8).toFixed(2), unit: '亿' };
+  if (abs >= 1e4) return { value: (amount / 1e4).toFixed(1), unit: '万' };
+  return { value: amount.toFixed(Number.isInteger(amount) ? 0 : 2), unit: '' };
+}
+
+function compactMoney(amount: number) {
+  const { value, unit } = moneyParts(amount);
+  return `¥${value}${unit}`;
+}
+
+function ContractWarning({ row }: { row: NormalizedSalesContractRow }) {
+  const overdue = row.warning === '超期' || (row.daysToExpiry ?? 0) < 0;
+  const label = overdue ? '超期' : row.daysToExpiry === 0 ? '今日到期' : '临期';
+  return (
+    <span
+      title={row.expiryDate ? `到期日 ${row.expiryDate}` : row.warning}
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium ${
+        overdue ? 'text-[#DC2626]' : 'text-[#B45309]'
+      }`}
+    >
+      <AlertCircle className="h-3 w-3" />
+      {label}
+    </span>
+  );
+}
 
 function mergeExecRecords(
   localList: ContractExecRecord[],
@@ -157,6 +189,7 @@ export const SalesContractBoardPage: React.FC<{
 }> = ({ financeTab, onSwitchInvoice }) => {
   const action = financeTab === 'invoice' ? '销项开票' : financeTab ? '收款核销' : '履约';
   const { isMobile, isCompact, isDesktop } = useViewport();
+  const wideToolbar = useMediaQuery('(min-width: 1360px)');
   const [loadError, setLoadError] = useState('');
   const {
     user,
@@ -190,7 +223,7 @@ export const SalesContractBoardPage: React.FC<{
   const canUnmaskAmount = hasPermission('field:unmaskAmount');
   const canDownload = hasPermission('data:download');
 
-  // 严格按 FeatureGate 动态裁剪 9 联页签
+  // 可用履约页签由套餐与合同履约形态共同决定。
   const visibleTabs = useMemo(
     () => getVisibleContractTabs(isFeatureEnabled),
     [isFeatureEnabled]
@@ -207,6 +240,9 @@ export const SalesContractBoardPage: React.FC<{
   const [reviewContract, setReviewContract] = useState<HubRow | null>(null);
   const [productItemsList, setProductItemsList] = useState<SalesContractProductItem[]>([]);
   const [contractReturns, setContractReturns] = useState<SalesContractReturnRecord[]>([]);
+  const [itemsLoading, setItemsLoading] = useState(false);
+  const [itemsFailed, setItemsFailed] = useState(false);
+  const [returnsLoading, setReturnsLoading] = useState(false);
   const [returnProductInput, setReturnProductInput] = useState('');
   const [returnQtyInput, setReturnQtyInput] = useState('1');
   const [returnSnInput, setReturnSnInput] = useState('');
@@ -215,9 +251,14 @@ export const SalesContractBoardPage: React.FC<{
   const [stageNodeFilter, setStageNodeFilter] = useState<string>('全部');
   const [bizFilter, setBizFilter] = useState<'全部' | '自产' | '过单'>('全部');
   const [erpFilter, setErpFilter] = useState<'全部' | '已同步' | '待同步'>('全部');
-  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
-  const [mobileChecklistOpen, setMobileChecklistOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [checklistOpen, setChecklistOpen] = useState(false);
   const [showFinanceSummary, setShowFinanceSummary] = useState(false);
+  const filterButtonRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLDivElement>(null);
+  const drawerContentRef = useRef<HTMLDivElement>(null);
+  const boardId = useId();
+  const reduceMotion = useReducedMotion();
   const [keyword, setKeyword] = useState(searchParams.get('q') || '');
   useEffect(() => {
     const query = searchParams.get('q');
@@ -231,6 +272,10 @@ export const SalesContractBoardPage: React.FC<{
   const [detailTab, setDetailTab] = useState<ContractSubTab>('main');
   const [previewContractId, setPreviewContractId] = useState<string | null>(null);
   const activeTabBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [listLoading, setListLoading] = useState(API_MODE === 'remote');
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState(false);
+  const [urging, setUrging] = useState<Record<string, boolean>>({});
 
   // 远程数据源与防风暴刷新版本号
   const [remoteContracts, setRemoteContracts] = useState<HubRow[] | null>(null);
@@ -281,9 +326,9 @@ export const SalesContractBoardPage: React.FC<{
     useState<SalesContractFulfillmentAggregate | null>(null);
   const [signedOverrides, setSignedOverrides] = useState<Record<string, ContractSealSnapshot>>({});
 
-  const rawContracts = API_MODE === 'remote' ? remoteContracts ?? [] : storeContracts;
+  const rawContracts = API_MODE === 'remote' ? remoteContracts : storeContracts;
   const contracts = useMemo(
-    () => rawContracts.map((r) => enrichSalesContractRow(r)),
+    () => (rawContracts ?? []).map((r) => enrichSalesContractRow(r)),
     [rawContracts, d08Version]
   );
   const channelOptions = useMemo(() => {
@@ -302,26 +347,43 @@ export const SalesContractBoardPage: React.FC<{
   useEffect(() => {
     if (boardView !== 'items') return;
     const controller = new AbortController();
+    setItemsLoading(true);
+    setItemsFailed(false);
     void listSalesContractItems(
       { channelId: channelFilter, keyword: debouncedKeyword },
       contracts,
       controller.signal
     )
       .then((res) => {
-        if (!controller.signal.aborted) setProductItemsList(res.data);
+        if (controller.signal.aborted) return;
+        // 旧接口可能返回合同摘要，不能当作带单价和行总额的产品明细展示。
+        if (res.data.some((item) => item?.unitPrice == null || item.totalAmount == null)) {
+          setItemsFailed(true);
+          return;
+        }
+        setProductItemsList(res.data);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!controller.signal.aborted) setItemsFailed(true);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setItemsLoading(false);
+      });
     return () => controller.abort();
   }, [boardView, channelFilter, debouncedKeyword, contracts, d08Version]);
 
   useEffect(() => {
     if (!activeId || detailTab !== 'return') return;
     const controller = new AbortController();
+    setReturnsLoading(true);
     void listSalesContractReturns(activeId, controller.signal)
       .then((res) => {
         if (!controller.signal.aborted) setContractReturns(res.data);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (!controller.signal.aborted) setReturnsLoading(false);
+      });
     return () => controller.abort();
   }, [activeId, detailTab, d08Version]);
 
@@ -343,6 +405,7 @@ export const SalesContractBoardPage: React.FC<{
   useEffect(() => {
     if (API_MODE !== 'remote') return;
     setLoadError('');
+    setListLoading(true);
     const controller = new AbortController();
     const trimmedKeyword = debouncedKeyword.trim();
     const isUnfilteredOverview =
@@ -401,6 +464,8 @@ export const SalesContractBoardPage: React.FC<{
           setLoadError(error instanceof Error && error.message.includes('403')
             ? '当前账号无法查看该台账' : '销售合同加载失败');
         }
+      } finally {
+        if (!controller.signal.aborted) setListLoading(false);
       }
     })();
 
@@ -417,23 +482,63 @@ export const SalesContractBoardPage: React.FC<{
     reloadSeq,
   ]);
 
-  // 抽屉内 9 页签切换时自动将激活页签居中滑入视口
+  // 只滚动页签栏，避免打开抽屉时把合同概览卷出视口。
   useEffect(() => {
     if (!activeId) return;
     const id = window.requestAnimationFrame(() => {
-      activeTabBtnRef.current?.scrollIntoView({
-        behavior: 'smooth',
-        inline: 'center',
-        block: 'nearest',
+      const button = activeTabBtnRef.current;
+      const rail = button?.parentElement;
+      if (!button || !rail || rail.scrollWidth <= rail.clientWidth) return;
+      const offset = button.getBoundingClientRect().left - rail.getBoundingClientRect().left;
+      rail.scrollTo({
+        left: rail.scrollLeft + offset - (rail.clientWidth - button.offsetWidth) / 2,
+        behavior: reduceMotion ? 'auto' : 'smooth',
       });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [detailTab, activeId]);
+  }, [detailTab, activeId, reduceMotion]);
 
-  const activeMobileFilterCount =
+  const filterCount =
+    (topTab !== '总览' ? 1 : 0) +
+    (channelEnabled && channelFilter !== '全部' ? 1 : 0) +
     (bizFilter !== '全部' ? 1 : 0) +
-    (erpEnabled && erpFilter !== '全部' ? 1 : 0) +
+    (effectiveErpFilter !== '全部' ? 1 : 0) +
     (stageNodeFilter !== '全部' ? 1 : 0);
+  const hasFilters = filterCount > 0 || Boolean(keyword.trim());
+  const listPending = !activeId && (listLoading || (API_MODE === 'remote' && keyword.trim() !== debouncedKeyword.trim()));
+  const purchaseAmountLabel = (amount?: number) =>
+    maskMoneyText(amount, canUnmaskAmount, canUnmaskAmount && amount != null && Math.abs(amount) < 10000 ? 'yuan' : 'wan');
+
+  const resetFilters = () => {
+    setTopTab('总览');
+    setChannelFilter('全部');
+    setStageNodeFilter('全部');
+    setBizFilter('全部');
+    setErpFilter('全部');
+    setKeyword('');
+    searchRef.current?.querySelector('input')?.focus({ preventScroll: true });
+  };
+
+  const renderContractCode = (code: string) => (
+    <button
+      type="button"
+      aria-label={`复制合同编号 ${code}`}
+      title={`复制 ${code}`}
+      className="group/code inline-flex min-w-0 max-w-full items-center gap-1 rounded-md text-slate-500 transition-colors hover:text-[#2356D8] focus-visible:outline-[#2356D8]"
+      onClick={async (event) => {
+        event.stopPropagation();
+        try {
+          await copyText(code);
+          pushToast(`已复制 ${code}`, 'info');
+        } catch {
+          pushToast('复制失败，请手动复制合同编号', 'warning');
+        }
+      }}
+    >
+      <CodeChip value={code} copyable={false} className="group-hover/code:border-[#C7D8FE] group-hover/code:text-[#2356D8]" />
+      <Copy className="h-3 w-3 shrink-0 md:opacity-0 md:group-hover/code:opacity-100 md:group-focus-visible/code:opacity-100" />
+    </button>
+  );
 
   // 纯派生计算电子签章快照，避免 effect 触发额外重渲染
   const sealMap = useMemo(() => {
@@ -563,6 +668,39 @@ export const SalesContractBoardPage: React.FC<{
     };
   }, [filtered, metrics.totalSales]);
 
+  const renderSyncState = (row: HubRow) => {
+    if (row.erpSynced && row.financeSynced) {
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F8A5F]">
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          <span>{isMobile ? 'ERP 已同步' : '已同步'}</span>
+        </span>
+      );
+    }
+    if (API_MODE === 'remote') {
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#B45309]">
+          <RefreshCw className="h-3 w-3" />
+          <span>{isMobile ? 'ERP 待同步' : '待同步'}</span>
+        </span>
+      );
+    }
+    return (
+      <button
+        type="button"
+        title={`同步 ${row.code} 至 ERP`}
+        onClick={(event) => {
+          event.stopPropagation();
+          syncContractToErp(row.id, 'salesContracts');
+        }}
+        className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-[#2356D8] transition-colors hover:bg-[#EEF3FF]"
+      >
+        <RefreshCw className="h-3.5 w-3.5" />
+        同步
+      </button>
+    );
+  };
+
   const stageCounts = useMemo(() => {
     if (remoteQueryActive && remoteStageCounts) {
       return remoteStageCounts;
@@ -602,13 +740,42 @@ export const SalesContractBoardPage: React.FC<{
   const activeContractId = activeContract?.id ?? null;
   const activeContractCode = activeContract?.code ?? '';
 
+  useEffect(() => {
+    if (!activeContractId) return;
+    const dialog = drawerContentRef.current?.closest<HTMLElement>('[role="dialog"]');
+    if (!dialog) return;
+    const opener = document.activeElement;
+    activeTabBtnRef.current?.focus({ preventScroll: true });
+    const keepFocus = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || event.defaultPrevented) return;
+      const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
+        'button, input, select, textarea, a[href], [tabindex]'
+      )).filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length);
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (first && event.target === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    };
+    dialog.addEventListener('keydown', keepFocus);
+    return () => {
+      dialog.removeEventListener('keydown', keepFocus);
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [activeContractId]);
+
   // 打开抽屉时按合同 ID 单次拉取聚合履约与银行流水（严禁将非稳定数组/函数放入依赖）
   useEffect(() => {
     if (!activeContractId) {
       setContractCashFlows([]);
       setRemoteFulfillment(null);
+      setDetailLoading(false);
+      setDetailError(false);
       return;
     }
+    setDetailLoading(true);
+    setDetailError(false);
     const controller = new AbortController();
     void (async () => {
       try {
@@ -633,8 +800,10 @@ export const SalesContractBoardPage: React.FC<{
         if (!controller.signal.aborted) {
           setRemoteFulfillment(null);
           setContractCashFlows([]);
-          pushToast('履约明细加载失败', 'error');
+          setDetailError(true);
         }
+      } finally {
+        if (!controller.signal.aborted) setDetailLoading(false);
       }
     })();
     return () => controller.abort();
@@ -693,6 +862,8 @@ export const SalesContractBoardPage: React.FC<{
 
   const handleUrgeNode = async (contract: HubRow, nodeLabel: string, targetOwner: string) => {
     const key = `${contract.id}:${nodeLabel}`;
+    if (urging[key]) return;
+    setUrging((prev) => ({ ...prev, [key]: true }));
     try {
       const res = await urgeContractNode(contract.id, nodeLabel, {
         contractCode: contract.code,
@@ -706,13 +877,17 @@ export const SalesContractBoardPage: React.FC<{
       pushToast(res.data.message, 'info');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '催办发送失败', 'error');
+    } finally {
+      setUrging((prev) => ({ ...prev, [key]: false }));
     }
   };
 
   const openContractDrawer = (row: HubRow, initialTab: ContractSubTab = 'main') => {
     setRemoteFulfillment(null);
     setContractCashFlows([]);
-    setMobileChecklistOpen(false);
+    setChecklistOpen(false);
+    setDetailLoading(true);
+    setDetailError(false);
     setActiveId(row.id);
     setDetailTab(visibleTabs.some((t) => t.id === initialTab) ? initialTab : 'main');
     setPayAmount('');
@@ -724,6 +899,7 @@ export const SalesContractBoardPage: React.FC<{
     setInvoiceAmountInput('');
     setInvoiceNo('');
     setInvoiceRemarkInput('');
+    setContractReturns([]);
     setReturnProductInput('');
     setReturnQtyInput('1');
     setReturnSnInput('');
@@ -789,11 +965,27 @@ export const SalesContractBoardPage: React.FC<{
   useEffect(() => {
     if (!detailTabs.some(t => t.id === detailTab)) setDetailTab('main');
   }, [visibleTabs, mode, detailTab]);
+  const onDetailTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const count = detailTabs.length;
+    let next: number;
+    switch (event.key) {
+      case 'ArrowRight': next = (index + 1) % count; break;
+      case 'ArrowLeft': next = (index + count - 1) % count; break;
+      case 'Home': next = 0; break;
+      case 'End': next = count - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    setDetailTab(detailTabs[next].id);
+    event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus({ preventScroll: true });
+  };
   const eligibleOrders = orders.filter(order => order.status === (detailTab === 'inbound' || mode === 'direct_ship' ? '待入库' : '待出库'));
   const selectedOrder = eligibleOrders.length === 1 ? eligibleOrders[0] : eligibleOrders.find(o => o.id === stockOrderId);
   const orderPicker = API_MODE === 'remote' && eligibleOrders.length > 0 && (
     <Select
       aria-label="采购订单"
+      disabled={!approved || submittingExec}
       size="small"
       showSearch
       optionFilterProp="label"
@@ -834,6 +1026,7 @@ export const SalesContractBoardPage: React.FC<{
     if (!activeContract || returnAmountInput.trim() === '') return false;
     return Number(returnAmountInput) > (activeContract.amount || 0);
   }, [activeContract, returnAmountInput]);
+  const invalidReturn = returnExceedsTotal || (Boolean(returnAmountInput.trim()) && Number(returnAmountInput) <= 0);
 
   // 动态按套餐裁剪履约动作清单（已做 / 未做）
   const activeChecklist = useMemo(() => {
@@ -974,7 +1167,7 @@ export const SalesContractBoardPage: React.FC<{
       setInboundSns([]);
       setExecRemarkInput('');
       if (API_MODE === 'remote') {
-        pushToast('已登记', 'success');
+        pushToast('入库已登记', 'success');
         setReloadSeq((n) => n + 1);
       }
     } catch (err) {
@@ -1018,7 +1211,7 @@ export const SalesContractBoardPage: React.FC<{
       setInvoiceNo('');
       setInvoiceRemarkInput('');
       if (API_MODE === 'remote') {
-        pushToast('已登记', 'success');
+        pushToast('开票已登记', 'success');
         setReloadSeq((n) => n + 1);
       }
     } catch (err) {
@@ -1027,6 +1220,36 @@ export const SalesContractBoardPage: React.FC<{
       setSaving(false);
     }
   };
+
+  const salesMoney = moneyParts(metrics.totalSales);
+  const purchaseMoney = moneyParts(metrics.totalPurchase);
+  const receivedMoney = moneyParts(metrics.totalReceived);
+  const emptyTitle = boardView === 'abnormal'
+    ? hasFilters ? '暂无符合条件的异常合同' : '暂无异常合同'
+    : hasFilters ? '暂无符合条件的销售合同' : '暂无销售合同';
+  const showingOrders = boardView === 'orders' || boardView === 'abnormal';
+  const showChannel = channelEnabled && boardView !== 'board';
+  const selectedChannel = channelOptions.find((option) => option.value === channelFilter)?.label;
+  const channelSelector = showChannel && (
+    <Select
+      aria-label="下游渠道"
+      size="small"
+      showSearch
+      optionFilterProp="label"
+      popupMatchSelectWidth={false}
+      value={channelFilter}
+      onChange={setChannelFilter}
+      className={`oa-antd-select-xs w-[144px] shrink-0 ${
+        channelFilter !== '全部' ? 'oa-antd-select-active' : ''
+      }`}
+      options={[{ value: '全部', label: '全部渠道' }, ...channelOptions]}
+    />
+  );
+  const hasTabCounts = API_MODE !== 'remote' || remoteTabCounts !== null;
+  const initialLoad = listLoading && !remoteContracts?.length;
+  const unavailableDetail = API_MODE === 'remote' && !remoteFulfillment && (detailLoading || detailError);
+  const sortLabel = sortState?.key === 'amount' ? '合同金额' : sortState?.key === 'progress' ? '履约进度' : '合同名称';
+  const disclosureTransition = { duration: reduceMotion ? 0 : 0.2, ease: EASE_OUT };
 
   if (loadError) {
     return (
@@ -1055,19 +1278,269 @@ export const SalesContractBoardPage: React.FC<{
   }
 
   return (
-    <PageShell>
+    <PageShell className="min-w-0 [&_button:focus-visible]:outline-[#2356D8]">
+      <span className="sr-only" role="status">
+        {showingOrders && (listPending ? '销售合同加载中' : `共 ${filtered.length} 份销售合同`)}
+        {showingOrders && !listPending && sortState && `，按${sortLabel}${sortState.dir === 'asc' ? '升序' : '降序'}排列`}
+        {boardView === 'items' && (itemsLoading || listPending ? '产品清单加载中' : itemsFailed ? '产品清单加载失败' : `共 ${productItemsList.length} 项产品`)}
+      </span>
+      <FilterToolbar>
+        <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between">
+          <div role="group" aria-label="销售合同视图" className="min-w-0">
+            <SegmentedTabs
+              layoutId={`${boardId}-view`}
+              value={boardView}
+              onChange={(v) => setBoardView(v as typeof boardView)}
+              className="!flex !flex-nowrap [&_button]:flex-1 [&_button]:px-1.5 sm:[&_button]:px-2.5 [&_button]:focus-visible:ring-inset"
+              options={[
+                { value: 'orders', label: '销售订单', count: isMobile || !hasTabCounts ? undefined : tabCounts.all },
+                { value: 'items', label: '产品清单', count: isMobile || initialLoad ? undefined : totalProductItemsCount },
+                { value: 'abnormal', label: '异常合同', count: isMobile || initialLoad ? undefined : abnormalCount },
+                { value: 'board', label: '商务看板' },
+              ]}
+            />
+          </div>
+          <div className="flex min-w-0 items-center justify-end gap-2 md:flex-1 md:basis-[344px]">
+            {wideToolbar && channelSelector}
+            {boardView !== 'board' && (
+              <div
+                ref={searchRef}
+                role="search"
+                aria-label={boardView === 'items' ? '搜索合同产品' : '搜索销售合同'}
+                className="min-w-0 flex-1 md:max-w-[248px]"
+                onKeyDown={(event) => {
+                  if (event.key !== 'Escape' || event.nativeEvent.isComposing || !keyword) return;
+                  event.stopPropagation();
+                  setKeyword('');
+                  event.currentTarget.querySelector('input')?.focus();
+                }}
+              >
+                <SearchPillInput
+                  value={keyword}
+                  onChange={(value) => {
+                    setKeyword(value);
+                    if (!value) searchRef.current?.querySelector('input')?.focus();
+                  }}
+                  placeholder={boardView === 'items' ? '合同号、产品或型号' : isMobile ? '合同号、客户' : '合同号、采购单号、客户'}
+                  widthClass="w-full"
+                  className="[&_button]:!right-1 [&_button]:!h-7 [&_button]:!w-7 [&_input]:pr-8"
+                />
+              </div>
+            )}
+            <button
+              ref={filterButtonRef}
+              type="button"
+              aria-expanded={filtersOpen}
+              aria-controls={`${boardId}-filters`}
+              onClick={() => setFiltersOpen((v) => !v)}
+              className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors md:h-8 ${
+                filtersOpen || (boardView !== 'board' && filterCount > 0)
+                  ? 'border-[#C7D8FE] bg-[#EEF3FF] text-[#2356D8]'
+                  : 'border-[#CBD5E1] bg-white text-slate-600 hover:border-[#2356D8] hover:text-[#2356D8]'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              {boardView === 'board' ? '常用视图' : <span>筛选<span className="hidden xl:inline">与视图</span></span>}
+              {boardView !== 'board' && filterCount > 0 && (
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#2356D8] px-1 text-[10px] font-bold tabular-nums text-white">
+                  {filterCount}
+                </span>
+              )}
+            </button>
+            {financeTab ? (
+              onSwitchInvoice && (
+                <button
+                  type="button"
+                  onClick={onSwitchInvoice}
+                  aria-label="切换至进项开票"
+                  className="oa-btn-ghost h-9 shrink-0 whitespace-nowrap px-2.5 text-xs md:h-8"
+                >
+                  {isMobile ? '进项开票' : '切换至进项开票'}
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                aria-label="新增销售合同"
+                onClick={() => launchContractWorkflow('wf_sales_contract')}
+                className="oa-btn-create h-9 shrink-0 whitespace-nowrap px-3 text-xs md:h-8"
+              >
+                <span className="oa-btn-orb">
+                  <DuoPlusStarIcon className="h-3 w-3" />
+                </span>
+                {isMobile ? '新增' : '新增销售合同'}
+              </button>
+            )}
+          </div>
+        </div>
+        {!filtersOpen && boardView !== 'board' && (
+          (showChannel && !wideToolbar && channelFilter !== '全部') || topTab !== '总览' ||
+          bizFilter !== '全部' || effectiveErpFilter !== '全部'
+        ) && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+            {showChannel && !wideToolbar && channelFilter !== '全部' && (
+              <button
+                type="button"
+                aria-label="清除下游渠道"
+                onClick={() => setChannelFilter('全部')}
+                className="inline-flex min-h-7 max-w-full items-center gap-1 rounded-md bg-[#EEF3FF] px-2 text-[#2356D8] hover:bg-[#C7D8FE]"
+              >
+                <span className="truncate">{selectedChannel || '下游渠道'}</span>
+                <X className="h-3 w-3 shrink-0" />
+              </button>
+            )}
+            {topTab !== '总览' && (
+              <button
+                type="button"
+                aria-label="清除账期与预警筛选"
+                onClick={() => setTopTab('总览')}
+                className="inline-flex min-h-7 items-center gap-1 rounded-md bg-[#EEF3FF] px-2 text-[#2356D8] hover:bg-[#C7D8FE]"
+              >
+                {topTab === '账期合同' ? topTab : '临期与超期'}<X className="h-3 w-3" />
+              </button>
+            )}
+            {bizFilter !== '全部' && (
+              <button
+                type="button"
+                onClick={() => setBizFilter('全部')}
+                aria-label={`清除业务性质 ${bizFilter}`}
+                className="inline-flex min-h-7 items-center gap-1 rounded-md bg-[#EEF3FF] px-2 text-[#2356D8] hover:bg-[#C7D8FE]"
+              >
+                {bizFilter}<X className="h-3 w-3" />
+              </button>
+            )}
+            {effectiveErpFilter !== '全部' && (
+              <button
+                type="button"
+                onClick={() => setErpFilter('全部')}
+                aria-label={`清除 ERP ${effectiveErpFilter}`}
+                className="inline-flex min-h-7 items-center gap-1 rounded-md bg-[#EEF3FF] px-2 text-[#2356D8] hover:bg-[#C7D8FE]"
+              >
+                ERP {effectiveErpFilter}<X className="h-3 w-3" />
+              </button>
+            )}
+            <button type="button" onClick={resetFilters} className="min-h-7 px-1 text-slate-600 hover:text-[#2356D8]">
+              重置筛选
+            </button>
+          </div>
+        )}
+        <div
+          id={`${boardId}-filters`}
+          aria-hidden={!filtersOpen}
+          className={`grid transition-[grid-template-rows,opacity,visibility] duration-200 ease-out motion-reduce:transition-none ${
+            filtersOpen ? 'visible grid-rows-[1fr] opacity-100' : 'invisible grid-rows-[0fr] opacity-0'
+          }`}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.target instanceof HTMLInputElement) return;
+            event.stopPropagation();
+            setFiltersOpen(false);
+            filterButtonRef.current?.focus();
+          }}
+        >
+          <div className="min-h-0 overflow-hidden">
+            <div className="mt-2.5 space-y-2 border-t border-[#EDF2F7] pt-2.5">
+              {boardView !== 'board' && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
+                  {!wideToolbar && channelSelector}
+                  {boardView === 'orders' && (
+                    <>
+                      <Select
+                        aria-label="账期与预警筛选"
+                        size="small"
+                        popupMatchSelectWidth={false}
+                        value={topTab}
+                        onChange={(v) => setTopTab(v as typeof topTab)}
+                        className={`oa-antd-select-xs w-[144px] ${
+                          topTab !== '总览' ? 'oa-antd-select-active' : ''
+                        }`}
+                        options={[
+                          { value: '总览', label: '全部订单' },
+                          { value: '账期合同', label: hasTabCounts ? `账期 (${tabCounts.credit})` : '账期合同' },
+                          { value: '7天临期/超期预警', label: hasTabCounts ? `临期与超期 (${tabCounts.alert})` : '临期与超期' },
+                        ]}
+                      />
+                      <div role="group" aria-label="业务性质" className="flex items-center gap-2">
+                        <span className="font-medium text-slate-500">业务性质</span>
+                        {(['全部', '自产', '过单'] as const).map((opt) => (
+                          <button
+                            key={opt}
+                            type="button"
+                            aria-pressed={opt === bizFilter}
+                            onClick={() => setBizFilter(opt)}
+                            className="min-h-8 rounded-lg px-3 text-slate-600 transition-colors hover:bg-[#F3F6FA] aria-pressed:bg-[#EEF3FF] aria-pressed:font-semibold aria-pressed:text-[#2356D8]"
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                  {erpEnabled && (
+                    <Select
+                      aria-label="ERP 同步状态"
+                      size="small"
+                      popupMatchSelectWidth={false}
+                      value={erpFilter}
+                      onChange={(val) => setErpFilter(val as typeof erpFilter)}
+                      className={`oa-antd-select-xs w-[108px] ${
+                        erpFilter !== '全部' ? 'oa-antd-select-active' : ''
+                      }`}
+                      styles={{ popup: { root: { minWidth: 124 } } }}
+                      options={[
+                        { value: '全部', label: 'ERP 全部' },
+                        { value: '已同步', label: 'ERP 已同步' },
+                        { value: '待同步', label: 'ERP 待同步' },
+                      ]}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    disabled={!hasFilters}
+                    className="ml-auto inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2 text-[#2356D8] enabled:hover:bg-[#EEF3FF] disabled:text-slate-400"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    重置筛选
+                  </button>
+                </div>
+              )}
+              <SavedViewBar
+                pageCode={financeTab ? `sales_contracts_${financeTab}` : 'sales_contracts'}
+                currentFilters={{
+                  topTab,
+                  stageNodeFilter,
+                  bizFilter,
+                  erpFilter,
+                  keyword,
+                }}
+                onApplyView={(f) => {
+                  if (f.topTab === '总览' || f.topTab === '账期合同' || f.topTab === '7天临期/超期预警') {
+                    setTopTab(f.topTab);
+                  }
+                  if (typeof f.stageNodeFilter === 'string') setStageNodeFilter(f.stageNodeFilter);
+                  if (f.bizFilter === '全部' || f.bizFilter === '自产' || f.bizFilter === '过单') {
+                    setBizFilter(f.bizFilter);
+                  }
+                  if (f.erpFilter === '全部' || f.erpFilter === '已同步' || f.erpFilter === '待同步') {
+                    setErpFilter(f.erpFilter);
+                  }
+                  if (typeof f.keyword === 'string') setKeyword(f.keyword);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      </FilterToolbar>
+
       {/* 顶部 4 栏经营指标带与 7 节点进度条（商务看板模式下收起，避免与看板 5 指标带重复堆叠） */}
       {boardView !== 'board' && (
       <>
-      <MetricBand
-        cols={4}
-        className="px-3 py-2 sm:px-4 sm:py-3 lg:px-6 [&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4"
-      >
+      <MetricBand cols={4} className={listPending ? 'opacity-70' : ''}>
         <MetricTile
-          label="销售合同总额"
-          value={`¥${(metrics.totalSales / 10000).toFixed(1)}`}
-          unit="万"
-          subLabel={`共 ${filtered.length} 份合同`}
+          label="合同总额"
+          value={initialLoad ? '—' : `¥${salesMoney.value}`}
+          unit={initialLoad ? undefined : salesMoney.unit}
+          subLabel={initialLoad ? '加载中' : `共 ${filtered.length} 份合同`}
           icon={<FileSignature className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
@@ -1076,20 +1549,19 @@ export const SalesContractBoardPage: React.FC<{
         {purchaseEnabled ? (
           <MetricTile
             label="关联采购成本"
-            value={canUnmaskAmount ? (metrics.costCount ? '¥' + (metrics.totalPurchase / 10000).toFixed(1) : '—') : '¥ **.*'}
-            unit={canUnmaskAmount && metrics.costCount ? '万' : undefined}
-            subLabel={canUnmaskAmount
-              ? (metrics.costCount ? '已计入 ' + metrics.costCount + '/' + filtered.length + ' 份合同' : '暂无已审批采购')
-              : '底价已隐藏'}
+            value={initialLoad ? '—' : !canUnmaskAmount ? '¥ **.*' : metrics.costCount ? `¥${purchaseMoney.value}` : '—'}
+            unit={!initialLoad && canUnmaskAmount && metrics.costCount ? purchaseMoney.unit : undefined}
+            subLabel={initialLoad ? '加载中' : !canUnmaskAmount ? '底价已隐藏'
+              : metrics.costCount ? `已计入 ${metrics.costCount} 份合同` : '暂无已审批采购'}
             icon={canUnmaskAmount ? <ShoppingCart className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
             tone="amber"
             className={KPI_TILE_CLS}
           />
         ) : (
           <MetricTile
-            label="合同履约完成率"
-            value={`${filtered.length ? Math.round((metrics.doneCount / filtered.length) * 100) : 0}%`}
-            subLabel={`已完成 ${metrics.doneCount}/${filtered.length} 份`}
+            label="履约完成率"
+            value={filtered.length ? `${Math.round((metrics.doneCount / filtered.length) * 100)}%` : '—'}
+            subLabel={initialLoad ? '加载中' : `已完成 ${metrics.doneCount} 份`}
             icon={<CheckCircle2 className="h-3.5 w-3.5" />}
             tone="emerald"
             progress={filtered.length ? Math.round((metrics.doneCount / filtered.length) * 100) : 0}
@@ -1099,20 +1571,20 @@ export const SalesContractBoardPage: React.FC<{
         {financeEnabled ? (
           <MetricTile
             label="已核销回款"
-            value={`¥${(metrics.totalReceived / 10000).toFixed(1)}`}
-            unit="万"
-            subLabel={`待收 ¥${(metrics.unreceived / 10000).toFixed(1)}万`}
+            value={initialLoad ? '—' : `¥${receivedMoney.value}`}
+            unit={initialLoad ? undefined : receivedMoney.unit}
+            subLabel={initialLoad ? '加载中' : `待收 ${compactMoney(metrics.unreceived)}`}
             icon={<Wallet className="h-3.5 w-3.5" />}
             tone="emerald"
-            progress={metrics.collectionRate}
+            progress={filtered.length ? metrics.collectionRate : undefined}
             className={KPI_TILE_CLS}
           />
         ) : (
           <MetricTile
-            label="电子用印归档"
-            value={`${metrics.sealedCount}/${filtered.length}`}
-            unit="份"
-            subLabel="已加盖电子章"
+            label="电子用印"
+            value={initialLoad ? '—' : metrics.sealedCount}
+            unit={initialLoad ? undefined : '份'}
+            subLabel={initialLoad ? '加载中' : `未用印 ${filtered.length - metrics.sealedCount} 份`}
             icon={<ShieldCheck className="h-3.5 w-3.5" />}
             tone="brand"
             className={KPI_TILE_CLS}
@@ -1121,510 +1593,185 @@ export const SalesContractBoardPage: React.FC<{
         {erpEnabled ? (
           <MetricTile
             label="ERP / 财务同步"
-            value={`${metrics.syncedCount}/${filtered.length}`}
-            unit="份"
-            subLabel="已同步至财务系统"
+            value={initialLoad ? '—' : metrics.syncedCount}
+            unit={initialLoad ? undefined : '份'}
+            subLabel={initialLoad ? '加载中' : `待同步 ${filtered.length - metrics.syncedCount} 份`}
             icon={<RefreshCw className="h-3.5 w-3.5" />}
             tone="brand"
             className={KPI_TILE_CLS}
           />
         ) : (
           <MetricTile
-            label="临期与超期预警"
-            value={tabCounts.alert}
-            unit="份"
-            subLabel={tabCounts.alert > 0 ? '点击查看预警合同' : '当前履约正常'}
+            label="临期与超期"
+            value={initialLoad ? '—' : tabCounts.alert}
+            unit={initialLoad ? undefined : '份'}
+            subLabel={initialLoad ? '加载中' : topTab === '7天临期/超期预警' ? '返回总览' : '查看预警合同'}
             icon={<AlertCircle className="h-3.5 w-3.5" />}
             tone={tabCounts.alert > 0 ? 'rose' : 'emerald'}
             highlight={tabCounts.alert > 0}
             active={topTab === '7天临期/超期预警'}
-            onClick={() => setTopTab('7天临期/超期预警')}
+            onClick={() => setTopTab(topTab === '7天临期/超期预警' ? '总览' : '7天临期/超期预警')}
             className={KPI_TILE_CLS}
           />
         )}
       </MetricBand>
 
-      {/* 在途订单 7 节点进度条（<1280px 单行横滑胶囊条配右缘渐隐，>=1280px 7 列铺满） */}
-      <div className="px-3 pb-2 sm:px-4 sm:pb-3 lg:px-6">
-        <div className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:px-4 sm:py-3.5">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs sm:mb-3">
-            <div className="flex items-center gap-2 font-semibold text-slate-800">
-              <TrendingUp className="h-3.5 w-3.5 text-[#2356D8]" />
-              <span>在途订单 7 节点进度</span>
+      <div className="px-3 pb-2.5 sm:px-4 sm:pb-3 lg:px-6">
+        <section className="rounded-xl border border-[#E2E8F0] bg-white px-2 py-2 sm:px-3">
+          <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
+            <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-slate-800">
+              <TrendingUp className="h-4 w-4 shrink-0 text-[#2356D8]" />
+              履约节点
               {stageNodeFilter !== '全部' && (
                 <button
                   type="button"
                   onClick={() => setStageNodeFilter('全部')}
-                  className="ax-filter-chip py-0.5 text-[11px]"
+                  aria-label={`清除履约节点筛选 ${stageNodeFilter}`}
+                  className="inline-flex min-h-7 items-center gap-1 rounded-md bg-[#EEF3FF] px-2 text-[11px] font-medium text-[#2356D8] transition-colors hover:bg-[#C7D8FE]"
                 >
-                  {stageNodeFilter} · 清除
+                  {stageNodeFilter}
+                  <X className="h-3 w-3" />
                 </button>
               )}
             </div>
             <button
               type="button"
+              aria-expanded={showFinanceSummary}
+              aria-controls={`${boardId}-summary`}
               onClick={() => setShowFinanceSummary((v) => !v)}
-              className="inline-flex min-h-[30px] items-center gap-1 rounded-full bg-[#F3F6FA] px-2.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:bg-[#EEF3FF] hover:text-[#2356D8] sm:min-h-0"
+              className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-slate-600 transition-colors hover:bg-[#EEF3FF] hover:text-[#2356D8]"
             >
-              <span>{showFinanceSummary ? '收起资金与结构' : '资金与结构'}</span>
-              <ChevronDown
-                className={`h-3 w-3 transition-transform duration-200 ${
-                  showFinanceSummary ? 'rotate-180' : ''
-                }`}
-              />
+              {financeEnabled ? '资金与结构' : '合同结构'}
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 motion-reduce:transition-none ${showFinanceSummary ? 'rotate-180' : ''}`} />
             </button>
           </div>
-
-          {/* 展开区：单层分割线结构，杜绝容器套容器 */}
+          <div role="group" aria-label="按履约节点筛选" className="grid grid-cols-4 gap-y-1 md:grid-cols-7">
+            {CONTRACT_STAGE_NODES.map((node) => {
+              const { count, amount } = stageCounts[node.key] || { count: 0, amount: 0 };
+              const active = stageNodeFilter === node.key;
+              const complete = node.key === '已完成';
+              return (
+                <button
+                  key={node.key}
+                  type="button"
+                  aria-pressed={active}
+                  title={`${node.label} · ${node.pct}% · ¥${amount.toLocaleString('zh-CN')}`}
+                  onClick={() => setStageNodeFilter(active ? '全部' : node.key)}
+                  className={`relative flex min-w-0 flex-col items-center gap-1 rounded-lg px-0.5 py-2 text-center tabular-nums transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 motion-reduce:transition-none md:gap-1.5 md:px-1 ${
+                    active ? 'bg-[#EEF3FF] text-[#2356D8]' : 'text-slate-600 hover:bg-[#F3F6FA] hover:text-[#2356D8]'
+                  }`}
+                >
+                  <span className="text-[11px] font-medium sm:text-xs">{node.label}</span>
+                  <span className={`text-base font-semibold leading-none sm:text-lg sm:leading-none ${
+                    active ? 'text-[#2356D8]' : !count ? 'text-slate-500' : complete ? 'text-[#0F8A5F]' : 'text-slate-900'
+                  }`}>
+                    {initialLoad ? '—' : count}
+                    <span className="sr-only">份</span>
+                  </span>
+                  <span className="max-w-full truncate text-[10.5px] font-normal text-slate-500 sm:text-[11.5px]">
+                    {initialLoad ? '—' : compactMoney(amount)}
+                  </span>
+                  {active && (
+                    <motion.span
+                      layoutId={`${boardId}-stage`}
+                      transition={disclosureTransition}
+                      className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-[#2356D8]"
+                    />
+                  )}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              aria-pressed={stageNodeFilter === '全部'}
+              onClick={() => setStageNodeFilter('全部')}
+              className="flex flex-col items-center justify-center gap-1.5 rounded-lg text-[11px] font-medium text-slate-500 transition-colors hover:bg-[#F3F6FA] aria-pressed:bg-[#EEF3FF] aria-pressed:text-[#2356D8] md:hidden"
+            >
+              <Layers className="h-4 w-4" />
+              全部节点
+            </button>
+          </div>
           <AnimatePresence initial={false}>
             {showFinanceSummary && (
               <motion.div
+                id={`${boardId}-summary`}
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: 'auto' }}
                 exit={{ opacity: 0, height: 0 }}
-                transition={{ duration: 0.22, ease: EASE_OUT }}
+                transition={disclosureTransition}
                 className="overflow-hidden"
               >
-                <div className="mb-3.5 grid grid-cols-1 gap-4 border-y border-[#EDF2F7] py-3 text-xs lg:grid-cols-12">
-                  {financeEnabled && (
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 lg:col-span-7">
-                      {[
-                        { label: '签约总额', val: `¥${(metrics.totalSales / 10000).toFixed(1)}万`, cls: 'text-slate-900' },
-                        { label: '累计已收', val: `¥${(metrics.totalReceived / 10000).toFixed(1)}万`, cls: 'text-[#0F8A5F]' },
-                        { label: '待收尾款', val: `¥${(metrics.unreceived / 10000).toFixed(1)}万`, cls: 'text-[#DC2626]' },
-                        { label: '累计开票', val: `¥${(structStats.invoicedTotal / 10000).toFixed(1)}万`, cls: 'text-[#2356D8]' },
-                        { label: '待开票额', val: `¥${(structStats.unInvoicedTotal / 10000).toFixed(1)}万`, cls: 'text-[#B45309]' },
-                      ].map((item) => (
-                        <div key={item.label} className="border-l-2 border-[#EDF2F7] pl-2.5">
-                          <div className="text-[11px] text-slate-400">{item.label}</div>
-                          <div className={`mt-0.5 text-[13px] font-bold tabular-nums ${item.cls}`}>
-                            {item.val}
+                {filtered.length === 0 ? (
+                  <div className="mt-2 border-t border-[#EDF2F7] py-4 text-center text-xs text-slate-500">
+                    {listPending ? '加载中' : emptyTitle}
+                  </div>
+                ) : (
+                  <div className="mt-2 grid grid-cols-1 gap-4 border-t border-[#EDF2F7] px-2 py-3 text-xs 2xl:grid-cols-12">
+                    {financeEnabled && (
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 2xl:col-span-7">
+                        {[
+                          { label: '合同总额', val: compactMoney(metrics.totalSales), cls: 'text-slate-900' },
+                          { label: '累计已收', val: compactMoney(metrics.totalReceived), cls: 'text-[#0F8A5F]' },
+                          { label: '待收金额', val: compactMoney(metrics.unreceived), cls: 'text-[#DC2626]' },
+                          { label: '累计开票', val: compactMoney(structStats.invoicedTotal), cls: 'text-[#2356D8]' },
+                          { label: '待开票额', val: compactMoney(structStats.unInvoicedTotal), cls: 'text-[#B45309]' },
+                        ].map((item) => (
+                          <div key={item.label} className="min-w-0">
+                            <div className="text-[11px] text-slate-500">{item.label}</div>
+                            <div className={`mt-0.5 text-[13px] font-bold tabular-nums ${item.cls}`}>
+                              {item.val}
+                            </div>
                           </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  <div
-                    className={`grid grid-cols-1 gap-3 sm:grid-cols-3 ${
-                      financeEnabled
-                        ? 'border-t border-[#EDF2F7] pt-3 lg:col-span-5 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0'
-                        : 'lg:col-span-12'
-                    }`}
-                  >
-                    <div>
-                      <div className="mb-1.5 text-[11px] font-medium text-slate-500">自产 / 过单</div>
-                      <CategoryBar
-                        height={6}
-                        segments={[
-                          { label: '自产', value: structStats.selfPct, displayValue: `${structStats.selfPct}%`, color: '#2356D8' },
-                          { label: '过单', value: structStats.passPct, displayValue: `${structStats.passPct}%`, color: '#4338CA' },
-                        ]}
-                      />
-                    </div>
-                    <div>
-                      <div className="mb-1.5 text-[11px] font-medium text-slate-500">账期 / 现结</div>
-                      <CategoryBar
-                        height={6}
-                        segments={[
-                          { label: '账期', value: structStats.creditPct, displayValue: `${structStats.creditPct}%`, color: '#D97706' },
-                          { label: '现结', value: structStats.normalPayPct, displayValue: `${structStats.normalPayPct}%`, color: '#0F8A5F' },
-                        ]}
-                      />
-                    </div>
-                    <div>
-                      <div className="mb-1.5 text-[11px] font-medium text-slate-500">服务归属</div>
-                      <CategoryBar
-                        height={6}
-                        segments={[
-                          { label: '我司', value: structStats.ourSvcPct, displayValue: `${structStats.ourSvcPct}%`, color: '#0E7490' },
-                          { label: '原厂/三方', value: structStats.otherSvcPct, displayValue: `${structStats.otherSvcPct}%`, color: '#64748B' },
-                        ]}
-                      />
+                        ))}
+                      </div>
+                    )}
+                    <div
+                      className={`grid grid-cols-1 gap-3 sm:grid-cols-3 ${
+                        financeEnabled
+                          ? 'border-t border-[#EDF2F7] pt-3 2xl:col-span-5 2xl:border-l 2xl:border-t-0 2xl:pl-4 2xl:pt-0'
+                          : '2xl:col-span-12'
+                      }`}
+                    >
+                      <div>
+                        <div className="mb-1.5 text-[11px] font-medium text-slate-500">自产 / 过单</div>
+                        <CategoryBar
+                          height={6}
+                          segments={[
+                            { label: '自产', value: structStats.selfPct, displayValue: `${structStats.selfPct}%`, color: '#2356D8' },
+                            { label: '过单', value: structStats.passPct, displayValue: `${structStats.passPct}%`, color: '#4338CA' },
+                          ]}
+                        />
+                      </div>
+                      <div>
+                        <div className="mb-1.5 text-[11px] font-medium text-slate-500">账期 / 现结</div>
+                        <CategoryBar
+                          height={6}
+                          segments={[
+                            { label: '账期', value: structStats.creditPct, displayValue: `${structStats.creditPct}%`, color: '#D97706' },
+                            { label: '现结', value: structStats.normalPayPct, displayValue: `${structStats.normalPayPct}%`, color: '#0F8A5F' },
+                          ]}
+                        />
+                      </div>
+                      <div>
+                        <div className="mb-1.5 text-[11px] font-medium text-slate-500">服务归属</div>
+                        <CategoryBar
+                          height={6}
+                          segments={[
+                            { label: '我司', value: structStats.ourSvcPct, displayValue: `${structStats.ourSvcPct}%`, color: '#0E7490' },
+                            { label: '原厂/三方', value: structStats.otherSvcPct, displayValue: `${structStats.otherSvcPct}%`, color: '#64748B' },
+                          ]}
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
               </motion.div>
             )}
           </AnimatePresence>
-
-          {/* 7 节点贯通式交互进度卡（<1280px 单行横滑真遮罩渐隐，>=1280px 7 列铺满） */}
-          <div className="oa-scroll-fade-r xl:oa-scroll-fade-none flex flex-nowrap gap-2 overflow-x-auto pb-0.5 pr-7 snap-x no-scrollbar xl:grid xl:grid-cols-7 xl:overflow-visible xl:pb-0 xl:pr-0">
-              {CONTRACT_STAGE_NODES.map((node, i) => {
-                const st = stageCounts[node.key] || { count: 0, amount: 0 };
-                const active = stageNodeFilter === node.key;
-                const isLast = i === CONTRACT_STAGE_NODES.length - 1;
-                const sharePct =
-                  st.count > 0
-                    ? Math.max(20, Math.min(100, Math.round((st.count / Math.max(1, contracts.length)) * 100)))
-                    : 0;
-                return (
-                  <button
-                    key={node.key}
-                    type="button"
-                    onClick={() => setStageNodeFilter((cur) => (cur === node.key ? '全部' : node.key))}
-                    className={`group relative w-[98px] shrink-0 snap-start overflow-hidden rounded-lg border px-2.5 py-2 text-left transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 md:w-[106px] md:px-2.5 md:py-2.5 xl:w-auto xl:px-3 ${
-                      active
-                        ? 'border-[#2356D8] bg-[#EEF3FF] shadow-[0_2px_10px_rgba(35,86,216,0.12)]'
-                        : 'border-[#E2E8F0] bg-[#FAFBFD] hover:border-[#9BB8FD] hover:bg-white'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1 text-[11px]">
-                      <span className="inline-flex min-w-0 items-center gap-1">
-                        <span
-                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9.5px] font-bold tabular-nums ${
-                            active
-                              ? 'bg-[#2356D8] text-white'
-                              : isLast && st.count > 0
-                              ? 'bg-emerald-100 text-[#0F8A5F]'
-                              : 'bg-[#E8EDF5] text-slate-500'
-                          }`}
-                        >
-                          {i + 1}
-                        </span>
-                        <span className={`whitespace-nowrap ${active ? 'font-bold text-[#1D46B8]' : 'font-semibold text-slate-700'}`}>
-                          {node.label}
-                        </span>
-                      </span>
-                      <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-slate-400">
-                        {node.pct}%
-                      </span>
-                    </div>
-                    <div className="mt-1.5 flex items-baseline justify-between tabular-nums md:mt-2">
-                      <span
-                        className={`text-[15.5px] font-bold leading-none md:text-[17px] ${
-                          active
-                            ? 'text-[#2356D8]'
-                            : st.count === 0
-                            ? 'text-slate-300'
-                            : isLast
-                            ? 'text-[#0F8A5F]'
-                            : 'text-slate-900'
-                        }`}
-                      >
-                        {st.count}
-                        <span className="ml-0.5 text-[10.5px] font-normal text-slate-400">单</span>
-                      </span>
-                      <span className="text-[11px] font-medium text-slate-500">
-                        ¥{(st.amount / 10000).toFixed(0)}万
-                      </span>
-                    </div>
-                    <span
-                      aria-hidden="true"
-                      style={{ width: active ? '100%' : `${sharePct}%` }}
-                      className={`absolute bottom-0 left-0 h-[2.5px] transition-all duration-200 ${
-                        active
-                          ? 'bg-[#2356D8]'
-                          : st.count > 0
-                          ? isLast
-                            ? 'bg-[#0F8A5F]/65'
-                            : 'bg-[#2356D8]/35 group-hover:bg-[#2356D8]/60'
-                          : 'bg-transparent'
-                      }`}
-                    />
-                  </button>
-                );
-              })}
-          </div>
-        </div>
+        </section>
       </div>
       </>
       )}
-
-      {/* 黄金双行移动端工具条 + 平板/桌面均衡工具条 */}
-      <FilterToolbar className="px-3 py-2 sm:px-4 sm:py-2.5 lg:px-6">
-        {/* 手机端（<768px）：第一行搜索 + 高级筛选 + 主按钮；第二行通栏均衡 SegmentedTabs */}
-        <div className="space-y-1.5 md:hidden">
-          <div className="flex items-center gap-2">
-            <SearchPillInput
-              value={keyword}
-              onChange={setKeyword}
-              placeholder="搜索合同号 / 客户"
-              widthClass="w-full"
-              className="min-w-0 flex-1 [&_input]:h-9 [&_input]:text-[13px]"
-            />
-            <button
-              type="button"
-              onClick={() => setMobileFilterOpen((v) => !v)}
-              aria-expanded={mobileFilterOpen}
-              className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[9px] border px-2.5 text-xs font-medium transition ${
-                mobileFilterOpen || activeMobileFilterCount > 0
-                  ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]'
-                  : 'border-[#D2DCE9] bg-white text-slate-600'
-              }`}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>筛选</span>
-              {activeMobileFilterCount > 0 && (
-                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#2356D8] px-1 text-[10px] font-bold text-white tabular-nums">
-                  {activeMobileFilterCount}
-                </span>
-              )}
-            </button>
-            {financeTab ? (
-              onSwitchInvoice && (
-                <button
-                  type="button"
-                  onClick={onSwitchInvoice}
-                  className="oa-btn-ghost h-9 shrink-0 whitespace-nowrap px-2.5 text-xs"
-                >
-                  切进项票
-                </button>
-              )
-            ) : (
-              <button
-                type="button"
-                onClick={() => launchContractWorkflow('wf_sales_contract')}
-                className="oa-btn-create h-9 shrink-0 whitespace-nowrap px-3 text-xs"
-              >
-                <span className="oa-btn-orb">
-                  <DuoPlusStarIcon className="h-3 w-3" />
-                </span>
-                新增
-              </button>
-            )}
-          </div>
-
-          <SegmentedTabs
-            layoutId="sc-board-view-mobile"
-            value={boardView}
-            onChange={(v) => setBoardView(v as typeof boardView)}
-            className="!flex w-full !flex-nowrap [&_button]:flex-1 [&_button]:justify-center [&_button]:px-1.5 [&_button]:text-[11.5px]"
-            options={[
-              { value: 'orders', label: '销售订单', count: tabCounts.all },
-              { value: 'items', label: '产品清单', count: totalProductItemsCount },
-              { value: 'abnormal', label: '异常合同', count: abnormalCount },
-              { value: 'board', label: '商务看板' },
-            ]}
-          />
-
-          <AnimatePresence initial={false}>
-            {mobileFilterOpen && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                exit={{ opacity: 0, height: 0 }}
-                transition={{ duration: 0.18 }}
-                className="overflow-hidden"
-              >
-                <div className="space-y-2.5 border-t border-[#EDF2F7] pt-2.5 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-medium text-slate-500">业务性质</span>
-                    {activeMobileFilterCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBizFilter('全部');
-                          setErpFilter('全部');
-                          setStageNodeFilter('全部');
-                        }}
-                        className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#2356D8]"
-                      >
-                        <X className="h-3 w-3" />
-                        重置筛选
-                      </button>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(['全部', '自产', '过单'] as const).map((opt) => (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setBizFilter(opt)}
-                        className={`min-h-[34px] rounded-lg border text-xs font-medium transition ${
-                          bizFilter === opt
-                            ? 'border-[#2356D8] bg-[#EEF3FF] font-semibold text-[#1D46B8]'
-                            : 'border-[#DCE4F0] bg-[#FAFBFD] text-slate-600'
-                        }`}
-                      >
-                        {opt === '全部' ? '全部性质' : opt}
-                      </button>
-                    ))}
-                  </div>
-
-                  {erpEnabled && (
-                    <>
-                      <div className="text-[11px] font-medium text-slate-500">ERP 同步状态</div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(['全部', '已同步', '待同步'] as const).map((opt) => (
-                          <button
-                            key={opt}
-                            type="button"
-                            onClick={() => setErpFilter(opt)}
-                            className={`min-h-[34px] rounded-lg border text-xs font-medium transition ${
-                              erpFilter === opt
-                                ? 'border-[#2356D8] bg-[#EEF3FF] font-semibold text-[#1D46B8]'
-                                : 'border-[#DCE4F0] bg-[#FAFBFD] text-slate-600'
-                            }`}
-                          >
-                            {opt === '全部' ? 'ERP 全部' : opt}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {/* 平板（满宽均衡双行）与桌面端（>=1280px 单行） */}
-        <div className="hidden flex-col gap-2 md:flex xl:flex-row xl:items-center xl:justify-between xl:gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <SegmentedTabs
-              layoutId="sc-board-view-tabs"
-              value={boardView}
-              onChange={(v) => setBoardView(v as typeof boardView)}
-              options={[
-                { value: 'orders', label: '销售订单', count: tabCounts.all },
-                { value: 'items', label: '产品清单', count: totalProductItemsCount },
-                { value: 'abnormal', label: '异常合同', count: abnormalCount },
-                { value: 'board', label: '商务看板' },
-              ]}
-            />
-            {boardView !== 'board' && (
-              <>
-                {channelEnabled && (
-                  <Select
-                    aria-label="下游渠道"
-                    size="small"
-                    showSearch
-                    optionFilterProp="label"
-                    popupMatchSelectWidth={false}
-                    value={channelFilter}
-                    onChange={setChannelFilter}
-                    className={`oa-antd-select-xs w-[144px] ${
-                      channelFilter !== '全部' ? 'oa-antd-select-active' : ''
-                    }`}
-                    options={[{ value: '全部', label: '全部渠道' }, ...channelOptions]}
-                  />
-                )}
-                {boardView === 'orders' && (
-                  <Select
-                    aria-label="账期与预警筛选"
-                    size="small"
-                    popupMatchSelectWidth={false}
-                    value={topTab}
-                    onChange={(v) => setTopTab(v as typeof topTab)}
-                    className={`oa-antd-select-xs w-[124px] ${
-                      topTab !== '总览' ? 'oa-antd-select-active' : ''
-                    }`}
-                    options={[
-                      { value: '总览', label: '全部订单' },
-                      { value: '账期合同', label: `账期 (${tabCounts.credit})` },
-                      { value: '7天临期/超期预警', label: `临期预警 (${tabCounts.alert})` },
-                    ]}
-                  />
-                )}
-              </>
-            )}
-            {boardView === 'orders' && (
-              <div className="inline-flex h-8 items-center rounded-lg border border-[#E2E8F0] bg-[#F3F6FA] p-0.5 text-xs">
-                {(['全部', '自产', '过单'] as const).map((opt) => {
-                  const active = bizFilter === opt;
-                  return (
-                    <button
-                      key={opt}
-                      type="button"
-                      onClick={() => setBizFilter(opt)}
-                      className={`relative rounded-md px-2.5 py-1 text-[11.5px] transition-colors ${
-                        active ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-500 hover:text-slate-800'
-                      }`}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="sc-biz-filter"
-                          transition={{ duration: 0.2, ease: EASE_OUT }}
-                          className="absolute inset-0 rounded-md bg-white shadow-sm ring-1 ring-[#C7D8FE]"
-                        />
-                      )}
-                      <span className="relative z-10">{opt === '全部' ? '全部性质' : opt}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <div className="flex w-full flex-wrap items-center gap-2 xl:w-auto xl:flex-nowrap xl:justify-end">
-            {boardView !== 'board' && erpEnabled && (
-              <Select
-                aria-label="ERP 同步状态"
-                size="small"
-                popupMatchSelectWidth={false}
-                value={erpFilter}
-                onChange={(val) => setErpFilter(val as typeof erpFilter)}
-                className={`oa-antd-select-xs w-[108px] ${
-                  erpFilter !== '全部' ? 'oa-antd-select-active' : ''
-                }`}
-                styles={{ popup: { root: { minWidth: 124 } } }}
-                options={[
-                  { value: '全部', label: 'ERP 全部' },
-                  { value: '已同步', label: 'ERP 已同步' },
-                  { value: '待同步', label: 'ERP 待同步' },
-                ]}
-              />
-            )}
-            {boardView !== 'board' && (
-              <SearchPillInput
-                value={keyword}
-                onChange={setKeyword}
-                placeholder="合同号、采购单号、客户"
-                widthClass="w-52"
-              />
-            )}
-            {financeTab ? (
-              onSwitchInvoice && (
-                <button
-                  type="button"
-                  onClick={onSwitchInvoice}
-                  className="oa-btn-ghost ml-auto h-8 whitespace-nowrap text-xs active:scale-[0.98] xl:ml-0"
-                >
-                  切换至进项开票
-                </button>
-              )
-            ) : (
-              <button
-                type="button"
-                onClick={() => launchContractWorkflow('wf_sales_contract')}
-                className="oa-btn-create ml-auto h-8 whitespace-nowrap text-xs active:scale-[0.98] xl:ml-0"
-              >
-                <span className="oa-btn-orb">
-                  <DuoPlusStarIcon className="h-3 w-3" />
-                </span>
-                新增销售合同
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* 个人常用筛选视图条（与工具条单层细线衔接） */}
-        <div className="mt-2 border-t border-[#EDF2F7] pt-1.5">
-          <SavedViewBar
-            pageCode={financeTab ? `sales_contracts_${financeTab}` : 'sales_contracts'}
-            currentFilters={{
-              topTab,
-              stageNodeFilter,
-              bizFilter,
-              erpFilter,
-              keyword,
-            }}
-            onApplyView={(f) => {
-              if (f.topTab === '总览' || f.topTab === '账期合同' || f.topTab === '7天临期/超期预警') {
-                setTopTab(f.topTab);
-              }
-              if (typeof f.stageNodeFilter === 'string') setStageNodeFilter(f.stageNodeFilter);
-              if (f.bizFilter === '全部' || f.bizFilter === '自产' || f.bizFilter === '过单') {
-                setBizFilter(f.bizFilter);
-              }
-              if (f.erpFilter === '全部' || f.erpFilter === '已同步' || f.erpFilter === '待同步') {
-                setErpFilter(f.erpFilter);
-              }
-              if (typeof f.keyword === 'string') setKeyword(f.keyword);
-            }}
-          />
-        </div>
-      </FilterToolbar>
 
       {/* 商务看板视图 */}
       {boardView === 'board' && (
@@ -1637,8 +1784,10 @@ export const SalesContractBoardPage: React.FC<{
       {/* 产品清单视图 */}
       {boardView === 'items' && (
         <DataTableCard>
-          <div className="overflow-x-auto">
-            <table className="oa-table w-full min-w-[960px] text-xs">
+          <div className="overflow-x-auto focus-visible:outline-[#2356D8]" tabIndex={0} role="region" aria-label="产品清单明细">
+            <table aria-label="合同产品清单" aria-busy={listPending || itemsLoading} className={`oa-table w-full text-xs ${
+              productItemsList.length && !itemsFailed ? 'min-w-[960px]' : ''
+            }`}>
               <thead>
                 <tr>
                   <th className="py-2.5 pl-4 pr-2">
@@ -1654,14 +1803,21 @@ export const SalesContractBoardPage: React.FC<{
                 </tr>
               </thead>
               <tbody>
-                {productItemsList.length === 0 ? (
+                {itemsLoading || listPending ? (
+                  <TableSkeletonRows cols={8} rows={5} />
+                ) : itemsFailed ? (
                   <TableEmptyState
                     colSpan={8}
-                    title="暂无匹配的产品明细记录"
-                    onReset={() => {
-                      setChannelFilter('全部');
-                      setKeyword('');
-                    }}
+                    title="产品清单加载失败"
+                    resetLabel="重试"
+                    onReset={() => setD08Version((v) => v + 1)}
+                  />
+                ) : productItemsList.length === 0 ? (
+                  <TableEmptyState
+                    colSpan={8}
+                    title={hasFilters ? '暂无匹配的产品明细记录' : '暂无产品明细'}
+                    onReset={hasFilters ? resetFilters : undefined}
+                    resetLabel="重置筛选"
                   />
                 ) : (
                   productItemsList.map((item) => {
@@ -1669,22 +1825,26 @@ export const SalesContractBoardPage: React.FC<{
                     return (
                       <tr
                         key={item.id}
-                        onClick={() => parentRow && openContractDrawer(parentRow, 'main')}
-                        className="oa-row cursor-pointer"
+                        onClick={(event) => {
+                          if (!parentRow) return;
+                          event.currentTarget.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')?.focus({ preventScroll: true });
+                          openContractDrawer(parentRow, 'main');
+                        }}
+                        className={parentRow ? 'oa-row cursor-pointer focus-within:bg-[#F7F9FC]' : ''}
                       >
                         <td className="py-2.5 pl-4 pr-2">
                           <div className="flex items-center gap-1.5">
-                            <CodeChip value={item.contractCode} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                            {renderContractCode(item.contractCode)}
                             {item.isAbnormal && (
                               <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#DC2626] ring-1 ring-rose-200">
                                 异常
                               </span>
                             )}
                           </div>
-                          <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-600">
+                          <div className="mt-1 flex max-w-[260px] flex-wrap items-center gap-1 text-[11px] text-slate-600">
                             {channelEnabled && item.channelName && (
                               <>
-                                <span className="font-medium text-[#1D46B8]">{item.channelName}</span>
+                                <span className="break-all font-medium text-[#1D46B8]">{item.channelName}</span>
                                 <ArrowRight className="h-3 w-3 shrink-0 text-slate-300" />
                               </>
                             )}
@@ -1700,7 +1860,18 @@ export const SalesContractBoardPage: React.FC<{
                           </div>
                         </td>
                         <td className="px-2 py-2.5">
-                          <div className="font-semibold text-slate-900">{item.productName}</div>
+                          {parentRow ? (
+                            <button
+                              type="button"
+                              aria-haspopup="dialog"
+                              title={`查看合同 ${item.contractCode}`}
+                              className="rounded text-left font-semibold text-slate-900 transition-colors hover:text-[#2356D8] focus-visible:text-[#2356D8]"
+                            >
+                              {item.productName}
+                            </button>
+                          ) : (
+                            <span className="font-semibold text-slate-900">{item.productName}</span>
+                          )}
                           <div className="mt-0.5 font-mono text-[11px] text-slate-400">{item.productModel}</div>
                         </td>
                         <td className="px-2 py-2.5 text-right font-semibold tabular-nums text-slate-800">
@@ -1711,7 +1882,7 @@ export const SalesContractBoardPage: React.FC<{
                         </td>
                         <td className="px-2 py-2.5 text-right">
                           <div className="font-semibold tabular-nums text-slate-900">
-                            ¥{(item.totalAmount / 10000).toFixed(2)}万
+                            {Math.abs(item.totalAmount) < 10000 ? compactMoney(item.totalAmount) : `¥${(item.totalAmount / 10000).toFixed(2)}万`}
                           </div>
                           <div className={`text-[10.5px] font-semibold tabular-nums ${item.overallDiscountPct < 70 ? 'text-[#DC2626]' : 'text-[#0F8A5F]'}`}>
                             折扣 {item.overallDiscountPct}%
@@ -1728,66 +1899,62 @@ export const SalesContractBoardPage: React.FC<{
               </tbody>
             </table>
           </div>
-          <TableFooter
-            total={totalProductItemsCount}
-            filteredTotal={productItemsList.length}
-            summaryMetrics={[
-              {
-                label: '产品总额',
-                value: `¥${(productItemsList.reduce((s, x) => s + x.totalAmount, 0) / 10000).toFixed(1)}万`,
-                tone: 'brand',
-              },
-            ]}
-          />
+          {!itemsLoading && !listPending && !itemsFailed && productItemsList.length > 0 && (
+            <TableFooter
+              total={totalProductItemsCount}
+              filteredTotal={productItemsList.length}
+              summaryMetrics={[
+                {
+                  label: '产品总额',
+                  value: compactMoney(productItemsList.reduce((s, x) => s + x.totalAmount, 0)),
+                  tone: 'brand',
+                },
+              ]}
+            />
+          )}
         </DataTableCard>
       )}
 
       {/* 手机端（<768px）：精工合同履约卡片流 */}
-      <div className={`space-y-2.5 px-3 py-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:hidden ${boardView === 'orders' || boardView === 'abnormal' ? '' : 'hidden'}`}>
-        {filtered.length === 0 ? (
-          API_MODE === 'remote' && remoteContracts === null ? (
-            <div className="space-y-2.5" aria-busy="true" aria-label="销售合同加载中">
-              {[0, 1, 2, 3].map((i) => (
-                <div
-                  key={i}
-                  className="space-y-3 rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="oa-skeleton h-4 w-3/4 rounded" />
-                    <span className="oa-skeleton h-5 w-14 rounded-full" />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="oa-skeleton h-5 w-24 rounded-md" />
-                    <span className="oa-skeleton h-5 w-16 rounded-full" />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="oa-skeleton h-3.5 w-36 rounded" />
-                    <span className="oa-skeleton h-4 w-20 rounded" />
-                  </div>
-                  <span className="oa-skeleton block h-12 w-full rounded-lg" />
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="rounded-xl border border-[#DCE4F0] bg-white px-4 py-10 text-center text-xs text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-              <div className="font-semibold text-slate-700">暂无符合条件的销售合同</div>
-              <button
-                type="button"
-                onClick={() => {
-                  setTopTab('总览');
-                  setStageNodeFilter('全部');
-                  setBizFilter('全部');
-                  setErpFilter('全部');
-                  setKeyword('');
-                }}
-                className="oa-btn-subtle mt-3 min-h-[38px] text-xs active:scale-[0.98]"
+      <div aria-busy={listPending} className={`space-y-2.5 px-3 py-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:hidden ${showingOrders ? '' : 'hidden'}`}>
+        {listPending ? (
+          <div className="space-y-2.5" aria-busy="true" aria-label="销售合同加载中">
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="space-y-3 rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
               >
-                重置筛选条件
-              </button>
-            </div>
-          )
+                <div className="flex items-start justify-between gap-2">
+                  <span className="oa-skeleton h-4 w-3/4 rounded" />
+                  <span className="oa-skeleton h-5 w-14 rounded-full" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="oa-skeleton h-5 w-24 rounded-md" />
+                  <span className="oa-skeleton h-5 w-16 rounded-full" />
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="oa-skeleton h-3.5 w-36 rounded" />
+                  <span className="oa-skeleton h-4 w-20 rounded" />
+                </div>
+                <span className="oa-skeleton block h-12 w-full rounded-lg" />
+              </div>
+            ))}
+          </div>
+        ) : !filtered.length ? (
+          <div className="rounded-xl border border-[#E2E8F0] bg-white">
+            <EmptyState
+              icon={<FileText className="h-5 w-5" />}
+              title={emptyTitle}
+              action={hasFilters && (
+                <button type="button" onClick={resetFilters} className="oa-btn-subtle min-h-9 text-xs">
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  重置筛选
+                </button>
+              )}
+            />
+          </div>
         ) : (
-          filtered.map((row) => {
+          showingOrders && isMobile && filtered.map((row) => {
             const amount = row.amount || 0;
             const recPct = amount
               ? Math.min(100, Math.round(((row.receivedAmount || 0) / amount) * 100))
@@ -1795,7 +1962,7 @@ export const SalesContractBoardPage: React.FC<{
             const invPct = amount
               ? Math.min(100, Math.round(((row.invoiceAmount || 0) / amount) * 100))
               : 0;
-            const deliveryPct = Math.min(100, Math.max(0, Math.round(row.progress || 10)));
+            const deliveryPct = Math.min(100, Math.max(0, Math.round(row.progress ?? 10)));
             const node = row.contractStageNode || (row.status === '已完成' ? '已完成' : '待采购');
             const stageIdx = Math.max(
               0,
@@ -1810,41 +1977,30 @@ export const SalesContractBoardPage: React.FC<{
             return (
               <article
                 key={row.id}
-                onClick={() => openContractDrawer(row, financeTab || 'main')}
-                className={`cursor-pointer rounded-xl border bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:bg-[#FAFBFD] ${
-                  isAlert
-                    ? 'border-[#DCE4F0] border-l-[3px] border-l-[#DC2626]'
-                    : 'border-[#DCE4F0]'
-                }`}
+                onClick={(event) => {
+                  event.currentTarget.querySelector<HTMLButtonElement>('h3 button')?.focus({ preventScroll: true });
+                  openContractDrawer(row, financeTab || 'main');
+                }}
+                className="cursor-pointer rounded-xl border border-[#E2E8F0] bg-white p-3.5 shadow-sm transition-colors active:bg-[#F7F9FC]"
               >
                 {/* 顶行：合同标题 + 状态与预警徽标 */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
-                    <h3 className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
-                      {row.title}
+                    <h3 className="text-sm font-semibold leading-snug text-slate-900">
+                      <button type="button" className="line-clamp-2 break-all rounded text-left" title={row.title} aria-haspopup="dialog">
+                        {row.title}
+                      </button>
                     </h3>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {isAlert && (
-                      <span className="whitespace-nowrap rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#BE123C] ring-1 ring-rose-200">
-                        临期
-                      </span>
-                    )}
-                    <span
-                      className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${
-                        isDone
-                          ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
-                          : 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
-                      }`}
-                    >
-                      {node}
-                    </span>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <StatusBadge value={node} />
+                    {isAlert && <ContractWarning row={row} />}
                   </div>
                 </div>
 
                 {/* 编号 CodeChip + 品牌 Logo + 四态履约徽章 + 电子用印/非标归档 */}
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                  <CodeChip value={row.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                  {renderContractCode(row.code)}
                   {row.brand && <VendorLogo brand={row.brand} size="xs" variant="pill" />}
                   <span
                     className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${
@@ -1872,30 +2028,30 @@ export const SalesContractBoardPage: React.FC<{
                 </div>
 
                 {/* 渠道 + 客户名 + 折扣与异常标签 + 签约金额 */}
-                <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                <div className="mt-2.5 flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     {channelEnabled && row.channelName && (
-                      <div className="truncate text-[11px] font-semibold text-[#1D46B8]">
+                      <div className="break-words text-[11px] font-semibold text-[#1D46B8]">
                         {row.channelName}
                       </div>
                     )}
-                    <div className="truncate text-[12px] font-medium text-slate-600">
+                    <div className="break-words text-[12px] font-medium text-slate-600">
                       {row.customer}
                     </div>
                   </div>
                   <div className="shrink-0 text-right tabular-nums">
-                    <span className="text-[15px] font-bold tracking-tight text-slate-900">
-                      ¥{(amount / 10000).toFixed(1)}万
+                    <span className="text-[15px] font-semibold tracking-tight text-slate-900">
+                      {compactMoney(amount)}
                     </span>
                     {row.overallDiscountPct != null && (
                       <span
-                        className={`ml-1.5 rounded px-1 py-0.5 text-[10px] font-semibold ${
+                        className={`mt-1 block text-center rounded px-1 py-0.5 text-[10px] font-semibold ${
                           row.overallDiscountPct < 70
                             ? 'bg-rose-50 text-[#DC2626]'
                             : 'bg-[#EEF3FF] text-[#1D46B8]'
                         }`}
                       >
-                        {row.overallDiscountPct}%折
+                        折扣 {row.overallDiscountPct}%
                       </span>
                     )}
                   </div>
@@ -1903,7 +2059,7 @@ export const SalesContractBoardPage: React.FC<{
                 {row.isAbnormal && (
                   <div className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-[#BE123C]">
                     <AlertCircle className="h-3 w-3 shrink-0" />
-                    <span className="truncate">{row.abnormalType || '异常合同'}{row.abnormalNote ? ` · ${row.abnormalNote}` : ''}</span>
+                    <span className="line-clamp-2 break-all">{row.abnormalType || '异常合同'}{row.abnormalNote ? ` · ${row.abnormalNote}` : ''}</span>
                   </div>
                 )}
 
@@ -1936,133 +2092,43 @@ export const SalesContractBoardPage: React.FC<{
                   </span>
                 </div>
 
-                {/* 收款 / 开票 / 交付 三项迷你进度条 */}
-                <div className="mt-2.5 grid grid-cols-3 divide-x divide-[#E8EEF5] rounded-lg bg-[#F8FAFC] px-2 py-2">
-                  {financeEnabled ? (
-                    <>
-                      <div className="min-w-0 pr-2">
-                        <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400">
-                          <span>收款</span>
-                          <span className="font-semibold tabular-nums text-slate-600">{recPct}%</span>
+                {financeEnabled ? (
+                  <div className="mt-3 grid grid-cols-2 gap-4">
+                    {[
+                      { label: '收款', value: row.receivedAmount, pct: recPct },
+                      { label: '开票', value: row.invoiceAmount, pct: invPct },
+                    ].map(({ label, value, pct }) => (
+                      <div key={label} className="min-w-0 space-y-1.5 [&>div:last-child]:!flex">
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
+                          <span>{label} {pct}%</span>
+                          <span className="font-semibold tabular-nums text-slate-800">{compactMoney(value || 0)}</span>
                         </div>
-                        <div className="mt-0.5 truncate text-[11.5px] font-bold tabular-nums text-slate-800">
-                          ¥{((row.receivedAmount || 0) / 10000).toFixed(1)}万
-                        </div>
-                        <div className="mt-1 h-[3.5px] w-full overflow-hidden rounded-full bg-[#E2E8F0]">
-                          <div
-                            className={`h-full rounded-full ${
-                              recPct >= 100
-                                ? 'bg-[#0F8A5F]'
-                                : recPct >= 50
-                                ? 'bg-[#2356D8]'
-                                : 'bg-[#D97706]'
-                            }`}
-                            style={{ width: `${recPct}%` }}
-                          />
-                        </div>
+                        <ProgressBar value={pct} showLabel={false} widthClass="w-full" tone={pct >= 100 ? 'emerald' : 'brand'} />
                       </div>
-
-                      <div className="min-w-0 px-2">
-                        <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400">
-                          <span>开票</span>
-                          <span className="font-semibold tabular-nums text-slate-600">{invPct}%</span>
-                        </div>
-                        <div className="mt-0.5 truncate text-[11.5px] font-bold tabular-nums text-slate-800">
-                          ¥{((row.invoiceAmount || 0) / 10000).toFixed(1)}万
-                        </div>
-                        <div className="mt-1 h-[3.5px] w-full overflow-hidden rounded-full bg-[#E2E8F0]">
-                          <div
-                            className={`h-full rounded-full ${
-                              invPct >= 100 ? 'bg-[#0F8A5F]' : 'bg-[#2356D8]'
-                            }`}
-                            style={{ width: `${invPct}%` }}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="min-w-0 pl-2">
-                        <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400">
-                          <span>交付</span>
-                          <span className="font-semibold tabular-nums text-slate-600">
-                            {deliveryPct}%
-                          </span>
-                        </div>
-                        <div className="mt-0.5 truncate text-[11.5px] font-semibold text-slate-800">
-                          {node}
-                        </div>
-                        <div className="mt-1 h-[3.5px] w-full overflow-hidden rounded-full bg-[#E2E8F0]">
-                          <div
-                            className={`h-full rounded-full ${
-                              isDone ? 'bg-[#0F8A5F]' : 'bg-[#0E7490]'
-                            }`}
-                            style={{ width: `${deliveryPct}%` }}
-                          />
-                        </div>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="min-w-0 pr-2">
-                        <div className="text-[10px] text-slate-400">业务性质</div>
-                        <div className="mt-1 truncate text-[11.5px] font-semibold text-slate-800">
-                          {row.businessType || '自产'}
-                        </div>
-                      </div>
-                      <div className="min-w-0 px-2">
-                        <div className="text-[10px] text-slate-400">签约日期</div>
-                        <div className="mt-1 truncate text-[11.5px] font-semibold tabular-nums text-slate-800">
-                          {formatContractDate(row.date, 'iso', '-')}
-                        </div>
-                      </div>
-                      <div className="min-w-0 pl-2">
-                        <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400">
-                          <span>交付</span>
-                          <span className="font-semibold tabular-nums text-slate-600">
-                            {deliveryPct}%
-                          </span>
-                        </div>
-                        <div className="mt-1.5 h-[4px] w-full overflow-hidden rounded-full bg-[#E2E8F0]">
-                          <div
-                            className={`h-full rounded-full ${
-                              isDone ? 'bg-[#0F8A5F]' : 'bg-[#2356D8]'
-                            }`}
-                            style={{ width: `${deliveryPct}%` }}
-                          />
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                    <StatusBadge value={row.businessType || '自产'} />
+                    <span className="tabular-nums">签约 {formatContractDate(row.date, 'iso', '-')}</span>
+                  </div>
+                )}
 
                 {/* 底行：销售负责人 + 快捷操作键（触控热区 >= 36px） */}
                 <div
-                  className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5"
+                  className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <AvatarChip name={row.owner} showName size="sm" />
-                    {erpEnabled &&
-                      (row.erpSynced && row.financeSynced ? (
-                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
-                          <CheckCircle2 className="h-2.5 w-2.5" />
-                          ERP
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={API_MODE === 'remote'}
-                          onClick={() => syncContractToErp(row.id, 'salesContracts')}
-                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-[#B45309] ring-1 ring-amber-200"
-                        >
-                          <RefreshCw className="h-2.5 w-2.5" />
-                          {API_MODE === 'remote' ? '待同步' : '同步'}
-                        </button>
-                      ))}
+                    {erpEnabled && renderSyncState(row)}
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="ml-auto flex shrink-0 items-center gap-1.5">
                     {!financeTab && (
                       <button
                         type="button"
+                        aria-haspopup="dialog"
+                        title={`审核 ${row.code}`}
                         onClick={() => setReviewContract(row)}
                         className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 text-xs font-semibold text-[#B45309] transition hover:bg-amber-100"
                       >
@@ -2072,6 +2138,8 @@ export const SalesContractBoardPage: React.FC<{
                     {!financeTab && (
                       <button
                         type="button"
+                        title={isSigned ? '查看签章合同' : '查看制式合同与用印'}
+                        aria-haspopup="dialog"
                         onClick={() => setPreviewContractId(row.id)}
                         className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#D2DCE9] bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:border-[#93B4FD] hover:text-[#1D46B8] active:bg-[#F3F6FA]"
                       >
@@ -2094,33 +2162,33 @@ export const SalesContractBoardPage: React.FC<{
           })
         )}
 
-        {/* 移动端列表汇总底栏 */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE4F0] bg-white px-3.5 py-2.5 text-xs text-slate-500 tabular-nums">
-          <span>
-            共 <strong className="font-semibold text-slate-900">{filtered.length}</strong> / {contracts.length} 份
-          </span>
-          <div className="flex items-center gap-3">
+        {!listPending && filtered.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE4F0] bg-white px-3.5 py-2.5 text-xs text-slate-500 tabular-nums">
             <span>
-              总额{' '}
-              <strong className="font-semibold text-[#2356D8]">
-                ¥{(metrics.totalSales / 10000).toFixed(1)}万
-              </strong>
+              共 <strong className="font-semibold text-slate-900">{filtered.length}</strong> 份
             </span>
-            <span className="text-slate-300">|</span>
-            <span>
-              {financeEnabled ? '回款率 ' : '已完成 '}
-              <strong className="font-semibold text-[#0F8A5F]">
-                {financeEnabled ? `${metrics.collectionRate}%` : `${metrics.doneCount} 份`}
-              </strong>
-            </span>
+            <div className="flex items-center gap-3">
+              <span>
+                总额{' '}
+                <strong className="font-semibold text-[#2356D8]">
+                  {compactMoney(metrics.totalSales)}
+                </strong>
+              </span>
+              <span className="text-slate-300">|</span>
+              <span>
+                {financeEnabled ? '回款率 ' : '已完成 '}
+                <strong className="font-semibold text-[#0F8A5F]">
+                  {financeEnabled ? `${metrics.collectionRate}%` : `${metrics.doneCount} 份`}
+                </strong>
+              </span>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
-      {/* 平板（768/1024 零裁切优先级分层）与桌面端（>=1280px 完整 7 列） */}
-      <DataTableCard className={boardView === 'orders' || boardView === 'abnormal' ? 'hidden md:block' : 'hidden'}>
+      <DataTableCard className={showingOrders ? 'hidden md:block' : 'hidden'}>
         <div className="overflow-x-auto">
-          <table className="oa-table w-full min-w-0 xl:min-w-[940px] text-xs">
+          <table aria-label="销售合同" aria-busy={listPending} className="oa-table w-full min-w-0 text-xs">
             <thead>
               <tr>
                 <SortableTh
@@ -2130,9 +2198,9 @@ export const SalesContractBoardPage: React.FC<{
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
                   className="pl-3.5 pr-2 xl:pl-4"
                 />
-                <th className="whitespace-nowrap px-2 py-2.5 xl:px-2.5">客户与负责人</th>
+                <th className="whitespace-nowrap px-2 py-2.5 xl:px-2.5">{channelEnabled ? '渠道 / 客户与负责人' : '客户与负责人'}</th>
                 <SortableTh
-                  label={!isDesktop && financeEnabled ? '合同 / 回款' : purchaseEnabled ? '合同 / 采购额' : '合同金额'}
+                  label={!isDesktop ? financeEnabled ? '合同 / 回款' : '合同金额' : purchaseEnabled ? '合同 / 采购额' : '合同金额'}
                   sortKey="amount"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
@@ -2152,62 +2220,58 @@ export const SalesContractBoardPage: React.FC<{
                 <th className="hidden whitespace-nowrap px-2.5 py-2.5 xl:table-cell">
                   {erpEnabled ? 'ERP / 财务' : '业务性质'}
                 </th>
-                <th className="whitespace-nowrap py-2.5 pl-1.5 pr-3.5 text-right xl:pl-2 xl:pr-4">操作</th>
+                <th className="sticky right-0 bg-[#F6F8FB] whitespace-nowrap lg:static lg:bg-transparent py-2.5 pl-1.5 pr-3.5 text-right xl:pl-2 xl:pr-4">操作</th>
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
-                API_MODE === 'remote' && remoteContracts === null ? (
-                  <TableSkeletonRows cols={7} rows={6} />
-                ) : (
-                  <TableEmptyState
-                    colSpan={7}
-                    title="暂无符合条件的销售合同"
-                    onReset={() => {
-                      setTopTab('总览');
-                      setStageNodeFilter('全部');
-                      setBizFilter('全部');
-                      setErpFilter('全部');
-                      setKeyword('');
-                    }}
-                  />
-                )
+              {listPending ? (
+                <TableSkeletonRows cols={isDesktop ? 7 : 5} rows={6} />
+              ) : filtered.length === 0 ? (
+                <TableEmptyState
+                  colSpan={7}
+                  title={emptyTitle}
+                  resetLabel="重置筛选"
+                  onReset={hasFilters ? resetFilters : undefined}
+                />
               ) : (
-                filtered.map((row) => {
+                showingOrders && !isMobile && filtered.map((row) => {
                   const recPct = row.amount
                     ? Math.min(100, Math.round(((row.receivedAmount || 0) / row.amount) * 100))
                     : 0;
-                  const node = row.contractStageNode || '待采购';
+                  const node = row.contractStageNode || (row.status === '已完成' ? '已完成' : '待采购');
                   const isAlert = isAlertContractRow(row);
                   const isSigned = Boolean(sealMap[row.id]);
                   const rowProfile = resolveContractProfile(row);
                   const purchaseVal = row.purchaseAmount;
+                  const money = moneyParts(row.amount || 0);
 
                   return (
                     <tr
                       key={row.id}
-                      onClick={() => openContractDrawer(row, financeTab || 'main')}
-                      className={`oa-row group cursor-pointer ${
-                        isAlert
-                          ? 'oa-row-danger !shadow-[inset_3px_0_0_#DC2626] hover:!shadow-[inset_3px_0_0_#DC2626]'
-                          : ''
-                      }`}
+                      onClick={(event) => {
+                        event.currentTarget.querySelector<HTMLButtonElement>('td button')?.focus({ preventScroll: true });
+                        openContractDrawer(row, financeTab || 'main');
+                      }}
+                      className="oa-row group cursor-pointer focus-within:bg-[#F7F9FC]"
                     >
-                      <td className="max-w-[162px] py-2.5 pl-3 pr-1.5 lg:max-w-[200px] xl:max-w-[276px] xl:pl-4 xl:pr-2">
-                        <div
-                          className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
-                          title={row.title}
-                        >
-                          {row.title}
-                        </div>
-                        <div className="mt-1 flex flex-nowrap items-center gap-1 overflow-hidden">
-                          <CodeChip value={row.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                      <td className="max-w-[166px] py-3 pl-3.5 pr-2 lg:max-w-[208px] xl:max-w-[290px] xl:pl-4 2xl:max-w-[360px]">
+                        <div className="flex min-w-0 items-center gap-2">
                           {row.brand && (
-                            <>
-                              <VendorLogo brand={row.brand} size="xs" className="shrink-0 xl:hidden" />
-                              <VendorLogo brand={row.brand} size="xs" variant="pill" className="hidden shrink-0 xl:inline-flex" />
-                            </>
+                            <span title={row.brand} className="inline-flex shrink-0">
+                              <VendorLogo brand={row.brand} size="xs" showName className="[&>span]:hidden 2xl:[&>span]:inline" />
+                            </span>
                           )}
+                          <button
+                            type="button"
+                            aria-haspopup="dialog"
+                            className="min-w-0 truncate rounded text-left text-[13px] font-semibold text-slate-900 transition-colors group-hover:text-[#2356D8] focus-visible:text-[#2356D8]"
+                            title={row.title}
+                          >
+                            {row.title}
+                          </button>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {renderContractCode(row.code)}
                           <span
                             className={`hidden shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1 xl:inline-flex ${
                               FULFILLMENT_MODE_META[rowProfile.fulfillmentMode].badgeTone
@@ -2253,64 +2317,51 @@ export const SalesContractBoardPage: React.FC<{
                                   : 'bg-[#EEF3FF] text-[#1D46B8]'
                               }`}
                             >
-                              {row.overallDiscountPct}%折
+                              折扣 {row.overallDiscountPct}%
                             </span>
                           )}
-                          {row.isAbnormal && (
-                            <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#BE123C] ring-1 ring-rose-200">
+                          {row.isAbnormal && (!isAlert || row.abnormalType) && (
+                            <span
+                              title={row.abnormalNote}
+                              className="max-w-full truncate rounded-full bg-rose-50 px-1.5 py-0.5 text-[11px] font-medium text-[#BE123C]"
+                            >
                               {row.abnormalType || '异常'}
                             </span>
                           )}
-                          {isAlert && !row.isAbnormal && (
-                            <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309] ring-1 ring-amber-200">
-                              临期
-                            </span>
-                          )}
+                          {isAlert && <ContractWarning row={row} />}
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-1.5 py-2.5 text-right xl:px-2.5">
-                        <AmountCell
-                          value={Number(((row.amount || 0) / 10000).toFixed(1))}
-                          unit="万"
-                          decimals={1}
-                        />
+                        <span title={`¥${(row.amount || 0).toLocaleString('zh-CN')}`}>
+                          <AmountCell
+                            value={Number(money.value)}
+                            unit={money.unit}
+                            decimals={money.value.split('.')[1]?.length ?? 0}
+                            className="text-[13px]"
+                          />
+                        </span>
                         {financeEnabled && (
                           <div className="mt-0.5 text-[10.5px] font-medium tabular-nums text-[#0F8A5F] lg:hidden">
                             已收 {recPct}%
                           </div>
                         )}
                         {purchaseEnabled && (
-                          <div className="mt-0.5 hidden text-[10.5px] tabular-nums text-slate-400 lg:block">
+                          <div className="mt-1 hidden text-[11px] tabular-nums text-slate-500 lg:block">
                             {!row.linkedPurchaseCode && purchaseVal == null ? '未关联采购'
                               : canUnmaskAmount && purchaseVal == null ? '采购金额待确认'
-                              : '采 ' + maskMoneyText(purchaseVal, canUnmaskAmount, 'wan')}
+                              : '采 ' + purchaseAmountLabel(purchaseVal)}
                           </div>
                         )}
                       </td>
                       <td className="whitespace-nowrap px-1.5 py-2.5 xl:px-2.5">
-                        {/* 768/1024 紧凑双行节点+进度，1440 保持原有同排节点+进度条 */}
-                        <div className="flex flex-col gap-1 xl:flex-row xl:items-center xl:gap-1.5">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${
-                                node === '已完成'
-                                  ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
-                                  : 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
-                              }`}
-                            >
-                              {node}
-                            </span>
-                            <span className="text-[10.5px] font-semibold tabular-nums text-slate-500 xl:hidden">
-                              {row.progress || 10}%
-                            </span>
-                          </div>
-                          <div className="hidden xl:block">
-                            <ProgressBar
-                              value={row.progress || 10}
-                              widthClass="w-10"
-                              tone={node === '已完成' ? 'emerald' : 'brand'}
-                            />
-                          </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <StatusBadge value={node} />
+                          <span className="text-[11px] font-semibold tabular-nums text-slate-500 xl:hidden">
+                            {row.progress ?? 10}%
+                          </span>
+                        </div>
+                        <div className="mt-1.5 hidden xl:block">
+                          <ProgressBar value={row.progress ?? 10} widthClass="w-14" tone={node === '已完成' ? 'emerald' : 'brand'} />
                         </div>
                         {erpEnabled && (
                           <div className="mt-1 xl:hidden">
@@ -2328,18 +2379,18 @@ export const SalesContractBoardPage: React.FC<{
                       </td>
                       <td className="hidden whitespace-nowrap px-1.5 py-2.5 lg:table-cell xl:px-2.5">
                         {financeEnabled ? (
-                          <div className="w-[88px] xl:w-[106px]">
-                            <div className="flex items-baseline justify-between gap-1 font-semibold tabular-nums text-slate-800">
-                              <span>¥{((row.receivedAmount || 0) / 10000).toFixed(1)}万</span>
-                              <span className="text-[10.5px] font-normal text-slate-400">
+                          <div className="min-w-[88px] xl:min-w-[106px]">
+                            <div className="flex items-baseline justify-between gap-2 font-semibold tabular-nums text-slate-800">
+                              <span>{compactMoney(row.receivedAmount || 0)}</span>
+                              <span className="text-[11px] font-normal text-slate-500">
                                 {recPct}%
                               </span>
                             </div>
-                            <div className="mt-1">
+                            <div className="mt-1 [&>div]:!flex">
                               <ProgressBar
                                 value={recPct}
                                 showLabel={false}
-                                widthClass="w-[88px] xl:w-[106px]"
+                                widthClass="w-full"
                                 tone={recPct >= 100 ? 'emerald' : recPct >= 50 ? 'brand' : 'amber'}
                               />
                             </div>
@@ -2350,53 +2401,38 @@ export const SalesContractBoardPage: React.FC<{
                           </span>
                         )}
                       </td>
-                      <td
-                        className="hidden whitespace-nowrap px-2.5 py-2.5 xl:table-cell"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {erpEnabled ? (
-                          row.erpSynced && row.financeSynced ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
-                              <CheckCircle2 className="h-3 w-3" />
-                              已同步
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={API_MODE === 'remote'}
-                              onClick={() => syncContractToErp(row.id, 'salesContracts')}
-                              className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309] ring-1 ring-amber-200 transition hover:bg-amber-100"
-                            >
-                              <RefreshCw className="h-3 w-3" />
-                              {API_MODE === 'remote' ? '待同步' : '同步'}
-                            </button>
-                          )
-                        ) : (
-                          <StatusBadge value={row.businessType || '自产'} />
-                        )}
+                      <td className="hidden whitespace-nowrap px-2.5 py-2.5 xl:table-cell">
+                        {erpEnabled ? renderSyncState(row) : <StatusBadge value={row.businessType || '自产'} />}
                       </td>
                       <td
-                        className="whitespace-nowrap py-2.5 pl-1.5 pr-3.5 text-right xl:pl-2 xl:pr-4"
+                        className="sticky right-0 bg-white whitespace-nowrap group-hover:bg-[#F5F8FF] lg:static lg:bg-transparent py-2.5 pl-1.5 pr-3.5 text-right xl:pl-2 xl:pr-4"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center gap-1">
                           {!financeTab && (
                             <button
                               type="button"
+                              aria-haspopup="dialog"
+                              title={`审核 ${row.code}`}
                               onClick={() => setReviewContract(row)}
-                              className="rounded-full px-2 py-1 text-[11px] font-medium text-[#1D46B8] transition hover:bg-[#EEF3FF] active:scale-[0.98] xl:px-2.5"
+                              className="min-h-8 rounded-lg px-2 text-xs font-medium text-[#1D46B8] transition hover:bg-[#EEF3FF] active:scale-[0.98] xl:px-2.5"
                             >
                               审核
                             </button>
                           )}
-                          {!financeTab && <button
-                            type="button"
-                            onClick={() => setPreviewContractId(row.id)}
-                            className="rounded-full px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-[#EDF2F7] hover:text-[#2356D8] active:scale-[0.98] xl:px-2.5"
-                          >
-                            制式
-                          </button>}
-                          <ActionPill onClick={() => openContractDrawer(row, financeTab || 'main')}>
+                          {!financeTab && (
+                            <button
+                              type="button"
+                              aria-haspopup="dialog"
+                              title={isSigned ? '查看签章合同' : '查看制式合同与用印'}
+                              onClick={() => setPreviewContractId(row.id)}
+                              className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-slate-600 transition-colors hover:bg-[#EEF3FF] hover:text-[#2356D8]"
+                            >
+                              <FileCheck2 className="hidden h-3.5 w-3.5 xl:block" />
+                              制式
+                            </button>
+                          )}
+                          <ActionPill title={`${action} · ${row.title}`} className="min-h-8" onClick={() => openContractDrawer(row, financeTab || 'main')}>
                             {action}
                           </ActionPill>
                         </div>
@@ -2408,19 +2444,21 @@ export const SalesContractBoardPage: React.FC<{
             </tbody>
           </table>
         </div>
-        <TableFooter
-          total={contracts.length}
-          filteredTotal={filtered.length}
-          summaryMetrics={[
-            { label: '合同总额', value: `¥${(metrics.totalSales / 10000).toFixed(1)}万`, tone: 'brand' },
-            ...(financeEnabled
-              ? [{ label: '回款率', value: `${metrics.collectionRate}%`, tone: 'emerald' as const }]
-              : [{ label: '已完成', value: `${metrics.doneCount} 份`, tone: 'emerald' as const }]),
-          ]}
-        />
+        {!listPending && filtered.length > 0 && (
+          <TableFooter
+            total={tabCounts.all}
+            filteredTotal={filtered.length}
+            summaryMetrics={[
+              { label: '合同总额', value: compactMoney(metrics.totalSales), tone: 'brand' },
+              ...(financeEnabled
+                ? [{ label: '回款率', value: `${metrics.collectionRate}%`, tone: 'emerald' as const }]
+                : [{ label: '已完成', value: `${metrics.doneCount} 份`, tone: 'emerald' as const }]),
+            ]}
+          />
+        )}
       </DataTableCard>
 
-      {/* 销售合同 9 联全周期履约抽屉（按 FeatureKey 动态裁剪） */}
+      {/* 销售合同履约抽屉 */}
       <Drawer
         open={Boolean(activeContract)}
         onClose={() => setActiveId(null)}
@@ -2440,21 +2478,26 @@ export const SalesContractBoardPage: React.FC<{
             <div className="flex items-center gap-1">
               <button
                 type="button"
+                aria-label="审核 / 驳回"
+                aria-haspopup="dialog"
                 onClick={() => setReviewContract(activeContract)}
-                className="oa-btn-ghost h-7 px-2 text-[11px] font-semibold text-[#1D46B8] sm:px-2.5 sm:text-[11.5px]"
+                className="oa-btn-ghost min-h-8 px-2 text-xs text-[#2356D8] sm:px-2.5"
               >
-                <ShieldCheck className="h-3.5 w-3.5 text-[#2356D8]" />
-                <span>审核 / 驳回</span>
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span className="sm:hidden">审核</span>
+                <span className="hidden sm:inline">审核 / 驳回</span>
               </button>
               <button
                 type="button"
+                aria-haspopup="dialog"
+                aria-label={activeSeal ? '查看签章合同' : '查看制式合同与用印'}
                 onClick={() => setPreviewContractId(activeContract.id)}
-                className="oa-btn-ghost h-7 px-1.5 text-[11px] sm:px-2.5 sm:text-[11.5px]"
+                className="oa-btn-ghost min-h-8 px-2 text-xs sm:px-2.5"
               >
                 <FileCheck2 className="h-3.5 w-3.5 text-[#2356D8]" />
-                <span className="sm:hidden">{activeSeal ? '用印' : '签章'}</span>
+                <span className="sm:hidden">{activeSeal ? '签章' : '制式'}</span>
                 <span className="hidden sm:inline">
-                  {activeSeal ? '查看签章合同' : '制式合同/用印'}
+                  {activeSeal ? '查看签章合同' : '制式合同与用印'}
                 </span>
               </button>
               {erpEnabled && API_MODE !== 'remote' && (
@@ -2480,14 +2523,17 @@ export const SalesContractBoardPage: React.FC<{
             const curNode = activeContract.contractStageNode || '待审批';
             const isCompleted = curNode === '已完成' || activeContract.status === '已完成';
             const urgeKey = `${activeContract.id}:${curNode}`;
+            const sending = urging[urgeKey];
+            const canPurchase = purchaseEnabled && canUnmaskAmount && approved && !isCompleted;
+            if (API_MODE === 'remote' && !canPurchase && !nextStage) return null;
             return (
-              <div className="flex w-full flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
-                <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
-                  {purchaseEnabled && canUnmaskAmount && approved && !isCompleted && (
+              <div className="flex w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                <div className="flex flex-wrap items-center gap-2">
+                  {canPurchase && (
                     <button
                       type="button"
                       onClick={() => launchContractWorkflow('wf_purchase_contract', activeContract)}
-                      className="oa-btn-ghost min-h-[34px] justify-center text-xs sm:min-h-0"
+                      className="oa-btn-ghost min-h-9 flex-1 justify-center text-xs sm:flex-none"
                     >
                       <ShoppingCart className="h-3.5 w-3.5" />
                       下发采购
@@ -2496,17 +2542,19 @@ export const SalesContractBoardPage: React.FC<{
                   {nextStage && (
                     <button
                       type="button"
-                      onClick={() =>
-                        handleUrgeNode(activeContract, curNode, activeContract.owner)
-                      }
-                      className="oa-btn-ghost min-h-[34px] justify-center text-xs sm:min-h-0"
+                      disabled={sending}
+                      aria-busy={sending}
+                      onClick={() => handleUrgeNode(activeContract, curNode, activeContract.owner)}
+                      className="oa-btn-ghost min-h-9 flex-1 justify-center text-xs sm:flex-none"
                     >
-                      <BellRing className="h-3.5 w-3.5 text-[#2356D8]" />
-                      {urgedMap[urgeKey] ? `已催办 ${urgedMap[urgeKey]}` : `催办「${curNode}」`}
+                      {sending
+                        ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
+                        : <BellRing className="h-3.5 w-3.5 text-[#2356D8]" />}
+                      {sending ? '发送中' : urgedMap[urgeKey] ? `已催办 ${urgedMap[urgeKey]}` : `催办${curNode}`}
                     </button>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className={API_MODE === 'remote' ? 'hidden sm:block' : 'flex items-center gap-2'}>
                   {API_MODE === 'remote' ? <StatusBadge value={curNode} /> : nextStage ? (
                     <button
                       type="button"
@@ -2532,7 +2580,7 @@ export const SalesContractBoardPage: React.FC<{
           const recPct = activeContract.amount
             ? Math.min(100, Math.round((activeReceived / activeContract.amount) * 100))
             : 0;
-          const gaugeValue = financeEnabled ? recPct : activeContract.progress || 10;
+            const gaugeValue = financeEnabled ? recPct : activeContract.progress ?? 10;
           const gaugeLabel = financeEnabled ? '回款' : '履约';
           const execRecords = activeContract.contractExecRecords || [];
           const inboundList = mergeExecRecords(
@@ -2580,11 +2628,10 @@ export const SalesContractBoardPage: React.FC<{
           };
 
           return (
-            <div className="space-y-3 text-xs sm:space-y-4">
-              {/* 顶部单层清爽履约总览卡（概览指标 + 7 节点进度轨 + 履约清单，零套盒） */}
-              <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-                <div className="flex flex-col gap-2.5 px-3.5 py-2.5 sm:flex-row sm:items-center sm:gap-4 sm:px-5 sm:py-4">
-                  <div className="flex shrink-0 items-center gap-3 sm:gap-3.5 sm:pr-5">
+            <div ref={drawerContentRef} className="space-y-3 text-xs sm:space-y-4 [&_button:focus-visible]:outline-[#2356D8]">
+              <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-sm">
+                <div className="flex flex-col gap-3 px-3.5 py-3 sm:px-5 sm:py-4 md:flex-row md:items-center md:gap-4">
+                  <div className="flex min-w-0 items-center gap-3 md:w-[38%] md:shrink-0">
                     <RingGauge
                       value={gaugeValue}
                       size={isMobile ? 48 : 64}
@@ -2593,8 +2640,8 @@ export const SalesContractBoardPage: React.FC<{
                       subLabel={gaugeLabel}
                     />
                     <div className="min-w-0">
-                      <div className="text-[11px] font-medium text-slate-400">合同含税总额</div>
-                      <div className="mt-0.5 text-[15px] font-bold tabular-nums text-slate-900 sm:text-base">
+                      <div className="text-[11px] font-medium text-slate-500">合同含税总额</div>
+                      <div className="mt-0.5 break-all text-[15px] font-semibold tabular-nums text-slate-900 sm:text-base">
                         ¥{(activeContract.amount || 0).toLocaleString('zh-CN')}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -2618,10 +2665,11 @@ export const SalesContractBoardPage: React.FC<{
                         ) : (
                           <button
                             type="button"
+                            aria-haspopup="dialog"
                             onClick={() => setPreviewContractId(activeContract.id)}
-                            className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#DCE7FE]"
+                            className="inline-flex min-h-7 items-center gap-1 rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#DCE7FE]"
                           >
-                            待电子用印
+                            {activeProfile.contractTemplateMode === 'party_a_custom' ? '查看制式合同' : '待电子用印'}
                           </button>
                         )}
                         {erpEnabled && (
@@ -2639,7 +2687,7 @@ export const SalesContractBoardPage: React.FC<{
                     </div>
                   </div>
 
-                  <div className="grid flex-1 grid-cols-2 gap-x-4 gap-y-2 border-t border-[#EDF2F7] pt-2.5 sm:grid-cols-4 sm:gap-x-5 sm:gap-y-3 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
+                  <div className="grid min-w-0 flex-1 grid-cols-2 gap-x-4 gap-y-3 border-t border-[#EDF2F7] pt-3 sm:grid-cols-4 md:grid-cols-2 md:border-l md:border-t-0 md:pl-5 md:pt-0">
                     {(financeEnabled
                       ? [
                           {
@@ -2651,7 +2699,7 @@ export const SalesContractBoardPage: React.FC<{
                             ),
                           },
                           {
-                            label: '待收尾款',
+                            label: '待收金额',
                             value: (
                               <span
                                 className={`text-[13px] font-bold tabular-nums ${
@@ -2700,8 +2748,8 @@ export const SalesContractBoardPage: React.FC<{
                         ]
                     ).map((it) => (
                       <div key={it.label} className="min-w-0">
-                        <div className="text-[11px] font-medium text-slate-400">{it.label}</div>
-                        <div className="mt-1 text-xs font-semibold text-slate-900">{it.value}</div>
+                        <div className="text-[11px] font-medium text-slate-500">{it.label}</div>
+                        <div className="mt-1 break-words text-xs font-semibold text-slate-900">{it.value}</div>
                       </div>
                     ))}
                   </div>
@@ -2727,118 +2775,129 @@ export const SalesContractBoardPage: React.FC<{
                   />
                 </div>
 
-                {/* 已做 / 未做节点清单与一键催办（手机端默认单行紧凑折叠，释放 ~130px 业务视口；平板/桌面常显） */}
-                {activeChecklist.length > 0 && (() => {
+                {detailError ? (
+                  <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] px-4 py-2 text-slate-700">
+                    <span className="inline-flex items-center gap-2">
+                      <AlertCircle className="h-4 w-4 text-[#DC2626]" />
+                      履约明细加载失败
+                    </span>
+                    <button type="button" onClick={() => setReloadSeq((n) => n + 1)} className="oa-btn-subtle min-h-8">
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      重试
+                    </button>
+                  </div>
+                ) : detailLoading && !remoteFulfillment ? (
+                  <div role="status" className="flex min-h-10 items-center gap-2 border-t border-[#EDF2F7] px-4 text-slate-500">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
+                    正在加载履约明细
+                  </div>
+                ) : activeChecklist.length > 0 && (() => {
                   const doneCount = activeChecklist.filter((c) => c.done).length;
                   return (
-                    <div className="border-t border-[#EDF2F7] bg-[#FAFBFD]">
+                    <div className="border-t border-[#EDF2F7]">
                       <button
                         type="button"
-                        onClick={() => setMobileChecklistOpen((v) => !v)}
-                        aria-expanded={mobileChecklistOpen}
-                        className="flex min-h-[36px] w-full items-center justify-between px-3.5 py-2 text-left text-[11.5px] sm:hidden"
+                        onClick={() => setChecklistOpen((v) => !v)}
+                        aria-expanded={checklistOpen}
+                        aria-controls={`${boardId}-checklist`}
+                        className="flex min-h-10 w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs transition-colors hover:bg-[#F7F9FC] focus-visible:-outline-offset-2 sm:px-5"
                       >
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-                          <CheckCircle2 className="h-3.5 w-3.5 text-[#0F8A5F]" />
-                          <span>履约动作清单</span>
-                          <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-[#1D46B8]">
-                            {doneCount}/{activeChecklist.length}
-                          </span>
+                        <span className="inline-flex items-center gap-2 font-semibold text-slate-700">
+                          <CheckCircle2 className={`h-4 w-4 ${doneCount === activeChecklist.length ? 'text-[#0F8A5F]' : 'text-[#2356D8]'}`} />
+                          履约清单
+                          <span className="font-medium tabular-nums text-slate-500">{doneCount}/{activeChecklist.length}</span>
                         </span>
-                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
-                          <span>{mobileChecklistOpen ? '收起' : '展开催办'}</span>
-                          <ChevronDown
-                            className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                              mobileChecklistOpen ? 'rotate-180' : ''
-                            }`}
-                          />
+                        <span className="inline-flex items-center gap-1 text-slate-500">
+                          {checklistOpen ? '收起' : '展开'}
+                          <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 motion-reduce:transition-none ${checklistOpen ? 'rotate-180' : ''}`} />
                         </span>
                       </button>
-
-                      <div
-                        className={`${
-                          mobileChecklistOpen ? 'block border-t border-[#EDF2F7]' : 'hidden'
-                        } px-3.5 py-2.5 sm:block sm:border-t-0 sm:px-5 sm:py-3`}
-                      >
-                        <div
-                          className="grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-3 sm:gap-x-6"
-                          style={{
-                            gridTemplateColumns:
-                              activeChecklist.length >= 4
-                                ? undefined
-                                : `repeat(${Math.min(activeChecklist.length, isMobile ? 2 : activeChecklist.length)}, minmax(0, 1fr))`,
-                          }}
-                        >
-                          {activeChecklist.map((act) => {
-                            const urgeKey = `${activeContract.id}:${act.label}`;
-                            const urgedTime = urgedMap[urgeKey];
-                            return (
-                              <div
-                                key={act.key}
-                                className="flex items-center justify-between gap-2 py-0.5 text-[11.5px]"
-                              >
-                                <span
-                                  className={`inline-flex min-w-0 items-center gap-1.5 font-semibold ${
-                                    act.done ? 'text-[#0F8A5F]' : 'text-slate-700'
-                                  }`}
-                                >
-                                  {act.done ? (
-                                    <Check className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
-                                  ) : (
-                                    <Circle className="h-3.5 w-3.5 shrink-0 text-slate-300" />
-                                  )}
-                                  <span className="truncate">{act.label}</span>
-                                </span>
-                                {act.done ? (
-                                  <span className="shrink-0 rounded-md bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F]">
-                                    已做
-                                  </span>
-                                ) : urgedTime ? (
-                                  <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
-                                    已催 {urgedTime}
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUrgeNode(activeContract, act.label, act.owner)}
-                                    className="min-h-[28px] shrink-0 rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#2356D8] transition hover:bg-[#DCE7FE] sm:min-h-0"
+                      <AnimatePresence initial={false}>
+                        {checklistOpen && (
+                          <motion.div
+                            id={`${boardId}-checklist`}
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: 'auto' }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={disclosureTransition}
+                            className="overflow-hidden"
+                          >
+                            <div className="grid grid-cols-1 gap-x-6 gap-y-1 border-t border-[#EDF2F7] px-3.5 py-2 sm:grid-cols-2 sm:px-5 md:grid-cols-3">
+                              {activeChecklist.map((act) => {
+                                const urgeKey = `${activeContract.id}:${act.label}`;
+                                const urgedTime = urgedMap[urgeKey];
+                                return (
+                                  <div
+                                    key={act.key}
+                                    className="flex items-center justify-between gap-2 py-0.5 text-[11.5px]"
                                   >
-                                    催办
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
+                                    <span
+                                      className={`inline-flex min-w-0 items-center gap-1.5 font-semibold ${
+                                        act.done ? 'text-[#0F8A5F]' : 'text-slate-700'
+                                      }`}
+                                    >
+                                      {act.done ? (
+                                        <Check className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
+                                      ) : (
+                                        <Circle className="h-3.5 w-3.5 shrink-0 text-slate-300" />
+                                      )}
+                                      <span className="truncate">{act.label}</span>
+                                    </span>
+                                    {act.done ? (
+                                      <span className="shrink-0 rounded-md bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F]">
+                                        已完成
+                                      </span>
+                                    ) : urgedTime ? (
+                                      <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
+                                        已催 {urgedTime}
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        aria-label={`催办${act.label}`}
+                                        disabled={urging[urgeKey]}
+                                        aria-busy={urging[urgeKey]}
+                                        onClick={() => handleUrgeNode(activeContract, act.label, act.owner)}
+                                        className="min-h-8 shrink-0 rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#2356D8] transition hover:bg-[#DCE7FE] disabled:opacity-60"
+                                      >
+                                        {urging[urgeKey] ? '发送中' : '催办'}
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
                     </div>
                   );
                 })()}
               </div>
 
-              {/* 动态裁剪后的 9 页签履约工作台（手机端单行横滑聚焦+双侧渐隐遮罩，平板/桌面完整平铺） */}
               <DrawerSection noPadding>
-                <div className="relative border-b border-[#EDF2F7] bg-[#F8FAFD]">
-                  <div className="flex flex-nowrap items-center gap-1 overflow-x-auto px-3 py-2 pr-8 scroll-smooth no-scrollbar sm:flex-wrap sm:overflow-visible sm:px-4">
-                    {detailTabs.map((t) => {
+                <div className="border-b border-[#EDF2F7] bg-[#F7F9FC]">
+                  <div role="group" aria-label="履约明细" className="flex flex-nowrap items-center gap-1 overflow-x-auto p-2">
+                    {detailTabs.map((t, index) => {
                       const cnt = tabBadgeCount(t.id);
                       const active = detailTab === t.id;
                       return (
                         <button
                           key={t.id}
-                          ref={(el) => {
-                            if (active) activeTabBtnRef.current = el;
-                          }}
+                          ref={active ? activeTabBtnRef : undefined}
                           type="button"
+                          aria-pressed={active}
+                          aria-controls={`${boardId}-detail`}
+                          onKeyDown={(event) => onDetailTabKeyDown(event, index)}
                           onClick={() => setDetailTab(t.id)}
-                          className={`relative inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] sm:min-h-0 sm:px-3 ${
+                          className={`relative inline-flex min-h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 sm:min-h-8 ${
                             active ? 'text-white' : 'text-slate-600 hover:bg-white hover:text-[#1D46B8]'
                           }`}
                         >
                           {active && (
                             <motion.span
-                              layoutId="sc-drawer-tab"
-                              transition={{ duration: 0.2, ease: EASE_OUT }}
+                              layoutId={`${boardId}-detail-tab`}
+                              transition={disclosureTransition}
                               className="absolute inset-0 rounded-lg bg-[#2356D8] shadow-sm"
                             />
                           )}
@@ -2860,30 +2919,30 @@ export const SalesContractBoardPage: React.FC<{
                       );
                     })}
                   </div>
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 left-0 w-3 bg-gradient-to-r from-[#F8FAFD] to-transparent sm:hidden"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[#F8FAFD] via-[#F8FAFD]/90 to-transparent sm:hidden"
-                  />
                 </div>
 
-                <div className="p-3.5 sm:p-5">
-                  <AnimatePresence mode="wait">
-                    <motion.div
+                <div id={`${boardId}-detail`} aria-busy={detailLoading} className="p-3.5 sm:p-5">
+                  {!approved && ['payment', 'invoice', 'return', 'inbound', 'outbound', 'purchase'].includes(detailTab) && (
+                    <div className="mb-3 flex items-center gap-1.5 text-xs font-medium text-[#B45309]">
+                      <Lock className="h-3.5 w-3.5" />
+                      合同审批通过后可办理
+                    </div>
+                  )}
+                  <AnimatePresence initial={false} mode="wait">
+                    {unavailableDetail && detailTab !== 'main' ? (
+                      detailLoading ? <div key="loading" className="oa-skeleton h-24 rounded-lg" /> : null
+                    ) : <motion.div
                       key={detailTab}
-                      initial={{ opacity: 0, y: 6 }}
+                      initial={{ opacity: 0, y: reduceMotion ? 0 : 4 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -6 }}
-                      transition={{ duration: 0.2, ease: EASE_OUT }}
+                      exit={{ opacity: 0, y: reduceMotion ? 0 : -4 }}
+                      transition={{ duration: reduceMotion ? 0 : 0.12, ease: EASE_OUT }}
                     >
                       {detailTab === 'main' && (
                         <div className="space-y-4">
                           {/* 客户与品牌、综合折扣概览条 */}
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE4F0] bg-[#F8FAFD] px-3.5 py-2.5 text-xs">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-3 text-xs">
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5 break-words">
                               {channelEnabled && (
                                 <>
                                   <span className="rounded bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
@@ -2935,12 +2994,7 @@ export const SalesContractBoardPage: React.FC<{
                             {[
                               {
                                 label: '合同编号',
-                                value: (
-                                  <CodeChip
-                                    value={activeContract.code}
-                                    onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
-                                  />
-                                ),
+                                value: renderContractCode(activeContract.code),
                               },
                               {
                                 label: '关联价格审批',
@@ -3073,8 +3127,8 @@ export const SalesContractBoardPage: React.FC<{
                               <div className="mb-2 text-[11.5px] font-semibold text-slate-700">
                                 合同产品明细（{(activeContract.productItems || []).length} 项）
                               </div>
-                              <div className="overflow-x-auto rounded-lg border border-[#E2E8F0]">
-                                <table className="oa-table w-full text-xs">
+                              <div tabIndex={0} role="region" aria-label="合同产品明细" className="overflow-x-auto focus-visible:outline-[#2356D8]">
+                                <table className="oa-table w-full min-w-[540px] text-xs">
                                   <thead>
                                     <tr>
                                       <th className="py-2 pl-3 pr-2">产品线</th>
@@ -3178,7 +3232,7 @@ export const SalesContractBoardPage: React.FC<{
                               </span>
                               <div className="font-semibold text-slate-700">采购底价与毛利已隐藏</div>
                               <div className="text-[11.5px] text-slate-400 tabular-nums">
-                                当前合同含税销售额 ¥{(activeContract.amount || 0).toLocaleString('zh-CN')} · 价格审批已通过
+                                当前合同含税销售额 ¥{(activeContract.amount || 0).toLocaleString('zh-CN')}
                               </div>
                             </div>
                           )}
@@ -3246,6 +3300,7 @@ export const SalesContractBoardPage: React.FC<{
                                 <div className="flex items-center gap-1.5">
                                   <button
                                     type="button"
+                                    disabled={!approved || submittingPay}
                                     onClick={() =>
                                       setPayAmount(
                                         String(
@@ -3256,14 +3311,15 @@ export const SalesContractBoardPage: React.FC<{
                                         )
                                       )
                                     }
-                                    className="min-h-[28px] rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-medium text-[#1D46B8] hover:bg-[#DCE7FE] sm:min-h-0"
+                                    className="min-h-8 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-medium text-[#1D46B8] hover:bg-[#DCE7FE] disabled:opacity-50"
                                   >
                                     30% 节点款
                                   </button>
                                   <button
                                     type="button"
+                                    disabled={!approved || submittingPay}
                                     onClick={() => setPayAmount(String(activeRemaining))}
-                                    className="min-h-[28px] rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-[#0F8A5F] hover:bg-emerald-100 sm:min-h-0"
+                                    className="min-h-8 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-[#0F8A5F] hover:bg-emerald-100 disabled:opacity-50"
                                   >
                                     全额结清
                                   </button>
@@ -3274,7 +3330,14 @@ export const SalesContractBoardPage: React.FC<{
                                 <input
                                   ref={payInputRef}
                                   type="number"
+                                  aria-label="核销金额（元）"
+                                  aria-invalid={Boolean(payValidation && !payValidation.ok)}
+                                  aria-describedby={payValidation && !payValidation.ok ? `${boardId}-pay-error` : undefined}
+                                  disabled={!approved || submittingPay}
+                                  inputMode="decimal"
+                                  step="0.01"
                                   min={0}
+                                  max={activeRemaining}
                                   value={payAmount}
                                   onChange={(e) => setPayAmount(e.target.value)}
                                   placeholder={`最高可核销 ¥${activeRemaining.toLocaleString('zh-CN')}`}
@@ -3285,12 +3348,16 @@ export const SalesContractBoardPage: React.FC<{
                                   }`}
                                 />
                                 <input
+                                  aria-label="银行回单流水号"
+                                  disabled={!approved || submittingPay}
                                   value={payBankNo}
                                   onChange={(e) => setPayBankNo(e.target.value)}
                                   placeholder="银行回单流水号"
                                   className="oa-input h-9 py-1 font-mono text-[13px] sm:col-span-3 sm:h-8 sm:text-xs"
                                 />
                                 <input
+                                  aria-label="核销备注"
+                                  disabled={!approved || submittingPay}
                                   value={payRemark}
                                   onChange={(e) => setPayRemark(e.target.value)}
                                   placeholder="核销备注"
@@ -3304,16 +3371,17 @@ export const SalesContractBoardPage: React.FC<{
                                     Boolean(payValidation && !payValidation.ok)
                                   }
                                   onClick={handleSubmitReceipt}
-                                  className="oa-btn-brand h-9 justify-center active:scale-[0.98] sm:col-span-2 sm:h-8"
+                                  aria-busy={submittingPay}
+                                  className="oa-btn-brand h-9 justify-center px-2 text-xs active:scale-[0.98] sm:col-span-2 sm:h-8"
                                 >
-                                  {submittingPay && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                                  <span>{submittingPay ? '提交中...' : '确认核销'}</span>
+                                  {submittingPay && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
+                                  <span>{submittingPay ? '核销中' : '确认核销'}</span>
                                 </button>
                               </div>
 
                               {/* 超额实时拦截警示条 */}
                               {payValidation && !payValidation.ok && (
-                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
+                                <div role="alert" id={`${boardId}-pay-error`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
                                   <span className="inline-flex items-center gap-1.5">
                                     <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                                     {payValidation.message}
@@ -3333,7 +3401,7 @@ export const SalesContractBoardPage: React.FC<{
                           ) : (
                             <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3.5 py-2.5 font-medium text-[#0F8A5F]">
                               <CheckCircle2 className="h-4 w-4" />
-                              本合同已完成 100% 收款核销。
+                              已全额核销
                             </div>
                           )}
 
@@ -3384,16 +3452,16 @@ export const SalesContractBoardPage: React.FC<{
                             !(activeContract.contractStageNode === '已完成' || activeContract.status === '已完成') && (
                               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-2.5">
                                 <span className="text-[11.5px] font-semibold text-slate-700">
-                                  背靠背关联采购单（{orders.length}）
+                                  关联采购单（{orders.length}）
                                 </span>
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                   <button
                                     type="button"
                                     onClick={() => setSplitModalOpen(true)}
                                     className="oa-btn-brand h-8 px-3 text-xs"
                                   >
                                     <Layers className="h-3.5 w-3.5" />
-                                    1 销拆 N 采
+                                    拆分采购
                                   </button>
                                   <button
                                     type="button"
@@ -3479,8 +3547,8 @@ export const SalesContractBoardPage: React.FC<{
                             <div className="flex flex-col items-center justify-center gap-2.5 py-7 text-center text-slate-500">
                               <div>
                                 {activeProfile.fulfillmentMode === 'pure_service'
-                                  ? '纯自研技服合同，无需上游外采'
-                                  : '尚未关联上游采购订单'}
+                                  ? '本合同无需采购'
+                                  : '暂无关联采购单'}
                               </div>
                             </div>
                           )}
@@ -3496,6 +3564,12 @@ export const SalesContractBoardPage: React.FC<{
                               value={activeChecklist.find(item => item.key === 'inbound')?.done ? '已完成' : '进行中'}
                             />
                           </div>
+                          {approved && API_MODE === 'remote' && !selectedOrder && (
+                            <div role="status" className="flex items-center gap-1.5 text-slate-600">
+                              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                              {eligibleOrders.length ? '请先选择采购订单' : '暂无待入库的采购订单'}
+                            </div>
+                          )}
                           <SnBarcodeScannerInput
                             contractId={activeContract.id}
                             value={inboundSns}
@@ -3508,6 +3582,7 @@ export const SalesContractBoardPage: React.FC<{
                             <div className="sm:col-span-4">
                               <Select
                                 aria-label="入库仓库"
+                                disabled={!approved || submittingExec}
                                 size="small"
                                 className="oa-antd-select-xs w-full"
                                 value={inboundWarehouse}
@@ -3516,6 +3591,8 @@ export const SalesContractBoardPage: React.FC<{
                               />
                             </div>
                             <input
+                              aria-label="验货备注"
+                              disabled={!approved || submittingExec}
                               value={execRemarkInput}
                               onChange={(e) => setExecRemarkInput(e.target.value)}
                               placeholder="验货备注"
@@ -3525,14 +3602,15 @@ export const SalesContractBoardPage: React.FC<{
                               type="button"
                               disabled={!approved || submittingExec || inboundSns.length === 0 || (API_MODE === 'remote' && !selectedOrder)}
                               onClick={handleSubmitInbound}
-                              className="oa-btn-brand h-10 justify-center active:scale-[0.98] sm:col-span-2 sm:h-8"
+                              aria-busy={submittingExec}
+                              className="oa-btn-brand h-10 justify-center px-2 text-xs active:scale-[0.98] sm:col-span-2 sm:h-8"
                             >
                               {submittingExec ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                               ) : (
                                 <PackageCheck className="h-3.5 w-3.5" />
                               )}
-                              <span>登记入库</span>
+                              <span>{submittingExec ? '登记中' : '登记入库'}</span>
                             </button>
                           </div>
 
@@ -3641,7 +3719,14 @@ export const SalesContractBoardPage: React.FC<{
                               <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                                 <input
                                   type="number"
+                                  aria-label="销项开票金额（元）"
+                                  aria-invalid={Boolean(invoiceValidation && !invoiceValidation.ok)}
+                                  aria-describedby={invoiceValidation && !invoiceValidation.ok ? `${boardId}-invoice-error` : undefined}
+                                  disabled={!approved || saving}
+                                  inputMode="decimal"
+                                  step="0.01"
                                   min={0}
+                                  max={activeRemainInvoice}
                                   value={invoiceAmountInput}
                                   onChange={(e) => setInvoiceAmountInput(e.target.value)}
                                   placeholder={`最高可开 ¥${activeRemainInvoice.toLocaleString('zh-CN')}`}
@@ -3654,6 +3739,7 @@ export const SalesContractBoardPage: React.FC<{
                                 <div className="sm:col-span-3">
                                   <Select
                                     aria-label="发票类型"
+                                    disabled={!approved || saving}
                                     size="small"
                                     popupMatchSelectWidth={false}
                                     className="oa-antd-select-xs w-full"
@@ -3666,6 +3752,8 @@ export const SalesContractBoardPage: React.FC<{
                                   />
                                 </div>
                                 <input
+                                  aria-label="发票号码"
+                                  disabled={!approved || saving}
                                   value={invoiceNo}
                                   onChange={(e) => setInvoiceNo(e.target.value)}
                                   placeholder="发票号码"
@@ -3678,12 +3766,15 @@ export const SalesContractBoardPage: React.FC<{
                                     Boolean(invoiceValidation && !invoiceValidation.ok)
                                   }
                                   onClick={handleSubmitInvoice}
-                                  className="oa-btn-brand h-10 justify-center active:scale-[0.98] sm:col-span-2 sm:h-8"
+                                  aria-busy={saving}
+                                  className="oa-btn-brand h-10 justify-center px-2 text-xs active:scale-[0.98] sm:col-span-2 sm:h-8"
                                 >
-                                  {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                                  <span>登记开票</span>
+                                  {saving && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
+                                  <span>{saving ? '登记中' : '登记开票'}</span>
                                 </button>
                                 <input
+                                  aria-label="开票备注"
+                                  disabled={!approved || saving}
                                   value={invoiceRemarkInput}
                                   onChange={(e) => setInvoiceRemarkInput(e.target.value)}
                                   placeholder="开票备注"
@@ -3693,7 +3784,7 @@ export const SalesContractBoardPage: React.FC<{
 
                               {/* 开票超额实时校验拦截 */}
                               {invoiceValidation && !invoiceValidation.ok && (
-                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
+                                <div role="alert" id={`${boardId}-invoice-error`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
                                   <span className="inline-flex items-center gap-1.5">
                                     <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                                     {invoiceValidation.message}
@@ -3715,7 +3806,7 @@ export const SalesContractBoardPage: React.FC<{
                           ) : (
                             <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3.5 py-2.5 font-medium text-[#0F8A5F]">
                               <CheckCircle2 className="h-4 w-4" />
-                              本合同已完成 100% 销项开票。
+                              已全额开票
                             </div>
                           )}
 
@@ -3757,6 +3848,8 @@ export const SalesContractBoardPage: React.FC<{
                         <div className="space-y-3.5">
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                             <input
+                              aria-label="退货产品名称"
+                              disabled={!approved || saving}
                               value={returnProductInput}
                               onChange={(e) => setReturnProductInput(e.target.value)}
                               placeholder={
@@ -3767,6 +3860,8 @@ export const SalesContractBoardPage: React.FC<{
                             <input
                               type="number"
                               min={1}
+                              aria-label="退货数量"
+                              disabled={!approved || saving}
                               value={returnQtyInput}
                               onChange={(e) => setReturnQtyInput(e.target.value)}
                               placeholder="数量"
@@ -3774,23 +3869,34 @@ export const SalesContractBoardPage: React.FC<{
                             />
                             <input
                               type="number"
+                              aria-label="退款金额（元）"
+                              aria-invalid={invalidReturn}
+                              aria-describedby={invalidReturn ? `${boardId}-return-error` : undefined}
+                              disabled={!approved || saving}
+                              inputMode="decimal"
+                              step="0.01"
                               min={0}
+                              max={activeContract.amount}
                               value={returnAmountInput}
                               onChange={(e) => setReturnAmountInput(e.target.value)}
                               placeholder="退款金额（元）"
                               className={`oa-input h-9 py-1 text-xs tabular-nums sm:col-span-3 sm:h-8 ${
-                                returnExceedsTotal
+                                invalidReturn
                                   ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-[#DC2626]/15'
                                   : ''
                               }`}
                             />
                             <input
+                              aria-label="退回 SN 码"
+                              disabled={!approved || saving}
                               value={returnSnInput}
                               onChange={(e) => setReturnSnInput(e.target.value)}
                               placeholder="退回 SN 码（选填）"
                               className="oa-input h-9 py-1 font-mono text-xs sm:col-span-3 sm:h-8"
                             />
                             <input
+                              aria-label="退货原因与红字说明"
+                              disabled={!approved || saving}
                               value={returnRemarkInput}
                               onChange={(e) => setReturnRemarkInput(e.target.value)}
                               placeholder="退货原因与红字说明"
@@ -3842,6 +3948,7 @@ export const SalesContractBoardPage: React.FC<{
                                   setSaving(false);
                                 }
                               }}
+                              aria-busy={saving}
                               className="oa-btn-ghost h-9 justify-center border-rose-200 text-[#BE123C] hover:bg-rose-50/50 active:scale-[0.98] sm:col-span-3 sm:h-8"
                             >
                               {saving ? (
@@ -3849,19 +3956,23 @@ export const SalesContractBoardPage: React.FC<{
                               ) : (
                                 <RotateCcw className="h-3.5 w-3.5" />
                               )}
-                              <span>新建退货单</span>
+                              <span>{saving ? '登记中' : '新建退货单'}</span>
                             </button>
                           </div>
 
-                          {returnExceedsTotal && (
-                            <div className="flex items-center gap-1.5 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
+                          {invalidReturn && (
+                            <div role="alert" id={`${boardId}-return-error`} className="flex items-center gap-1.5 rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-[#BE123C]">
                               <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                              退货金额不能超过合同总额 ¥{(activeContract.amount || 0).toLocaleString('zh-CN')}
+                              {returnExceedsTotal
+                                ? `退货金额不能超过合同总额 ¥${(activeContract.amount || 0).toLocaleString('zh-CN')}`
+                                : '请输入大于 0 的退款金额'}
                             </div>
                           )}
 
                           <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
-                            {contractReturns.length === 0 && returnList.length === 0 ? (
+                            {returnsLoading ? (
+                              <div role="status" className="py-6 text-center text-slate-500">正在加载退货记录</div>
+                            ) : contractReturns.length === 0 && returnList.length === 0 ? (
                               <div className="py-6 text-center text-slate-400">暂无销售退货记录</div>
                             ) : (
                               <>
@@ -3880,7 +3991,7 @@ export const SalesContractBoardPage: React.FC<{
                                         </span>
                                         <StatusBadge value={ret.status} />
                                       </div>
-                                      <div className="mt-0.5 text-[11px] text-slate-500">
+                                      <div className="mt-0.5 break-all text-[11px] text-slate-500">
                                         {ret.reason}
                                         {ret.snCodes.length > 0 && ` · SN: ${ret.snCodes.join(', ')}`}
                                       </div>
@@ -3954,11 +4065,11 @@ export const SalesContractBoardPage: React.FC<{
                               </span>
                             </div>
                             <div className="rounded-lg bg-[#F8FAFC] px-3.5 py-2.5 text-xs font-medium text-slate-700">
-                              {activeContract.deliveryAddress ||
-                                '深圳市南山区高新科技园核心数据中心机房'}
+                              {activeContract.deliveryAddress || '暂无收货地址'}
                             </div>
                             <div className="flex flex-col gap-2 sm:flex-row">
                               <input
+                                aria-label="新收货地址与签收联系人"
                                 value={addressDraft}
                                 onChange={(e) => setAddressDraft(e.target.value)}
                                 disabled={lockedAddr}
@@ -3981,7 +4092,7 @@ export const SalesContractBoardPage: React.FC<{
                                   updateHubRow('salesContracts', activeContract.id, {
                                     deliveryAddress: addressDraft.trim(),
                                   });
-                                  pushToast('收货地址变更已留痕保存', 'success');
+                                  pushToast('收货地址已保存', 'success');
                                   setAddressDraft('');
                                 }}
                                 className="oa-btn-brand h-10 justify-center px-3 sm:h-8"
@@ -4011,7 +4122,7 @@ export const SalesContractBoardPage: React.FC<{
                           </div>
                         );
                       })()}
-                    </motion.div>
+                    </motion.div>}
                   </AnimatePresence>
                 </div>
               </DrawerSection>
