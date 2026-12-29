@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { registerOverlay } from '@/utils/overlayStack';
 import { AnimatePresence, motion } from 'framer-motion';
 import { DatePicker, Select } from 'antd';
 import {
@@ -734,6 +735,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
           <div className="no-scrollbar flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto text-[11px] sm:flex-wrap">
             <button
               type="button"
+              aria-pressed={spotlight === 'unreviewed'}
               onClick={() => toggleSpotlight('unreviewed')}
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 font-medium transition sm:px-2.5 ${
                 spotlight === 'unreviewed'
@@ -748,6 +750,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
 
             <button
               type="button"
+              aria-pressed={spotlight === 'reviewed'}
               onClick={() => toggleSpotlight('reviewed')}
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 font-medium transition sm:px-2.5 ${
                 spotlight === 'reviewed'
@@ -766,6 +769,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
             </span>
             <button
               type="button"
+              aria-pressed={spotlight === 'missing'}
               onClick={() => toggleSpotlight('missing')}
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 font-medium transition sm:px-2.5 ${
                 spotlight === 'missing'
@@ -794,6 +798,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                   <button
                     key={opt.value}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setRangeMode(opt.value)}
                     className={`relative min-h-[28px] whitespace-nowrap rounded-[6px] px-2.5 py-1 transition sm:min-h-0 ${
                       active
@@ -818,6 +823,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
             {groups.length > 1 && (
               <button
                 type="button"
+                aria-expanded={!allCollapsed}
                 onClick={toggleAllDepts}
                 title={allCollapsed ? '展开全部部门' : '收起全部部门'}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#DCE3EE] bg-white text-slate-500 transition hover:border-[#BAC6D8] hover:bg-[#F8FAFC] hover:text-slate-800 sm:h-7 sm:w-7"
@@ -837,7 +843,9 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
       <div className="relative">
       <div
         ref={matrixScrollRef}
-        className="overflow-x-auto"
+        className="overflow-x-auto overscroll-x-contain"
+        aria-label="团队日报月历"
+        role="region"
         onScroll={() => setTip(null)}
         onMouseLeave={() => {
           setHoveredRow(null);
@@ -884,6 +892,8 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                   key={d.day}
                   data-day-col={d.day}
                   type="button"
+                  aria-pressed={isColSelected}
+                  aria-label={`${d.dateStr} 团队日报`}
                   onClick={() => {
                     onSelectCell(null);
                     onSelectDay(isColSelected ? null : d.day);
@@ -1011,6 +1021,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                       <button
                         type="button"
                         title={group.deptName}
+                        aria-expanded={!isCollapsed}
                         onClick={() =>
                           setCollapsedDepts((prev) => ({
                             ...prev,
@@ -1051,6 +1062,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                       <button
                         type="button"
                         title={group.deptName}
+                        aria-expanded={!isCollapsed}
                         onClick={() =>
                           setCollapsedDepts((prev) => ({
                             ...prev,
@@ -1089,6 +1101,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                             {deptMeta.count > 0 ? (
                               <button
                                 type="button"
+                                aria-label={`${group.deptName} ${d.dateStr} 日报`}
                                 onClick={() => {
                                   setCollapsedDepts((prev) => ({
                                     ...prev,
@@ -1186,6 +1199,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                                   : 'bg-white'
                               }`}
                               style={{ gridTemplateColumns: gridTemplate }}
+                              data-report-row={key}
                               onMouseEnter={() => setHoveredRow(key)}
                             >
                               {/* 冻结左侧成员列（手机端紧凑高可读 + 右缘柔和阴影） */}
@@ -1273,6 +1287,18 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                                         meta.count > 0 ? `${meta.count}条日报` : '无日报'
                                       }`}
                                       aria-pressed={isSelected}
+                                      tabIndex={isRowSelected && visibleDays.some((day) => day.day === selectedCell?.day) ? (isSelected ? 0 : -1) : (idx === 0 ? 0 : -1)}
+                                      onKeyDown={(event) => {
+                                        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                                        const cells = event.currentTarget.closest('[data-report-row]')?.querySelectorAll<HTMLButtonElement>('[data-cell-state]');
+                                        if (!cells?.length) return;
+                                        const index = event.key === 'ArrowLeft' ? idx - 1 : event.key === 'ArrowRight' ? idx + 1
+                                          : event.key === 'Home' ? 0 : event.key === 'End' ? cells.length - 1 : null;
+                                        if (index === null) return;
+                                        event.preventDefault();
+                                        cells[index]?.focus();
+                                        cells[index]?.scrollIntoView({ block: 'nearest', inline: 'center' });
+                                      }}
                                       onClick={() => {
                                         onSelectDay(null);
                                         if (isSelected && !isMobile) {
@@ -1305,7 +1331,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                                         });
                                       }}
                                       onMouseLeave={() => setTip(null)}
-                                      className={`group/cell relative flex items-center justify-center rounded-[6px] transition-all duration-150 ${tileBoxCls} ${
+                                      className={`group/cell focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2356D8] relative flex items-center justify-center rounded-[6px] transition-all duration-150 ${tileBoxCls} ${
                                         dimmed ? 'scale-90 opacity-15' : 'opacity-100'
                                       } ${
                                         meta.state === 'following'
@@ -1478,6 +1504,11 @@ export const WorkReportDashboardPage: React.FC = () => {
   const [viewMode, setViewMode] = useState<'matrix' | 'plan'>('matrix');
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const sheetId = React.useId();
+  const planRef = useRef<HTMLTextAreaElement>(null);
+  const resultRef = useRef<HTMLTextAreaElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
   const [sheetReviewRowId, setSheetReviewRowId] = useState<string | null>(null);
   const [sheetReviewText, setSheetReviewText] = useState('');
   const remote = API_MODE === 'remote';
@@ -1767,6 +1798,8 @@ export const WorkReportDashboardPage: React.FC = () => {
   };
 
   const shiftActiveDay = (delta: number) => {
+    setSheetReviewRowId(null);
+    setSheetReviewText('');
     if (selectedCell) {
       const nextDay = Math.max(1, Math.min(monthDays.length, selectedCell.day + delta));
       setSelectedCell({ ...selectedCell, day: nextDay });
@@ -1813,6 +1846,8 @@ export const WorkReportDashboardPage: React.FC = () => {
       } else {
         reviewDailyReport(row.id, comment);
       }
+      setSheetReviewRowId(null);
+      setSheetReviewText('');
       setReviewTarget(null);
       setReviewDraft('');
     }, '批复失败，请重试');
@@ -1844,6 +1879,7 @@ export const WorkReportDashboardPage: React.FC = () => {
 
   const handleCreate = async () => {
     if (!plan.trim() || !result.trim()) {
+      (!plan.trim() ? planRef : resultRef).current?.focus();
       pushToast('请填写工作计划和工作结果', 'warning');
       return;
     }
@@ -1899,6 +1935,7 @@ export const WorkReportDashboardPage: React.FC = () => {
 
   const handleCreatePlan = async () => {
     if (!newPlanTitle.trim()) {
+      titleRef.current?.focus();
       pushToast('请填写计划标题', 'warning');
       return;
     }
@@ -1960,6 +1997,24 @@ export const WorkReportDashboardPage: React.FC = () => {
     return monthDays.find((d) => d.day === dayNum) || null;
   }, [monthDays, selectedCell?.day, selectedDay]);
 
+  const sheetVisible = isMobile && mobileSheetOpen && Boolean(activeMobileDayObj) && (!remote || !!remoteReports);
+  useEffect(() => {
+    if (!isMobile) setMobileSheetOpen(false);
+  }, [isMobile]);
+  useEffect(() => {
+    if (!sheetVisible) return;
+    const trigger = document.activeElement;
+    const sheet = sheetRef.current;
+    sheet?.focus({ preventScroll: true });
+    const unregister = registerOverlay(sheetId, () => {
+      if (!inFlight.current) setMobileSheetOpen(false);
+    });
+    return () => {
+      unregister();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, [sheetVisible, sheetId]);
+
   if (remote && !remoteReports) {
     return (
       <PageShell>
@@ -2003,16 +2058,17 @@ export const WorkReportDashboardPage: React.FC = () => {
           <div className="flex shrink-0 items-center gap-1.5 xl:hidden">
             <button
               type="button"
+              aria-label="外勤速记"
               onClick={() => setQuickMemoOpen(true)}
               className="oa-btn-subtle min-h-[36px] px-2.5 text-xs"
             >
               <Mic className="h-3.5 w-3.5 text-[#2356D8]" />
-              <span>外勤速记</span>
+              <span className="hidden sm:inline">外勤速记</span>
             </button>
             <button
               type="button"
               onClick={() => setReimburseOpen(true)}
-              className="oa-btn-ghost hidden min-h-[36px] px-2.5 text-xs sm:inline-flex"
+              className="oa-btn-ghost hidden min-h-[36px] px-2.5 text-xs md:inline-flex"
             >
               <ReceiptText className="h-3.5 w-3.5 text-[#0F8A5F]" />
               <span>外勤转报销</span>
@@ -2057,6 +2113,7 @@ export const WorkReportDashboardPage: React.FC = () => {
             </button>
             <div className="border-x border-[#EDF2F7] px-1">
               <NativeDatePicker
+                aria-label="日报月份"
                 picker="month"
                 size="small"
                 variant="borderless"
@@ -2087,14 +2144,17 @@ export const WorkReportDashboardPage: React.FC = () => {
           <div className="flex items-center gap-1.5 md:hidden">
             <button
               type="button"
+              aria-label="转报销"
               onClick={() => setReimburseOpen(true)}
               className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-xs font-medium text-slate-600"
             >
               <ReceiptText className="h-3.5 w-3.5 text-[#0F8A5F]" />
-              <span>转报销</span>
+              <span className="hidden min-[400px]:inline">转报销</span>
             </button>
             <button
               type="button"
+              aria-expanded={mobileFilterOpen}
+              aria-label="部门和成员筛选"
               onClick={() => setMobileFilterOpen((v) => !v)}
               className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition ${
                 mobileFilterOpen || activeFilterCount > 0
@@ -2103,7 +2163,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               }`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>部门/成员</span>
+              <span className="hidden min-[400px]:inline">部门/成员</span>
               {activeFilterCount > 0 && (
                 <span className="rounded-full bg-[#2356D8] px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums text-white">
                   {activeFilterCount}
@@ -2118,6 +2178,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               size="small"
               showSearch
               optionFilterProp="label"
+              aria-label="部门"
               value={selectedDept}
               options={allDeptOptions}
               onChange={(val) => {
@@ -2131,6 +2192,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               size="small"
               showSearch
               optionFilterProp="label"
+              aria-label="成员"
               value={selectedOwner}
               options={ownerSelectOptions}
               onChange={(val) => {
@@ -2157,6 +2219,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                   size="middle"
                   showSearch
                   optionFilterProp="label"
+                  aria-label="部门"
                   value={selectedDept}
                   options={allDeptOptions}
                   onChange={(val) => {
@@ -2170,6 +2233,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                   size="middle"
                   showSearch
                   optionFilterProp="label"
+                  aria-label="成员"
                   value={selectedOwner}
                   options={ownerSelectOptions}
                   onChange={(val) => {
@@ -2382,16 +2446,18 @@ export const WorkReportDashboardPage: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    disabled={saving || activeFillDay <= 1}
                     onClick={() => shiftActiveDay(-1)}
-                    className="oa-btn-ghost h-7 px-2 text-[11px]"
+                    className="disabled:cursor-not-allowed disabled:opacity-40 oa-btn-ghost h-7 px-2 text-[11px]"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
                     上一天
                   </button>
                   <button
                     type="button"
+                    disabled={saving || activeFillDay >= monthDays.length}
                     onClick={() => shiftActiveDay(1)}
-                    className="oa-btn-ghost h-7 px-2 text-[11px]"
+                    className="disabled:cursor-not-allowed disabled:opacity-40 oa-btn-ghost h-7 px-2 text-[11px]"
                   >
                     下一天
                     <ChevronRight className="h-3.5 w-3.5" />
@@ -2548,7 +2614,7 @@ export const WorkReportDashboardPage: React.FC = () => {
 
             {/* 平板与桌面端（>=768px）优先级列分层明细表格 */}
             <div className="hidden overflow-x-auto md:block">
-              <table className="oa-table w-full text-xs">
+              <table className="oa-table w-full min-w-[760px] text-xs">
                 <thead>
                   <tr>
                     <th className="hidden whitespace-nowrap pl-5 pr-3 py-2.5 xl:table-cell">编码</th>
@@ -2800,7 +2866,7 @@ export const WorkReportDashboardPage: React.FC = () => {
             </div>
 
             <div className="hidden overflow-x-auto md:block">
-              <table className="oa-table w-full text-xs">
+              <table className="oa-table w-full min-w-[760px] text-xs">
                 <thead>
                   <tr>
                     <th className="hidden whitespace-nowrap pl-5 pr-3 py-2.5 xl:table-cell">编号</th>
@@ -2905,7 +2971,7 @@ export const WorkReportDashboardPage: React.FC = () => {
             </div>
 
             <div className="hidden overflow-x-auto md:block">
-              <table className="oa-table w-full text-xs">
+              <table className="oa-table w-full min-w-[760px] text-xs">
                 <thead>
                   <tr>
                     <th className="whitespace-nowrap pl-5 pr-3 py-2.5">日期</th>
@@ -2965,18 +3031,33 @@ export const WorkReportDashboardPage: React.FC = () => {
       {typeof document !== 'undefined' &&
         createPortal(
           <AnimatePresence>
-            {isMobile && mobileSheetOpen && (selectedCell || selectedDay !== null) && (
+            {sheetVisible && (
               <div className="fixed inset-0 z-[72] flex items-end justify-center md:hidden">
                 <motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.16 }}
-                  onClick={() => setMobileSheetOpen(false)}
+                  onClick={() => !saving && setMobileSheetOpen(false)}
                   className="fixed inset-0 bg-slate-900/35 backdrop-blur-[2px]"
                 />
                 <motion.div
                   role="dialog"
+                  ref={sheetRef}
+                  tabIndex={-1}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Tab') return;
+                    const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:enabled, textarea:enabled');
+                    const first = controls[0];
+                    const last = controls[controls.length - 1];
+                    if (!first || (event.shiftKey && (event.target === first || event.target === event.currentTarget))) {
+                      event.preventDefault();
+                      last?.focus();
+                    } else if (!event.shiftKey && event.target === last) {
+                      event.preventDefault();
+                      first.focus();
+                    }
+                  }}
                   aria-modal="true"
                   aria-label="日报详情与行内批复"
                   initial={{ y: '100%' }}
@@ -3016,6 +3097,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                     <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
+                        disabled={saving || activeFillDay <= 1}
                         onClick={() => shiftActiveDay(-1)}
                         aria-label="上一天"
                         className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-slate-600 active:scale-95"
@@ -3024,6 +3106,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                       </button>
                       <button
                         type="button"
+                        disabled={saving || activeFillDay >= monthDays.length}
                         onClick={() => shiftActiveDay(1)}
                         aria-label="下一天"
                         className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-slate-600 active:scale-95"
@@ -3032,6 +3115,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                       </button>
                       <button
                         type="button"
+                        disabled={saving}
                         onClick={() => setMobileSheetOpen(false)}
                         aria-label="关闭日报抽屉"
                         className="ml-1 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-[#F3F6FA] hover:text-slate-700"
@@ -3042,7 +3126,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                   </div>
 
                   {/* 日报卡片流与行内批复 */}
-                  <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3.5">
+                  <div key={activeFillDay} className="overscroll-contain min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3.5">
                     {activeDetailRows.length === 0 ? (
                       <div className="flex flex-col items-center gap-2.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-8 text-center">
                         <ReportStatusBadge value="未填" />
@@ -3133,7 +3217,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                                 <div className="flex items-center gap-1.5">
                                   <button
                                     type="button"
-                                    disabled={saving}
+                                    disabled={saving || editingInline}
                                     onClick={() => handleQuickInlineReview(row)}
                                     className="oa-btn-brand min-h-[36px] px-3 text-xs"
                                   >
@@ -3142,6 +3226,8 @@ export const WorkReportDashboardPage: React.FC = () => {
                                   </button>
                                   <button
                                     type="button"
+                                    aria-expanded={editingInline}
+                                    disabled={saving}
                                     onClick={() => {
                                       setSheetReviewRowId(editingInline ? null : row.id);
                                       setSheetReviewText(row.reviewComment || '');
@@ -3191,6 +3277,9 @@ export const WorkReportDashboardPage: React.FC = () => {
                                       ))}
                                     </div>
                                     <textarea
+                                      aria-label="批复意见"
+                                      autoFocus
+                                      disabled={saving}
                                       rows={2}
                                       value={sheetReviewText}
                                       onChange={(e) => setSheetReviewText(e.target.value)}
@@ -3200,6 +3289,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                                     <div className="flex justify-end gap-2">
                                       <button
                                         type="button"
+                                        disabled={saving}
                                         onClick={() => setSheetReviewRowId(null)}
                                         className="oa-btn-ghost min-h-[36px] text-xs"
                                       >
@@ -3213,12 +3303,10 @@ export const WorkReportDashboardPage: React.FC = () => {
                                             row,
                                             sheetReviewText.trim() || '已阅，按计划推进。'
                                           );
-                                          setSheetReviewRowId(null);
-                                          setSheetReviewText('');
                                         }}
                                         className="oa-btn-brand min-h-[36px] px-3.5 text-xs"
                                       >
-                                        提交批复
+                                        {saving ? '提交中…' : '提交批复'}
                                       </button>
                                     </div>
                                   </div>
@@ -3281,7 +3369,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               }}
               className="oa-btn-brand text-xs"
             >
-              提交批复
+              {saving ? '提交中…' : '提交批复'}
             </button>
           </>
         }
@@ -3311,6 +3399,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               <label className="mb-1.5 block font-medium text-slate-600">批复指导意见</label>
               <textarea
                 rows={3}
+                aria-label="批复意见"
                 value={reviewDraft}
                 onChange={(e) => setReviewDraft(e.target.value)}
                 placeholder="输入具体指导意见"
@@ -3349,7 +3438,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               onClick={() => void handleCreate()}
               className="oa-btn-brand text-xs"
             >
-              提交日报
+              {saving ? '提交中…' : '提交日报'}
             </button>
           </div>
         }
@@ -3364,6 +3453,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               <div>
                 <label className="mb-1.5 block font-medium text-slate-600">填报日期</label>
                 <select
+                  aria-label="填报日期"
                   value={createDay}
                   onChange={(e) => setCreateDay(Number(e.target.value))}
                   className="oa-input tabular-nums"
@@ -3378,6 +3468,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               <div>
                 <label className="mb-1.5 block font-medium text-slate-600">工作类型</label>
                 <select
+                  aria-label="工作类型"
                   value={workType}
                   onChange={(e) => setWorkType(e.target.value as DailyReportRow['workType'])}
                   className="oa-input"
@@ -3393,6 +3484,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               <div>
                 <label className="mb-1.5 block font-medium text-slate-600">工作方式</label>
                 <select
+                  aria-label="工作方式"
                   value={workMode}
                   onChange={(e) => setWorkMode(e.target.value as DailyReportRow['workMode'])}
                   className="oa-input"
@@ -3413,6 +3505,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                   optionFilterProp="label"
                   className="w-full"
                   placeholder="选择客户或下方手动输入简称"
+                  aria-label="客户"
                   value={createCustomerId}
                   onChange={(val) => {
                     setCreateCustomerId(val);
@@ -3436,6 +3529,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                   optionFilterProp="label"
                   className="w-full"
                   placeholder="选填，关联跟进项目"
+                  aria-label="关联项目"
                   value={createProjectId}
                   onChange={(val) => {
                     setCreateProjectId(val);
@@ -3461,6 +3555,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               <div>
                 <label className="mb-1.5 block font-medium text-slate-600">客户简称 / 事项名</label>
                 <input
+                  aria-label="客户简称"
                   value={customerShort}
                   onChange={(e) => setCustomerShort(e.target.value)}
                   placeholder="如：思乐数据 / 华强智造"
@@ -3470,6 +3565,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               <div>
                 <label className="mb-1.5 block font-medium text-slate-600">完成状态</label>
                 <select
+                  aria-label="完成状态"
                   value={createStatus}
                   onChange={(e) => setCreateStatus(e.target.value as DailyReportRow['status'])}
                   className="oa-input"
@@ -3482,6 +3578,9 @@ export const WorkReportDashboardPage: React.FC = () => {
             <div>
               <label className="mb-1.5 block font-medium text-slate-600">工作计划 *</label>
               <textarea
+                aria-label="工作计划"
+                required
+                ref={planRef}
                 rows={2}
                 value={plan}
                 onChange={(e) => setPlan(e.target.value)}
@@ -3492,6 +3591,9 @@ export const WorkReportDashboardPage: React.FC = () => {
             <div>
               <label className="mb-1.5 block font-medium text-slate-600">工作结果 *</label>
               <textarea
+                aria-label="工作结果"
+                required
+                ref={resultRef}
                 rows={3}
                 value={result}
                 onChange={(e) => setResult(e.target.value)}
@@ -3524,7 +3626,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               onClick={() => void handleCreatePlan()}
               className="oa-btn-brand text-xs"
             >
-              保存计划
+              {saving ? '保存中…' : '保存计划'}
             </button>
           </>
         }
@@ -3533,6 +3635,9 @@ export const WorkReportDashboardPage: React.FC = () => {
           <div>
             <label className="mb-1.5 block font-medium text-slate-600">计划标题 *</label>
             <input
+              aria-label="计划标题"
+              ref={titleRef}
+              required
               value={newPlanTitle}
               onChange={(e) => setNewPlanTitle(e.target.value)}
               placeholder="如：大客户年底续费与回款攻坚"
@@ -3548,6 +3653,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               optionFilterProp="label"
               className="w-full"
               placeholder="选择参与协同的同事"
+              aria-label="协同人"
               value={newPlanCollaboratorIds}
               onChange={(vals) => setNewPlanCollaboratorIds(vals)}
               options={staffDirectory.map((s) => ({
@@ -3561,13 +3667,15 @@ export const WorkReportDashboardPage: React.FC = () => {
               初始进度（{newPlanProgress}%）
             </label>
             <input
+              aria-label="初始进度"
+              aria-valuetext={`${newPlanProgress}%`}
               type="range"
               min={0}
               max={100}
               step={5}
               value={newPlanProgress}
               onChange={(e) => setNewPlanProgress(Number(e.target.value))}
-              className="w-full accent-[#2356D8]"
+              className="h-8 w-full cursor-pointer accent-[#2356D8]"
             />
           </div>
         </div>
