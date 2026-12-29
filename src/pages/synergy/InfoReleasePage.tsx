@@ -1412,7 +1412,6 @@ export const InfoReleasePage: React.FC = () => {
                     <button
                       type="button"
                       aria-expanded={showReceiptDetail}
-                      aria-expanded={showReceiptDetail}
                       onClick={() => setShowReceiptDetail((v) => !v)}
                       className="inline-flex min-h-[32px] items-center gap-1 text-xs font-medium text-[#2356D8] hover:underline"
                     >

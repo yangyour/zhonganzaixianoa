@@ -2003,16 +2003,10 @@ export const WorkReportDashboardPage: React.FC = () => {
   }, [isMobile]);
   useEffect(() => {
     if (!sheetVisible) return;
-    const trigger = document.activeElement;
-    const sheet = sheetRef.current;
-    sheet?.focus({ preventScroll: true });
-    const unregister = registerOverlay(sheetId, () => {
+    const host = sheetRef.current;
+    if (host) return registerOverlay(sheetId, host, () => {
       if (!inFlight.current) setMobileSheetOpen(false);
     });
-    return () => {
-      unregister();
-      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
-    };
   }, [sheetVisible, sheetId]);
 
   if (remote && !remoteReports) {
@@ -3032,7 +3026,7 @@ export const WorkReportDashboardPage: React.FC = () => {
         createPortal(
           <AnimatePresence>
             {sheetVisible && (
-              <div className="fixed inset-0 z-[72] flex items-end justify-center md:hidden">
+              <div ref={sheetRef} className="fixed inset-0 z-[72] flex items-end justify-center md:hidden">
                 <motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
@@ -3043,21 +3037,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                 />
                 <motion.div
                   role="dialog"
-                  ref={sheetRef}
                   tabIndex={-1}
-                  onKeyDown={(event) => {
-                    if (event.key !== 'Tab') return;
-                    const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:enabled, textarea:enabled');
-                    const first = controls[0];
-                    const last = controls[controls.length - 1];
-                    if (!first || (event.shiftKey && (event.target === first || event.target === event.currentTarget))) {
-                      event.preventDefault();
-                      last?.focus();
-                    } else if (!event.shiftKey && event.target === last) {
-                      event.preventDefault();
-                      first.focus();
-                    }
-                  }}
                   aria-modal="true"
                   aria-label="日报详情与行内批复"
                   initial={{ y: '100%' }}
