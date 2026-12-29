@@ -1,4 +1,5 @@
 import { OfflineSyncPill } from '@/components/common/OfflineSyncPill';
+import { registerOverlay } from '@/utils/overlayStack';
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -104,6 +105,18 @@ export const AppShell: React.FC = () => {
   const [notificationUnreadCount, setNotificationUnreadCount] = useState<number>(0);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [allModulesOpen, setAllModulesOpen] = useState(false);
+  const sidebarHost = useRef<HTMLDivElement>(null);
+  const modulesHost = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (isMobile && mobileSidebarOpen && sidebarHost.current) {
+      return registerOverlay('mobile-sidebar', sidebarHost.current, () => setMobileSidebarOpen(false));
+    }
+  }, [isMobile, mobileSidebarOpen]);
+  useEffect(() => {
+    if (isMobile && allModulesOpen && modulesHost.current) {
+      return registerOverlay('mobile-modules', modulesHost.current, () => setAllModulesOpen(false));
+    }
+  }, [isMobile, allModulesOpen]);
   const [tabletSidebarOverlay, setTabletSidebarOverlay] = useState(false);
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
   const [oldPwd, setOldPwd] = useState('');
@@ -112,6 +125,7 @@ export const AppShell: React.FC = () => {
   const [pwdSaving, setPwdSaving] = useState(false);
   const [pwdError, setPwdError] = useState('');
   const [editionSwitchingId, setEditionSwitchingId] = useState<EditionId | null>(null);
+  const searchShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
   const navSlotRef = useRef<HTMLDivElement | null>(null);
   const newPwdInputRef = useRef<HTMLInputElement | null>(null);
   const [navSlotWidth, setNavSlotWidth] = useState<number>(820);
@@ -255,6 +269,7 @@ export const AppShell: React.FC = () => {
   // 快捷键 Ctrl/Cmd + B 收起/展开侧边栏；Esc 关闭浮层菜单与抽屉
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented || e.repeat) return;
       if (e.key === 'Escape') {
         if (appMenuOpen) setAppMenuOpen(false);
         if (userMenuOpen) setUserMenuOpen(false);
@@ -648,7 +663,7 @@ export const AppShell: React.FC = () => {
                       <Search className="h-3 w-3" />
                       <span>快速直达</span>
                       <kbd className="rounded bg-white px-1 py-0.5 text-[10px] text-slate-400 ring-1 ring-[#DCE3EE]">
-                        ⌘K
+                        {searchShortcut}
                       </kbd>
                     </button>
                   </div>
@@ -781,7 +796,7 @@ export const AppShell: React.FC = () => {
               setCommandOpen(true);
             }}
             className="oa-btn-ghost group h-9 w-9 !p-0 text-xs !font-medium text-slate-500 md:h-[30px] md:w-auto md:!px-2.5 2xl:w-40 2xl:justify-between"
-            title="全局搜索 (⌘K)"
+            title={`全局搜索 (${searchShortcut})`}
             aria-label="全局搜索"
           >
             <span className="flex items-center gap-1.5">
@@ -790,7 +805,7 @@ export const AppShell: React.FC = () => {
                 搜索页面...
               </span>
             </span>
-            <kbd className="oa-kbd hidden xl:inline-flex">⌘K</kbd>
+            <kbd className="oa-kbd hidden xl:inline-flex">{searchShortcut}</kbd>
           </button>
 
           {isFeatureEnabled('analysis.bi') && (
@@ -1283,7 +1298,7 @@ export const AppShell: React.FC = () => {
       {/* 手机端左侧滑出二/三级菜单抽屉 */}
       <AnimatePresence>
         {isMobile && mobileSidebarOpen && (
-          <div className="fixed inset-0 z-[74] flex md:hidden">
+          <div ref={sidebarHost} className="fixed inset-0 z-[74] flex md:hidden">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -1294,6 +1309,7 @@ export const AppShell: React.FC = () => {
             />
             <motion.div
               role="dialog"
+              tabIndex={-1}
               aria-modal="true"
               aria-label="当前模块导航抽屉"
               initial={{ x: '-100%' }}
@@ -1361,7 +1377,7 @@ export const AppShell: React.FC = () => {
       {/* 手机端「全部模块」上滑宫格抽屉 */}
       <AnimatePresence>
         {isMobile && allModulesOpen && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center md:hidden">
+          <div ref={modulesHost} className="fixed inset-0 z-50 flex items-end justify-center md:hidden">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -1372,6 +1388,7 @@ export const AppShell: React.FC = () => {
             />
             <motion.div
               role="dialog"
+              tabIndex={-1}
               aria-modal="true"
               aria-label="全部业务模块"
               initial={{ y: '100%' }}

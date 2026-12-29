@@ -1,3 +1,4 @@
+import { registerOverlay } from '@/utils/overlayStack';
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -84,6 +85,7 @@ const AdminShellInner: React.FC = () => {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [moreMenuLeft, setMoreMenuLeft] = useState<number>(360);
+  const searchShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
   const navSlotRef = useRef<HTMLDivElement | null>(null);
   const [navSlotWidth, setNavSlotWidth] = useState<number>(860);
 
@@ -91,6 +93,14 @@ const AdminShellInner: React.FC = () => {
   const registeredSidebar = adminLayout?.sidebar || null;
   const mobileDrawerOpen = Boolean(adminLayout?.mobileDrawerOpen);
   const setMobileDrawerOpen = (open: boolean) => adminLayout?.setMobileDrawerOpen(open);
+
+  const sidebarHost = useRef<HTMLDivElement>(null);
+  const closeSidebar = adminLayout?.setMobileDrawerOpen;
+  useEffect(() => {
+    if (isMobile && mobileDrawerOpen && sidebarHost.current) {
+      return registerOverlay('admin-sidebar', sidebarHost.current, () => closeSidebar?.(false));
+    }
+  }, [isMobile, mobileDrawerOpen, closeSidebar]);
 
   const activeSubLabel = registeredSidebar?.items.find((it) => it.id === registeredSidebar.activeId)?.label;
 
@@ -345,13 +355,13 @@ const AdminShellInner: React.FC = () => {
           <button
             type="button"
             onClick={() => setCommandOpen(true)}
-            title="快速搜索 (⌘K)"
+            title={`快速搜索 (${searchShortcut})`}
             aria-label="快速搜索"
             className="oa-btn-ghost group h-9 w-9 !p-0 text-xs !font-medium text-slate-500 md:h-8 md:w-auto md:!px-2.5"
           >
             <Search className="h-4 w-4 text-slate-500 group-hover:text-[#2356D8] md:h-3.5 md:w-3.5 md:text-slate-400" />
             <span className="hidden xl:inline">搜索</span>
-            <kbd className="oa-kbd hidden lg:inline-flex">⌘K</kbd>
+            <kbd className="oa-kbd hidden lg:inline-flex">{searchShortcut}</kbd>
           </button>
 
           <button
@@ -531,7 +541,7 @@ const AdminShellInner: React.FC = () => {
       {/* 手机端管理后台滑出抽屉（同时包含当前模块子菜单 + 全 9 个管理域切换） */}
       <AnimatePresence>
         {isMobile && mobileDrawerOpen && (
-          <div className="fixed inset-0 z-50 flex md:hidden">
+          <div ref={sidebarHost} className="fixed inset-0 z-50 flex md:hidden">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -542,6 +552,7 @@ const AdminShellInner: React.FC = () => {
             />
             <motion.aside
               role="dialog"
+              tabIndex={-1}
               aria-modal="true"
               aria-label="管理后台菜单"
               initial={{ x: '-100%' }}
