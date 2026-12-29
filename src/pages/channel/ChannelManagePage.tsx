@@ -97,7 +97,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
   const currentUserName = user?.name || '向望俊';
 
   const [activeMode, setActiveMode] = useState<'archive' | 'operation'>(mode);
-  const [treeCollapsed, setTreeCollapsed] = useState(false);
+  const [treeCollapsed, setTreeCollapsed] = useState(() => window.innerWidth < 1536);
   const [mobileFacetOpen, setMobileFacetOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [facetSel, setFacetSel] = useState<ChannelFacetSelection>(EMPTY_FACET_SELECTION);
@@ -675,7 +675,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             </div>
           )}
           <div className="overflow-x-auto" aria-busy={selectionPending}>
-            <table aria-label={activeMode === 'archive' ? '渠道档案' : '渠道经营'} className="block w-full border-collapse text-left text-xs md:table md:min-w-[920px]">
+            <table aria-label={activeMode === 'archive' ? '渠道档案' : '渠道经营'} className="block w-full border-collapse text-left text-xs md:table md:min-w-[1060px]">
               <thead className="hidden md:table-header-group">
                 <tr className="border-b border-[#EDF2F7] bg-[#FAFBFD] text-[11px] font-semibold text-slate-500">
                   {canManage && (
@@ -683,17 +683,17 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                       {selectAll}
                     </th>
                   )}
-                  <th className="sticky left-0 z-10 min-w-[185px] bg-[#FAFBFD] px-3 py-2.5">渠道伙伴</th>
+                  <th className="sticky left-0 z-10 min-w-[206px] bg-[#FAFBFD] px-3 py-2.5">渠道伙伴</th>
                   {(activeMode === 'archive' || columnGroups.basic) && (
                     <>
-                      <th className="px-2.5 py-2.5">阶段 / 等级</th>
-                      <th className="px-2.5 py-2.5">授权原厂</th>
-                      <th className="px-2.5 py-2.5">业务接口人 / 专员</th>
+                      <th className="min-w-[92px] whitespace-nowrap px-2.5 py-2.5">阶段 / 等级</th>
+                      <th className="min-w-[106px] px-2.5 py-2.5">授权原厂</th>
+                      <th className="min-w-[112px] whitespace-nowrap px-2.5 py-2.5">业务接口人 / 专员</th>
                     </>
                   )}
                   {activeMode === 'archive' && (
                     <>
-                      <th className="px-2.5 py-2.5 text-center">客户 / 商机 / 合同</th>
+                      <th className="whitespace-nowrap px-2.5 py-2.5 text-center">客户 / 商机 / 合同</th>
                       <th className="px-2.5 py-2.5 text-right">年度签约 / 目标</th>
                       <th className="px-2.5 py-2.5 text-center">未访</th>
                       <th className="px-2.5 py-2.5">状态</th>
@@ -712,7 +712,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                       <th className="px-2.5 py-2.5">工作计划</th>
                     </>
                   )}
-                  <th className="px-3 py-2.5 text-right">操作</th>
+                  <th className="sticky right-0 z-10 bg-[#FAFBFD] px-3 py-2.5 text-right shadow-[inset_1px_0_0_#E2E8F0]">操作</th>
                 </tr>
               </thead>
               <tbody className="max-md:block divide-y divide-[#EDF2F7]">
@@ -750,7 +750,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                             <input
                               type="checkbox"
                               aria-label={`选择${ch.name}`}
-                            disabled={selectionPending}
+                              disabled={selectionPending}
                               checked={checked}
                               onChange={(e) =>
                                 setSelectedIds((prev) =>
@@ -780,10 +780,10 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                             <td className="max-md:!max-w-none max-md:!whitespace-normal max-md:!text-left px-2.5 py-2.5">
                               <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">阶段与等级</span>
                               <div className="flex flex-wrap items-center gap-1">
-                                <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#2356D8]">
+                                <span className="whitespace-nowrap rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#2356D8]">
                                   {ch.coopStage || '合作运营'}
                                 </span>
-                                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200/80">
+                                <span className="whitespace-nowrap rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200/80">
                                   {ch.level || ch.tier}
                                 </span>
                               </div>
@@ -907,7 +907,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                             </td>
                           </>
                         )}
-                        <td className="max-md:col-span-2 max-md:border-t max-md:border-[#EDF2F7] whitespace-nowrap px-3 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
+                        <td className={`max-md:col-span-2 max-md:border-t max-md:border-[#EDF2F7] whitespace-nowrap px-3 py-2.5 text-right md:sticky md:right-0 md:z-[1] md:shadow-[inset_1px_0_0_#E2E8F0] ${checked ? 'md:bg-[#EEF3FF]' : 'md:bg-white md:group-hover:bg-[#F7F9FC]'}`} onClick={(e) => e.stopPropagation()}>
                           <div className="inline-flex items-center gap-2 max-md:mt-1 max-md:gap-4 max-md:[&>button]:min-h-9">
                             {activeMode === 'operation' && canManage && (
                               <button
@@ -934,7 +934,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                             <button
                               type="button"
                               onClick={() => setDetailPartnerId(ch.id)}
-                              className="whitespace-nowrap text-[11.5px] font-medium text-slate-600 hover:text-[#2356D8] hover:underline"
+                              className="inline-flex min-h-8 items-center whitespace-nowrap rounded-lg px-2 text-xs font-medium text-[#2356D8] transition-colors hover:bg-[#EEF3FF] hover:text-[#1B44B0]"
                             >
                               360°详情
                             </button>
