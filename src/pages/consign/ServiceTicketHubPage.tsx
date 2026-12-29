@@ -1,3 +1,4 @@
+import { copyText } from '@/utils/copyText';
 import { useSearchParams } from 'react-router-dom';
 import { listScopedCustomers } from '@/services/api/customer.api';
 import { listCustomerGroupedAssets } from '@/services/api/assetChannel.api';
@@ -333,6 +334,11 @@ export const ServiceTicketHubPage: React.FC = () => {
   const [remoteInspectionRows, setRemoteInspectionRows] = useState<HubRow[] | null>(null);
   const [remoteMspRows, setRemoteMspRows] = useState<MspSyncedTicket[] | null>(null);
   const [remoteBindings, setRemoteBindings] = useState<WecomBindingItem[] | null>(null);
+  const [coreRetry, setCoreRetry] = useState(0);
+  const [coreFailure, setCoreFailure] = useState({ tickets: false, inspections: false });
+  const [mspRetry, setMspRetry] = useState(0);
+  const [mspFailed, setMspFailed] = useState(false);
+  const [mspLoading, setMspLoading] = useState(false);
   const [remoteCoreLoading, setRemoteCoreLoading] = useState(API_MODE === 'remote');
 
   // 本地新建巡检同步触发器与品牌/SN 补充映射（确保新工单同样渲染 VendorLogo 与 SN）
@@ -407,6 +413,7 @@ export const ServiceTicketHubPage: React.FC = () => {
   const wecomFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // SN 码反查建单弹窗
+  const snSearchRef = useRef<HTMLInputElement>(null);
   const [snModalOpen, setSnModalOpen] = useState(false);
   const [snQuery, setSnQuery] = useState(remote ? '' : 'CT-WAF-20250912');
   const [remoteSnLookup, setRemoteSnLookup] = useState<SnWarrantyLookupResult | null>(null);
@@ -474,6 +481,7 @@ export const ServiceTicketHubPage: React.FC = () => {
   useEffect(() => {
     if (API_MODE !== 'remote') return;
     const controller = new AbortController();
+    setCoreFailure({ tickets: false, inspections: false });
     setRemoteCoreLoading(true);
     void (async () => {
       try {
@@ -482,19 +490,21 @@ export const ServiceTicketHubPage: React.FC = () => {
           listInspections({}, storeServiceRowsRef.current, controller.signal),
         ]);
         if (!controller.signal.aborted) {
+          setCoreFailure({ tickets: res400.status === 'rejected', inspections: resInsp.status === 'rejected' });
           if (res400.status === 'fulfilled') setRemote400Rows(res400.value.data.items);
           else pushToast('工单加载失败', 'error');
           if (resInsp.status === 'fulfilled') setRemoteInspectionRows(resInsp.value.data.items);
           else pushToast('巡检加载失败', 'error');
         }
       } catch {
+        if (!controller.signal.aborted) setCoreFailure({ tickets: true, inspections: true });
         if (!controller.signal.aborted) pushToast('工单加载失败', 'error');
       } finally {
         if (!controller.signal.aborted) setRemoteCoreLoading(false);
       }
     })();
     return () => controller.abort();
-  }, []);
+  }, [coreRetry]);
 
   useEffect(() => {
     if (API_MODE !== 'remote' || !wecomEnabled) return;
@@ -514,6 +524,8 @@ export const ServiceTicketHubPage: React.FC = () => {
 
   useEffect(() => {
     if (API_MODE !== 'remote' || !mspEnabled) return;
+    setMspFailed(false);
+    setMspLoading(true);
     const controller = new AbortController();
     void (async () => {
       try {
@@ -522,11 +534,14 @@ export const ServiceTicketHubPage: React.FC = () => {
           setRemoteMspRows(res.data.items);
         }
       } catch {
+        if (!controller.signal.aborted) setMspFailed(true);
         if (!controller.signal.aborted) pushToast('MSP 工单加载失败', 'error');
+      } finally {
+        if (!controller.signal.aborted) setMspLoading(false);
       }
     })();
     return () => controller.abort();
-  }, [mspEnabled]);
+  }, [mspEnabled, mspRetry]);
 
   const staffNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -1568,6 +1583,37 @@ export const ServiceTicketHubPage: React.FC = () => {
     [customerAssets, inspCustomer]
   );
 
+  const listFailed = viewTab === '400' ? coreFailure.tickets : viewTab === 'inspection' ? coreFailure.inspections : viewTab === 'msp' && mspFailed;
+  const hasInspectionFilter = inspStatusFilter !== '全部' || Boolean(keyword.trim());
+  const resetInspections = () => {
+    setInspStatusFilter('全部');
+    setKeyword('');
+  };
+  const hasMspFilter = mspStatusFilter !== '全部' || mspServiceModeFilter !== '全部' || mspHighOnly || Boolean(keyword.trim());
+  const resetMsp = () => {
+    setMspStatusFilter('全部');
+    setMspServiceModeFilter('全部');
+    setMspHighOnly(false);
+    setKeyword('');
+  };
+  const copyNumber = async (value: string) => {
+    try {
+      await copyText(value);
+      pushToast(`已复制 ${value}`, 'info');
+    } catch {
+      pushToast('复制失败，请手动复制', 'warning');
+    }
+  };
+  const ticketCode = (value?: string) => value && value !== '—' ? (
+    <button type="button" title={`复制 ${value}`} aria-label={`复制工单号 ${value}`}
+      className="inline-flex min-w-0 max-w-full rounded-md hover:ring-1 hover:ring-[#C7D8FE]"
+      onClick={(event) => {
+        event.stopPropagation();
+        void copyNumber(value);
+      }}>
+      <CodeChip value={value} copyable={false} />
+    </button>
+  ) : <span className="text-slate-500">—</span>;
   return (
     <PageShell>
       {/* 顶部 4 栏核心服务指标带（手机/平板竖屏 2×2 紧凑矩阵） */}
@@ -1962,6 +2008,15 @@ export const ServiceTicketHubPage: React.FC = () => {
         </div>
       </FilterToolbar>
 
+      {listFailed && (
+        <div role="alert" className="mx-3 mt-3 flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-[#92400E] sm:mx-4 lg:mx-6">
+          <span>{viewTab === 'inspection' ? '巡检记录' : '工单列表'}未能更新</span>
+          <button type="button" className="oa-btn-subtle min-h-8" onClick={() => {
+            if (viewTab === 'msp') setMspRetry((n) => n + 1);
+            else setCoreRetry((n) => n + 1);
+          }}>重试</button>
+        </div>
+      )}
       {/* 主业务数据视图（带空间平滑切换动效） */}
       <AnimatePresence mode="wait">
         {viewTab === '400' && (
@@ -1973,7 +2028,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
           >
             <DataTableCard>
-              <div className="flex items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2 md:flex-wrap md:px-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2 md:flex-wrap md:px-4">
                 <div className="-mx-1 min-w-0 flex-1 overflow-x-auto px-1 no-scrollbar md:mx-0 md:flex-none md:overflow-visible md:px-0">
                   <FilterPillGroup
                     layoutId="svc-400-status"
@@ -1989,10 +2044,11 @@ export const ServiceTicketHubPage: React.FC = () => {
                 </div>
 
                 {(sla400Stats.overdue > 0 || sla400Stats.soon > 0 || slaFilter400 !== 'all') && (
-                  <div className="hidden items-center gap-1.5 md:flex">
+                  <div className="order-last flex w-full flex-wrap items-center gap-1.5 md:order-none md:w-auto">
                     {(sla400Stats.overdue > 0 || slaFilter400 === 'overdue') && (
                       <button
                         type="button"
+                        aria-pressed={slaFilter400 === 'overdue'}
                         onClick={() =>
                           setSlaFilter400((cur) => (cur === 'overdue' ? 'all' : 'overdue'))
                         }
@@ -2009,6 +2065,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                     {(sla400Stats.soon > 0 || slaFilter400 === 'soon') && (
                       <button
                         type="button"
+                        aria-pressed={slaFilter400 === 'soon'}
                         onClick={() =>
                           setSlaFilter400((cur) => (cur === 'soon' ? 'all' : 'soon'))
                         }
@@ -2054,6 +2111,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                         <button
                           key={src}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => setSourceFilter400(src)}
                           className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                             active
@@ -2104,7 +2162,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                     </div>
                   )
                 ) : (
-                  filtered400.map((row: HubRow) => {
+                  isMobile && filtered400.map((row: HubRow) => {
                     const linkedAsset = row.snCode
                       ? assetBySnMap.get(row.snCode.toLowerCase())
                       : undefined;
@@ -2127,9 +2185,9 @@ export const ServiceTicketHubPage: React.FC = () => {
                       >
                         {/* 顶行：工单标题 + SLA 倒计时徽章 */}
                         <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1 line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
+                          <button type="button" aria-haspopup="dialog" className="max-w-full rounded text-left hover:text-[#2356D8] min-w-0 flex-1 line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
                             {row.title}
-                          </div>
+                          </button>
                           <div className="shrink-0">
                             <SlaBadge
                               tone={sla.tone}
@@ -2142,10 +2200,7 @@ export const ServiceTicketHubPage: React.FC = () => {
 
                         {/* 全宽精炼标签行：编号 + 原厂 + 来源 + SN 胶囊 + 过保预警 */}
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                          <CodeChip
-                            value={row.code}
-                            onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
-                          />
+                          {ticketCode(row.code)}
                           {row.brand && (
                             <VendorLogo brand={row.brand} size="xs" variant="pill" />
                           )}
@@ -2276,7 +2331,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                         />
                       )
                     ) : (
-                      filtered400.map((row: HubRow) => {
+                      !isMobile && filtered400.map((row: HubRow) => {
                         const linkedAsset = row.snCode
                           ? assetBySnMap.get(row.snCode.toLowerCase())
                           : undefined;
@@ -2290,17 +2345,14 @@ export const ServiceTicketHubPage: React.FC = () => {
                             className="oa-row group cursor-pointer"
                           >
                             <td className="max-w-[220px] py-2.5 pl-4 pr-2 xl:max-w-[250px]">
-                              <div
-                                className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                              <button type="button" aria-haspopup="dialog"
+                                className="max-w-full rounded text-left hover:text-[#2356D8] truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
                                 title={row.title}
                               >
                                 {row.title}
-                              </div>
+                              </button>
                               <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                <CodeChip
-                                  value={row.code}
-                                  onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
-                                />
+                                {ticketCode(row.code)}
                                 {row.brand && (
                                   <VendorLogo brand={row.brand} size="xs" variant="pill" />
                                 )}
@@ -2426,8 +2478,8 @@ export const ServiceTicketHubPage: React.FC = () => {
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
           >
             <DataTableCard>
-              <div className="flex items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2 md:px-5">
-                <div className="relative min-w-0 flex-1 md:flex-none">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2 md:px-5">
+                <div className="relative min-w-0 max-w-full basis-full md:basis-auto">
                   <div className="-mx-1 overflow-x-auto px-1 pr-6 no-scrollbar md:mx-0 md:overflow-visible md:px-0 md:pr-0">
                     <FilterPillGroup
                       layoutId="svc-msp-status"
@@ -2461,6 +2513,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                   </select>
                   <button
                     type="button"
+                    aria-pressed={mspHighOnly}
                     onClick={() => setMspHighOnly((v) => !v)}
                     className={`inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[11px] font-semibold transition sm:px-2.5 ${
                       mspHighOnly
@@ -2477,12 +2530,15 @@ export const ServiceTicketHubPage: React.FC = () => {
 
               {/* 手机端（<768px）MSP 托管工单卡片流 */}
               <div className="divide-y divide-[#EDF2F7] md:hidden">
-                {filteredMsp.length === 0 ? (
-                  <div className="px-4 py-12 text-center text-xs text-slate-400">
+                {remote && mspLoading && remoteMspRows === null ? (
+                  <div role="status" className="px-4 py-8 text-center text-xs text-slate-500">正在加载 MSP 工单</div>
+                ) : filteredMsp.length === 0 ? (
+                  <div className="px-4 py-10 text-center text-xs text-slate-500">
                     暂无匹配的 MSP 托管工单
+                    {hasMspFilter && <button type="button" onClick={resetMsp} className="oa-btn-ghost mx-auto mt-3 block min-h-9 text-xs">重置筛选</button>}
                   </div>
                 ) : (
-                  filteredMsp.map((t) => (
+                  isMobile && filteredMsp.map((t) => (
                     <div
                       key={t.id}
                       onClick={() => setActiveMspTicket(t)}
@@ -2490,14 +2546,11 @@ export const ServiceTicketHubPage: React.FC = () => {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
-                          <div className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
+                          <button type="button" aria-haspopup="dialog" className="max-w-full rounded text-left hover:text-[#2356D8] line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
                             {t.title}
-                          </div>
+                          </button>
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                            <CodeChip
-                              value={t.mspTicketNo || '—'}
-                              onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
-                            />
+                            {ticketCode(t.mspTicketNo)}
                             <MspBadge tenantCode={t.customerCode} compact />
                             <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
                               {t.category}
@@ -2570,43 +2623,31 @@ export const ServiceTicketHubPage: React.FC = () => {
                   </thead>
                   <tbody>
                     {filteredMsp.length === 0 ? (
-                      remote && remoteCoreLoading && remoteMspRows === null ? (
+                      remote && mspLoading && remoteMspRows === null ? (
                         <TableSkeletonRows cols={8} rows={5} />
                       ) : (
                         <TableEmptyState
                           colSpan={8}
                           title="暂无匹配的 MOP 技术支持工单"
-                          onReset={
-                            mspStatusFilter !== '全部' || mspServiceModeFilter !== '全部' || mspHighOnly || keyword
-                              ? () => {
-                                  setMspStatusFilter('全部');
-                                  setMspServiceModeFilter('全部');
-                                  setMspHighOnly(false);
-                                  setKeyword('');
-                                }
-                              : undefined
-                          }
+                        onReset={hasMspFilter ? resetMsp : undefined}
                         />
                       )
                     ) : (
-                      filteredMsp.map((t) => (
+                      !isMobile && filteredMsp.map((t) => (
                         <tr
                           key={t.id}
                           onClick={() => setActiveMspTicket(t)}
                           className="oa-row group cursor-pointer"
                         >
                           <td className="max-w-[230px] py-3 pl-4 pr-2.5 xl:max-w-[280px] lg:pl-5 lg:pr-3">
-                            <div
-                              className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                            <button type="button" aria-haspopup="dialog"
+                              className="max-w-full rounded text-left hover:text-[#2356D8] truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
                               title={t.title}
                             >
                               {t.title}
-                            </div>
+                            </button>
                             <div className="mt-1 flex items-center gap-1.5">
-                              <CodeChip
-                                value={t.mspTicketNo || "—"}
-                                onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
-                              />
+                              {ticketCode(t.mspTicketNo)}
                               <span className="rounded bg-[#F3F6FA] px-1.5 py-0.5 text-[10.5px] text-slate-600">
                                 {t.category}
                               </span>
@@ -2741,12 +2782,15 @@ export const ServiceTicketHubPage: React.FC = () => {
 
               {/* 手机端（<768px）客户巡检卡片流 */}
               <div className="divide-y divide-[#EDF2F7] md:hidden">
-                {filteredInspections.length === 0 ? (
-                  <div className="px-4 py-12 text-center text-xs text-slate-400">
+                {remote && remoteCoreLoading && remoteInspectionRows === null ? (
+                  <div role="status" className="px-4 py-8 text-center text-xs text-slate-500">正在加载巡检记录</div>
+                ) : filteredInspections.length === 0 ? (
+                  <div className="px-4 py-10 text-center text-xs text-slate-500">
                     暂无匹配的客户巡检记录
+                    {hasInspectionFilter && <button type="button" onClick={resetInspections} className="oa-btn-ghost mx-auto mt-3 block min-h-9 text-xs">重置筛选</button>}
                   </div>
                 ) : (
-                  filteredInspections.map((row) => {
+                  isMobile && filteredInspections.map((row) => {
                     const mode = extractInspectMode(row);
                     const score = extractHealthScore(row);
                     return (
@@ -2757,14 +2801,11 @@ export const ServiceTicketHubPage: React.FC = () => {
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
-                            <div className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
+                            <button type="button" aria-haspopup="dialog" className="max-w-full rounded text-left hover:text-[#2356D8] line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
                               {row.title}
-                            </div>
+                            </button>
                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                              <CodeChip
-                                value={row.code}
-                                onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
-                              />
+                              {ticketCode(row.code)}
                               {row.brand && (
                                 <VendorLogo brand={row.brand} size="xs" variant="pill" />
                               )}
@@ -2854,10 +2895,10 @@ export const ServiceTicketHubPage: React.FC = () => {
                       remote && remoteCoreLoading && remoteInspectionRows === null ? (
                         <TableSkeletonRows cols={7} rows={5} />
                       ) : (
-                        <TableEmptyState colSpan={7} title="暂无匹配的客户巡检记录" />
+                        <TableEmptyState onReset={hasInspectionFilter ? resetInspections : undefined} colSpan={7} title="暂无匹配的客户巡检记录" />
                       )
                     ) : (
-                      filteredInspections.map((row) => {
+                      !isMobile && filteredInspections.map((row) => {
                         const mode = extractInspectMode(row);
                         const score = extractHealthScore(row);
                         return (
@@ -2867,17 +2908,14 @@ export const ServiceTicketHubPage: React.FC = () => {
                             className="oa-row group cursor-pointer"
                           >
                             <td className="max-w-[220px] py-2.5 pl-4 pr-2 xl:max-w-[260px]">
-                              <div
-                                className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                              <button type="button" aria-haspopup="dialog"
+                                className="max-w-full rounded text-left hover:text-[#2356D8] truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
                                 title={row.title}
                               >
                                 {row.title}
-                              </div>
+                              </button>
                               <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                <CodeChip
-                                  value={row.code}
-                                  onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
-                                />
+                                {ticketCode(row.code)}
                                 {row.brand && (
                                   <VendorLogo brand={row.brand} size="xs" variant="pill" />
                                 )}
@@ -3162,10 +3200,8 @@ export const ServiceTicketHubPage: React.FC = () => {
                           {activeRow.snCode ? (
                             <button
                               type="button"
-                              onClick={() => {
-                                navigator.clipboard?.writeText(activeRow.snCode!).catch(() => {});
-                                pushToast(`已复制 ${activeRow.snCode}`, 'info');
-                              }}
+                                    title="复制设备 SN 码"
+                                    onClick={() => void copyNumber(activeRow.snCode!)}
                               className="max-w-full truncate font-mono text-xs font-semibold text-slate-800 hover:text-[#2356D8]"
                             >
                               {activeRow.snCode}
@@ -3442,6 +3478,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                             <button
                               key={preset}
                               type="button"
+                              aria-pressed={picked}
                               onClick={() => {
                                 setWecomReplyDraft(preset);
                                 window.requestAnimationFrame(() => replyInputRef.current?.focus());
@@ -3459,11 +3496,13 @@ export const ServiceTicketHubPage: React.FC = () => {
                       </div>
 
                       <div className="mt-2 flex gap-2">
-                        <input
+                        <input aria-label="企微群回复"
                           ref={replyInputRef}
+                          disabled={sendingReply}
                           value={wecomReplyDraft}
                           onChange={(e) => setWecomReplyDraft(e.target.value)}
                           onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing || sendingReply) return;
                             if (e.key === 'Enter' && !e.shiftKey) {
                               e.preventDefault();
                               void handleSendWecomReply();
@@ -3601,7 +3640,8 @@ export const ServiceTicketHubPage: React.FC = () => {
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                <input
+                <input aria-label="设备 SN 码或网关 ID"
+                  ref={snSearchRef}
                   value={snQuery}
                   onChange={(e) => {
                     snAttempt.current++;
@@ -3610,6 +3650,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                     setRemoteSnLookup(null);
                   }}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || snSearching) return;
                     if (e.key === 'Enter') {
                       e.preventDefault();
                       void handleRemoteSnLookup();
@@ -3626,8 +3667,9 @@ export const ServiceTicketHubPage: React.FC = () => {
                       snAttempt.current++;
                       setSnSearching(false);
                       setRemoteSnLookup(null);
+                      snSearchRef.current?.focus();
                     }}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    className="absolute right-1 flex h-7 w-7 items-center justify-center rounded-md top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
                     aria-label="清空"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -3658,6 +3700,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                   <button
                     key={a.id}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => {
                       setSnQuery(a.snCode);
                       void handleRemoteSnLookup(a.snCode);
@@ -3819,7 +3862,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                     </div>
                     <div>
                       <label className="mb-1 block font-medium text-slate-700">紧急度</label>
-                      <select
+                      <select aria-label="工单紧急度"
                         value={snTicketPriority}
                         onChange={(e) =>
                           setSnTicketPriority(e.target.value as typeof snTicketPriority)
@@ -3897,13 +3940,14 @@ export const ServiceTicketHubPage: React.FC = () => {
                   : 'border-[#CBD5E1] bg-[#F8FAFC]'
               }`}
             >
-              <input
+              <input aria-label="上传故障截图"
                 ref={wecomFileInputRef}
                 type="file"
                 accept="image/*"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
+                  e.currentTarget.value = '';
                   if (file) void processWecomImageFile(file);
                 }}
               />
@@ -4022,7 +4066,7 @@ export const ServiceTicketHubPage: React.FC = () => {
               </div>
               <div>
                 <label className="mb-1 block font-medium text-slate-700">归属通道</label>
-                <input
+                <input aria-label="归属通道"
                   value={wecomChannel}
                   onChange={(e) => setWecomChannel(e.target.value)}
                   className="oa-input"
@@ -4033,7 +4077,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="sm:col-span-2">
                 <label className="mb-1 block font-medium text-slate-700">识别客户</label>
-                <input
+                <input aria-label="识别客户"
                   value={wecomCustomer}
                   onChange={(e) => setWecomCustomer(e.target.value)}
                   className="oa-input"
@@ -4044,7 +4088,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                   <span>原厂品牌</span>
                   <VendorLogo brand={wecomBrand} size="xs" />
                 </label>
-                <select
+                <select aria-label="设备品牌"
                   value={wecomBrand}
                   onChange={(e) => setWecomBrand(e.target.value)}
                   className="oa-input"
@@ -4060,7 +4104,7 @@ export const ServiceTicketHubPage: React.FC = () => {
 
             <div>
               <label className="mb-1 block font-medium text-slate-700">识别设备 SN 码</label>
-              <input
+              <input aria-label="识别设备 SN"
                 value={wecomSn}
                 onChange={(e) => setWecomSn(e.target.value)}
                 placeholder="选填，自动核验维保期限"
@@ -4089,7 +4133,7 @@ export const ServiceTicketHubPage: React.FC = () => {
 
             <div>
               <label className="mb-1 block font-medium text-slate-700">故障点摘要 *</label>
-              <input
+              <input aria-label="故障点摘要"
                 value={wecomIssue}
                 onChange={(e) => setWecomIssue(e.target.value)}
                 className="oa-input"
@@ -4098,7 +4142,7 @@ export const ServiceTicketHubPage: React.FC = () => {
 
             <div className="pb-2">
               <label className="mb-1 block font-medium text-slate-700">截图提取文本</label>
-              <textarea
+              <textarea aria-label="截图提取文本"
                 rows={2}
                 value={wecomNote}
                 onChange={(e) => setWecomNote(e.target.value)}
@@ -4116,6 +4160,7 @@ export const ServiceTicketHubPage: React.FC = () => {
         <Modal
           open={bindingModalOpen}
           onClose={() => {
+            if (savingBinding) return;
             setBindingModalOpen(false);
             resetBindingForm();
           }}
@@ -4127,6 +4172,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             <>
               <button
                 type="button"
+                disabled={savingBinding}
                 onClick={() => {
                   setBindingModalOpen(false);
                   resetBindingForm();
@@ -4149,6 +4195,7 @@ export const ServiceTicketHubPage: React.FC = () => {
           <div className="space-y-4 text-xs">
             {/* 现有群绑定清单（手机卡片流 / 平板桌面表格） */}
             <div className="overflow-hidden rounded-xl border border-[#E2E8F0]">
+              {!wecomBindings.length && <div className="px-4 py-6 text-center text-xs text-slate-500">暂无客户群绑定</div>}
               <div className="divide-y divide-[#EDF2F7] md:hidden">
                 {wecomBindings.map((b) => {
                   const inferred = inferVendorBrandFromText(b.productLine);
@@ -4163,6 +4210,8 @@ export const ServiceTicketHubPage: React.FC = () => {
                         </div>
                         <button
                           type="button"
+                          aria-label={`${b.groupName} 截图建单`}
+                          aria-pressed={b.autoCreate}
                           onClick={() => void handleToggleBindingAuto(b)}
                           className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 transition ${
                             b.autoCreate
@@ -4210,7 +4259,7 @@ export const ServiceTicketHubPage: React.FC = () => {
               </div>
 
               <div className="hidden overflow-x-auto md:block">
-              <table className="oa-table w-full text-xs">
+              <table className="oa-table w-full min-w-[560px] text-xs">
                 <thead>
                   <tr>
                     <th className="pl-3.5 pr-2 py-2">企微客户群</th>
@@ -4247,6 +4296,8 @@ export const ServiceTicketHubPage: React.FC = () => {
                         <td className="px-2 py-2 text-center">
                           <button
                             type="button"
+                            aria-label={`${b.groupName} 截图建单`}
+                            aria-pressed={b.autoCreate}
                             onClick={() => void handleToggleBindingAuto(b)}
                             className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 transition ${
                               b.autoCreate
@@ -4302,7 +4353,7 @@ export const ServiceTicketHubPage: React.FC = () => {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">企微客户群名称 *</label>
-                  <input
+                  <input aria-label="企微客户群名称"
                     value={bindGroupName}
                     onChange={(e) => setBindGroupName(e.target.value)}
                     placeholder="如：【华强智造】深信服防火墙 VIP 支持群"
@@ -4311,7 +4362,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                 </div>
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">归属客户</label>
-                  <select
+                  <select aria-label="归属客户"
                     value={bindCustomer}
                     onChange={(e) => setBindCustomer(e.target.value)}
                     className="oa-input"
@@ -4332,7 +4383,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                 ) : (
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">绑定产品线</label>
-                  <input
+                  <input aria-label="绑定产品线"
                     value={bindProduct}
                     onChange={(e) => setBindProduct(e.target.value)}
                     className="oa-input"
@@ -4341,7 +4392,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                 )}
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">服务通道名称</label>
-                  <input
+                  <input aria-label="服务通道名称"
                     value={bindChannel}
                     onChange={(e) => setBindChannel(e.target.value)}
                     className="oa-input"
@@ -4349,7 +4400,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1 block font-medium text-slate-600">默认处理人</label>
-                  <select
+                  <select aria-label="默认处理人"
                     value={bindDefaultAssigneeId}
                     onChange={(e) => setBindDefaultAssigneeId(e.target.value)}
                     className="oa-input"
@@ -4410,7 +4461,7 @@ export const ServiceTicketHubPage: React.FC = () => {
         <div className="space-y-3 text-xs">
           <div>
             <label className="mb-1 block font-medium text-slate-700">报障客户 *</label>
-            <select
+            <select aria-label="报障客户"
               value={new400Customer}
               onChange={(e) => {
                 setNew400Customer(e.target.value);
@@ -4433,7 +4484,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                 <span>原厂品牌</span>
                 <VendorLogo brand={new400Brand} size="xs" />
               </label>
-              <select
+              <select aria-label="报障设备品牌"
                 value={new400Brand}
                 onChange={(e) => setNew400Brand(e.target.value)}
                 className="oa-input"
@@ -4447,7 +4498,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-700">故障分类</label>
-              <select
+              <select aria-label="故障分类"
                 value={new400Category}
                 onChange={(e) => setNew400Category(e.target.value)}
                 className="oa-input"
@@ -4461,7 +4512,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-700">紧急程度</label>
-              <select
+              <select aria-label="紧急程度"
                 value={new400Priority}
                 onChange={(e) => setNew400Priority(e.target.value as typeof new400Priority)}
                 className="oa-input"
@@ -4475,7 +4526,7 @@ export const ServiceTicketHubPage: React.FC = () => {
 
           <div>
             <label className="mb-1 block font-medium text-slate-700">关联设备 SN 码（选填）</label>
-            <input
+            <input aria-label="关联设备 SN"
               value={new400Sn}
               onChange={(e) => setNew400Sn(e.target.value)}
               placeholder="输入或点选该客户名下设备 SN"
@@ -4522,7 +4573,7 @@ export const ServiceTicketHubPage: React.FC = () => {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="sm:col-span-2">
               <label className="mb-1 block font-medium text-slate-700">故障标题 *</label>
-              <input
+              <input aria-label="故障标题"
                 value={new400Title}
                 onChange={(e) => setNew400Title(e.target.value)}
                 placeholder="例如：核心交换机光模块告警丢包排查"
@@ -4531,7 +4582,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-700">处理工程师</label>
-              <input
+              <input aria-label="处理工程师"
                 value={new400Owner}
                 onChange={(e) => setNew400Owner(e.target.value)}
                 className="oa-input"
@@ -4541,7 +4592,7 @@ export const ServiceTicketHubPage: React.FC = () => {
 
           <div>
             <label className="mb-1 block font-medium text-slate-700">故障现象说明</label>
-            <textarea
+            <textarea aria-label="故障现象说明"
               rows={2}
               value={new400Desc}
               onChange={(e) => setNew400Desc(e.target.value)}
@@ -4585,7 +4636,7 @@ export const ServiceTicketHubPage: React.FC = () => {
         <div className="space-y-3 text-xs">
           <div>
             <label className="mb-1 block font-medium text-slate-700">巡检客户 *</label>
-            <select
+            <select aria-label="巡检客户"
               value={inspCustomer}
               onChange={(e) => {
                 setInspCustomer(e.target.value);
@@ -4608,7 +4659,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                 <span>巡检原厂</span>
                 <VendorLogo brand={inspBrand} size="xs" />
               </label>
-              <select
+              <select aria-label="巡检设备品牌"
                 value={inspBrand}
                 onChange={(e) => setInspBrand(e.target.value)}
                 className="oa-input"
@@ -4622,7 +4673,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-700">巡检方式</label>
-              <select
+              <select aria-label="巡检方式"
                 value={inspMode}
                 onChange={(e) => setInspMode(e.target.value as typeof inspMode)}
                 className="oa-input"
@@ -4635,7 +4686,7 @@ export const ServiceTicketHubPage: React.FC = () => {
 
           <div>
             <label className="mb-1 block font-medium text-slate-700">巡检主题 *</label>
-            <input
+            <input aria-label="巡检主题"
               value={inspTitle}
               onChange={(e) => setInspTitle(e.target.value)}
               placeholder="例如：2026 Q4 核心边界与交换机健康巡检"
@@ -4646,7 +4697,7 @@ export const ServiceTicketHubPage: React.FC = () => {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-700">巡检工程师</label>
-              <input
+              <input aria-label="巡检工程师"
                 value={inspOwner}
                 onChange={(e) => setInspOwner(e.target.value)}
                 className="oa-input"
@@ -4654,7 +4705,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-700">计划巡检日期</label>
-              <input
+              <input aria-label="计划巡检日期"
                 type="date"
                 value={inspDate}
                 onChange={(e) => setInspDate(e.target.value)}
@@ -4665,7 +4716,7 @@ export const ServiceTicketHubPage: React.FC = () => {
 
           <div>
             <label className="mb-1 block font-medium text-slate-700">重点核查设备 SN（选填）</label>
-            <input
+            <input aria-label="重点核查设备 SN"
               value={inspSn}
               onChange={(e) => setInspSn(e.target.value)}
               placeholder="选填关联核心设备 SN"
@@ -4692,7 +4743,7 @@ export const ServiceTicketHubPage: React.FC = () => {
 
           <div>
             <label className="mb-1 block font-medium text-slate-700">巡检关注点</label>
-            <textarea
+            <textarea aria-label="巡检关注点"
               rows={2}
               value={inspSummary}
               onChange={(e) => setInspSummary(e.target.value)}
@@ -4832,12 +4883,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                   items={[
                     {
                       label: 'MSP 工单号',
-                      value: (
-                        <CodeChip
-                          value={activeMspTicket.mspTicketNo || "—"}
-                          onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
-                        />
-                      ),
+                  value: ticketCode(activeMspTicket.mspTicketNo),
                     },
                     {
                       label: '托管租户码',
@@ -4911,7 +4957,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             <img
               src={previewImgSrc}
               alt="故障截图原图"
-              className="max-h-[70vh] rounded-lg object-contain"
+              className="max-h-[70dvh] max-w-full rounded-lg object-contain"
             />
           </div>
         )}
