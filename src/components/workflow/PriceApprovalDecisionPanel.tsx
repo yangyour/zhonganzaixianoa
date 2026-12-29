@@ -102,27 +102,13 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
   const itemsSectionRef = useRef<HTMLDivElement>(null);
   const purchaseSectionRef = useRef<HTMLDivElement>(null);
 
-  const toggleItemsOpen = () => {
-    setItemsOpen((prev) => {
-      const next = !prev;
-      if (next && isMobile) {
-        window.setTimeout(() => {
-          itemsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }, 230);
-      }
-      return next;
-    });
-  };
-
-  const togglePurchaseOpen = () => {
-    setPurchaseOpen((prev) => {
-      const next = !prev;
-      if (next && isMobile) {
-        window.setTimeout(() => {
-          purchaseSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }, 230);
-      }
-      return next;
+  const toggleItemsOpen = () => setItemsOpen((prev) => !prev);
+  const togglePurchaseOpen = () => setPurchaseOpen((prev) => !prev);
+  const revealSection = (section: HTMLDivElement | null) => {
+    if (!isMobile || !section) return;
+    section.scrollIntoView({
+      block: 'nearest',
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
     });
   };
   const [uploadedVouchers, setUploadedVouchers] = useState<
@@ -168,6 +154,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
   useEffect(() => {
     setTaxMode('incl');
     setPreviewTarget(null);
+    setUploadedVouchers({});
   }, [props.docNo]);
 
   useEffect(() => {
@@ -352,11 +339,12 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-lg bg-[#E9EFF7] p-0.5 text-[11px]">
+          <div role="group" aria-label="金额口径" className="inline-flex rounded-lg bg-[#E9EFF7] p-0.5 text-[11px]">
             <button
               type="button"
+              aria-pressed={taxMode === 'incl'}
               onClick={() => handleTaxModeSwitch('incl')}
-              className={`whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
+              className={`min-h-9 whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition sm:min-h-7 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
                 taxMode === 'incl'
                   ? 'bg-white text-[#2356D8] shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -367,8 +355,10 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
             <button
               type="button"
               disabled={API_MODE === 'remote' && (!props.backendExcl || masked)}
+              aria-pressed={taxMode === 'excl'}
+              title={API_MODE === 'remote' && (!props.backendExcl || masked) ? '暂无可用的不含税金额' : undefined}
               onClick={() => handleTaxModeSwitch('excl')}
-              className={`whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 disabled:cursor-not-allowed disabled:opacity-45 ${
+              className={`disabled:cursor-not-allowed disabled:opacity-50 min-h-9 whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition sm:min-h-7 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 disabled:cursor-not-allowed disabled:opacity-45 ${
                 taxMode === 'excl'
                   ? 'bg-white text-[#2356D8] shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -381,7 +371,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
       </div>
 
       {masked ? (
-        <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-5 py-4">
+        <div className="flex flex-wrap items-center gap-2 justify-between rounded-xl border border-[#E2E8F0] bg-white px-5 py-4">
           <div className="flex items-center gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500">
               <Lock className="h-4 w-4" />
@@ -729,8 +719,9 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
       <div ref={itemsSectionRef} className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
         <button
           type="button"
+          aria-expanded={itemsOpen}
           onClick={toggleItemsOpen}
-          className="flex min-h-[42px] w-full items-center justify-between gap-2 bg-[#F8FAFC] px-3.5 py-2.5 text-left transition hover:bg-[#F3F6FA] sm:px-4"
+          className="flex flex-wrap sm:flex-nowrap min-h-[42px] w-full items-center justify-between gap-2 bg-[#F8FAFC] px-3.5 py-2.5 text-left transition hover:bg-[#F3F6FA] sm:px-4"
         >
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             <span className="truncate font-semibold text-slate-800">
@@ -772,9 +763,10 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
               animate={{ height: 'auto', opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              onAnimationComplete={() => itemsOpen && revealSection(itemsSectionRef.current)}
               className="overflow-hidden border-t border-[#EDF2F7]"
             >
-              {/* 手机端单品毛利精工列表（扁平细分割线，杜绝多层套盒） */}
+              {!calc.lineResults.length && <div className="py-7 text-center text-xs text-slate-500">暂无报价明细</div>}
               <div className="divide-y divide-[#EDF2F7] md:hidden">
                 {calc.lineResults.map((line, idx) => {
                   const it = line.item;
@@ -905,7 +897,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
               </div>
 
               {/* 平板与桌面端完整表格 */}
-              <div className="hidden overflow-x-auto md:block">
+              <div className={calc.lineResults.length ? 'hidden overflow-x-auto md:block' : 'hidden'}>
                 <table className="oa-table w-full text-[11.5px]">
                   <thead>
                     <tr>
@@ -1065,8 +1057,9 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
         <div ref={purchaseSectionRef} className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
           <button
             type="button"
+            aria-expanded={purchaseOpen}
             onClick={togglePurchaseOpen}
-            className="flex min-h-[42px] w-full items-center justify-between gap-2 bg-[#F8FAFC] px-3.5 py-2.5 text-left transition hover:bg-[#F3F6FA] sm:px-4"
+            className="flex flex-wrap sm:flex-nowrap min-h-[42px] w-full items-center justify-between gap-2 bg-[#F8FAFC] px-3.5 py-2.5 text-left transition hover:bg-[#F3F6FA] sm:px-4"
           >
             <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
               <span className="truncate font-semibold text-slate-800">
@@ -1106,6 +1099,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                 animate={{ height: 'auto', opacity: 1 }}
                 exit={{ height: 0, opacity: 0 }}
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                onAnimationComplete={() => purchaseOpen && revealSection(purchaseSectionRef.current)}
                 className="overflow-hidden border-t border-[#EDF2F7]"
               >
                 {/* 手机端上游采购与批复扁平列表 */}
@@ -1158,6 +1152,8 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                           ) : (
                             <button
                               type="button"
+                              aria-haspopup="dialog"
+                              aria-label={`查看凭证 ${pl.vendorApprovalNo || pl.supplierName}`}
                               onClick={() => setPreviewTarget({ line: pl, index: plIdx })}
                               className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#EEF3FF] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white active:scale-[0.98]"
                             >
@@ -1250,6 +1246,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                               {API_MODE === 'remote' ? <PriceVoucherCell line={pl} /> : (
                               <button
                                 type="button"
+                                aria-haspopup="dialog"
                                 onClick={() => setPreviewTarget({ line: pl, index: plIdx })}
                                 className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white active:scale-[0.98]"
                               >
@@ -1310,7 +1307,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
             const { line: previewLine, index: previewIdx } = previewTarget;
             const uploaded = uploadedVouchers[previewLine.id];
             return (
-              <div className="space-y-3 text-xs">
+              <div className="space-y-3 [overflow-wrap:anywhere] text-xs">
                 <div className="grid grid-cols-1 gap-x-6 gap-y-2 border-b border-[#EDF2F7] pb-3 text-slate-600 sm:grid-cols-2 sm:gap-y-2.5">
                   <div>
                     客户：<strong className="text-slate-900">{props.customerName}</strong>
@@ -1339,23 +1336,24 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                 </div>
 
                 <div className="overflow-hidden rounded-xl border border-[#CBD5E1] bg-white">
-                  <div className="flex items-center justify-between border-b border-[#EDF2F7] bg-[#F3F6FA] px-3.5 py-2">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                  <div className="flex flex-wrap items-center gap-2 justify-between border-b border-[#EDF2F7] bg-[#F3F6FA] px-3.5 py-2">
+                    <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-slate-700">
                       <FileImage className="h-3.5 w-3.5 text-[#2356D8]" />
                       {uploaded
                         ? uploaded.name
                         : `原厂特价批复_${previewLine.vendorApprovalNo || 'VDR'}.png`}
                     </span>
-                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#2356D8] ring-1 ring-[#C7D8FE] hover:bg-[#EEF3FF]">
+                    <label className="inline-flex min-h-9 focus-within:ring-2 focus-within:ring-[#2356D8] cursor-pointer items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#2356D8] ring-1 ring-[#C7D8FE] hover:bg-[#EEF3FF]">
                       <Upload className="h-3 w-3" />
                       替换凭证
                       <input
                         type="file"
                         accept="image/*,.pdf"
-                        className="hidden"
+                        className="sr-only"
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           if (!file) return;
+                          e.target.value = '';
                           if (file.type.startsWith('image/')) {
                             const reader = new FileReader();
                             reader.onload = () => {
@@ -1387,8 +1385,10 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                         className="mx-auto max-h-56 rounded-lg border border-[#E2E8F0] object-contain"
                       />
                     </div>
+                  ) : uploaded ? (
+                    <div className="px-4 py-6 text-center text-sm text-slate-600">已选择 {uploaded.name}</div>
                   ) : (
-                    <div className="relative bg-gradient-to-br from-[#F8FAFC] to-[#EEF3FF]/60 p-4">
+                    <div className="relative bg-gradient-to-br from-[#F8FAFC] to-[#EEF3FF]/60 p-4 pb-14">
                       <div className="space-y-1.5 font-mono text-[11px] text-slate-600">
                         <div>From: channel-pricing@vendor-partner.com</div>
                         <div>
