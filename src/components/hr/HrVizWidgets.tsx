@@ -69,7 +69,7 @@ export const DualPortraitRadar: React.FC<{
         viewBox="0 0 380 232"
         style={{ height: effectiveHeight }}
         className="w-full max-w-[380px] overflow-visible"
-        role="img"
+        role="group"
         aria-label="五维能力与画像对比雷达图"
       >
         <defs>
@@ -161,6 +161,11 @@ export const DualPortraitRadar: React.FC<{
             <g
               key={a.label}
               className="cursor-pointer"
+              tabIndex={0}
+              role="group"
+              aria-label={`${a.label}，${primaryLabel} ${a.primary}，${secondaryLabel} ${a.secondary}`}
+              onFocus={() => setHoveredIdx(i)}
+              onBlur={() => setHoveredIdx(null)}
               onMouseEnter={() => setHoveredIdx(i)}
               onMouseLeave={() => setHoveredIdx(null)}
               onClick={() => setHoveredIdx((prev) => (prev === i ? null : i))}
