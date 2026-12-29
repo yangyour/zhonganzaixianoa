@@ -53,6 +53,7 @@ export const TargetAndKpiRulesTab: React.FC = () => {
   const [newLineName, setNewLineName] = useState('');
   const [newLineUnit, setNewLineUnit] = useState('万元');
   const [lineBusy, setLineBusy] = useState(false);
+  const [sortingLines, setSortingLines] = useState(false);
 
   const [metrics, setMetrics] = useState<CustomKpiMetricItem[]>([]);
   const [postFilter, setPostFilter] = useState<string>('全部');
@@ -78,6 +79,7 @@ export const TargetAndKpiRulesTab: React.FC = () => {
     setLineNameDrafts(map);
   }, []);
 
+  const [loadFailed, setLoadFailed] = useState(false);
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
@@ -88,7 +90,9 @@ export const TargetAndKpiRulesTab: React.FC = () => {
       setLines(lineRes.data);
       syncLineDrafts(lineRes.data);
       setMetrics(kpiRes.data);
+      setLoadFailed(false);
     } catch (err) {
+      setLoadFailed(true);
       pushToast(err instanceof Error ? err.message : '加载目标与 KPI 配置失败', 'error');
     } finally {
       setLoading(false);
@@ -165,6 +169,7 @@ export const TargetAndKpiRulesTab: React.FC = () => {
   };
 
   const handleRenameLine = async (item: CustomTargetProductLine) => {
+    if (sortingLines) return;
     const trimmed = (lineNameDrafts[item.id] ?? item.name).trim();
     if (!trimmed) {
       setLineNameDrafts((prev) => ({ ...prev, [item.id]: item.name }));
@@ -181,8 +186,10 @@ export const TargetAndKpiRulesTab: React.FC = () => {
   };
 
   const handleMoveLine = async (idx: number, dir: -1 | 1) => {
+    if (sortingLines) return;
     const target = idx + dir;
     if (target < 0 || target >= lines.length) return;
+    setSortingLines(true);
     const next = [...lines];
     const [moved] = next.splice(idx, 1);
     next.splice(target, 0, moved);
@@ -190,7 +197,10 @@ export const TargetAndKpiRulesTab: React.FC = () => {
     try {
       await reorderCustomTargetProductLines(next.map((x) => x.id));
     } catch {
-      // keep optimistic order
+      setLines(lines);
+      pushToast('排序保存失败，已还原', 'error');
+    } finally {
+      setSortingLines(false);
     }
   };
 
@@ -246,6 +256,7 @@ export const TargetAndKpiRulesTab: React.FC = () => {
   };
 
   const handleSaveMetric = async () => {
+    if (metricSaving) return;
     if (!mCode.trim() || !mName.trim() || metricSaving) {
       if (!mCode.trim() || !mName.trim()) pushToast('请填写指标编码和指标名称', 'warning');
       return;
@@ -295,6 +306,15 @@ export const TargetAndKpiRulesTab: React.FC = () => {
       pushToast(err instanceof Error ? err.message : '删除失败', 'error');
     }
   };
+
+  if (loadFailed && !loading) {
+    return (
+      <div role="alert" className="flex flex-col items-center gap-4 py-14 text-sm text-slate-600">
+        目标与 KPI 配置加载失败
+        <button type="button" className="oa-btn-ghost h-8 px-3 text-xs" onClick={() => void loadAll()}>重新加载</button>
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -381,7 +401,7 @@ export const TargetAndKpiRulesTab: React.FC = () => {
                     <input
                       value={newLineName}
                       onChange={(e) => setNewLineName(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && void handleAddLine()}
+                      onKeyDown={(e) => { if (!e.nativeEvent.isComposing && e.key === 'Enter') void handleAddLine(); }}
                       placeholder="产品线名称，如 XDR 扩展检测"
                       className="oa-input h-8 min-w-[200px] flex-1 max-w-xs py-0 text-xs"
                     />
@@ -393,7 +413,7 @@ export const TargetAndKpiRulesTab: React.FC = () => {
                     />
                     <button
                       type="button"
-                      disabled={lineBusy || !newLineCode.trim() || !newLineName.trim()}
+                      disabled={sortingLines || lineBusy || !newLineCode.trim() || !newLineName.trim()}
                       onClick={() => void handleAddLine()}
                       className="oa-btn-brand h-8 px-3.5 text-xs active:scale-[0.98] disabled:opacity-45"
                     >
@@ -437,13 +457,18 @@ export const TargetAndKpiRulesTab: React.FC = () => {
                             <td className="py-2.5 pr-3">
                               <input
                                 type="text"
-                                value={lineNameDrafts[line.id] ?? line.name}
+                                aria-label={`编辑${line.code}产品线名称`} disabled={sortingLines} value={lineNameDrafts[line.id] ?? line.name}
                                 onChange={(e) =>
                                   setLineNameDrafts((prev) => ({ ...prev, [line.id]: e.target.value }))
                                 }
                                 onBlur={() => void handleRenameLine(line)}
                                 onKeyDown={(e) => {
-                                  if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                                  if (e.nativeEvent.isComposing) return;
+                              if (e.key === 'Enter') e.currentTarget.blur();
+                              if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setLineNameDrafts((prev) => ({ ...prev, [line.id]: line.name }));
+                              }
                                 }}
                                 className="oa-input h-8 max-w-xs py-0 text-xs font-semibold"
                               />
@@ -451,7 +476,7 @@ export const TargetAndKpiRulesTab: React.FC = () => {
                             <td className="py-2.5 text-slate-600">{line.unit}</td>
                             <td className="py-2.5 text-center">
                               <SpringSwitch
-                                checked={line.enabled}
+                                disabled={sortingLines} checked={line.enabled}
                                 onChange={(checked) => void handleToggleLine(line, checked)}
                                 ariaLabel={`启用 ${line.name}`}
                               />
@@ -460,7 +485,7 @@ export const TargetAndKpiRulesTab: React.FC = () => {
                               <div className="inline-flex items-center gap-0.5">
                                 <button
                                   type="button"
-                                  disabled={idx === 0}
+                                  disabled={sortingLines || idx === 0}
                                   onClick={() => void handleMoveLine(idx, -1)}
                                   className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-25"
                                   title="上移"
@@ -469,7 +494,7 @@ export const TargetAndKpiRulesTab: React.FC = () => {
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={idx === lines.length - 1}
+                                  disabled={sortingLines || idx === lines.length - 1}
                                   onClick={() => void handleMoveLine(idx, 1)}
                                   className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-25"
                                   title="下移"
@@ -481,12 +506,12 @@ export const TargetAndKpiRulesTab: React.FC = () => {
                                   okText="删除"
                                   cancelText="取消"
                                   okButtonProps={{ danger: true }}
-                                  disabled={lines.length <= 1}
-                                  onConfirm={() => void handleDeleteLine(line)}
+                                  disabled={sortingLines || lines.length <= 1}
+                                  onConfirm={() => handleDeleteLine(line)}
                                 >
                                   <button
                                     type="button"
-                                    disabled={lines.length <= 1}
+                                    disabled={sortingLines || lines.length <= 1}
                                     className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-25"
                                     title="删除"
                                   >
@@ -554,7 +579,19 @@ export const TargetAndKpiRulesTab: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EDF2F7]">
-                        {filteredMetrics.map((m) => (
+                        {filteredMetrics.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="py-10 text-center text-slate-500">
+                            {metricKw || postFilter !== '全部' ? (
+                              <div className="flex items-center justify-center gap-2">
+                                没有匹配的指标
+                                <button type="button" className="oa-btn-ghost h-8 px-3" onClick={() => { setMetricKw(''); setPostFilter('全部'); }}>清空筛选</button>
+                              </div>
+                            ) : '暂无指标'}
+                          </td>
+                        </tr>
+                      )}
+                      {filteredMetrics.map((m) => (
                           <tr
                             key={m.id}
                             className={`transition-colors hover:bg-[#FAFBFD] ${m.enabled ? '' : 'opacity-55'}`}
@@ -636,7 +673,7 @@ export const TargetAndKpiRulesTab: React.FC = () => {
                                   okText="删除"
                                   cancelText="取消"
                                   okButtonProps={{ danger: true }}
-                                  onConfirm={() => void handleDeleteMetric(m)}
+                                  onConfirm={() => handleDeleteMetric(m)}
                                 >
                                   <button
                                     type="button"
@@ -693,11 +730,11 @@ export const TargetAndKpiRulesTab: React.FC = () => {
         }
       >
         <div className="space-y-3.5 text-xs">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="space-y-1.5">
               <span className="block font-medium text-slate-600">指标编码 *</span>
               <input
-                value={mCode}
+                autoFocus aria-required="true" value={mCode}
                 onChange={(e) => setMCode(e.target.value)}
                 className="oa-input h-9 py-0 font-mono text-xs uppercase"
               />
@@ -705,14 +742,14 @@ export const TargetAndKpiRulesTab: React.FC = () => {
             <label className="space-y-1.5">
               <span className="block font-medium text-slate-600">指标名称 *</span>
               <input
-                value={mName}
+                aria-required="true" value={mName}
                 onChange={(e) => setMName(e.target.value)}
                 placeholder="如 新产品线突破额"
                 className="oa-input h-9 py-0 text-xs"
               />
             </label>
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="space-y-1.5">
               <span className="block font-medium text-slate-600">适用岗位</span>
               <select
@@ -748,7 +785,7 @@ export const TargetAndKpiRulesTab: React.FC = () => {
               </select>
             </label>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="space-y-1.5">
               <span className="block font-medium text-slate-600">默认权重</span>
               <div className="relative">
@@ -784,7 +821,7 @@ export const TargetAndKpiRulesTab: React.FC = () => {
                   <button
                     key={g}
                     type="button"
-                    onClick={() => toggleGrade(g)}
+                    aria-pressed={active} onClick={() => toggleGrade(g)}
                     className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition active:scale-[0.98] ${
                       active
                         ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
