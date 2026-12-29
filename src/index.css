@@ -2301,7 +2301,8 @@ select:not(.oa-input)[class*='border'] {
 .oa-panel-extra:empty { display: none; }
 .oa-panel-footer { max-height: 36dvh; overflow: auto; overscroll-behavior: contain; }
 .oa-panel-footer > *, .oa-panel-content > form { max-width: 100%; }
-.oa-panel-footer > .flex { flex-wrap: wrap; }
+.oa-panel-footer > * { min-width: 0; }
+.oa-panel-footer > .flex:not(.flex-col) { flex-wrap: wrap; }
 .oa-panel-content { scroll-padding-block: 20px; }
 .oa-panel-content :is(input, select, textarea) { scroll-margin-block: 8px; }
 [data-oa-panel] :is(button, a, [tabindex="0"]):focus-visible {
