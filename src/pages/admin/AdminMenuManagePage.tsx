@@ -1,3 +1,4 @@
+import { copyTextToClipboard } from '@/utils/clipboard';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -110,6 +111,10 @@ export const AdminMenuManagePage: React.FC = () => {
   const [roles, setRoles] = useState<OrgRoleItem[]>([]);
   const [roleGrantsCache, setRoleGrantsCache] = useState<Record<string, RoleMenuGrantSnapshot>>({});
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const studioRef = useRef<HTMLDivElement>(null);
+  const copyTimer = useRef<number>();
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
 
   // M1 (导航画布) + M2 (空间拓扑) 融合模式
   const [studioMode, setStudioMode] = useState<'canvas' | 'topology'>('canvas');
@@ -138,11 +143,15 @@ export const AdminMenuManagePage: React.FC = () => {
   const [fixingAllIssues, setFixingAllIssues] = useState(false);
 
   const triggerCopy = useCallback(
-    (key: string, text: string, msg: string) => {
-      navigator.clipboard?.writeText(text).catch(() => {});
+    async (key: string, text: string, msg: string) => {
+      if (!await copyTextToClipboard(text)) {
+        pushToast('复制失败，请手动复制', 'warning');
+        return;
+      }
+      window.clearTimeout(copyTimer.current);
       setCopiedToken(key);
       pushToast(msg, 'info');
-      window.setTimeout(() => {
+      copyTimer.current = window.setTimeout(() => {
         setCopiedToken((cur) => (cur === key ? null : cur));
       }, 1400);
     },
@@ -184,6 +193,7 @@ export const AdminMenuManagePage: React.FC = () => {
       ]);
       const normalized = normalizeMenuTree(menuRes.tree);
       setMenuTree(normalized);
+      setLoadFailed(false);
       setRoles(roleList);
 
       // 全量加载所有角色授权快照，保证页面授权覆盖与角色总数 100% 一致
@@ -219,6 +229,7 @@ export const AdminMenuManagePage: React.FC = () => {
         }
       }
     } catch (err) {
+      setLoadFailed(true);
       pushToast(err instanceof Error ? err.message : '加载菜单树失败', 'error');
     } finally {
       setLoading(false);
@@ -439,11 +450,14 @@ export const AdminMenuManagePage: React.FC = () => {
   // 内联保存检查器属性
   const handleSaveNodeProps = async (
     nodeId: string,
-    payload: Partial<UpsertSysMenuPayload>
+    payload: Partial<UpsertSysMenuPayload>,
+    closeOnSuccess = false
   ) => {
+    if (savingInspector) return;
     setSavingInspector(true);
     try {
       await updateAdminMenu(nodeId, payload);
+      if (closeOnSuccess) setMobileInspectorOpen(false);
       pushToast(`已保存「${payload.title || '节点'}」`, 'success');
       await loadMenusAndRoles();
       void refreshRuntimeConfig();
@@ -481,9 +495,10 @@ export const AdminMenuManagePage: React.FC = () => {
     }
   };
 
-  const handleDeleteNode = async (node: SysMenuNode) => {
+  const handleDeleteNode = async (node: SysMenuNode, closeOnSuccess = false) => {
     try {
       await deleteAdminMenu(node.id);
+      if (closeOnSuccess) setMobileInspectorOpen(false);
       pushToast(`已删除「${node.title}」`, 'success');
       if (selectedNodeId === node.id) setSelectedNodeId(null);
       await loadMenusAndRoles();
@@ -623,7 +638,9 @@ export const AdminMenuManagePage: React.FC = () => {
   );
 
   const handleConfirmCreate = async () => {
+    if (savingCreate) return;
     if (!formTitle.trim() || !formMenuKey.trim()) {
+      document.getElementById(formTitle.trim() ? 'menu-new-key' : 'menu-new-title')?.focus();
       pushToast('请填写名称与节点编码', 'warning');
       return;
     }
@@ -691,6 +708,8 @@ export const AdminMenuManagePage: React.FC = () => {
   // 键盘效率快捷键：⌘K 打开命令面板，↑/↓ 切换同目录页面，Esc 退出角色视角 / 取消内联新增
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented || mobileInspectorOpen || mobileAuditDrawerOpen || createDrawerOpen || draggingId) return;
+      if (e.target !== document.body && !studioRef.current?.contains(e.target as Node)) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCmdOpen((v) => !v);
@@ -737,6 +756,9 @@ export const AdminMenuManagePage: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    mobileInspectorOpen,
+    mobileAuditDrawerOpen,
+    draggingId,
     activeDirPages,
     activePage?.id,
     cmdOpen,
@@ -800,7 +822,7 @@ export const AdminMenuManagePage: React.FC = () => {
   };
 
   const handleQuickAddButton = async () => {
-    if (!activePage) return;
+    if (!activePage || savingInlineBtn) return;
     const titleTrim = inlineBtnTitle.trim();
     if (!titleTrim) {
       pushToast('请输入操作名称', 'warning');
@@ -841,7 +863,13 @@ export const AdminMenuManagePage: React.FC = () => {
   };
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-white lg:min-h-[620px]">
+    <div ref={studioRef} className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-white">
+      {loadFailed && (
+        <div role="alert" className="flex items-center justify-between gap-2 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+          {menuTree.length ? '刷新失败，当前显示上次加载的菜单' : '菜单加载失败'}
+          <button type="button" disabled={loading} onClick={() => void loadMenusAndRoles()} className="oa-btn-ghost h-8 px-3">重新加载</button>
+        </div>
+      )}
       {/* 手机与平板竖屏 (<1024px) 黄金双行命令条 */}
       <div className="shrink-0 space-y-2 border-b border-[#E2E8F0] bg-white px-3 py-2 lg:hidden">
         <div className="flex items-center justify-between gap-2">
@@ -1109,6 +1137,7 @@ export const AdminMenuManagePage: React.FC = () => {
             sensors={sensors}
             collisionDetection={closestCenter}
             onDragStart={handleDragStart}
+            onDragCancel={() => setDraggingId(null)}
             onDragEnd={(e) => void handleDragEnd(e)}
           >
             {/* M1：全出血极简实时导航画布 */}
@@ -1722,6 +1751,15 @@ export const AdminMenuManagePage: React.FC = () => {
                                   return (
                                     <div
                                       key={btn.id}
+                                      tabIndex={0}
+                                      aria-label={`查看${btn.title}属性`}
+                                      onKeyDown={(event) => {
+                                        if (event.target !== event.currentTarget) return;
+                                        if (event.key === 'Enter' || event.key === ' ') {
+                                          event.preventDefault();
+                                          setSelectedNodeId(btn.id);
+                                        }
+                                      }}
                                       onClick={() => setSelectedNodeId(btn.id)}
                                       className={`group flex cursor-pointer items-center justify-between gap-3 px-2.5 py-2.5 text-xs transition-all duration-150 ${
                                         hoverGranted === true
@@ -1750,14 +1788,15 @@ export const AdminMenuManagePage: React.FC = () => {
                                         {renamingBtnId === btn.id ? (
                                           <input
                                             autoFocus
+                                            aria-label="重命名操作"
                                             value={renamingTitle}
                                             onClick={(e) => e.stopPropagation()}
                                             onChange={(e) => setRenamingTitle(e.target.value)}
                                             onBlur={() => void handleCommitInlineRename(btn)}
                                             onKeyDown={(e) => {
-                                              if (e.key === 'Enter') {
+                                              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                                                 e.preventDefault();
-                                                void handleCommitInlineRename(btn);
+                                                e.currentTarget.blur();
                                               } else if (e.key === 'Escape') {
                                                 e.stopPropagation();
                                                 setRenamingBtnId(null);
@@ -1880,7 +1919,7 @@ export const AdminMenuManagePage: React.FC = () => {
                                             }
                                           }}
                                           onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
+                                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                                               e.preventDefault();
                                               void handleQuickAddButton();
                                             }
@@ -1892,7 +1931,7 @@ export const AdminMenuManagePage: React.FC = () => {
                                           value={inlineBtnPerms}
                                           onChange={(e) => setInlineBtnPerms(e.target.value)}
                                           onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
+                                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                                               e.preventDefault();
                                               void handleQuickAddButton();
                                             }
@@ -2105,7 +2144,7 @@ export const AdminMenuManagePage: React.FC = () => {
       {/* 手机与平板竖屏 (<1024px) 节点属性配置抽屉 */}
       <Drawer
         open={mobileInspectorOpen}
-        onClose={() => setMobileInspectorOpen(false)}
+        onClose={() => !savingInspector && setMobileInspectorOpen(false)}
         title={selectedNode ? `属性配置 · ${selectedNode.title}` : '节点属性配置'}
         widthClass="max-w-md"
         allowFullscreen={false}
@@ -2117,14 +2156,8 @@ export const AdminMenuManagePage: React.FC = () => {
           menuTree={menuTree}
           nodeIssue={selectedNodeIssue}
           saving={savingInspector}
-          onSave={async (id, payload) => {
-            await handleSaveNodeProps(id, payload);
-            setMobileInspectorOpen(false);
-          }}
-          onDelete={async (n) => {
-            await handleDeleteNode(n);
-            setMobileInspectorOpen(false);
-          }}
+          onSave={(id, payload) => handleSaveNodeProps(id, payload, true)}
+          onDelete={(node) => handleDeleteNode(node, true)}
           onAddChild={(parent) => {
             setMobileInspectorOpen(false);
             openCreateDrawer(parent);
@@ -2256,6 +2289,7 @@ export const AdminMenuManagePage: React.FC = () => {
                     <button
                       key={opt.value}
                       type="button"
+                      aria-pressed={formType === opt.value}
                       onClick={() => setFormType(opt.value)}
                       className={`flex items-center justify-center gap-1.5 rounded-lg border py-2 text-xs font-semibold transition ${
                         act
@@ -2286,6 +2320,7 @@ export const AdminMenuManagePage: React.FC = () => {
                     {formType === 'F' ? '权限名称 *' : '菜单名称 *'}
                   </label>
                   <input
+                    id="menu-new-title" autoFocus aria-required="true" aria-label="节点名称"
                     value={formTitle}
                     onChange={(e) => setFormTitle(e.target.value)}
                     placeholder={formType === 'F' ? '如：导出台账' : '如：客户档案'}
@@ -2295,6 +2330,7 @@ export const AdminMenuManagePage: React.FC = () => {
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">节点编码 *</label>
                   <input
+                    id="menu-new-key" aria-required="true" aria-label="节点编码"
                     value={formMenuKey}
                     onChange={(e) => setFormMenuKey(e.target.value)}
                     placeholder={formType === 'F' ? 'crm_customer_export' : 'crm_customer'}
@@ -2315,7 +2351,7 @@ export const AdminMenuManagePage: React.FC = () => {
                 <div>
                   <label className="mb-1 block font-semibold text-[#1D46B8]">权限标识 *</label>
                   <input
-                    value={formPerms}
+                    aria-label="权限标识" value={formPerms}
                     onChange={(e) => setFormPerms(e.target.value)}
                     placeholder="如：crm:customer:export"
                     className="oa-input py-1.5 font-mono"
@@ -2330,7 +2366,8 @@ export const AdminMenuManagePage: React.FC = () => {
                       </label>
                       <input
                         value={formPath}
-                        onChange={(e) => setFormPath(e.target.value)}
+                        aria-label="路由路径"
+                    onChange={(e) => setFormPath(e.target.value)}
                         placeholder="/basics/clients"
                         className="oa-input py-1.5 font-mono"
                       />
@@ -2338,7 +2375,7 @@ export const AdminMenuManagePage: React.FC = () => {
                     <div>
                       <label className="mb-1 block font-medium text-slate-600">访问权限码</label>
                       <input
-                        value={formPerms}
+                        aria-label="权限标识" value={formPerms}
                         onChange={(e) => setFormPerms(e.target.value)}
                         placeholder="crm:customer:view"
                         className="oa-input py-1.5 font-mono"
@@ -2350,7 +2387,7 @@ export const AdminMenuManagePage: React.FC = () => {
                       <div>
                         <label className="mb-1 block font-medium text-slate-600">前端组件</label>
                         <input
-                          value={formComponent}
+                          aria-label="前端组件" value={formComponent}
                           onChange={(e) => setFormComponent(e.target.value)}
                           placeholder="crm/CustomerArchivePage"
                           className="oa-input py-1.5 font-mono"

@@ -1,3 +1,4 @@
+import { copyTextToClipboard } from '@/utils/clipboard';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useSortable } from '@dnd-kit/sortable';
@@ -36,6 +37,13 @@ import type {
   SysMenuType,
   UpsertSysMenuPayload,
 } from '@/services/api/adminFoundation.api';
+
+function selectFromKeyboard(event: React.KeyboardEvent<HTMLElement>, select: () => void) {
+  if (event.currentTarget !== event.target || event.nativeEvent.isComposing) return;
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  event.preventDefault();
+  select();
+}
 
 export const ROOT_PARENT_VALUE = '__ROOT__';
 
@@ -276,6 +284,9 @@ export const SortableDirPill: React.FC<{
       ref={setNodeRef}
       data-dir-id={dir.id}
       style={style}
+      tabIndex={0}
+      aria-current={active ? 'true' : undefined}
+      onKeyDown={(event) => selectFromKeyboard(event, onSelect)}
       onClick={onSelect}
       className={`group relative flex h-10 shrink-0 cursor-pointer items-center gap-1.5 px-2.5 text-[12.5px] transition-colors ${
         active
@@ -288,7 +299,7 @@ export const SortableDirPill: React.FC<{
           {...attributes}
           {...listeners}
           onClick={(e) => e.stopPropagation()}
-          className="w-0 cursor-grab overflow-hidden text-slate-300 opacity-0 transition-all duration-150 group-hover:w-3 group-hover:opacity-80 hover:text-[#2356D8] active:cursor-grabbing"
+          className="w-0 cursor-grab overflow-hidden text-slate-500 opacity-0 focus-visible:w-4 focus-visible:opacity-100 transition-all duration-150 group-hover:w-3 group-hover:opacity-80 hover:text-[#2356D8] active:cursor-grabbing"
           title="拖拽调整顶栏目录顺序"
         >
           <GripVertical className="h-3 w-3 shrink-0" />
@@ -354,6 +365,9 @@ export const SortablePageRow: React.FC<{
       ref={setNodeRef}
       data-page-id={page.id}
       style={style}
+      tabIndex={0}
+      aria-current={active ? 'true' : undefined}
+      onKeyDown={(event) => selectFromKeyboard(event, onSelect)}
       onClick={onSelect}
       className={`group relative flex h-8 cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2.5 text-[12.5px] transition-colors ${
         active
@@ -375,7 +389,7 @@ export const SortablePageRow: React.FC<{
             {...attributes}
             {...listeners}
             onClick={(e) => e.stopPropagation()}
-            className="w-0 cursor-grab overflow-hidden text-slate-300 opacity-0 transition-all duration-150 group-hover:w-3 group-hover:opacity-75 hover:text-[#2356D8] active:cursor-grabbing"
+            className="w-0 cursor-grab overflow-hidden text-slate-500 opacity-0 focus-visible:w-4 focus-visible:opacity-100 transition-all duration-150 group-hover:w-3 group-hover:opacity-75 hover:text-[#2356D8] active:cursor-grabbing"
             title="拖拽调整菜单顺序"
           >
             <GripVertical className="h-3 w-3 shrink-0" />
@@ -403,7 +417,7 @@ export const SortablePageRow: React.FC<{
               }}
               className={`flex h-5 w-5 items-center justify-center rounded transition hover:bg-white hover:text-[#2356D8] ${
                 page.visible
-                  ? 'text-slate-400 opacity-0 group-hover:opacity-100'
+                  ? 'text-slate-500 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100'
                   : 'text-amber-600 opacity-100'
               }`}
               aria-label={`切换${page.title}显隐`}
@@ -730,6 +744,7 @@ export const MenuSpatialTopologyCanvas: React.FC<MenuSpatialTopologyCanvasProps>
         <div className="relative">
           <button
             type="button"
+            aria-expanded={zoomMenuOpen}
             onClick={() => setZoomMenuOpen((v) => !v)}
             className="flex h-6 w-11 items-center justify-center rounded-full font-mono text-[11px] font-semibold tabular-nums text-slate-700 transition hover:bg-[#F1F5F9] hover:text-[#2356D8]"
             title="点击选择缩放倍率"
@@ -968,6 +983,9 @@ export const MenuSpatialTopologyCanvas: React.FC<MenuSpatialTopologyCanvasProps>
               <div
                 key={dir.id}
                 data-topo-node="true"
+                tabIndex={0}
+                aria-label={`查看${dir.title}属性`}
+                onKeyDown={(event) => selectFromKeyboard(event, () => onSelectDir(dir))}
                 onClick={() => onSelectDir(dir)}
                 onMouseEnter={() => setHoveredNodeId(dir.id)}
                 onMouseLeave={() => setHoveredNodeId((prev) => (prev === dir.id ? null : prev))}
@@ -1021,6 +1039,9 @@ export const MenuSpatialTopologyCanvas: React.FC<MenuSpatialTopologyCanvasProps>
               <div
                 key={pg.id}
                 data-topo-node="true"
+                tabIndex={0}
+                aria-label={`查看${pg.title}属性`}
+                onKeyDown={(event) => selectFromKeyboard(event, () => onSelectPage(pg))}
                 onClick={() => onSelectPage(pg)}
                 onMouseEnter={() => setHoveredNodeId(pg.id)}
                 onMouseLeave={() => setHoveredNodeId((prev) => (prev === pg.id ? null : prev))}
@@ -1084,6 +1105,9 @@ export const MenuSpatialTopologyCanvas: React.FC<MenuSpatialTopologyCanvasProps>
                   initial={{ opacity: 0, x: -8 }}
                   animate={{ opacity: isLensMode && !granted ? 0.45 : enabled ? 1 : 0.6, x: 0 }}
                   transition={{ duration: 0.16, delay: Math.min(i * 0.025, 0.15) }}
+                  tabIndex={0}
+                  aria-label={`查看${btn.title}属性`}
+                  onKeyDown={(event) => selectFromKeyboard(event, () => onSelectButton(btn))}
                   onClick={() => onSelectButton(btn)}
                   onMouseEnter={() => setHoveredNodeId(btn.id)}
                   onMouseLeave={() => setHoveredNodeId((prev) => (prev === btn.id ? null : prev))}
@@ -1216,11 +1240,19 @@ export const MenuNodePropertyInspector: React.FC<MenuNodePropertyInspectorProps>
   const [status, setStatus] = useState<'active' | 'disabled'>('active');
   const [copiedField, setCopiedField] = useState<'path' | 'perms' | null>(null);
 
-  const handleCopyField = (field: 'path' | 'perms', text: string, msg: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
+  const inspectorRef = useRef<HTMLElement>(null);
+  const copyTimer = useRef<number>();
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
+
+  const handleCopyField = async (field: 'path' | 'perms', text: string, msg: string) => {
+    if (!await copyTextToClipboard(text)) {
+      onNotify('复制失败，请手动复制', 'warning');
+      return;
+    }
+    window.clearTimeout(copyTimer.current);
     setCopiedField(field);
     onNotify(msg, 'info');
-    window.setTimeout(() => {
+    copyTimer.current = window.setTimeout(() => {
       setCopiedField((cur) => (cur === field ? null : cur));
     }, 1400);
   };
@@ -1258,7 +1290,7 @@ export const MenuNodePropertyInspector: React.FC<MenuNodePropertyInspectorProps>
   }, [node, title, menuKey, parentId, path, component, perms, featureKey, icon, sortOrder, visible, status]);
 
   const handleSubmit = async () => {
-    if (!node) return;
+    if (!node || saving) return;
     if (!title.trim()) {
       onNotify('请输入名称', 'warning');
       return;
@@ -1290,7 +1322,9 @@ export const MenuNodePropertyInspector: React.FC<MenuNodePropertyInspectorProps>
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        if (!node || !isDirty || saving) return;
+        if (!node || !isDirty || saving || e.defaultPrevented || e.isComposing) return;
+        const panel = inspectorRef.current;
+        if (!panel?.getClientRects().length || !panel.contains(e.target as Node)) return;
         e.preventDefault();
         void handleSubmit();
       }
@@ -1338,6 +1372,7 @@ export const MenuNodePropertyInspector: React.FC<MenuNodePropertyInspectorProps>
 
   return (
     <aside
+      ref={inspectorRef}
       className={
         embeddedInDrawer
           ? `flex h-full w-full flex-col overflow-hidden bg-white ${className}`
@@ -1417,7 +1452,7 @@ export const MenuNodePropertyInspector: React.FC<MenuNodePropertyInspectorProps>
               {node.menuType === 'F' ? '权限名称' : '菜单名称'}
             </label>
             <input
-              value={title}
+              aria-label="节点名称" value={title}
               onChange={(e) => setTitle(e.target.value)}
               className={softInputCls}
             />
@@ -1429,7 +1464,7 @@ export const MenuNodePropertyInspector: React.FC<MenuNodePropertyInspectorProps>
                 节点编码
               </label>
               <input
-                value={menuKey}
+                aria-label="节点编码" value={menuKey}
                 disabled={node.isSystem}
                 onChange={(e) => setMenuKey(e.target.value)}
                 className={`${softInputCls} font-mono disabled:cursor-not-allowed disabled:opacity-60`}
@@ -1493,7 +1528,7 @@ export const MenuNodePropertyInspector: React.FC<MenuNodePropertyInspectorProps>
                 )}
               </div>
               <input
-                value={path}
+                aria-label="路由路径" value={path}
                 onChange={(e) => setPath(e.target.value)}
                 placeholder="/application/..."
                 className={`${softInputCls} font-mono`}
@@ -1531,7 +1566,7 @@ export const MenuNodePropertyInspector: React.FC<MenuNodePropertyInspectorProps>
               )}
             </div>
             <input
-              value={perms}
+              aria-label="权限标识" value={perms}
               onChange={(e) => setPerms(e.target.value)}
               placeholder="如：crm:customer:export"
               className={`${softInputCls} font-mono ${
@@ -1547,7 +1582,7 @@ export const MenuNodePropertyInspector: React.FC<MenuNodePropertyInspectorProps>
                   前端组件
                 </label>
                 <input
-                  value={component}
+                  aria-label="前端组件" value={component}
                   title={component}
                   onChange={(e) => setComponent(e.target.value)}
                   placeholder="如：synergy/EnterprisePortalPage"
@@ -1559,7 +1594,7 @@ export const MenuNodePropertyInspector: React.FC<MenuNodePropertyInspectorProps>
                   模块标识
                 </label>
                 <input
-                  value={featureKey}
+                  aria-label="功能标识" value={featureKey}
                   title={featureKey}
                   onChange={(e) => setFeatureKey(e.target.value)}
                   placeholder="如：synergy.portal"
@@ -1614,6 +1649,7 @@ export const MenuNodePropertyInspector: React.FC<MenuNodePropertyInspectorProps>
             <>
               <button
                 type="button"
+                disabled={saving}
                 onClick={handleReset}
                 className="oa-btn-ghost h-7 px-2 text-xs"
                 title="还原未保存修改"
@@ -1623,6 +1659,7 @@ export const MenuNodePropertyInspector: React.FC<MenuNodePropertyInspectorProps>
               <button
                 type="button"
                 disabled={saving}
+                aria-keyshortcuts="Control+S Meta+S"
                 onClick={() => void handleSubmit()}
                 className="oa-btn-brand h-7 px-3 text-xs"
               >
@@ -1630,7 +1667,7 @@ export const MenuNodePropertyInspector: React.FC<MenuNodePropertyInspectorProps>
                 <span>{saving ? '保存中…' : '保存修改'}</span>
                 {!saving && (
                   <kbd className="ml-0.5 hidden rounded bg-white/20 px-1 py-0.5 font-sans text-[9.5px] font-medium leading-none text-white/90 sm:inline">
-                    ⌘S
+                    {/Mac/.test(navigator.platform) ? '⌘S' : 'Ctrl+S'}
                   </kbd>
                 )}
               </button>
