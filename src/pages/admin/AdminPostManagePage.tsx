@@ -26,7 +26,6 @@ import { useViewport } from '@/hooks/useViewport';
 import {
   ActionPill,
   DataTableCard,
-  FilterPillGroup,
   FilterToolbar,
   PageShell,
   SearchPillInput,
@@ -69,6 +68,13 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
   const [keyword, setKeyword] = useState('');
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [mobilePage, setMobilePage] = useState(1);
+  const [page, setPage] = useState(1);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const mobileList = React.useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    setPage(1);
+    setMobilePage(1);
+  }, [keyword, categoryFilter, statusFilter]);
   const MOBILE_PAGE_SIZE = 10;
 
   // 新建 / 编辑抽屉状态
@@ -88,8 +94,10 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
     try {
       const items = await listAdminPosts();
       setPosts(items);
+      setLoadFailed(false);
       onCountChange?.(items.length);
     } catch (err) {
+      setLoadFailed(true);
       pushToast(err instanceof Error ? err.message : '加载岗位列表失败', 'error');
     } finally {
       setLoading(false);
@@ -187,11 +195,14 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
   );
 
   const handleSavePost = async () => {
+    if (saving) return;
     if (!formCode.trim()) {
+      document.getElementById('post-code')?.focus();
       pushToast('请输入岗位编码', 'warning');
       return;
     }
     if (!formName.trim()) {
+      document.getElementById('post-name')?.focus();
       pushToast('请输入岗位名称', 'warning');
       return;
     }
@@ -331,7 +342,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
             <Switch
               size="small"
               checked={status === 'active'}
-              loading={togglingId === record.id}
+              disabled={Boolean(togglingId && togglingId !== record.id)} loading={togglingId === record.id}
               onChange={(checked) => void handleToggleStatus(record, checked)}
               aria-label={`${record.name}启停开关`}
             />
@@ -357,6 +368,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
       {
         title: '操作',
         key: 'actions',
+        fixed: 'right',
         width: 120,
         align: 'right',
         render: (_, record) => (
@@ -414,7 +426,8 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
               setMobilePage(1);
             }}
             placeholder="搜岗位名称或编码"
-            widthClass="flex-1 min-w-0"
+            className="flex-1"
+            widthClass="w-full"
           />
           <button
             type="button"
@@ -439,18 +452,12 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
         </div>
 
         <div className="no-scrollbar -mx-1 flex w-full items-center gap-2 overflow-x-auto px-1 pb-0.5">
-          <FilterPillGroup
-            layoutId="admin-post-category-m"
-            className="shrink-0 !flex-nowrap"
+          <Select
+            aria-label="筛选职位序列"
+            className="min-w-0 flex-1"
             value={categoryFilter}
-            onChange={(v) => {
-              setCategoryFilter(v);
-              setMobilePage(1);
-            }}
-            options={[
-              { value: 'ALL', label: '全部' },
-              ...categoryChoices.map((cat) => ({ value: cat, label: cat })),
-            ]}
+            options={[{ value: 'ALL', label: '全部序列' }, ...categoryChoices.map((value) => ({ value, label: value }))]}
+            onChange={setCategoryFilter}
           />
           <SegmentedTabs
             layoutId="admin-post-status-m"
@@ -470,20 +477,18 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
       </FilterToolbar>
 
       {/* 平板与桌面端单行工具条 */}
-      <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2.5 md:flex xl:flex-nowrap">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 xl:flex-nowrap">
-          <FilterPillGroup
-            layoutId="admin-post-category"
+      <FilterToolbar className="hidden items-center justify-between gap-2 md:flex">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <Select
+            aria-label="筛选职位序列"
+            className="min-w-0 w-36 xl:w-44"
             value={categoryFilter}
+            options={[{ value: 'ALL', label: '全部序列' }, ...categoryChoices.map((value) => ({ value, label: value }))]}
             onChange={setCategoryFilter}
-            options={[
-              { value: 'ALL', label: '全部' },
-              ...categoryChoices.map((cat) => ({ value: cat, label: cat })),
-            ]}
           />
-
           <SegmentedTabs
             layoutId="admin-post-status"
+            className="shrink-0 !flex-nowrap"
             value={statusFilter}
             onChange={(v) => setStatusFilter(v as 'ALL' | 'active' | 'disabled')}
             options={[
@@ -499,7 +504,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
             value={keyword}
             onChange={setKeyword}
             placeholder="搜岗位名称或编码"
-            widthClass="w-44 lg:w-48"
+            widthClass="w-36 xl:w-48"
           />
 
           <button
@@ -510,7 +515,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
             title="刷新岗位列表"
           >
             <DuoOrbitRefreshIcon spinning={loading} className="h-3.5 w-3.5" />
-            <span>刷新</span>
+            <span className="hidden xl:inline">刷新</span>
           </button>
 
           <button
@@ -527,14 +532,26 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
       </FilterToolbar>
 
       {/* 手机端精工岗位商业卡片流 (<768px) */}
-      <div className="space-y-2.5 p-3 pb-5 md:hidden">
-        {mobilePagedPosts.length === 0 && !loading ? (
+      {loadFailed && (
+        <div role="alert" className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+          <span>{posts.length ? '刷新失败，当前显示上次加载的岗位' : '岗位加载失败'}</span>
+          <button type="button" className="oa-btn-ghost h-8 px-3" disabled={loading} onClick={() => void loadPosts()}>
+            {loading ? '加载中…' : '重新加载'}
+          </button>
+        </div>
+      )}
+      <div ref={mobileList} aria-busy={loading} className="space-y-2.5 p-3 pb-5 md:hidden">
+        {loading && !mobilePagedPosts.length ? (
+          <div role="status" aria-label="加载岗位" className="space-y-3">
+            {[0, 1, 2].map((key) => <div key={key} className="oa-skeleton h-28 rounded-xl" />)}
+          </div>
+        ) : mobilePagedPosts.length === 0 ? (
           <div className="rounded-xl border border-[#E2E8F0] bg-white py-10">
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
               description={
                 <div className="space-y-2">
-                  <div className="text-xs text-slate-500">暂无匹配岗位</div>
+                  <div className="text-xs text-slate-500">{loadFailed ? "暂时无法显示岗位" : hasFilter ? "暂无匹配岗位" : "暂无岗位"}</div>
                   {hasFilter && (
                     <button
                       type="button"
@@ -592,7 +609,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
                     <Switch
                       size="small"
                       checked={record.status === 'active'}
-                      loading={togglingId === record.id}
+                      disabled={Boolean(togglingId && togglingId !== record.id)} loading={togglingId === record.id}
                       onChange={(checked) => void handleToggleStatus(record, checked)}
                       aria-label={`${record.name}启停开关`}
                     />
@@ -664,7 +681,10 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
               pageSize={MOBILE_PAGE_SIZE}
               total={filteredPosts.length}
               unitLabel="个岗位"
-              onChange={setMobilePage}
+              onChange={(next) => {
+                setMobilePage(next);
+                mobileList.current?.scrollIntoView({ block: 'start' });
+              }}
             />
           </>
         )}
@@ -678,8 +698,10 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
           loading={loading}
           columns={columns}
           dataSource={filteredPosts}
-          scroll={undefined}
+          scroll={{ x: isWideDesktop ? 1060 : 720 }}
           pagination={{
+            current: page,
+            onChange: setPage,
             defaultPageSize: 12,
             showSizeChanger: true,
             pageSizeOptions: ['12', '20', '50'],
@@ -697,7 +719,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                   description={
                     <div className="space-y-2">
-                      <div className="text-xs text-slate-500">暂无匹配岗位</div>
+                      <div className="text-xs text-slate-500">{loadFailed ? "暂时无法显示岗位" : hasFilter ? "暂无匹配岗位" : "暂无岗位"}</div>
                       {hasFilter && (
                         <button
                           type="button"
@@ -750,9 +772,9 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
                 取消
               </button>
               <button
-                type="button"
+                type="submit"
                 disabled={saving}
-                onClick={() => void handleSavePost()}
+                form="admin-post-form"
                 className="oa-btn-brand min-h-[36px] text-xs md:min-h-0"
               >
                 {saving ? '保存中...' : editingPost ? '保存修改' : '创建岗位'}
@@ -761,13 +783,24 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
           </div>
         }
       >
-        <div className="space-y-4 text-xs">
+        <form
+          id="admin-post-form"
+          aria-busy={saving}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleSavePost();
+          }}
+          className="space-y-4 text-xs"
+        >
           <DrawerSection title="岗位信息" icon={<Briefcase className="h-3.5 w-3.5" />}>
             <div className="space-y-3.5">
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block font-medium text-slate-600">岗位编码 *</label>
+                  <label htmlFor="post-code" className="mb-1.5 block font-medium text-slate-600">岗位编码 *</label>
                   <input
+                    id="post-code"
+                    aria-required="true"
+                    autoFocus
                     value={formCode}
                     onChange={(e) => setFormCode(e.target.value)}
                     placeholder="如：POST_SALES_KA"
@@ -775,8 +808,10 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block font-medium text-slate-600">岗位名称 *</label>
+                  <label htmlFor="post-name" className="mb-1.5 block font-medium text-slate-600">岗位名称 *</label>
                   <input
+                    id="post-name"
+                    aria-required="true"
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
                     placeholder="如：大客户销售经理"
@@ -787,19 +822,22 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
 
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block font-medium text-slate-600">职位序列 *</label>
+                  <label htmlFor="post-category" className="mb-1.5 block font-medium text-slate-600">职位序列 *</label>
                   <Select
                     className="w-full"
+                    id="post-category"
+                    aria-required="true"
                     value={formCategory}
                     onChange={setFormCategory}
                     options={categoryChoices.map((c) => ({ value: c, label: c }))}
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block font-medium text-slate-600">排序号</label>
+                  <label htmlFor="post-order" className="mb-1.5 block font-medium text-slate-600">排序号</label>
                   <InputNumber
                     min={0}
                     max={9999}
+                    id="post-order"
                     value={formSortOrder}
                     onChange={(v) => setFormSortOrder(Number(v ?? 0))}
                     className="w-full tabular-nums"
@@ -808,8 +846,9 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
               </div>
 
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">职级带</label>
+                <label htmlFor="post-band" className="mb-1.5 block font-medium text-slate-600">职级带</label>
                 <input
+                  id="post-band"
                   value={formLevelBand}
                   onChange={(e) => setFormLevelBand(e.target.value)}
                   placeholder="如：P6–P8 / M2"
@@ -820,6 +859,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
                     <button
                       key={band}
                       type="button"
+                      aria-pressed={formLevelBand === band}
                       onClick={() => setFormLevelBand(band)}
                       className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition ${
                         formLevelBand === band
@@ -838,6 +878,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
                 <div className="inline-flex items-center gap-2">
                   <Switch
                     size="small"
+                    aria-label="启用岗位"
                     checked={formStatus === 'active'}
                     onChange={(checked) => setFormStatus(checked ? 'active' : 'disabled')}
                   />
@@ -846,9 +887,10 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
               </div>
 
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">备注</label>
+                <label htmlFor="post-remark" className="mb-1.5 block font-medium text-slate-600">备注</label>
                 <textarea
                   rows={3}
+                  id="post-remark"
                   value={formRemark}
                   onChange={(e) => setFormRemark(e.target.value)}
                   placeholder="岗位职责或任职说明"
@@ -857,7 +899,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
               </div>
             </div>
           </DrawerSection>
-        </div>
+        </form>
       </Drawer>
     </PageShell>
   );
