@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Popconfirm, Tree, type TreeDataNode } from 'antd';
 import {
@@ -175,6 +175,14 @@ export const InfoReleasePage: React.FC = () => {
   const [publishing, setPublishing] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmingReceipt, setConfirmingReceipt] = useState(false);
+  const [pendingReads, setPendingReads] = useState<Set<string>>(new Set());
+  const readingPending = !!readingId && pendingReads.has(readingId);
+  const readingBodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (readingId) readingBodyRef.current?.parentElement?.scrollTo({ top: 0 });
+  }, [readingId]);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const contentRef = useRef<HTMLTextAreaElement>(null);
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [localReadByMe, setLocalReadByMe] = useState<Record<string, boolean>>({});
 
@@ -453,8 +461,14 @@ export const InfoReleasePage: React.FC = () => {
         setLocalReadByMe((prev) => ({ ...prev, [art.id]: true }));
         return;
       }
-      if (!art.unread) return;
+      if (!art.unread || pendingReads.has(art.id)) return;
+      setPendingReads((prev) => new Set(prev).add(art.id));
       const res = await synergyApi.markArticleRead(art.id);
+      setPendingReads((prev) => {
+        const next = new Set(prev);
+        next.delete(art.id);
+        return next;
+      });
       if (res.ok === false || res.source === 'fallback') {
         pushToast(res.error || res.fallbackReason || '记录已读回执失败', 'error');
         return;
@@ -477,7 +491,7 @@ export const InfoReleasePage: React.FC = () => {
         )
       );
     },
-    [isRemote, markArticleRead, pushToast, filtered, readingId]
+    [isRemote, markArticleRead, pushToast, filtered, readingId, pendingReads]
   );
 
   const openCreateDrawer = useCallback(() => {
@@ -533,14 +547,17 @@ export const InfoReleasePage: React.FC = () => {
   );
 
   const handlePublish = async () => {
+    if (publishing) return;
     setPublishInvalid(null);
     if (!newTitle.trim()) {
       setPublishInvalid('title');
+      titleRef.current?.focus();
       pushToast('请填写公告标题', 'warning');
       return;
     }
     if (!newContent.trim()) {
       setPublishInvalid('content');
+      contentRef.current?.focus();
       pushToast('请填写公告正文', 'warning');
       return;
     }
@@ -643,6 +660,7 @@ export const InfoReleasePage: React.FC = () => {
     }
   };
 
+  const hasDraft = Boolean(newTitle.trim() || newSummary.trim() || newContent.trim());
   const applyTemplate = (tpl: (typeof QUICK_ANNOUNCEMENT_TEMPLATES)[number]) => {
     setNewCat(tpl.category);
     setNewAudience(tpl.audience);
@@ -655,7 +673,7 @@ export const InfoReleasePage: React.FC = () => {
   };
 
   const handleManualReadReceipt = useCallback(async () => {
-    if (!readingArticle || confirmingReceipt) return;
+    if (!readingArticle || confirmingReceipt || pendingReads.has(readingArticle.id)) return;
     const alreadyRead = !readingArticle.unread || Boolean(localReadByMe[readingArticle.id]);
     if (alreadyRead) {
       pushToast('已完成已读回执确认', 'success');
@@ -690,7 +708,7 @@ export const InfoReleasePage: React.FC = () => {
     } finally {
       setConfirmingReceipt(false);
     }
-  }, [confirmingReceipt, isRemote, localReadByMe, markArticleRead, pushToast, readingArticle]);
+  }, [confirmingReceipt, isRemote, localReadByMe, markArticleRead, pushToast, readingArticle, pendingReads]);
 
   return (
     <PageShell className="flex min-h-full min-w-0 w-full overflow-x-hidden">
@@ -729,7 +747,7 @@ export const InfoReleasePage: React.FC = () => {
               <SearchPillInput
                 value={keyword}
                 onChange={setKeyword}
-                placeholder="搜索标题、摘要或发布人..."
+                placeholder="搜索标题、摘要或发布人"
                 widthClass="w-full xl:w-52"
                 className="min-w-0 flex-1 xl:flex-none"
               />
@@ -769,8 +787,21 @@ export const InfoReleasePage: React.FC = () => {
                 />
               </div>
 
-              {/* 手机与平板（<1280px）同行丝滑横滑目录胶囊条 + 右缘渐变提示 */}
-              <div className="relative min-w-0 flex-1 xl:hidden">
+              <select
+                aria-label="资讯栏目"
+                className="oa-input h-9 min-w-0 flex-1 sm:hidden"
+                value={selectedKey}
+                onChange={(event) => setSelectedKey(event.target.value as CatalogKey)}
+              >
+                <option value="全部">全部栏目</option>
+                {Object.entries(GROUP_LABELS).map(([key, label]) => (
+                  <option key={key} value={key}>{label}</option>
+                ))}
+                {ALL_CATEGORIES.map((category) => (
+                  <option key={category} value={category}>{category}</option>
+                ))}
+              </select>
+              <div className="relative hidden min-w-0 flex-1 sm:block xl:hidden">
                 <div className="oa-scroll-fade-r no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pr-7">
                   {(['全部', ...ALL_CATEGORIES] as const).map((cat) => {
                     const active = selectedKey === cat;
@@ -782,7 +813,11 @@ export const InfoReleasePage: React.FC = () => {
                       <button
                         key={cat}
                         type="button"
-                        onClick={() => setSelectedKey(cat)}
+                        aria-pressed={active}
+                        onClick={(event) => {
+                          setSelectedKey(cat);
+                          event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                        }}
                         className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs transition active:scale-[0.98] ${
                           active
                             ? 'border border-[#BFD5FE] bg-[#EEF3FF] font-semibold text-[#1D46B8] shadow-[0_1px_2px_rgba(35,86,216,0.08)]'
@@ -868,9 +903,9 @@ export const InfoReleasePage: React.FC = () => {
                               aria-label="置顶"
                             />
                           )}
-                          <span className="line-clamp-2 text-[14px] font-semibold leading-snug text-slate-900 group-hover:text-[#2356D8]">
+                          <button type="button" aria-haspopup="dialog" className="line-clamp-2 min-w-0 text-left [overflow-wrap:anywhere] focus-visible:outline-[#2356D8] text-[14px] font-semibold leading-snug text-slate-900 group-hover:text-[#2356D8]">
                             {art.title}
-                          </span>
+                          </button>
                         </div>
                         <span className="shrink-0 rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80">
                           {art.category}
@@ -925,9 +960,9 @@ export const InfoReleasePage: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-slate-400">
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
                         <AvatarChip name={art.author} showName size="sm" />
-                        <div className="flex items-center gap-2 tabular-nums">
+                        <div className="flex flex-wrap items-center gap-2 tabular-nums">
                           {editable && (
                             <div
                               className="flex items-center gap-1"
@@ -940,11 +975,11 @@ export const InfoReleasePage: React.FC = () => {
                                 编辑
                               </ActionPill>
                               <Popconfirm
-                                title={`确认删除资讯「${art.title}」？`}
+                                title={<span className="block max-w-[65vw] whitespace-normal [overflow-wrap:anywhere] sm:max-w-xs">确认删除「{art.title}」？</span>}
                                 okText="删除"
                                 cancelText="取消"
-                                okButtonProps={{ danger: true }}
-                                onConfirm={() => void handleDeleteArticle(art)}
+                                okButtonProps={{ danger: true, loading: !!deletingId }}
+                                onConfirm={() => handleDeleteArticle(art)}
                               >
                                 <span className="inline-flex">
                                   <ActionPill
@@ -970,7 +1005,7 @@ export const InfoReleasePage: React.FC = () => {
 
             {/* 平板与桌面端（>=768px）优先级列分层数据表 */}
             <div className="hidden overflow-x-auto md:block">
-              <table className="oa-table w-full table-fixed text-[13px]">
+              <table className="oa-table w-full min-w-[760px] table-fixed text-[13px]">
                 <thead>
                   <tr>
                     <SortableTh
@@ -1051,7 +1086,7 @@ export const InfoReleasePage: React.FC = () => {
                                 {art.pinned && (
                                   <Pin className="h-3 w-3 shrink-0 text-[#2356D8]" aria-label="置顶" />
                                 )}
-                                <span className="truncate">{art.title}</span>
+                                <button type="button" aria-haspopup="dialog" className="truncate rounded-sm text-left focus-visible:outline-[#2356D8]">{art.title}</button>
                               </div>
                               {art.summary && (
                                 <div
@@ -1128,11 +1163,11 @@ export const InfoReleasePage: React.FC = () => {
                                   编辑
                                 </ActionPill>
                                 <Popconfirm
-                                  title={`确认删除资讯「${art.title}」？`}
+                                  title={<span className="block max-w-[65vw] whitespace-normal [overflow-wrap:anywhere] sm:max-w-xs">确认删除「{art.title}」？</span>}
                                   okText="删除"
                                   cancelText="取消"
-                                  okButtonProps={{ danger: true }}
-                                  onConfirm={() => void handleDeleteArticle(art)}
+                                  okButtonProps={{ danger: true, loading: !!deletingId }}
+                                  onConfirm={() => handleDeleteArticle(art)}
                                 >
                                   <span className="inline-flex">
                                     <ActionPill
@@ -1180,21 +1215,35 @@ export const InfoReleasePage: React.FC = () => {
       </div>
 
       {/* 阅读与已读回执抽屉 */}
+      <div
+        className="contents"
+        onKeyDown={(event) => {
+          if (createOpen || deletingId || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+          if (window.getSelection()?.isCollapsed === false) return;
+          const dir = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+          if (!dir) return;
+          const target = dir === -1 ? prevFilteredArt : nextFilteredArt;
+          if (target) {
+            event.preventDefault();
+            void openArticle(target, dir);
+          }
+        }}
+      >
       <Drawer
         open={Boolean(readingArticle)}
         onClose={() => setReadingId(null)}
-        title={readingArticle?.title || ''}
-        subtitle={
-          readingArticle
-            ? `${readingArticle.author} · ${readingArticle.date} · 范围：${readingArticle.targetAudience}`
-            : ''
-        }
+        title="资讯详情"
+        subtitle={readingArticle?.category}
+
+
+
+
         badge={
           readingArticle ? (
             <div className="flex items-center gap-1.5">
-              <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
-                {readingArticle.category}
-              </span>
+
+
+
               {(!readingArticle.unread || Boolean(localReadByMe[readingArticle.id])) && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
                   <CheckCircle2 className="h-3 w-3" />
@@ -1211,39 +1260,43 @@ export const InfoReleasePage: React.FC = () => {
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                aria-label="编辑"
                 onClick={() => openEditDrawer(readingArticle)}
                 className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:border-[#BFD5FE] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
               >
                 <Pencil className="h-3.5 w-3.5" />
-                <span>编辑</span>
+                <span className="hidden sm:inline">编辑</span>
               </button>
               <Popconfirm
-                title={`确认删除资讯「${readingArticle.title}」？`}
+                title={<span className="block max-w-[65vw] whitespace-normal [overflow-wrap:anywhere] sm:max-w-xs">确认删除「{readingArticle.title}」？</span>}
                 okText="删除"
                 cancelText="取消"
-                okButtonProps={{ danger: true }}
-                onConfirm={() => void handleDeleteArticle(readingArticle)}
+                okButtonProps={{ danger: true, loading: !!deletingId }}
+                onConfirm={() => handleDeleteArticle(readingArticle)}
               >
                 <button
                   type="button"
+                  aria-label="删除"
                   disabled={deletingId === readingArticle.id}
                   className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 text-xs font-medium text-[#BE123C] transition hover:bg-rose-50 disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>删除</span>
+                  <span className="hidden sm:inline">删除</span>
                 </button>
               </Popconfirm>
             </div>
           ) : undefined
         }
         footer={
-          readingArticle ? (
-            <div className="flex w-full items-center justify-between gap-2 pb-[env(safe-area-inset-bottom)] text-xs">
+          readingArticle && readingOrder.length > 1 ? (
+            <div className="grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center justify-between gap-2 text-xs">
               <button
                 type="button"
-                disabled={!prevFilteredArt}
+                title={prevFilteredArt?.title}
+                aria-label="上一篇"
+                disabled={!prevFilteredArt || !!deletingId}
                 onClick={() => prevFilteredArt && void openArticle(prevFilteredArt, -1)}
-                className="oa-btn-ghost min-h-[38px] max-w-[40%] px-3 text-xs disabled:opacity-40 sm:h-8 sm:min-h-0"
+                className="oa-btn-ghost min-h-[38px] min-w-0 px-3 text-xs disabled:opacity-40 sm:h-8 sm:min-h-0"
               >
                 <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate sm:hidden">
@@ -1258,9 +1311,11 @@ export const InfoReleasePage: React.FC = () => {
               </span>
               <button
                 type="button"
-                disabled={!nextFilteredArt}
+                title={nextFilteredArt?.title}
+                aria-label="下一篇"
+                disabled={!nextFilteredArt || !!deletingId}
                 onClick={() => nextFilteredArt && void openArticle(nextFilteredArt, 1)}
-                className="oa-btn-ghost min-h-[38px] max-w-[40%] px-3 text-xs disabled:opacity-40 sm:h-8 sm:min-h-0"
+                className="oa-btn-ghost min-h-[38px] min-w-0 px-3 text-xs disabled:opacity-40 sm:h-8 sm:min-h-0"
               >
                 <span className="truncate sm:hidden">
                   {nextFilteredArt ? '下一篇' : '最后一篇'}
@@ -1274,24 +1329,29 @@ export const InfoReleasePage: React.FC = () => {
           ) : null
         }
       >
-        <AnimatePresence mode="wait" custom={articleDir} initial={false}>
+        <div ref={readingBodyRef} className="min-w-0">
           {readingArticle && (
             <motion.div
               key={readingArticle.id}
               custom={articleDir}
               initial={{ opacity: 0, x: articleDir * 24 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: articleDir * -20 }}
+
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className="space-y-4"
+              className="space-y-4 [overflow-wrap:anywhere]"
             >
               <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5">
-                <h3 className="mb-3 text-[16px] font-bold leading-snug text-slate-900 sm:hidden">
+                <h3 aria-live="polite" className="text-lg font-semibold leading-7 text-slate-900">
                   {readingArticle.title}
                 </h3>
-                {readingArticle.summary && (
+                <div className="mb-4 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                  <span>{readingArticle.author}</span>
+                  <time>{readingArticle.date}</time>
+                  <span>{readingArticle.targetAudience}</span>
+                </div>
+                {readingArticle.summary && !readingArticle.content.trimStart().startsWith(readingArticle.summary.trim()) && (
                   <div className="mb-4 rounded-r-lg border-l-[3px] border-[#2356D8] bg-[#F5F8FF] px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-700 sm:text-xs">
-                    <span className="mr-1.5 font-semibold text-[#1D46B8]">摘要：</span>
+
                     {readingArticle.summary.replace(/\s*->\s*/g, ' → ')}
                   </div>
                 )}
@@ -1330,12 +1390,12 @@ export const InfoReleasePage: React.FC = () => {
                         animate={{ opacity: 1, scale: 1 }}
                         exit={{ opacity: 0, scale: 0.94 }}
                         transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                        disabled={confirmingReceipt}
+                        disabled={confirmingReceipt || readingPending}
                         onClick={() => void handleManualReadReceipt()}
                         className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#2356D8] px-3.5 text-xs font-semibold text-white shadow-[0_2px_8px_rgba(35,86,216,0.22)] transition hover:bg-[#1B44B0] active:scale-[0.98]"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>{confirmingReceipt ? '提交中...' : '确认已读回执'}</span>
+                        <span>{confirmingReceipt || readingPending ? '确认中…' : '确认已读回执'}</span>
                       </motion.button>
                     )}
                   </AnimatePresence>
@@ -1351,6 +1411,7 @@ export const InfoReleasePage: React.FC = () => {
                   extra={
                     <button
                       type="button"
+                      aria-expanded={showReceiptDetail}
                       aria-expanded={showReceiptDetail}
                       onClick={() => setShowReceiptDetail((v) => !v)}
                       className="inline-flex min-h-[32px] items-center gap-1 text-xs font-medium text-[#2356D8] hover:underline"
@@ -1442,8 +1503,9 @@ export const InfoReleasePage: React.FC = () => {
               )}
             </motion.div>
           )}
-        </AnimatePresence>
+        </div>
       </Drawer>
+      </div>
 
       {/* 一键发布 / 编辑公告抽屉 */}
       <Drawer
@@ -1492,17 +1554,26 @@ export const InfoReleasePage: React.FC = () => {
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <span className="inline-flex items-center gap-1 font-medium text-slate-500">
                 <Megaphone className="h-3.5 w-3.5 text-[#2356D8]" />
-                快速套用：
+                套用模板
               </span>
               {QUICK_ANNOUNCEMENT_TEMPLATES.map((tpl) => (
-                <button
+                <Popconfirm
                   key={tpl.label}
+                  disabled={!hasDraft}
+                  title="用模板替换当前内容？"
+                  okText="替换"
+                  cancelText="取消"
+                  onConfirm={() => applyTemplate(tpl)}
+                >
+                <button
+                  disabled={publishing}
                   type="button"
-                  onClick={() => applyTemplate(tpl)}
+                  onClick={() => !hasDraft && applyTemplate(tpl)}
                   className="rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FF] active:scale-[0.98]"
                 >
                   {tpl.label}
                 </button>
+                </Popconfirm>
               ))}
             </div>
           )}
@@ -1517,6 +1588,10 @@ export const InfoReleasePage: React.FC = () => {
                   </span>
                 </div>
                 <input
+                  ref={titleRef}
+                  aria-label="公告标题"
+                  required
+                  aria-invalid={publishInvalid === 'title'}
                   value={newTitle}
                   onChange={(e) => {
                     setNewTitle(e.target.value);
@@ -1526,10 +1601,11 @@ export const InfoReleasePage: React.FC = () => {
                   className={`oa-input ${publishInvalid === 'title' ? 'oa-input-error' : ''}`}
                 />
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1.4fr_1.3fr_0.8fr]">
                 <div>
                   <label className="mb-1.5 block font-medium text-slate-600">栏目</label>
                   <select
+                    aria-label="栏目"
                     value={newCat}
                     onChange={(e) => setNewCat(e.target.value as InfoArticle['category'])}
                     className="oa-input h-9"
@@ -1544,6 +1620,7 @@ export const InfoReleasePage: React.FC = () => {
                 <div>
                   <label className="mb-1.5 block font-medium text-slate-600">阅读范围</label>
                   <select
+                    aria-label="阅读范围"
                     value={newAudience}
                     onChange={(e) => setNewAudience(e.target.value)}
                     className="oa-input h-9"
@@ -1557,6 +1634,7 @@ export const InfoReleasePage: React.FC = () => {
                 <div>
                   <label className="mb-1.5 block font-medium text-slate-600">版本号</label>
                   <input
+                    aria-label="版本号"
                     value={newVersion}
                     onChange={(e) => setNewVersion(e.target.value)}
                     placeholder="V1.0"
@@ -1567,6 +1645,7 @@ export const InfoReleasePage: React.FC = () => {
               <div>
                 <label className="mb-1.5 block font-medium text-slate-600">摘要</label>
                 <input
+                  aria-label="摘要"
                   value={newSummary}
                   onChange={(e) => setNewSummary(e.target.value)}
                   placeholder="选填，未填时自动截取正文前 60 字"
@@ -1576,7 +1655,11 @@ export const InfoReleasePage: React.FC = () => {
               <div>
                 <label className="mb-1.5 block font-medium text-slate-600">正文 *</label>
                 <textarea
-                  rows={6}
+                  ref={contentRef}
+                  aria-label="公告正文"
+                  required
+                  aria-invalid={publishInvalid === 'content'}
+                  rows={7}
                   value={newContent}
                   onChange={(e) => {
                     setNewContent(e.target.value);
@@ -1593,7 +1676,7 @@ export const InfoReleasePage: React.FC = () => {
                   onChange={(e) => setNewPinned(e.target.checked)}
                   className="h-3.5 w-3.5 rounded border-slate-300 text-[#2356D8] focus:ring-[#2356D8]"
                 />
-                <span>置顶展示在列表首位</span>
+                <span>置顶</span>
               </label>
             </div>
           </DrawerSection>
