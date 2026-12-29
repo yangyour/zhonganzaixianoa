@@ -1,9 +1,12 @@
 /**
  * 多版本商业化套餐与功能模块配置
  * 关闭任意可选模块后，其余已开启模块在导航、路由与业务流程中保持完整可用。
+ * ECP 无渠道直客版在编译期强制锁闭 basics.channel 与 commerce.loan。
  */
+import { IS_DMP, IS_ECP, isFeatureAllowedByProductLine } from '@/config/productLine';
 
 export type EditionId = 'basic' | 'elite' | 'pro' | 'enterprise';
+export type LicenseEditionId = EditionId | 'distributor';
 
 export type FeatureKey =
   | 'synergy.portal'
@@ -65,8 +68,8 @@ export const FEATURE_META_LIST: FeatureMetaItem[] = [
     key: 'basics.channel',
     group: '客户与档案',
     label: '渠道伙伴管理',
-    desc: '渠道档案、渠道经营与合作分析，按需启用',
-    bypassNote: '默认关闭，隐藏渠道入口，不影响直销客户与业务闭环',
+    desc: '渠道档案、渠道经营与合作分析，总代架构默认启用',
+    bypassNote: '关闭后自动隐藏渠道入口，不影响直销客户与业务闭环',
   },
   { key: 'basics.asset', group: '客户与档案', label: '客户资产台账', desc: '设备序列号、网关 ID 与维保周期清单' },
 
@@ -94,8 +97,8 @@ export const FEATURE_META_LIST: FeatureMetaItem[] = [
     key: 'commerce.loan',
     group: '商务与业财',
     label: '销售与采购借测',
-    desc: '设备借测申请与归还记录，按需启用',
-    bypassNote: '默认关闭，隐藏借测入口，不影响商机与合同流程',
+    desc: '设备借测申请、审批与归还记录，总代架构默认启用',
+    bypassNote: '关闭后自动隐藏借测入口，不影响商机与合同流程',
   },
 
   {
@@ -143,10 +146,24 @@ export interface EditionPackageConfig {
   features: FeatureFlagsMap;
 }
 
+export const ACTIVE_FEATURE_META_LIST: FeatureMetaItem[] = FEATURE_META_LIST.filter((item) =>
+  isFeatureAllowedByProductLine(item.key)
+);
+
+export function applyProductLineFeatureLocks(flags: FeatureFlagsMap): FeatureFlagsMap {
+  if (!IS_ECP) return flags;
+  if (!flags['basics.channel'] && !flags['commerce.loan']) return flags;
+  return {
+    ...flags,
+    'basics.channel': false,
+    'commerce.loan': false,
+  };
+}
+
 function buildFlags(enabled: FeatureKey[]): FeatureFlagsMap {
   const map = {} as FeatureFlagsMap;
   for (const item of FEATURE_META_LIST) {
-    map[item.key] = enabled.includes(item.key);
+    map[item.key] = isFeatureAllowedByProductLine(item.key) && enabled.includes(item.key);
   }
   return map;
 }
@@ -183,15 +200,31 @@ const PRO_KEYS: FeatureKey[] = [
   'hr.core',
 ];
 
-// 旗舰版：开启除借测与渠道外的全部业务模块与外部集成
+// 旗舰版：DMP 默认点亮渠道管理与销售借测；ECP 强制锁闭渠道与借测，聚焦全功能直客企业协同
 const ENTERPRISE_KEYS: FeatureKey[] = [
   ...PRO_KEYS,
+  ...(IS_DMP ? (['basics.channel', 'commerce.loan'] as FeatureKey[]) : []),
   'kpi.builder',
   'hr.talent',
   'integration.erpFinance',
   'integration.msp',
   'integration.wecomTicket',
 ];
+
+export const DISTRIBUTOR_FEATURE_KEYS: FeatureKey[] = [
+  'basics.channel',
+  'commerce.loan',
+];
+
+export const DISTRIBUTOR_EDITION_META = {
+  id: 'distributor' as const,
+  name: '总代旗舰版',
+  badge: '总代专属',
+  priceHint: '¥16,000 / 档',
+  teamScale: '总代与多渠道体系',
+  summary: '含全部旗舰能力、双组织兼岗、渠道分层运营与销售借测',
+  features: buildFlags(ENTERPRISE_KEYS),
+};
 
 export const EDITION_PACKAGES: Record<EditionId, EditionPackageConfig> = {
   basic: {
@@ -240,5 +273,34 @@ export const EDITION_LIST: EditionPackageConfig[] = [
 ];
 
 export function countEnabledFeatures(flags: FeatureFlagsMap): number {
-  return Object.values(flags).filter(Boolean).length;
+  return ACTIVE_FEATURE_META_LIST.filter((item) => Boolean(flags[item.key])).length;
+}
+
+export function normalizeEditionId(raw?: string | null): EditionId {
+  if (raw === 'basic' || raw === 'elite' || raw === 'pro' || raw === 'enterprise') {
+    return raw;
+  }
+  // 总代旗舰授权归口至全功能旗舰底座
+  return 'enterprise';
+}
+
+export function getEffectiveFeaturesForOrgMode(
+  flags: FeatureFlagsMap,
+  orgMode?: 'distributor' | 'reseller',
+  editionId?: EditionId
+): FeatureFlagsMap {
+  const locked = applyProductLineFeatureLocks(flags);
+  if (IS_ECP) return locked;
+  if (!orgMode) return locked;
+  if (orgMode === 'reseller') {
+    return {
+      ...locked,
+      'basics.channel': false,
+      'commerce.loan': false,
+    };
+  }
+  if (editionId === 'basic' || editionId === 'elite') {
+    return locked;
+  }
+  return locked;
 }

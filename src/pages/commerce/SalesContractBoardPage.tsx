@@ -1,6 +1,7 @@
 import { useSearchParams } from 'react-router-dom';
 import { VerificationHistory } from '@/components/commerce/VerificationHistory';
 import { ContractApprovalModal } from '@/components/commerce/ContractApprovalModal';
+import { CommerceAnalyticsBoardPanel } from '@/components/commerce/CommerceAnalyticsBoardPanel';
 import { ContractFulfillmentModePanel } from '@/components/commerce/ContractFulfillmentModePanel';
 import { SplitPurchaseOrdersModal } from '@/components/commerce/SplitPurchaseOrdersModal';
 import { NonStandardContractPanel } from '@/components/commerce/NonStandardContractPanel';
@@ -13,8 +14,9 @@ import {
   resolveContractProfile,
   type FulfillmentMode,
 } from '@/services/api/commerceUpgrade.api';
-import { generateIdempotencyKey, registerReturn, saleApproved } from '@/services/api/commerce.api';
+import { generateIdempotencyKey, saleApproved } from '@/services/api/commerce.api';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -79,13 +81,18 @@ import {
   createInboundOrder,
   createInvoice,
   createReceiptVerification,
+  createSalesContractReturn,
+  enrichSalesContractRow,
   extractRemoteSealSnapshot,
   formatContractDate,
   getPersistedSealSnapshot,
   getSalesContractFulfillment,
   getVisibleContractTabs,
+  listSalesContractItems,
+  listSalesContractReturns,
   listSalesContracts,
   maskMoneyText,
+  parseSnCodes,
   urgeContractNode,
   validateInvoiceAmount,
   validateReceiptAmount,
@@ -95,6 +102,8 @@ import {
   type ContractSubTab,
   type NormalizedSalesContractRow,
   type SalesContractFulfillmentAggregate,
+  type SalesContractProductItem,
+  type SalesContractReturnRecord,
 } from '@/services/api/commerce.api';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { API_MODE } from '@/services/http';
@@ -173,6 +182,7 @@ export const SalesContractBoardPage: React.FC<{
     [getVisibleHubRows]
   );
 
+  const channelEnabled = isFeatureEnabled('basics.channel');
   const purchaseEnabled = isFeatureEnabled('commerce.purchase');
   const financeEnabled = isFeatureEnabled('commerce.finance');
   const deliveryEnabled = isFeatureEnabled('consign.pmpDelivery');
@@ -186,6 +196,21 @@ export const SalesContractBoardPage: React.FC<{
     [isFeatureEnabled]
   );
 
+  const [searchParams] = useSearchParams();
+  const resolveBoardView = (v: string | null): 'orders' | 'items' | 'abnormal' | 'board' =>
+    v === 'items' || v === 'abnormal' || v === 'board' ? v : 'orders';
+  const [boardView, setBoardView] = useState<'orders' | 'items' | 'abnormal' | 'board'>(() =>
+    resolveBoardView(searchParams.get('view'))
+  );
+  const [channelFilter, setChannelFilter] = useState<string>('全部');
+  const [d08Version, setD08Version] = useState(0);
+  const [reviewContract, setReviewContract] = useState<HubRow | null>(null);
+  const [productItemsList, setProductItemsList] = useState<SalesContractProductItem[]>([]);
+  const [contractReturns, setContractReturns] = useState<SalesContractReturnRecord[]>([]);
+  const [returnProductInput, setReturnProductInput] = useState('');
+  const [returnQtyInput, setReturnQtyInput] = useState('1');
+  const [returnSnInput, setReturnSnInput] = useState('');
+
   const [topTab, setTopTab] = useState<'总览' | '账期合同' | '7天临期/超期预警'>('总览');
   const [stageNodeFilter, setStageNodeFilter] = useState<string>('全部');
   const [bizFilter, setBizFilter] = useState<'全部' | '自产' | '过单'>('全部');
@@ -193,11 +218,12 @@ export const SalesContractBoardPage: React.FC<{
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [mobileChecklistOpen, setMobileChecklistOpen] = useState(false);
   const [showFinanceSummary, setShowFinanceSummary] = useState(false);
-  const [searchParams] = useSearchParams();
   const [keyword, setKeyword] = useState(searchParams.get('q') || '');
   useEffect(() => {
     const query = searchParams.get('q');
     if (query !== null) setKeyword(query);
+    const viewParam = searchParams.get('view');
+    if (viewParam) setBoardView(resolveBoardView(viewParam));
   }, [searchParams]);
   const debouncedKeyword = useDebouncedValue(keyword, 220);
   const [sortState, setSortState] = useState<SortState | null>(null);
@@ -255,7 +281,49 @@ export const SalesContractBoardPage: React.FC<{
     useState<SalesContractFulfillmentAggregate | null>(null);
   const [signedOverrides, setSignedOverrides] = useState<Record<string, ContractSealSnapshot>>({});
 
-  const contracts = API_MODE === 'remote' ? remoteContracts ?? [] : storeContracts;
+  const rawContracts = API_MODE === 'remote' ? remoteContracts ?? [] : storeContracts;
+  const contracts = useMemo(
+    () => rawContracts.map((r) => enrichSalesContractRow(r)),
+    [rawContracts, d08Version]
+  );
+  const channelOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    contracts.forEach((c) => {
+      if (c.channelId && c.channelName) map.set(c.channelId, c.channelName);
+    });
+    return Array.from(map.entries()).map(([id, name]) => ({ value: id, label: name }));
+  }, [contracts]);
+  const abnormalCount = useMemo(() => contracts.filter((c) => c.isAbnormal).length, [contracts]);
+  const totalProductItemsCount = useMemo(
+    () => contracts.reduce((s, c) => s + (c.productItems?.length || 1), 0),
+    [contracts]
+  );
+
+  useEffect(() => {
+    if (boardView !== 'items') return;
+    const controller = new AbortController();
+    void listSalesContractItems(
+      { channelId: channelFilter, keyword: debouncedKeyword },
+      contracts,
+      controller.signal
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) setProductItemsList(res.data);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [boardView, channelFilter, debouncedKeyword, contracts, d08Version]);
+
+  useEffect(() => {
+    if (!activeId || detailTab !== 'return') return;
+    const controller = new AbortController();
+    void listSalesContractReturns(activeId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setContractReturns(res.data);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [activeId, detailTab, d08Version]);
 
   // 使用 ref 持有非原始类型降级上下文，严禁将每次渲染新建的数组/函数放入 useEffect 依赖
   const storeContractsRef = useRef(storeContracts);
@@ -278,6 +346,8 @@ export const SalesContractBoardPage: React.FC<{
     const controller = new AbortController();
     const trimmedKeyword = debouncedKeyword.trim();
     const isUnfilteredOverview =
+      boardView === 'orders' &&
+      channelFilter === '全部' &&
       topTab === '总览' &&
       stageNodeFilter === '全部' &&
       bizFilter === '全部' &&
@@ -288,6 +358,9 @@ export const SalesContractBoardPage: React.FC<{
       try {
         const res = await listSalesContracts(
           {
+            tab: boardView,
+            channelId: channelFilter !== '全部' ? channelFilter : undefined,
+            isAbnormal: boardView === 'abnormal' ? true : undefined,
             subGroup: topTab,
             stageNode: stageNodeFilter,
             businessType: bizFilter,
@@ -334,6 +407,8 @@ export const SalesContractBoardPage: React.FC<{
     return () => controller.abort();
   }, [
     currentUserId,
+    boardView,
+    channelFilter,
     topTab,
     stageNodeFilter,
     bizFilter,
@@ -386,8 +461,14 @@ export const SalesContractBoardPage: React.FC<{
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
     const list = remoteQueryActive
-      ? contracts
+      ? contracts.filter((row) => {
+          if (boardView === 'abnormal' && !row.isAbnormal) return false;
+          if (channelFilter !== '全部' && row.channelId !== channelFilter) return false;
+          return true;
+        })
       : contracts.filter((row) => {
+          if (boardView === 'abnormal' && !row.isAbnormal) return false;
+          if (channelFilter !== '全部' && row.channelId !== channelFilter) return false;
           if (topTab === '账期合同' && !isCreditContractRow(row)) return false;
           if (topTab === '7天临期/超期预警' && !isAlertContractRow(row)) return false;
           const node = row.contractStageNode || (row.status === '已完成' ? '已完成' : '待采购');
@@ -403,6 +484,7 @@ export const SalesContractBoardPage: React.FC<{
             return (
               row.title.toLowerCase().includes(kw) ||
               row.customer.toLowerCase().includes(kw) ||
+              (row.channelName || '').toLowerCase().includes(kw) ||
               row.code.toLowerCase().includes(kw) ||
               (row.brand || '').toLowerCase().includes(kw) ||
               (row.linkedPurchaseCode || '').toLowerCase().includes(kw)
@@ -427,6 +509,8 @@ export const SalesContractBoardPage: React.FC<{
   }, [
     contracts,
     remoteQueryActive,
+    boardView,
+    channelFilter,
     topTab,
     stageNodeFilter,
     bizFilter,
@@ -497,11 +581,11 @@ export const SalesContractBoardPage: React.FC<{
     return map;
   }, [contracts, remoteQueryActive, remoteStageCounts]);
 
-  const activeContract = useMemo(
+  const activeContract = useMemo<NormalizedSalesContractRow | null>(
     () =>
       contracts.find((c) => c.id === activeId) ||
       (remoteFulfillment?.contract && remoteFulfillment.contract.id === activeId
-        ? remoteFulfillment.contract
+        ? enrichSalesContractRow(remoteFulfillment.contract)
         : null),
     [contracts, activeId, remoteFulfillment]
   );
@@ -640,6 +724,9 @@ export const SalesContractBoardPage: React.FC<{
     setInvoiceAmountInput('');
     setInvoiceNo('');
     setInvoiceRemarkInput('');
+    setReturnProductInput('');
+    setReturnQtyInput('1');
+    setReturnSnInput('');
     setReturnAmountInput('');
     setReturnRemarkInput('');
     setAddressDraft('');
@@ -705,15 +792,20 @@ export const SalesContractBoardPage: React.FC<{
   const eligibleOrders = orders.filter(order => order.status === (detailTab === 'inbound' || mode === 'direct_ship' ? '待入库' : '待出库'));
   const selectedOrder = eligibleOrders.length === 1 ? eligibleOrders[0] : eligibleOrders.find(o => o.id === stockOrderId);
   const orderPicker = API_MODE === 'remote' && eligibleOrders.length > 0 && (
-    <select
+    <Select
       aria-label="采购订单"
-      className="oa-input h-8 text-xs"
-      value={selectedOrder?.id ?? ''}
-      onChange={event => { setStockOrderId(event.target.value); setInboundSns([]); }}
-    >
-      <option value="" disabled>选择采购订单</option>
-      {eligibleOrders.map(order => <option key={order.id} value={order.id}>{order.code} · {order.customer}</option>)}
-    </select>
+      size="small"
+      showSearch
+      optionFilterProp="label"
+      className="oa-antd-select-xs w-full"
+      placeholder="选择采购订单"
+      value={selectedOrder?.id || undefined}
+      onChange={(val) => { setStockOrderId(val || ''); setInboundSns([]); }}
+      options={eligibleOrders.map((order) => ({
+        value: order.id,
+        label: `${order.code} · ${order.customer}`,
+      }))}
+    />
   );
   const activeSeal = activeContract
     ? sealMap[activeContract.id] || remoteFulfillment?.sealedSnapshot || null
@@ -964,7 +1056,9 @@ export const SalesContractBoardPage: React.FC<{
 
   return (
     <PageShell>
-      {/* 顶部 4 栏经营指标带（手机端紧凑 2×2，桌面端 4 列） */}
+      {/* 顶部 4 栏经营指标带与 7 节点进度条（商务看板模式下收起，避免与看板 5 指标带重复堆叠） */}
+      {boardView !== 'board' && (
+      <>
       <MetricBand
         cols={4}
         className="px-3 py-2 sm:px-4 sm:py-3 lg:px-6 [&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4"
@@ -1233,6 +1327,8 @@ export const SalesContractBoardPage: React.FC<{
           </div>
         </div>
       </div>
+      </>
+      )}
 
       {/* 黄金双行移动端工具条 + 平板/桌面均衡工具条 */}
       <FilterToolbar className="px-3 py-2 sm:px-4 sm:py-2.5 lg:px-6">
@@ -1289,14 +1385,15 @@ export const SalesContractBoardPage: React.FC<{
           </div>
 
           <SegmentedTabs
-            layoutId="sc-top-tabs-mobile"
-            value={topTab}
-            onChange={(v) => setTopTab(v as typeof topTab)}
+            layoutId="sc-board-view-mobile"
+            value={boardView}
+            onChange={(v) => setBoardView(v as typeof boardView)}
             className="!flex w-full !flex-nowrap [&_button]:flex-1 [&_button]:justify-center [&_button]:px-1.5 [&_button]:text-[11.5px]"
             options={[
-              { value: '总览', label: '总览', count: tabCounts.all },
-              { value: '账期合同', label: '账期合同', count: tabCounts.credit },
-              { value: '7天临期/超期预警', label: '临期预警', count: tabCounts.alert },
+              { value: 'orders', label: '销售订单', count: tabCounts.all },
+              { value: 'items', label: '产品清单', count: totalProductItemsCount },
+              { value: 'abnormal', label: '异常合同', count: abnormalCount },
+              { value: 'board', label: '商务看板' },
             ]}
           />
 
@@ -1375,60 +1472,107 @@ export const SalesContractBoardPage: React.FC<{
         <div className="hidden flex-col gap-2 md:flex xl:flex-row xl:items-center xl:justify-between xl:gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <SegmentedTabs
-              layoutId="sc-top-tabs"
-              value={topTab}
-              onChange={(v) => setTopTab(v as typeof topTab)}
+              layoutId="sc-board-view-tabs"
+              value={boardView}
+              onChange={(v) => setBoardView(v as typeof boardView)}
               options={[
-                { value: '总览', label: '总览', count: tabCounts.all },
-                { value: '账期合同', label: '账期合同', count: tabCounts.credit },
-                { value: '7天临期/超期预警', label: '7天临期与超期预警', count: tabCounts.alert },
+                { value: 'orders', label: '销售订单', count: tabCounts.all },
+                { value: 'items', label: '产品清单', count: totalProductItemsCount },
+                { value: 'abnormal', label: '异常合同', count: abnormalCount },
+                { value: 'board', label: '商务看板' },
               ]}
             />
-            <div className="inline-flex h-8 items-center rounded-lg border border-[#E2E8F0] bg-[#F3F6FA] p-0.5 text-xs">
-              {(['全部', '自产', '过单'] as const).map((opt) => {
-                const active = bizFilter === opt;
-                return (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => setBizFilter(opt)}
-                    className={`relative rounded-md px-2.5 py-1 text-[11.5px] transition-colors ${
-                      active ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-500 hover:text-slate-800'
+            {boardView !== 'board' && (
+              <>
+                {channelEnabled && (
+                  <Select
+                    aria-label="下游渠道"
+                    size="small"
+                    showSearch
+                    optionFilterProp="label"
+                    popupMatchSelectWidth={false}
+                    value={channelFilter}
+                    onChange={setChannelFilter}
+                    className={`oa-antd-select-xs w-[144px] ${
+                      channelFilter !== '全部' ? 'oa-antd-select-active' : ''
                     }`}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="sc-biz-filter"
-                        transition={{ duration: 0.2, ease: EASE_OUT }}
-                        className="absolute inset-0 rounded-md bg-white shadow-sm ring-1 ring-[#C7D8FE]"
-                      />
-                    )}
-                    <span className="relative z-10">{opt === '全部' ? '全部性质' : opt}</span>
-                  </button>
-                );
-              })}
-            </div>
+                    options={[{ value: '全部', label: '全部渠道' }, ...channelOptions]}
+                  />
+                )}
+                {boardView === 'orders' && (
+                  <Select
+                    aria-label="账期与预警筛选"
+                    size="small"
+                    popupMatchSelectWidth={false}
+                    value={topTab}
+                    onChange={(v) => setTopTab(v as typeof topTab)}
+                    className={`oa-antd-select-xs w-[124px] ${
+                      topTab !== '总览' ? 'oa-antd-select-active' : ''
+                    }`}
+                    options={[
+                      { value: '总览', label: '全部订单' },
+                      { value: '账期合同', label: `账期 (${tabCounts.credit})` },
+                      { value: '7天临期/超期预警', label: `临期预警 (${tabCounts.alert})` },
+                    ]}
+                  />
+                )}
+              </>
+            )}
+            {boardView === 'orders' && (
+              <div className="inline-flex h-8 items-center rounded-lg border border-[#E2E8F0] bg-[#F3F6FA] p-0.5 text-xs">
+                {(['全部', '自产', '过单'] as const).map((opt) => {
+                  const active = bizFilter === opt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setBizFilter(opt)}
+                      className={`relative rounded-md px-2.5 py-1 text-[11.5px] transition-colors ${
+                        active ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="sc-biz-filter"
+                          transition={{ duration: 0.2, ease: EASE_OUT }}
+                          className="absolute inset-0 rounded-md bg-white shadow-sm ring-1 ring-[#C7D8FE]"
+                        />
+                      )}
+                      <span className="relative z-10">{opt === '全部' ? '全部性质' : opt}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="flex w-full flex-wrap items-center gap-2 xl:w-auto xl:flex-nowrap xl:justify-end">
-            {erpEnabled && (
-              <select
+            {boardView !== 'board' && erpEnabled && (
+              <Select
                 aria-label="ERP 同步状态"
+                size="small"
+                popupMatchSelectWidth={false}
                 value={erpFilter}
-                onChange={(e) => setErpFilter(e.target.value as typeof erpFilter)}
-                className="h-8 rounded-lg border border-[#CBD5E1] bg-white pl-3 pr-7 text-xs font-medium text-slate-700 outline-none transition hover:border-[#94A3B8] focus:border-[#2356D8] focus:ring-2 focus:ring-[#2356D8]/15"
-              >
-                <option value="全部">ERP 全部</option>
-                <option value="已同步">ERP 已同步</option>
-                <option value="待同步">ERP 待同步</option>
-              </select>
+                onChange={(val) => setErpFilter(val as typeof erpFilter)}
+                className={`oa-antd-select-xs w-[108px] ${
+                  erpFilter !== '全部' ? 'oa-antd-select-active' : ''
+                }`}
+                styles={{ popup: { root: { minWidth: 124 } } }}
+                options={[
+                  { value: '全部', label: 'ERP 全部' },
+                  { value: '已同步', label: 'ERP 已同步' },
+                  { value: '待同步', label: 'ERP 待同步' },
+                ]}
+              />
             )}
-            <SearchPillInput
-              value={keyword}
-              onChange={setKeyword}
-              placeholder="合同号、采购单号、客户"
-              widthClass="w-52"
-            />
+            {boardView !== 'board' && (
+              <SearchPillInput
+                value={keyword}
+                onChange={setKeyword}
+                placeholder="合同号、采购单号、客户"
+                widthClass="w-52"
+              />
+            )}
             {financeTab ? (
               onSwitchInvoice && (
                 <button
@@ -1482,8 +1626,124 @@ export const SalesContractBoardPage: React.FC<{
         </div>
       </FilterToolbar>
 
+      {/* 商务看板视图 */}
+      {boardView === 'board' && (
+        <CommerceAnalyticsBoardPanel
+          refreshSeq={d08Version}
+          onSelectAbnormal={() => setBoardView('abnormal')}
+        />
+      )}
+
+      {/* 产品清单视图 */}
+      {boardView === 'items' && (
+        <DataTableCard>
+          <div className="overflow-x-auto">
+            <table className="oa-table w-full min-w-[960px] text-xs">
+              <thead>
+                <tr>
+                  <th className="py-2.5 pl-4 pr-2">
+                    {channelEnabled ? '合同编号 / 下游渠道 → 终端客户' : '合同编号 / 客户名称'}
+                  </th>
+                  <th className="px-2 py-2.5">原厂品牌 / 产品线</th>
+                  <th className="px-2 py-2.5">产品名称与型号</th>
+                  <th className="px-2 py-2.5 text-right">数量</th>
+                  <th className="px-2 py-2.5 text-right">含税单价</th>
+                  <th className="px-2 py-2.5 text-right">行总额 / 折扣</th>
+                  <th className="px-2 py-2.5">服务方式</th>
+                  <th className="py-2.5 pl-2 pr-4 text-right">状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                {productItemsList.length === 0 ? (
+                  <TableEmptyState
+                    colSpan={8}
+                    title="暂无匹配的产品明细记录"
+                    onReset={() => {
+                      setChannelFilter('全部');
+                      setKeyword('');
+                    }}
+                  />
+                ) : (
+                  productItemsList.map((item) => {
+                    const parentRow = contracts.find((c) => c.id === item.contractId);
+                    return (
+                      <tr
+                        key={item.id}
+                        onClick={() => parentRow && openContractDrawer(parentRow, 'main')}
+                        className="oa-row cursor-pointer"
+                      >
+                        <td className="py-2.5 pl-4 pr-2">
+                          <div className="flex items-center gap-1.5">
+                            <CodeChip value={item.contractCode} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                            {item.isAbnormal && (
+                              <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#DC2626] ring-1 ring-rose-200">
+                                异常
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-600">
+                            {channelEnabled && item.channelName && (
+                              <>
+                                <span className="font-medium text-[#1D46B8]">{item.channelName}</span>
+                                <ArrowRight className="h-3 w-3 shrink-0 text-slate-300" />
+                              </>
+                            )}
+                            <span className="truncate">{item.customer}</span>
+                          </div>
+                        </td>
+                        <td className="px-2 py-2.5">
+                          <div className="flex items-center gap-1.5">
+                            <VendorLogo brand={item.brand} size="xs" variant="pill" />
+                            <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-700">
+                              {item.productLine}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-2 py-2.5">
+                          <div className="font-semibold text-slate-900">{item.productName}</div>
+                          <div className="mt-0.5 font-mono text-[11px] text-slate-400">{item.productModel}</div>
+                        </td>
+                        <td className="px-2 py-2.5 text-right font-semibold tabular-nums text-slate-800">
+                          {item.quantity}
+                        </td>
+                        <td className="px-2 py-2.5 text-right tabular-nums text-slate-700">
+                          ¥{item.unitPrice.toLocaleString('zh-CN')}
+                        </td>
+                        <td className="px-2 py-2.5 text-right">
+                          <div className="font-semibold tabular-nums text-slate-900">
+                            ¥{(item.totalAmount / 10000).toFixed(2)}万
+                          </div>
+                          <div className={`text-[10.5px] font-semibold tabular-nums ${item.overallDiscountPct < 70 ? 'text-[#DC2626]' : 'text-[#0F8A5F]'}`}>
+                            折扣 {item.overallDiscountPct}%
+                          </div>
+                        </td>
+                        <td className="px-2 py-2.5 text-slate-600">{item.serviceMode}</td>
+                        <td className="py-2.5 pl-2 pr-4 text-right">
+                          <StatusBadge value={item.stageNode} />
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+          <TableFooter
+            total={totalProductItemsCount}
+            filteredTotal={productItemsList.length}
+            summaryMetrics={[
+              {
+                label: '产品总额',
+                value: `¥${(productItemsList.reduce((s, x) => s + x.totalAmount, 0) / 10000).toFixed(1)}万`,
+                tone: 'brand',
+              },
+            ]}
+          />
+        </DataTableCard>
+      )}
+
       {/* 手机端（<768px）：精工合同履约卡片流 */}
-      <div className="space-y-2.5 px-3 py-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:hidden">
+      <div className={`space-y-2.5 px-3 py-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:hidden ${boardView === 'orders' || boardView === 'abnormal' ? '' : 'hidden'}`}>
         {filtered.length === 0 ? (
           API_MODE === 'remote' && remoteContracts === null ? (
             <div className="space-y-2.5" aria-busy="true" aria-label="销售合同加载中">
@@ -1611,22 +1871,41 @@ export const SalesContractBoardPage: React.FC<{
                   )}
                 </div>
 
-                {/* 客户名 + 签约金额（tabular-nums） */}
+                {/* 渠道 + 客户名 + 折扣与异常标签 + 签约金额 */}
                 <div className="mt-2.5 flex items-baseline justify-between gap-2">
-                  <div className="min-w-0 flex-1 truncate text-[12px] font-medium text-slate-600">
-                    {row.customer}
+                  <div className="min-w-0 flex-1">
+                    {channelEnabled && row.channelName && (
+                      <div className="truncate text-[11px] font-semibold text-[#1D46B8]">
+                        {row.channelName}
+                      </div>
+                    )}
+                    <div className="truncate text-[12px] font-medium text-slate-600">
+                      {row.customer}
+                    </div>
                   </div>
                   <div className="shrink-0 text-right tabular-nums">
                     <span className="text-[15px] font-bold tracking-tight text-slate-900">
                       ¥{(amount / 10000).toFixed(1)}万
                     </span>
-                    {purchaseEnabled && (purchaseVal != null || row.linkedPurchaseCode) && (
-                      <span className="ml-1.5 text-[10.5px] text-slate-400">
-                        采 {maskMoneyText(purchaseVal, canUnmaskAmount, 'wan')}
+                    {row.overallDiscountPct != null && (
+                      <span
+                        className={`ml-1.5 rounded px-1 py-0.5 text-[10px] font-semibold ${
+                          row.overallDiscountPct < 70
+                            ? 'bg-rose-50 text-[#DC2626]'
+                            : 'bg-[#EEF3FF] text-[#1D46B8]'
+                        }`}
+                      >
+                        {row.overallDiscountPct}%折
                       </span>
                     )}
                   </div>
                 </div>
+                {row.isAbnormal && (
+                  <div className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-[#BE123C]">
+                    <AlertCircle className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{row.abnormalType || '异常合同'}{row.abnormalNote ? ` · ${row.abnormalNote}` : ''}</span>
+                  </div>
+                )}
 
                 {/* 7 节点紧凑执行胶囊 */}
                 <div className="mt-2 flex items-center gap-2">
@@ -1784,6 +2063,15 @@ export const SalesContractBoardPage: React.FC<{
                     {!financeTab && (
                       <button
                         type="button"
+                        onClick={() => setReviewContract(row)}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 text-xs font-semibold text-[#B45309] transition hover:bg-amber-100"
+                      >
+                        <span>审核</span>
+                      </button>
+                    )}
+                    {!financeTab && (
+                      <button
+                        type="button"
                         onClick={() => setPreviewContractId(row.id)}
                         className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#D2DCE9] bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:border-[#93B4FD] hover:text-[#1D46B8] active:bg-[#F3F6FA]"
                       >
@@ -1830,7 +2118,7 @@ export const SalesContractBoardPage: React.FC<{
       </div>
 
       {/* 平板（768/1024 零裁切优先级分层）与桌面端（>=1280px 完整 7 列） */}
-      <DataTableCard className="hidden md:block">
+      <DataTableCard className={boardView === 'orders' || boardView === 'abnormal' ? 'hidden md:block' : 'hidden'}>
         <div className="overflow-x-auto">
           <table className="oa-table w-full min-w-0 xl:min-w-[940px] text-xs">
             <thead>
@@ -1945,14 +2233,36 @@ export const SalesContractBoardPage: React.FC<{
                           )}
                         </div>
                       </td>
-                      <td className="max-w-[116px] px-1.5 py-2.5 text-slate-700 lg:max-w-[122px] xl:max-w-[190px] xl:px-2.5">
-                        <div className="truncate font-medium text-slate-800" title={row.customer}>
+                      <td className="max-w-[140px] px-1.5 py-2.5 text-slate-700 lg:max-w-[168px] xl:max-w-[230px] xl:px-2.5">
+                        {channelEnabled && (
+                          <div className="flex items-center gap-1 text-[11px] font-semibold text-[#1D46B8]">
+                            <span className="truncate" title={row.channelName}>{row.channelName || '直客渠道'}</span>
+                            <ArrowRight className="h-3 w-3 shrink-0 text-slate-300" />
+                          </div>
+                        )}
+                        <div className={`${channelEnabled ? 'mt-0.5 ' : ''}truncate font-medium text-slate-800`} title={row.customer}>
                           {row.customer}
                         </div>
-                        <div className="mt-1 flex items-center gap-1.5">
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <AvatarChip name={row.owner} showName size="sm" />
-                          {isAlert && (
+                          {row.overallDiscountPct != null && (
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                row.overallDiscountPct < 70
+                                  ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                                  : 'bg-[#EEF3FF] text-[#1D46B8]'
+                              }`}
+                            >
+                              {row.overallDiscountPct}%折
+                            </span>
+                          )}
+                          {row.isAbnormal && (
                             <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#BE123C] ring-1 ring-rose-200">
+                              {row.abnormalType || '异常'}
+                            </span>
+                          )}
+                          {isAlert && !row.isAbnormal && (
+                            <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309] ring-1 ring-amber-200">
                               临期
                             </span>
                           )}
@@ -2070,6 +2380,15 @@ export const SalesContractBoardPage: React.FC<{
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center gap-1">
+                          {!financeTab && (
+                            <button
+                              type="button"
+                              onClick={() => setReviewContract(row)}
+                              className="rounded-full px-2 py-1 text-[11px] font-medium text-[#1D46B8] transition hover:bg-[#EEF3FF] active:scale-[0.98] xl:px-2.5"
+                            >
+                              审核
+                            </button>
+                          )}
                           {!financeTab && <button
                             type="button"
                             onClick={() => setPreviewContractId(row.id)}
@@ -2119,6 +2438,14 @@ export const SalesContractBoardPage: React.FC<{
         headerExtra={
           activeContract ? (
             <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setReviewContract(activeContract)}
+                className="oa-btn-ghost h-7 px-2 text-[11px] font-semibold text-[#1D46B8] sm:px-2.5 sm:text-[11.5px]"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-[#2356D8]" />
+                <span>审核 / 驳回</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setPreviewContractId(activeContract.id)}
@@ -2229,11 +2556,26 @@ export const SalesContractBoardPage: React.FC<{
             remoteFulfillment?.returnRecords.filter(r => !('purchaseOrderId' in r))
           );
 
+          const addressList = mergeExecRecords(
+            execRecords.filter((r) => r.kind === 'address'),
+            remoteFulfillment?.addressRecords
+          );
+          const dedupedLegacyReturns = returnList.filter(
+            (r) =>
+              !contractReturns.some(
+                (cr) =>
+                  cr.returnNo === r.code ||
+                  (cr.refundAmount === r.amount && r.remark?.includes(cr.productName))
+              )
+          );
+          const totalReturnCount = contractReturns.length + dedupedLegacyReturns.length;
+
           const tabBadgeCount = (id: ContractSubTab): number | undefined => {
             if (id === 'inbound' && inboundList.length > 0) return inboundList.length;
             if (id === 'outbound' && outboundList.length > 0) return outboundList.length;
             if (id === 'invoice' && invoiceList.length > 0) return invoiceList.length;
-            if (id === 'return' && returnList.length > 0) return returnList.length;
+            if (id === 'return' && totalReturnCount > 0) return totalReturnCount;
+            if (id === 'address' && addressList.length > 0) return addressList.length;
             return undefined;
           };
 
@@ -2538,109 +2880,236 @@ export const SalesContractBoardPage: React.FC<{
                       transition={{ duration: 0.2, ease: EASE_OUT }}
                     >
                       {detailTab === 'main' && (
-                        <div className="grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-4">
-                          {[
-                            {
-                              label: '合同编号',
-                              value: (
-                                <CodeChip
-                                  value={activeContract.code}
-                                  onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
-                                />
-                              ),
-                            },
-                            ...(purchaseEnabled
-                              ? [
-                                  {
-                                    label: '关联采购单号',
-                                    value: activeContract.linkedPurchaseCode || '待下发',
-                                  },
-                                ]
-                              : []),
-                            {
-                              label: '客户名称',
-                              value: activeContract.customer,
-                              spanFullMobile: true,
-                            },
-                            {
-                              label: '销售负责人',
-                              value: (
-                                <AvatarChip name={activeContract.owner} showName size="sm" />
-                              ),
-                            },
-                            {
-                              label: '签约日期',
-                              value: (
-                                <span className="tabular-nums">
-                                  {formatContractDate(activeContract.date, 'iso', '-')}
-                                </span>
-                              ),
-                            },
-                            {
-                              label: '主品牌',
-                              value: activeContract.brand ? (
-                                <VendorLogo
-                                  brand={activeContract.brand}
-                                  size="xs"
-                                  variant="pill"
-                                />
+                        <div className="space-y-4">
+                          {/* 客户与品牌、综合折扣概览条 */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE4F0] bg-[#F8FAFD] px-3.5 py-2.5 text-xs">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {channelEnabled && (
+                                <>
+                                  <span className="rounded bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
+                                    {activeContract.channelName || '渠道代理商'}
+                                  </span>
+                                  <span className="text-[10.5px] text-slate-400">
+                                    ({activeContract.channelCategory || '核心渠道'})
+                                  </span>
+                                  <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+                                </>
+                              )}
+                              <span className="font-semibold text-slate-900">{activeContract.customer}</span>
+                              <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+                              {activeContract.brand ? (
+                                <VendorLogo brand={activeContract.brand} size="xs" variant="pill" />
                               ) : (
-                                '综合集成'
-                              ),
-                            },
-                            {
-                              label: '业务性质',
-                              value: (
-                                <StatusBadge value={activeContract.businessType || '自产'} />
-                              ),
-                            },
-                            {
-                              label: '含税合同额',
-                              value: (
-                                <span className="tabular-nums">
-                                  ¥{(activeContract.amount || 0).toLocaleString('zh-CN')}
+                                <span className="font-medium text-slate-700">综合集成</span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                                  (activeContract.overallDiscountPct || 100) < 70
+                                    ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                                    : 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
+                                }`}
+                              >
+                                综合折扣 {activeContract.overallDiscountPct ?? 100}%
+                              </span>
+                              {activeContract.isAbnormal && (
+                                <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-[#DC2626] ring-1 ring-rose-200">
+                                  {activeContract.abnormalType || '异常合同'}
                                 </span>
-                              ),
-                            },
-                            {
-                              label: '履约形态',
-                              value: (
-                                <span
-                                  className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${
-                                    FULFILLMENT_MODE_META[activeProfile.fulfillmentMode].badgeTone
-                                  }`}
-                                >
-                                  {FULFILLMENT_MODE_META[activeProfile.fulfillmentMode].label}
-                                </span>
-                              ),
-                            },
-                            {
-                              label: '电子用印 / 归档',
-                              value:
-                                activeProfile.contractTemplateMode === 'party_a_custom'
-                                  ? activeProfile.countersignedPdfKey
-                                    ? '甲方非标 · 双章已归档'
-                                    : '甲方非标 · 待归档'
-                                  : activeSeal
-                                  ? `已用印 · ${activeSeal.verifyCode}`
-                                  : '标准制式 · 待用印',
-                              spanFullMobile: true,
-                            },
-                          ].map((it) => (
-                            <div
-                              key={it.label}
-                              className={`min-w-0 border-b border-[#EDF2F7] pb-2.5 sm:border-b-0 sm:pb-0 ${
-                                it.spanFullMobile ? 'col-span-2 sm:col-span-1' : ''
-                              }`}
-                            >
-                              <div className="text-[11px] font-medium text-slate-400">
-                                {it.label}
-                              </div>
-                              <div className="mt-1 break-words text-xs font-semibold text-slate-900">
-                                {it.value}
+                              )}
+                            </div>
+                          </div>
+
+                          {activeContract.isAbnormal && activeContract.abnormalNote && (
+                            <div className="flex items-start gap-2 rounded-lg bg-rose-50/70 px-3 py-2 text-[11.5px] text-[#BE123C] ring-1 ring-rose-200/80">
+                              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                              <div>
+                                <span className="font-semibold">{activeContract.abnormalType || '异常标记'}：</span>
+                                <span>{activeContract.abnormalNote}</span>
                               </div>
                             </div>
-                          ))}
+                          )}
+
+                          <div className="grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-4">
+                            {[
+                              {
+                                label: '合同编号',
+                                value: (
+                                  <CodeChip
+                                    value={activeContract.code}
+                                    onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
+                                  />
+                                ),
+                              },
+                              {
+                                label: '关联价格审批',
+                                value: (
+                                  <span className="font-mono text-[#1D46B8]">
+                                    {activeContract.priceApprovalNo || '—'}
+                                  </span>
+                                ),
+                              },
+                              ...(purchaseEnabled
+                                ? [
+                                    {
+                                      label: '关联采购单号',
+                                      value: activeContract.linkedPurchaseCode || '待下发',
+                                    },
+                                  ]
+                                : []),
+                              {
+                                label: '商务经办人',
+                                value: (
+                                  <AvatarChip
+                                    name={activeContract.commerceHandlerName || '孙晓梅'}
+                                    showName
+                                    size="sm"
+                                  />
+                                ),
+                              },
+                              {
+                                label: '销售负责人',
+                                value: (
+                                  <AvatarChip name={activeContract.owner} showName size="sm" />
+                                ),
+                              },
+                              {
+                                label: '签约日期',
+                                value: (
+                                  <span className="tabular-nums">
+                                    {formatContractDate(activeContract.date, 'iso', '-')}
+                                  </span>
+                                ),
+                              },
+                              {
+                                label: '业务性质 / 履约形态',
+                                value: (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <StatusBadge value={activeContract.businessType || '自产'} />
+                                    <span
+                                      className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ${
+                                        FULFILLMENT_MODE_META[activeProfile.fulfillmentMode].badgeTone
+                                      }`}
+                                    >
+                                      {FULFILLMENT_MODE_META[activeProfile.fulfillmentMode].shortLabel}
+                                    </span>
+                                  </div>
+                                ),
+                              },
+                              {
+                                label: '含税合同额 / 首尾款',
+                                value: (
+                                  <span className="tabular-nums">
+                                    ¥{(activeContract.amount || 0).toLocaleString('zh-CN')}
+                                    <span className="ml-1.5 text-[10.5px] font-normal text-slate-400">
+                                      (首¥{((activeContract.downPaymentAmount || 0) / 10000).toFixed(1)}万 / 尾¥{((activeContract.tailPaymentAmount || 0) / 10000).toFixed(1)}万)
+                                    </span>
+                                  </span>
+                                ),
+                              },
+                              {
+                                label: '培训费 / 资金利息 / 实际利润',
+                                value: canUnmaskAmount ? (
+                                  <span className="tabular-nums">
+                                    <span className="text-slate-600">
+                                      培 ¥{(activeContract.trainingFee || 0).toLocaleString('zh-CN')}
+                                    </span>
+                                    <span className="mx-1 text-slate-300">/</span>
+                                    <span className="text-[#D97706]">
+                                      息 ¥{(activeContract.fundingInterest || 0).toLocaleString('zh-CN')}
+                                    </span>
+                                    <span className="mx-1 text-slate-300">/</span>
+                                    <span className="font-bold text-[#0F8A5F]">
+                                      利 ¥{(activeContract.actualProfit || 0).toLocaleString('zh-CN')}
+                                    </span>
+                                  </span>
+                                ) : (
+                                  '¥ ***,***'
+                                ),
+                              },
+                              {
+                                label: '服务起止期',
+                                value: (
+                                  <span className="tabular-nums text-slate-700">
+                                    {activeContract.serviceStartDate || activeContract.serviceEndDate
+                                      ? `${activeContract.serviceStartDate || '待定'} ~ ${activeContract.serviceEndDate || '待定'}`
+                                      : '按交付验收日起算 1 年'}
+                                  </span>
+                                ),
+                              },
+                              {
+                                label: '电子用印 / 归档',
+                                value:
+                                  activeProfile.contractTemplateMode === 'party_a_custom'
+                                    ? activeProfile.countersignedPdfKey
+                                      ? '甲方非标 · 双章已归档'
+                                      : '甲方非标 · 待归档'
+                                    : activeSeal
+                                    ? `已用印 · ${activeSeal.verifyCode}`
+                                    : '标准制式 · 待用印',
+                                spanFullMobile: true,
+                              },
+                            ].map((it) => (
+                              <div
+                                key={it.label}
+                                className={`min-w-0 border-b border-[#EDF2F7] pb-2.5 sm:border-b-0 sm:pb-0 ${
+                                  it.spanFullMobile ? 'col-span-2 sm:col-span-1' : ''
+                                }`}
+                              >
+                                <div className="text-[11px] font-medium text-slate-400">
+                                  {it.label}
+                                </div>
+                                <div className="mt-1 break-words text-xs font-semibold text-slate-900">
+                                  {it.value}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+
+                          {/* 合同产品清单明细 */}
+                          {(activeContract.productItems || []).length > 0 && (
+                            <div className="border-t border-[#EDF2F7] pt-3">
+                              <div className="mb-2 text-[11.5px] font-semibold text-slate-700">
+                                合同产品明细（{(activeContract.productItems || []).length} 项）
+                              </div>
+                              <div className="overflow-x-auto rounded-lg border border-[#E2E8F0]">
+                                <table className="oa-table w-full text-xs">
+                                  <thead>
+                                    <tr>
+                                      <th className="py-2 pl-3 pr-2">产品线</th>
+                                      <th className="px-2 py-2">产品名称与型号</th>
+                                      <th className="px-2 py-2">服务方式</th>
+                                      <th className="px-2 py-2 text-right">数量</th>
+                                      <th className="py-2 pl-2 pr-3 text-right">行总额</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {(activeContract.productItems || []).map((pi) => (
+                                      <tr key={pi.id} className="oa-row">
+                                        <td className="py-2 pl-3 pr-2 font-semibold text-[#1D46B8]">
+                                          {pi.productLine}
+                                        </td>
+                                        <td className="px-2 py-2">
+                                          <div className="font-medium text-slate-900">{pi.productName}</div>
+                                          <div className="font-mono text-[10.5px] text-slate-400">
+                                            {pi.productModel}
+                                          </div>
+                                        </td>
+                                        <td className="px-2 py-2 text-slate-600">{pi.serviceMode}</td>
+                                        <td className="px-2 py-2 text-right tabular-nums text-slate-800">
+                                          {pi.quantity}
+                                        </td>
+                                        <td className="py-2 pl-2 pr-3 text-right font-semibold tabular-nums text-slate-900">
+                                          ¥{pi.totalAmount.toLocaleString('zh-CN')}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -2658,12 +3127,36 @@ export const SalesContractBoardPage: React.FC<{
                             compact
                           />
                           {API_MODE === 'remote' ? (
-                            remoteFulfillment?.priceApprovals?.length ? remoteFulfillment.priceApprovals.map(item => (
-                              <div key={item.code} className="flex items-center justify-between gap-2 py-2">
-                                <span className="min-w-0 truncate tabular-nums">{item.code} · ¥{item.amount.toLocaleString('zh-CN')}</span>
-                                <StatusBadge value={({approved: '已通过', rejected: '已驳回', cancelled: '已撤销'} as Record<string,string>)[item.status] || '审批中'} />
+                            <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+                              <div className="flex items-center justify-between border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5 text-xs">
+                                <span className="font-semibold text-slate-800">关联价格审批单</span>
+                                <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#1D46B8]">
+                                  {remoteFulfillment?.priceApprovals?.length || 0} 单
+                                </span>
                               </div>
-                            )) : <div className="py-6 text-center text-slate-500">暂无价格审批记录</div>
+                              {remoteFulfillment?.priceApprovals?.length ? (
+                                <div className="divide-y divide-[#EDF2F7]">
+                                  {remoteFulfillment.priceApprovals.map((item) => (
+                                    <div key={item.code} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                                      <div className="flex min-w-0 items-center gap-2.5">
+                                        <CodeChip value={item.code} copyable={false} />
+                                        <span className="font-semibold tabular-nums text-slate-800">
+                                          {canUnmaskAmount ? <AmountCell value={item.amount} /> : '***'}
+                                        </span>
+                                      </div>
+                                      <StatusBadge
+                                        value={
+                                          ({ approved: '已通过', rejected: '已驳回', cancelled: '已撤销' } as Record<string, string>)[item.status] ||
+                                          '审批中'
+                                        }
+                                      />
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="py-6 text-center text-xs text-slate-400">暂无关联价格审批记录</div>
+                              )}
+                            </div>
                           ) : canUnmaskAmount ? (
                             <div className="min-w-0 overflow-x-auto">
                               <PriceApprovalDecisionPanel
@@ -3013,18 +3506,14 @@ export const SalesContractBoardPage: React.FC<{
                           />
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                             <div className="sm:col-span-4">
-                              <select
+                              <Select
                                 aria-label="入库仓库"
+                                size="small"
+                                className="oa-antd-select-xs w-full"
                                 value={inboundWarehouse}
-                                onChange={(e) => setInboundWarehouse(e.target.value)}
-                                className="oa-input h-10 py-1 text-[13px] sm:h-8 sm:text-xs"
-                              >
-                                {WAREHOUSE_OPTIONS.map((wh) => (
-                                  <option key={wh} value={wh}>
-                                    {wh}
-                                  </option>
-                                ))}
-                              </select>
+                                onChange={setInboundWarehouse}
+                                options={WAREHOUSE_OPTIONS.map((wh) => ({ value: wh, label: wh }))}
+                              />
                             </div>
                             <input
                               value={execRemarkInput}
@@ -3163,18 +3652,18 @@ export const SalesContractBoardPage: React.FC<{
                                   }`}
                                 />
                                 <div className="sm:col-span-3">
-                                  <select
+                                  <Select
                                     aria-label="发票类型"
+                                    size="small"
+                                    popupMatchSelectWidth={false}
+                                    className="oa-antd-select-xs w-full"
                                     value={invoiceType}
-                                    onChange={(e) => setInvoiceType(e.target.value)}
-                                    className="oa-input h-10 py-1 text-[13px] sm:h-8 sm:text-xs"
-                                  >
-                                    {INVOICE_TYPE_OPTIONS.map((opt) => (
-                                      <option key={opt} value={opt}>
-                                        {opt}
-                                      </option>
-                                    ))}
-                                  </select>
+                                    onChange={setInvoiceType}
+                                    options={INVOICE_TYPE_OPTIONS.map((opt) => ({
+                                      value: opt,
+                                      label: opt,
+                                    }))}
+                                  />
                                 </div>
                                 <input
                                   value={invoiceNo}
@@ -3268,169 +3757,255 @@ export const SalesContractBoardPage: React.FC<{
                         <div className="space-y-3.5">
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                             <input
+                              value={returnProductInput}
+                              onChange={(e) => setReturnProductInput(e.target.value)}
+                              placeholder={
+                                activeContract.productItems?.[0]?.productName || '退货产品名称'
+                              }
+                              className="oa-input h-9 py-1 text-xs sm:col-span-4 sm:h-8"
+                            />
+                            <input
+                              type="number"
+                              min={1}
+                              value={returnQtyInput}
+                              onChange={(e) => setReturnQtyInput(e.target.value)}
+                              placeholder="数量"
+                              className="oa-input h-9 py-1 text-xs tabular-nums sm:col-span-2 sm:h-8"
+                            />
+                            <input
                               type="number"
                               min={0}
                               value={returnAmountInput}
                               onChange={(e) => setReturnAmountInput(e.target.value)}
-                              placeholder="退还 / 红冲金额"
-                              className={`oa-input h-10 py-1 text-[13px] tabular-nums sm:col-span-4 sm:h-8 sm:text-xs ${
+                              placeholder="退款金额（元）"
+                              className={`oa-input h-9 py-1 text-xs tabular-nums sm:col-span-3 sm:h-8 ${
                                 returnExceedsTotal
                                   ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-[#DC2626]/15'
                                   : ''
                               }`}
                             />
                             <input
+                              value={returnSnInput}
+                              onChange={(e) => setReturnSnInput(e.target.value)}
+                              placeholder="退回 SN 码（选填）"
+                              className="oa-input h-9 py-1 font-mono text-xs sm:col-span-3 sm:h-8"
+                            />
+                            <input
                               value={returnRemarkInput}
                               onChange={(e) => setReturnRemarkInput(e.target.value)}
-                              placeholder="退换货原因与红字说明"
-                              className="oa-input h-10 py-1 text-[13px] sm:col-span-5 sm:h-8 sm:text-xs"
+                              placeholder="退货原因与红字说明"
+                              className="oa-input h-9 py-1 text-xs sm:col-span-9 sm:h-8"
                             />
                             <button
                               type="button"
                               disabled={!approved || saving || returnExceedsTotal || Number(returnAmountInput) <= 0}
                               onClick={async () => {
                                 const amt = Number(returnAmountInput);
+                                const qty = Math.max(1, Math.round(Number(returnQtyInput) || 1));
                                 if (!amt || amt <= 0 || returnExceedsTotal) return;
-                                if (API_MODE === 'remote') {
-                                  setSaving(true);
-                                  try {
-                                    await registerReturn('salesContracts', activeContract.id, amt, returnRemarkInput.trim());
-                                    pushToast('已登记退还', 'success');
-                                    setReloadSeq(n => n + 1);
-                                  } catch {
-                                    pushToast('退还未登记，请核对可退金额和权限', 'error');
-                                    return;
-                                  } finally {
-                                    setSaving(false);
+                                const productName =
+                                  returnProductInput.trim() ||
+                                  activeContract.productItems?.[0]?.productName ||
+                                  activeContract.title;
+                                setSaving(true);
+                                try {
+                                  await createSalesContractReturn(activeContract.id, {
+                                    contractCode: activeContract.code,
+                                    productName,
+                                    quantity: qty,
+                                    refundAmount: amt,
+                                    snCodes: parseSnCodes(returnSnInput),
+                                    reason: returnRemarkInput.trim() || '销售退货红冲登记',
+                                    operatorId: user?.id,
+                                    operatorName: user?.name || '孙晓梅',
+                                  });
+                                  if (API_MODE !== 'remote') {
+                                    addContractExecRecord('salesContracts', activeContract.id, {
+                                      kind: 'return',
+                                      code: `RT-${Date.now().toString().slice(-6)}`,
+                                      date: getTodayStr(),
+                                      amount: amt,
+                                      remark: `${productName} ×${qty} · ${returnRemarkInput.trim() || '销售退货'}`,
+                                    });
                                   }
-                                } else addContractExecRecord('salesContracts', activeContract.id, {
-                                  kind: 'return',
-                                  code: `RT-${Date.now().toString().slice(-6)}`,
-                                  date: getTodayStr(),
-                                  amount: amt,
-                                  remark: returnRemarkInput.trim() || '销售退货红冲登记',
-                                });
-                                setReturnAmountInput('');
-                                setReturnRemarkInput('');
+                                  pushToast('已登记销售退货单', 'success');
+                                  setD08Version((v) => v + 1);
+                                  setReloadSeq((n) => n + 1);
+                                  setReturnProductInput('');
+                                  setReturnQtyInput('1');
+                                  setReturnSnInput('');
+                                  setReturnAmountInput('');
+                                  setReturnRemarkInput('');
+                                } catch {
+                                  pushToast('退货登记失败，请核对可退金额与权限', 'error');
+                                } finally {
+                                  setSaving(false);
+                                }
                               }}
-                              className="oa-btn-ghost h-10 justify-center border-rose-200 text-[#BE123C] hover:bg-rose-50/50 active:scale-[0.98] sm:col-span-3 sm:h-8"
+                              className="oa-btn-ghost h-9 justify-center border-rose-200 text-[#BE123C] hover:bg-rose-50/50 active:scale-[0.98] sm:col-span-3 sm:h-8"
                             >
                               {saving ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                               ) : (
                                 <RotateCcw className="h-3.5 w-3.5" />
                               )}
-                              <span>登记销售退还</span>
+                              <span>新建退货单</span>
                             </button>
                           </div>
 
                           {returnExceedsTotal && (
                             <div className="flex items-center gap-1.5 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
                               <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                              退还金额不能超过合同总额 ¥{(activeContract.amount || 0).toLocaleString('zh-CN')}
+                              退货金额不能超过合同总额 ¥{(activeContract.amount || 0).toLocaleString('zh-CN')}
                             </div>
                           )}
 
-                          <div className="space-y-2 border-t border-[#EDF2F7] pt-3 sm:space-y-0 sm:divide-y sm:divide-[#EDF2F7] sm:pt-0">
-                            {returnList.length === 0 ? (
-                              <div className="py-6 text-center text-slate-400">暂无销售退还记录</div>
+                          <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
+                            {contractReturns.length === 0 && returnList.length === 0 ? (
+                              <div className="py-6 text-center text-slate-400">暂无销售退货记录</div>
                             ) : (
-                              returnList.map((r) => (
-                                <div
-                                  key={r.id}
-                                  className="rounded-lg bg-[#F8FAFC] p-3 sm:flex sm:items-center sm:justify-between sm:gap-2 sm:rounded-none sm:bg-transparent sm:p-0 sm:py-2.5"
-                                >
-                                  <div className="flex items-start justify-between gap-2 sm:block sm:min-w-0">
-                                    <span className="break-all font-mono font-semibold text-[#BE123C]">
-                                      {r.code}
-                                    </span>
-                                    <span className="shrink-0 whitespace-nowrap font-semibold tabular-nums text-[#BE123C] sm:hidden">
-                                      ¥{(r.amount || 0).toLocaleString('zh-CN')}
-                                    </span>
-                                    <span className="hidden text-slate-600 sm:ml-2 sm:inline">{r.remark}</span>
+                              <>
+                                {contractReturns.map((ret) => (
+                                  <div
+                                    key={ret.id}
+                                    className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="font-mono font-semibold text-[#BE123C]">
+                                          {ret.returnNo}
+                                        </span>
+                                        <span className="font-semibold text-slate-800">
+                                          {ret.productName} × {ret.quantity}
+                                        </span>
+                                        <StatusBadge value={ret.status} />
+                                      </div>
+                                      <div className="mt-0.5 text-[11px] text-slate-500">
+                                        {ret.reason}
+                                        {ret.snCodes.length > 0 && ` · SN: ${ret.snCodes.join(', ')}`}
+                                      </div>
+                                    </div>
+                                    <div className="shrink-0 text-right">
+                                      <div className="font-semibold tabular-nums text-[#BE123C]">
+                                        -¥{ret.refundAmount.toLocaleString('zh-CN')}
+                                      </div>
+                                      <div className="text-[10.5px] tabular-nums text-slate-400">
+                                        {ret.operatorName} · {ret.createdAt}
+                                      </div>
+                                    </div>
                                   </div>
-                                  <div className="mt-1 flex items-center justify-between gap-2 text-[11px] sm:mt-0 sm:shrink-0">
-                                    <span className="break-words text-slate-600 sm:hidden">{r.remark}</span>
-                                    <span className="hidden font-semibold tabular-nums text-[#BE123C] sm:inline">
-                                      ¥{(r.amount || 0).toLocaleString('zh-CN')} · {formatContractDate(r.date, 'iso', '-')}
-                                    </span>
-                                    <span className="shrink-0 tabular-nums text-slate-400 sm:hidden">
-                                      {formatContractDate(r.date, 'iso', '-')}
-                                    </span>
-                                  </div>
-                                </div>
-                              ))
+                                ))}
+                                {dedupedLegacyReturns.map((r) => (
+                                    <div
+                                      key={r.id}
+                                      className="flex items-center justify-between gap-2 py-2.5"
+                                    >
+                                      <div className="min-w-0">
+                                        <span className="font-mono font-semibold text-[#BE123C]">
+                                          {r.code}
+                                        </span>
+                                        <span className="ml-2 text-slate-600">{r.remark}</span>
+                                      </div>
+                                      <span className="shrink-0 font-semibold tabular-nums text-[#BE123C]">
+                                        -¥{(r.amount || 0).toLocaleString('zh-CN')} · {formatContractDate(r.date, 'iso', '-')}
+                                      </span>
+                                    </div>
+                                  ))}
+                              </>
                             )}
                           </div>
                         </div>
                       )}
 
-                      {detailTab === 'files' && (() => {
+                      {detailTab === 'files' && (
+                        <div className="space-y-4">
+                          <NonStandardContractPanel key={activeContract.id}
+                            contractId={activeContract.id}
+                            contractCode={activeContract.code}
+                            profile={activeProfile}
+                            sealSnapshot={activeSeal}
+                            canDownload={canDownload}
+                            onProfileUpdated={() => API_MODE === 'remote' ? setReloadSeq(n => n + 1) : setProfileVersion(v => v + 1)}
+                            onOpenStandardPreview={() => setPreviewContractId(activeContract.id)}
+                            onToast={pushToast}
+                          />
+                        </div>
+                      )}
+
+                      {detailTab === 'address' && (() => {
                         const lockedAddr = !['待审批', '待采购'].includes(
                           activeContract.contractStageNode || '待采购'
                         );
                         return (
-                          <div className="space-y-4">
-                            <NonStandardContractPanel key={activeContract.id}
-                              contractId={activeContract.id}
-                              contractCode={activeContract.code}
-                              profile={activeProfile}
-                              sealSnapshot={activeSeal}
-                              canDownload={canDownload}
-                              onProfileUpdated={() => API_MODE === 'remote' ? setReloadSeq(n => n + 1) : setProfileVersion(v => v + 1)}
-                              onOpenStandardPreview={() => setPreviewContractId(activeContract.id)}
-                              onToast={pushToast}
-                            />
-
-                            {API_MODE !== 'remote' && (
-                              <div className="border-t border-[#EDF2F7] pt-4">
-                                <div className="mb-2 flex items-center justify-between">
-                                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
-                                    <MapPin className="h-3.5 w-3.5 text-[#2356D8]" />
-                                    收货地址
-                                  </span>
-                                  <span
-                                    className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
-                                      lockedAddr
-                                        ? 'bg-rose-50 text-[#DC2626]'
-                                        : 'bg-emerald-50 text-[#0F8A5F]'
-                                    }`}
-                                  >
-                                    {lockedAddr ? '已进入采购 · 锁定' : '可变更'}
-                                  </span>
-                                </div>
-                                <div className="mb-2.5 text-[11.5px] text-slate-600">
-                                  {activeContract.deliveryAddress ||
-                                    '深圳市南山区高新科技园核心数据中心机房'}
-                                </div>
-                                <div className="flex flex-col gap-2 sm:flex-row">
-                                  <input
-                                    value={addressDraft}
-                                    onChange={(e) => setAddressDraft(e.target.value)}
-                                    disabled={lockedAddr}
-                                    placeholder={
-                                      lockedAddr ? '进入采购后不可修改收货地址' : '输入新收货地址'
-                                    }
-                                    className="oa-input h-10 flex-1 py-1 text-[13px] disabled:cursor-not-allowed disabled:bg-slate-100 sm:h-8 sm:text-xs"
-                                  />
-                                  <button
-                                    type="button"
-                                    disabled={lockedAddr || !addressDraft.trim()}
-                                    onClick={() => {
-                                      addContractExecRecord('salesContracts', activeContract.id, {
-                                        kind: 'address',
-                                        code: `ADDR-${Date.now().toString().slice(-5)}`,
-                                        date: getTodayStr(),
-                                        address: addressDraft.trim(),
-                                        remark: `收货地址变更为：${addressDraft.trim()}`,
-                                      });
-                                      setAddressDraft('');
-                                    }}
-                                    className="oa-btn-brand h-10 justify-center px-3 sm:h-8"
-                                  >
-                                    保存地址
-                                  </button>
-                                </div>
+                          <div className="space-y-3.5">
+                            <div className="flex items-center justify-between">
+                              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                                <MapPin className="h-3.5 w-3.5 text-[#2356D8]" />
+                                当前收货地址
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                                  lockedAddr
+                                    ? 'bg-rose-50 text-[#DC2626]'
+                                    : 'bg-emerald-50 text-[#0F8A5F]'
+                                }`}
+                              >
+                                {lockedAddr ? '已进入采购 · 锁定' : '可变更'}
+                              </span>
+                            </div>
+                            <div className="rounded-lg bg-[#F8FAFC] px-3.5 py-2.5 text-xs font-medium text-slate-700">
+                              {activeContract.deliveryAddress ||
+                                '深圳市南山区高新科技园核心数据中心机房'}
+                            </div>
+                            <div className="flex flex-col gap-2 sm:flex-row">
+                              <input
+                                value={addressDraft}
+                                onChange={(e) => setAddressDraft(e.target.value)}
+                                disabled={lockedAddr}
+                                placeholder={
+                                  lockedAddr ? '进入采购后不可修改收货地址' : '输入新收货地址与签收联系人'
+                                }
+                                className="oa-input h-10 flex-1 py-1 text-[13px] disabled:cursor-not-allowed disabled:bg-slate-100 sm:h-8 sm:text-xs"
+                              />
+                              <button
+                                type="button"
+                                disabled={lockedAddr || !addressDraft.trim()}
+                                onClick={() => {
+                                  addContractExecRecord('salesContracts', activeContract.id, {
+                                    kind: 'address',
+                                    code: `ADDR-${Date.now().toString().slice(-5)}`,
+                                    date: getTodayStr(),
+                                    address: addressDraft.trim(),
+                                    remark: `收货地址变更为：${addressDraft.trim()}`,
+                                  });
+                                  updateHubRow('salesContracts', activeContract.id, {
+                                    deliveryAddress: addressDraft.trim(),
+                                  });
+                                  pushToast('收货地址变更已留痕保存', 'success');
+                                  setAddressDraft('');
+                                }}
+                                className="oa-btn-brand h-10 justify-center px-3 sm:h-8"
+                              >
+                                保存地址变更
+                              </button>
+                            </div>
+                            {addressList.length > 0 ? (
+                              <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7] pt-2">
+                                {addressList.map((r) => (
+                                  <div key={r.id} className="flex items-center justify-between gap-2 py-2 text-xs">
+                                    <div className="min-w-0">
+                                      <span className="font-mono font-semibold text-[#1D46B8]">{r.code}</span>
+                                      <span className="ml-2 text-slate-600">{r.remark}</span>
+                                    </div>
+                                    <span className="shrink-0 tabular-nums text-slate-400">
+                                      {formatContractDate(r.date, 'iso', '-')}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="border-t border-[#EDF2F7] pt-3 text-center text-xs text-slate-400">
+                                暂无收货地址变更记录
                               </div>
                             )}
                           </div>
@@ -3471,7 +4046,20 @@ export const SalesContractBoardPage: React.FC<{
         }}
       />
       {approval && <ContractApprovalModal {...approval} onClose={() => setApproval(null)}
-        onSubmitted={() => { setApproval(null); setReloadSeq(n => n + 1); }} />}
+        onSubmitted={() => { setApproval(null); setReloadSeq(n => n + 1); setD08Version(v => v + 1); }} />}
+      {reviewContract && (
+        <ContractApprovalModal
+          purchase={false}
+          mode="review"
+          reviewContract={reviewContract}
+          onClose={() => setReviewContract(null)}
+          onSubmitted={() => {
+            setReviewContract(null);
+            setD08Version((v) => v + 1);
+            setReloadSeq((n) => n + 1);
+          }}
+        />
+      )}
       <SplitPurchaseOrdersModal
         open={splitModalOpen}
         contract={activeContract}

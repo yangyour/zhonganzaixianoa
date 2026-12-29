@@ -1,4 +1,5 @@
 import { BRAND_CONFIG } from '@/config/brand';
+import { IS_ECP } from '@/config/productLine';
 import {
   INITIAL_ADMINS,
   INITIAL_AUDIT_LOGS,
@@ -6,6 +7,7 @@ import {
   INITIAL_OAUTH_CLIENTS,
 } from '@/mock/adminData';
 import { API_MODE, downloadBlob, request } from '@/services/http';
+import { exportSafeCsv } from '@/utils/exportCsv';
 import { getNowDateTimeStr, getTodayStr } from '@/utils/date';
 
 /* ============================================================================
@@ -596,7 +598,60 @@ const RAW_DICT_103_SEED: CompactDictRow[] = [
   ['scale', '企业规模', '客户档案', 0, [['scale_1', '200人以下'], ['scale_2', '200-500人'], ['scale_3', '500-1000人'], ['scale_5', '1000人及以上']]],
   ['clientType', '客户类型', '客户档案', 0, [['clientType_1', '新客户'], ['clientType_2', '老客户']]],
   ['clientSource', '客户来源', '客户档案', 0, [['clientSource_1', '主动拓展'], ['clientSource_2', '公司资源'], ['clientSource_3', '老客户介绍'], ['clientSource_5', '渠道客户']]],
+  ['chn_coop_stage', '渠道合作阶段', '渠道档案', 0, [['合作运营', '合作运营'], ['合作孵化', '合作孵化'], ['合作项目', '合作项目'], ['合作探索', '合作探索'], ['成交过渠道', '成交过渠道'], ['原厂渠道', '原厂渠道'], ['未激活渠道', '未激活渠道'], ['公海渠道', '公海渠道']]],
+  ['chn_coop_level', '渠道合作等级', '渠道档案', 0, [['原厂-钻石', '原厂-钻石'], ['原厂-铂金', '原厂-铂金'], ['众安-铂金', '众安-铂金'], ['众安-金牌', '众安-金牌'], ['金牌总代', '金牌总代'], ['核心银牌', '核心银牌'], ['认证伙伴', '认证伙伴']]],
+  ['chn_ops_tier', '渠道运营分层', '渠道档案', 0, [['基本盘渠道', '基本盘渠道'], ['高价值渠道', '高价值渠道'], ['待转化渠道', '待转化渠道'], ['普通运营', '普通运营'], ['普通渠道', '普通渠道'], ['公海渠道', '公海渠道']]],
+  ['com_reject_reason', '合同审批驳回细项', '销售合同', 0, [['税率修改', '税率修改'], ['渠道更改', '渠道更改'], ['价格调整', '价格调整'], ['项目类型', '项目类型'], ['服务类型', '服务类型'], ['业务归属', '业务归属'], ['基础信息', '基础信息'], ['付款方式', '付款方式'], ['服务时间', '服务时间']]],
+  ['sal_biz_mode', '商机业务类型', '项目列表', 0, [['自产', '自产'], ['支撑', '支撑'], ['过单', '过单']]],
+  ['op_renewal_lost_type', '续费输单原因', '续费列表', 0, [['价格偏高', '价格偏高'], ['切换竞品', '切换竞品'], ['客户停用设备', '客户停用设备'], ['预算取消', '预算取消'], ['原厂直签', '原厂直签'], ['渠道流失', '渠道流失']]],
 ];
+
+const MOCK_DICT_STORAGE_KEY = 'zhonganoa_admin_dicts_v1';
+
+function buildSeedDictionaries(): SystemDictionary[] {
+  return RAW_DICT_103_SEED.map(([code, name, category, ruleProtected, items], idx) => ({
+    id: `dict-${idx + 1}`,
+    code,
+    name,
+    type: '简单键值',
+    category,
+    status: '有效',
+    ruleProtected: ruleProtected === 1,
+    creator: idx % 3 === 0 ? '向望俊' : idx % 3 === 1 ? '林婉晴' : '吴思琪',
+    createdAt: '2025-02-10',
+    updatedAt: '2026-12-28',
+    entries: items.map(([itemCode, itemLabel], itemIdx) => ({
+      id: `${code}-item-${itemIdx + 1}`,
+      code: itemCode,
+      label: itemLabel,
+      sort: itemIdx + 1,
+      enabled: true,
+    })),
+  }));
+}
+
+function loadPersistedMockDictionaries(): SystemDictionary[] {
+  const seeds = buildSeedDictionaries();
+  try {
+    const raw = localStorage.getItem(MOCK_DICT_STORAGE_KEY);
+    if (!raw) return seeds;
+    const saved = JSON.parse(raw) as SystemDictionary[];
+    if (!Array.isArray(saved) || saved.length === 0) return seeds;
+    const existingCodes = new Set(saved.map((d) => d.code));
+    const missingSeeds = seeds.filter((s) => !existingCodes.has(s.code));
+    return [...missingSeeds, ...saved];
+  } catch {
+    return seeds;
+  }
+}
+
+function persistMockDictionaries(list: SystemDictionary[]) {
+  try {
+    localStorage.setItem(MOCK_DICT_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // ignore quota error
+  }
+}
 
 /* ============================================================================
  * Mock 会话持久化状态（支持增删改实时同步与自动生成防篡改哈希链审计日志）
@@ -604,25 +659,7 @@ const RAW_DICT_103_SEED: CompactDictRow[] = [
 
 const GENESIS_HASH = '0000000000000000000000000000000000000000000000000000000000000000';
 
-let mockDictionaries: SystemDictionary[] = RAW_DICT_103_SEED.map(([code, name, category, ruleProtected, items], idx) => ({
-  id: `dict-${idx + 1}`,
-  code,
-  name,
-  type: '简单键值',
-  category,
-  status: '有效',
-  ruleProtected: ruleProtected === 1,
-  creator: idx % 3 === 0 ? '向望俊' : idx % 3 === 1 ? '林婉晴' : '吴思琪',
-  createdAt: '2025-02-10',
-  updatedAt: '2026-12-22',
-  entries: items.map(([itemCode, itemLabel], itemIdx) => ({
-    id: `${code}-item-${itemIdx + 1}`,
-    code: itemCode,
-    label: itemLabel,
-    sort: itemIdx + 1,
-    enabled: true,
-  })),
-}));
+let mockDictionaries: SystemDictionary[] = loadPersistedMockDictionaries();
 
 let mockSettings: SystemSettingsState = {
   orgSync: {
@@ -1127,6 +1164,13 @@ async function fetchRemoteDictionaryByCode(dictCode: string): Promise<SystemDict
   throw new Error('未能加载更新后的字典数据');
 }
 
+function isDictVisibleInProductLine(d: SystemDictionary): boolean {
+  if (!IS_ECP) return true;
+  if (d.category === '渠道档案' || d.category === '渠道申请' || d.category === '销售借测') return false;
+  if (d.code.startsWith('chn_') || d.code.startsWith('channel')) return false;
+  return true;
+}
+
 export async function listDictionaries(params?: {
   category?: string;
   keyword?: string;
@@ -1138,14 +1182,41 @@ export async function listDictionaries(params?: {
     if (params?.keyword) qs.set('keyword', params.keyword);
     if (params?.status) qs.set('status', params.status);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    const res = await request<Record<string, unknown>[] | { items: Record<string, unknown>[] }>(
-      `/admin/system/dictionaries${suffix}`
-    );
-    const list = Array.isArray(res.data) ? res.data : res.data?.items || [];
-    return list.map((item) => normalizeDictionary(item));
+    try {
+      const res = await request<Record<string, unknown>[] | { items: Record<string, unknown>[] }>(
+        `/admin/system/dictionaries${suffix}`
+      );
+      const list = Array.isArray(res.data) ? res.data : res.data?.items || [];
+      const normalized = list.map((item) => normalizeDictionary(item));
+      const existingCodes = new Set(normalized.map((d) => d.code));
+      const supplemental = mockDictionaries.filter(
+        (d) =>
+          ['chn_coop_stage', 'chn_coop_level', 'chn_ops_tier', 'com_reject_reason', 'sal_biz_mode', 'op_renewal_lost_type'].includes(d.code) &&
+          !existingCodes.has(d.code)
+      );
+      return [...supplemental, ...normalized]
+        .filter(isDictVisibleInProductLine)
+        .filter((d) => {
+          if (params?.category && params.category !== '全部' && d.category !== params.category) return false;
+          if (params?.status && d.status !== params.status) return false;
+          if (params?.keyword?.trim()) {
+            const kw = params.keyword.trim().toLowerCase();
+            return (
+              d.code.toLowerCase().includes(kw) ||
+              d.name.toLowerCase().includes(kw) ||
+              d.category.toLowerCase().includes(kw) ||
+              d.entries.some((e) => e.code.toLowerCase().includes(kw) || e.label.toLowerCase().includes(kw))
+            );
+          }
+          return true;
+        });
+    } catch {
+      // fallback to local persisted dictionaries when backend is offline
+    }
   }
 
   return mockDictionaries
+    .filter(isDictVisibleInProductLine)
     .filter((d) => {
       if (params?.category && params.category !== '全部' && d.category !== params.category) return false;
       if (params?.status && d.status !== params.status) return false;
@@ -1202,6 +1273,7 @@ export async function createDictionary(payload: CreateDictionaryPayload): Promis
   };
 
   mockDictionaries = [created, ...mockDictionaries];
+  persistMockDictionaries(mockDictionaries);
   appendMockAuditLog({
     module: '数据字典',
     action: '新增数据字典',
@@ -1237,6 +1309,7 @@ export async function toggleDictionaryStatus(
     updatedAt: getTodayStr(),
   };
   mockDictionaries = mockDictionaries.map((d) => (d.code === dictCode ? updated : d));
+  persistMockDictionaries(mockDictionaries);
   appendMockAuditLog({
     module: '数据字典',
     action: status === '有效' ? '启用数据字典' : '停用数据字典',
@@ -1287,6 +1360,7 @@ export async function createDictionaryItem(
     entries: nextEntries,
   };
   mockDictionaries = mockDictionaries.map((d) => (d.code === dictCode ? updated : d));
+  persistMockDictionaries(mockDictionaries);
   appendMockAuditLog({
     module: '数据字典',
     action: '新增字典选项',
@@ -1339,6 +1413,7 @@ export async function updateDictionaryItem(
     entries: nextEntries,
   };
   mockDictionaries = mockDictionaries.map((d) => (d.code === dictCode ? updated : d));
+  persistMockDictionaries(mockDictionaries);
   appendMockAuditLog({
     module: '数据字典',
     action: '更新字典选项',
@@ -1373,6 +1448,7 @@ export async function deleteDictionaryItem(dictCode: string, itemId: string): Pr
     entries: target.entries.filter((e) => e.id !== itemId),
   };
   mockDictionaries = mockDictionaries.map((d) => (d.code === dictCode ? updated : d));
+  persistMockDictionaries(mockDictionaries);
   appendMockAuditLog({
     module: '数据字典',
     action: '删除字典选项',
@@ -2514,6 +2590,26 @@ function auditParams(query?: AuditLogsQuery) {
 }
 
 export async function exportAuditLogs(query: AuditLogsQuery): Promise<void> {
+  if (API_MODE !== 'remote') {
+    const { items } = await listAuditLogs(query);
+    exportSafeCsv(
+      `安全审计日志_${getTodayStr()}`,
+      ['时间', '操作人', '账号', '模块', '动作', '目标对象', '详情', '来源IP', '链哈希', '校验状态'],
+      items.map((r) => [
+        r.time,
+        r.operator,
+        r.username,
+        r.module,
+        r.action,
+        r.target,
+        r.detail,
+        r.ip,
+        r.currHash,
+        r.hashVerified ? '已校验' : '异常',
+      ])
+    );
+    return;
+  }
   const qs = auditParams(query).toString();
   await downloadBlob(`/admin/system/audit-logs/export${qs ? '?' + qs : ''}`, 'audit-logs.csv');
 }

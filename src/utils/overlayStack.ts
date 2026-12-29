@@ -15,6 +15,14 @@ let prevOverflow = '';
 
 function handleGlobalKeyDown(e: KeyboardEvent) {
   if (e.key !== 'Escape' || stack.length === 0) return;
+  if (
+    typeof document !== 'undefined' &&
+    document.querySelector(
+      '.ant-select-dropdown:not(.ant-select-dropdown-hidden), .ant-picker-dropdown:not(.ant-picker-dropdown-hidden)'
+    )
+  ) {
+    return;
+  }
   const top = stack[stack.length - 1];
   e.stopPropagation();
   top.onClose();
@@ -25,11 +33,11 @@ function syncBodyLock() {
   if (stack.length > 0 && !listenerAttached) {
     prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', handleGlobalKeyDown);
+    window.addEventListener('keydown', handleGlobalKeyDown, true);
     listenerAttached = true;
   } else if (stack.length === 0 && listenerAttached) {
     document.body.style.overflow = prevOverflow;
-    window.removeEventListener('keydown', handleGlobalKeyDown);
+    window.removeEventListener('keydown', handleGlobalKeyDown, true);
     listenerAttached = false;
   }
 }

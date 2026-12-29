@@ -15,6 +15,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  ArrowUpCircle,
   Check,
   CheckCircle2,
   Copy,
@@ -25,6 +26,7 @@ import {
   HardDrive,
   KeyRound,
   Layers,
+  Loader2,
   Pencil,
   Plus,
   Radio,
@@ -40,6 +42,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { API_MODE } from '@/services/http';
+import { normalizeEditionId } from '@/config/editions';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import { ExternalConfigPage } from '@/pages/admin/ExternalConfigPage';
 import { BRAND_CONFIG } from '@/config/brand';
 import {
@@ -109,6 +113,25 @@ import { WorkflowConfigStudioPage } from '@/pages/admin/WorkflowConfigStudioPage
 import { BusinessRulesCenterPage } from '@/pages/admin/BusinessRulesCenterPage';
 import { IntegrationMonitorPage } from '@/pages/admin/IntegrationMonitorPage';
 import { TenantQuotaPanel } from '@/components/admin/TenantQuotaPanel';
+import {
+  DEMO_LICENSE_PRESETS,
+  LICENSE_EDITION_LABELS,
+  activateLicense,
+  getLicenseStageMeta,
+  getLicenseStatus,
+  getLocalUpdateStatus,
+  switchDemoLicenseStage,
+} from '@/services/api/licenseUpgrade.api';
+import type {
+  LicenseDegradationStage,
+  LicenseStatus,
+  LocalUpdateStatus,
+  LocalUpgradeHistoryItem,
+} from '@/types/oa';
+import {
+  LICENSE_STATUS_CHANGED_EVENT,
+  openLocalUpgradeModal,
+} from '@/utils/orgModeStore';
 
 type RangePickerValue = React.ComponentProps<typeof DatePicker.RangePicker>['value'];
 
@@ -122,11 +145,10 @@ const CONNECT_SIDEBAR = [
 const SYSTEM_SIDEBAR = [
   { id: 'common-setting', label: '常规设置', icon: 'Settings' },
   { id: 'param-config', label: '参数配置', icon: 'SlidersHorizontal' },
-  { id: 'business-rules', label: '业务规则', icon: 'ShieldCheck' },
   { id: 'manager-setting', label: '管理员设置', icon: 'UserCog' },
   { id: 'tenant-quota', label: '企业配额', icon: 'Building2' },
   { id: 'log', label: '审计日志', icon: 'ScrollText' },
-  { id: 'license', label: '运行信息', icon: 'Info' },
+  { id: 'license', label: '授权与运行', icon: 'Info' },
 ];
 
 const SYSTEM_PAGE_TITLES: Record<string, string> = {
@@ -138,7 +160,7 @@ const SYSTEM_PAGE_TITLES: Record<string, string> = {
   'manager-setting': '管理员设置',
   'tenant-quota': '企业空间与配额',
   log: '审计日志',
-  license: '系统运行状态',
+  license: '授权与版本升级',
   dataDictionary: '数据字典',
   'integration-setting': '通知与存储',
   'integration-setting-external': '外部服务',
@@ -289,7 +311,7 @@ function changes<T extends object>(current: T, saved: T) {
 export const AdminSystemPage: React.FC = () => {
   const { sub = 'common-setting' } = useParams();
   const navigate = useNavigate();
-  const { watermarkEnabled, setWatermarkEnabled, pushToast } = useOAStore();
+  const { watermarkEnabled, setWatermarkEnabled, switchEdition, refreshEditionConfig, pushToast } = useOAStore();
   const { width: viewportWidth } = useViewport();
   const isWideDesktop = viewportWidth >= 1280;
   const [watermarkSaving, setWatermarkSaving] = useState(false);
@@ -526,6 +548,64 @@ export const AdminSystemPage: React.FC = () => {
     }
   }, [pushToast]);
 
+  const [licenseInfo, setLicenseInfo] = useState<LicenseStatus | null>(null);
+  const [localUpdateInfo, setLocalUpdateInfo] = useState<LocalUpdateStatus | null>(null);
+  const [licenseCodeInput, setLicenseCodeInput] = useState('');
+  const [activatingLicense, setActivatingLicense] = useState(false);
+  const [copiedFingerprint, setCopiedFingerprint] = useState(false);
+
+  const loadLicenseAndUpdate = useCallback(async () => {
+    try {
+      const [lic, upd] = await Promise.all([getLicenseStatus(), getLocalUpdateStatus()]);
+      setLicenseInfo(lic);
+      setLocalUpdateInfo(upd);
+    } catch {
+      // 忽略静默拉取失败
+    }
+  }, []);
+
+  const handleActivateLicenseInline = async () => {
+    if (!licenseCodeInput.trim() || activatingLicense) return;
+    setActivatingLicense(true);
+    try {
+      const res = await activateLicense(licenseCodeInput);
+      setLicenseInfo(res.status);
+      setLicenseCodeInput('');
+      if (API_MODE === 'remote') {
+        void refreshEditionConfig();
+      } else {
+        switchEdition(normalizeEditionId(res.status.editionId));
+      }
+      pushToast(res.message, 'success');
+      await loadLicenseAndUpdate();
+      if (res.upgradedPackageAvailable) {
+        openLocalUpgradeModal();
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '授权码激活失败', 'error');
+    } finally {
+      setActivatingLicense(false);
+    }
+  };
+
+  const handleSwitchStageDemo = async (stage: LicenseDegradationStage) => {
+    try {
+      const next = await switchDemoLicenseStage(stage);
+      setLicenseInfo(next);
+      pushToast(`已切换授权运行状态：${getLicenseStageMeta(stage).label}`, 'info');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '状态切换失败', 'error');
+    }
+  };
+
+  useEffect(() => {
+    if (sub !== 'license') return;
+    void loadLicenseAndUpdate();
+    const onChanged = () => void loadLicenseAndUpdate();
+    window.addEventListener(LICENSE_STATUS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(LICENSE_STATUS_CHANGED_EVENT, onChanged);
+  }, [sub, loadLicenseAndUpdate]);
+
   useEffect(() => {
     if (sub === 'dataDictionary') {
       void loadDictionaries();
@@ -643,11 +723,11 @@ export const AdminSystemPage: React.FC = () => {
 
   const copyText = useCallback(
     async (text: string, label = '内容') => {
-      try {
-        await navigator.clipboard.writeText(text);
+      const ok = await copyTextToClipboard(text);
+      if (ok) {
         pushToast(`已复制${label}`, 'info');
-      } catch {
-        pushToast('复制失败，请检查剪贴板权限', 'error');
+      } else {
+        pushToast('复制失败，请手动选中后复制', 'warning');
       }
     },
     [pushToast]
@@ -1731,6 +1811,7 @@ export const AdminSystemPage: React.FC = () => {
 
   const isMenuDomain = sub === 'menu-manage';
   const isWorkflowStudioDomain = sub === 'workflow-studio';
+  const isBusinessRulesDomain = sub === 'business-rules';
   const isDictDomain = sub === 'dataDictionary';
   const isAuthDomain = sub === 'portal-auth';
   const isMethodologyDomain = sub === 'sales-methodology';
@@ -1797,6 +1878,7 @@ export const AdminSystemPage: React.FC = () => {
   const showSystemSidebar =
     !isMenuDomain &&
     !isWorkflowStudioDomain &&
+    !isBusinessRulesDomain &&
     !isDictDomain &&
     !isAuthDomain &&
     !isMethodologyDomain &&
@@ -3474,9 +3556,85 @@ export const AdminSystemPage: React.FC = () => {
         {/* 7. 运行信息 & 阿里云隔离组件健康面板 */}
         {sub === 'license' && !runtime && runtimeLoading && <PageSkeleton variant="cards" />}
         {sub === 'license' && !runtime && !runtimeLoading && (
-          <FilterToolbar>
-            <button type="button" className="oa-btn-ghost text-xs" onClick={() => void loadRuntime()}>重新检测</button>
-          </FilterToolbar>
+          <div className="space-y-4">
+            <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-slate-500">运行状态暂未连接，仍可查看与激活授权码</span>
+              <button
+                type="button"
+                className="oa-btn-ghost text-xs"
+                onClick={() => {
+                  void loadRuntime();
+                  void loadLicenseAndUpdate();
+                }}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                重新检测
+              </button>
+            </FilterToolbar>
+            {licenseInfo && (
+              <div className="px-3 pb-6 sm:px-4 lg:px-6">
+                <SurfaceCard
+                  title="授权与版本升级"
+                  badge={getLicenseStageMeta(licenseInfo.degradationStage).label}
+                  icon={<KeyRound className="h-3.5 w-3.5" />}
+                  tone={licenseInfo.degradationStage === 0 && !licenseInfo.clockRollbackDetected ? 'brand' : licenseInfo.degradationStage <= 2 && !licenseInfo.clockRollbackDetected ? 'amber' : 'rose'}
+                >
+                  <div className="space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span className="font-semibold text-slate-900">{licenseInfo.customerName}</span>
+                        <span className="font-semibold text-[#1D46B8]">{licenseInfo.editionName}</span>
+                        <span className="font-mono tabular-nums text-slate-500">到期 {licenseInfo.expiresAt}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-slate-400">识别码</span>
+                        <span className="font-mono font-semibold text-slate-800">{licenseInfo.instanceFingerprint}</span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const ok = await copyTextToClipboard(licenseInfo.instanceFingerprint);
+                            if (ok) {
+                              setCopiedFingerprint(true);
+                              pushToast('本机实例识别码已复制', 'success');
+                              window.setTimeout(() => setCopiedFingerprint(false), 1800);
+                            } else {
+                              pushToast('复制失败，请手动选中复制', 'warning');
+                            }
+                          }}
+                          className="inline-flex items-center rounded p-1 text-slate-400 transition hover:bg-[#EEF3FF] hover:text-[#2356D8]"
+                          title="复制本机实例识别码"
+                          aria-label="复制本机实例识别码"
+                        >
+                          {copiedFingerprint ? <Check className="h-3.5 w-3.5 text-[#0F8A5F]" /> : <Copy className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <input
+                        type="text"
+                        value={licenseCodeInput}
+                        onChange={(e) => setLicenseCodeInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void handleActivateLicenseInline();
+                        }}
+                        placeholder="粘贴年度授权码或升版授权码"
+                        className="oa-input h-9 flex-1 font-mono text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={activatingLicense || !licenseCodeInput.trim()}
+                        onClick={() => void handleActivateLicenseInline()}
+                        className="oa-btn-brand h-9 shrink-0 whitespace-nowrap px-4 text-xs disabled:opacity-50"
+                      >
+                        {activatingLicense ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
+                        <span>验证并激活</span>
+                      </button>
+                    </div>
+                  </div>
+                </SurfaceCard>
+              </div>
+            )}
+          </div>
         )}
         {sub === 'license' && runtime && (
           <div>
@@ -3487,11 +3645,13 @@ export const AdminSystemPage: React.FC = () => {
                     onlineComponentCount === runtime.components.length ? '运行正常' : '待响应'
                   }
                 />
-                {runtime.version && <span className="font-mono text-xs font-semibold text-slate-700">
-                  {formatVersionTag(runtime.version)}
-                </span>}
+                {(localUpdateInfo?.currentVersion || runtime.version) && (
+                  <span className="font-mono text-xs font-semibold text-slate-700">
+                    {formatVersionTag(localUpdateInfo?.currentVersion || runtime.version)}
+                  </span>
+                )}
                 <span className="text-xs tabular-nums text-slate-400">
-                  最近探测 {runtime.checkedAt}
+                  最近检测 {runtime.checkedAt}
                 </span>
               </div>
               <button
@@ -3500,6 +3660,7 @@ export const AdminSystemPage: React.FC = () => {
                 onClick={() => {
                   void loadRuntime();
                   void loadSettings();
+                  void loadLicenseAndUpdate();
                 }}
                 className="oa-btn-ghost h-9 px-3 text-xs md:h-8"
               >
@@ -3513,11 +3674,20 @@ export const AdminSystemPage: React.FC = () => {
               className="[&>div>div]:!grid-cols-2 lg:[&>div>div]:!grid-cols-4"
             >
               <MetricTile
-                label={runtime.licensedSeats == null ? '启用部门' : '授权席位'}
-                value={(runtime.licensedSeats ?? runtime.activeDepts).toLocaleString('zh-CN')}
-                unit={runtime.licensedSeats == null ? '个' : '人'}
+                label={licenseInfo?.maxSeats != null || runtime.licensedSeats != null ? '授权席位' : '启用部门'}
+                value={
+                  licenseInfo?.maxSeats != null && licenseInfo.activeSeats != null
+                    ? `${licenseInfo.activeSeats.toLocaleString('zh-CN')} / ${licenseInfo.maxSeats.toLocaleString('zh-CN')}`
+                    : (licenseInfo?.maxSeats ?? runtime.licensedSeats ?? runtime.activeDepts).toLocaleString('zh-CN')
+                }
+                unit={licenseInfo?.maxSeats != null || runtime.licensedSeats != null ? '人' : '个'}
                 icon={<Layers className="h-3.5 w-3.5" />}
                 tone="brand"
+                progress={
+                  licenseInfo?.maxSeats && licenseInfo.activeSeats != null
+                    ? Math.min(100, Math.round((licenseInfo.activeSeats / licenseInfo.maxSeats) * 100))
+                    : undefined
+                }
               />
               <MetricTile
                 label="核心服务在线"
@@ -3539,7 +3709,7 @@ export const AdminSystemPage: React.FC = () => {
                 tone="teal"
               />
               <MetricTile
-                label="防泄密暗水印"
+                label="防泄密水印"
                 value={(settings ? settings.security.watermarkEnabled : watermarkEnabled) ? '已开启' : '已关闭'}
                 icon={<ShieldCheck className="h-3.5 w-3.5" />}
                 tone={(settings ? settings.security.watermarkEnabled : watermarkEnabled) ? 'emerald' : 'slate'}
@@ -3547,6 +3717,328 @@ export const AdminSystemPage: React.FC = () => {
             </MetricBand>
 
             <div className="space-y-4 px-3 pb-6 sm:px-4 lg:px-6">
+              {licenseInfo && (
+                <SurfaceCard
+                  title="授权与版本升级"
+                  badge={getLicenseStageMeta(licenseInfo.degradationStage).label}
+                  icon={<KeyRound className="h-3.5 w-3.5" />}
+                  tone={licenseInfo.degradationStage === 0 && !licenseInfo.clockRollbackDetected ? 'brand' : licenseInfo.degradationStage <= 2 && !licenseInfo.clockRollbackDetected ? 'amber' : 'rose'}
+                  noPadding
+                  extra={
+                    localUpdateInfo && (
+                      <button
+                        type="button"
+                        disabled={!localUpdateInfo.hasUpdate || licenseInfo.degradationStage > 1}
+                        title={
+                          licenseInfo.degradationStage > 1
+                            ? '当前授权已逾期，请先激活新授权码后再升级'
+                            : localUpdateInfo.hasUpdate
+                            ? `无损升级至 ${localUpdateInfo.latestVersion}`
+                            : '当前已是最新版本'
+                        }
+                        onClick={() => openLocalUpgradeModal()}
+                        className="oa-btn-brand h-7 whitespace-nowrap px-2.5 text-[11.5px] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <ArrowUpCircle className="h-3.5 w-3.5" />
+                        <span>
+                          {localUpdateInfo.hasUpdate
+                            ? `无损升级至 ${localUpdateInfo.latestVersion}`
+                            : `已是最新 ${localUpdateInfo.currentVersion}`}
+                        </span>
+                      </button>
+                    )
+                  }
+                >
+                  <div className="overflow-hidden border-b border-[#EDF2F7]">
+                    <dl className="-ml-px -mt-px grid grid-cols-1 text-xs sm:grid-cols-2 lg:grid-cols-5">
+                      <div className="border-l border-t border-[#EDF2F7] px-4 py-3">
+                        <dt className="text-[11px] font-medium text-slate-400">授权企业</dt>
+                        <dd className="mt-1 truncate font-semibold text-slate-900" title={licenseInfo.customerName}>
+                          {licenseInfo.customerName}
+                        </dd>
+                      </div>
+                      <div className="border-l border-t border-[#EDF2F7] px-4 py-3">
+                        <dt className="text-[11px] font-medium text-slate-400">当前版本规格</dt>
+                        <dd className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-semibold text-[#1D46B8]">
+                          <span className="whitespace-nowrap">{licenseInfo.editionName}</span>
+                          <span className="whitespace-nowrap text-[11px] font-normal tabular-nums text-slate-500">
+                            {licenseInfo.maxSeats} 席位
+                          </span>
+                        </dd>
+                      </div>
+                      <div className="border-l border-t border-[#EDF2F7] px-4 py-3">
+                        <dt className="text-[11px] font-medium text-slate-400">本机实例识别码</dt>
+                        <dd className="mt-1 flex items-center gap-1.5">
+                          <span className="truncate font-mono text-[11.5px] font-semibold text-slate-800" title={licenseInfo.instanceFingerprint}>
+                            {licenseInfo.instanceFingerprint}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const ok = await copyTextToClipboard(licenseInfo.instanceFingerprint);
+                              if (ok) {
+                                setCopiedFingerprint(true);
+                                pushToast('本机实例识别码已复制', 'success');
+                                window.setTimeout(() => setCopiedFingerprint(false), 1800);
+                              } else {
+                                pushToast('复制失败，请手动选中复制', 'warning');
+                              }
+                            }}
+                            className="shrink-0 rounded p-0.5 text-slate-400 transition hover:bg-[#EEF3FF] hover:text-[#2356D8]"
+                            title={copiedFingerprint ? '已复制' : '复制本机实例识别码'}
+                            aria-label="复制本机实例识别码"
+                          >
+                            {copiedFingerprint ? <Check className="h-3.5 w-3.5 text-[#0F8A5F]" /> : <Copy className="h-3.5 w-3.5" />}
+                          </button>
+                        </dd>
+                      </div>
+                      <div className="border-l border-t border-[#EDF2F7] px-4 py-3">
+                        <dt className="text-[11px] font-medium text-slate-400">授权有效期</dt>
+                        <dd className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono font-semibold tabular-nums text-slate-900">
+                          <span className="whitespace-nowrap">{licenseInfo.expiresAt}</span>
+                          <span
+                            className={`whitespace-nowrap text-[11px] font-sans font-medium ${
+                              licenseInfo.remainingDays < 0
+                                ? 'text-[#DC2626]'
+                                : licenseInfo.remainingDays <= 30
+                                ? 'text-[#D97706]'
+                                : 'text-[#0F8A5F]'
+                            }`}
+                          >
+                            {licenseInfo.remainingDays >= 0
+                              ? `剩余 ${licenseInfo.remainingDays} 天`
+                              : `逾期 ${Math.abs(licenseInfo.remainingDays)} 天`}
+                          </span>
+                        </dd>
+                      </div>
+                      <div className="border-l border-t border-[#EDF2F7] px-4 py-3">
+                        <dt className="text-[11px] font-medium text-slate-400">运行速率与保护状态</dt>
+                        <dd className="mt-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <StatusBadge value={getLicenseStageMeta(licenseInfo.degradationStage).badgeStatus} />
+                            {licenseInfo.clockRollbackDetected && <StatusBadge value="时钟异常" />}
+                          </div>
+                          <div
+                            className="truncate text-[11px] text-slate-500"
+                            title={getLicenseStageMeta(licenseInfo.degradationStage).speedLabel}
+                          >
+                            {getLicenseStageMeta(licenseInfo.degradationStage).speedLabel}
+                          </div>
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+
+                  {/* 系统时钟回拨安全告警 */}
+                  {licenseInfo.clockRollbackDetected && (
+                    <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800 sm:px-5">
+                      <ShieldAlert className="h-4 w-4 shrink-0 text-[#DC2626]" />
+                      <span>检测到服务器系统时钟异常回拨，已触发降速保护。请校准服务器时间后重新激活授权码。</span>
+                    </div>
+                  )}
+
+                  {/* 授权码激活区 */}
+                  <div className="space-y-3 border-b border-[#EDF2F7] px-4 py-3.5 text-xs sm:px-5">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <input
+                        type="text"
+                        value={licenseCodeInput}
+                        onChange={(e) => setLicenseCodeInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void handleActivateLicenseInline();
+                        }}
+                        placeholder="粘贴年度授权码或升版授权码（例如：ZAOA-DISTRIBUTOR-2027）"
+                        className="oa-input h-9 flex-1 font-mono text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={activatingLicense || !licenseCodeInput.trim()}
+                        onClick={() => void handleActivateLicenseInline()}
+                        className="oa-btn-brand h-9 shrink-0 px-4 text-xs disabled:opacity-50"
+                      >
+                        {activatingLicense ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <KeyRound className="h-3.5 w-3.5" />
+                        )}
+                        <span>验证并激活</span>
+                      </button>
+                    </div>
+
+                    {API_MODE !== 'remote' && (
+                      <div className="flex flex-col gap-2 pt-0.5 lg:flex-row lg:items-center lg:justify-between">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-medium text-slate-400">快捷填入：</span>
+                          {DEMO_LICENSE_PRESETS.map((preset) => (
+                            <button
+                              key={preset.code}
+                              type="button"
+                              onClick={() => setLicenseCodeInput(preset.code)}
+                              className="whitespace-nowrap rounded-md border border-[#DCE3EE] bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-[#93B4FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="text-[11px] font-medium text-slate-400">状态预览：</span>
+                          {(
+                            [
+                              { st: 0 as LicenseDegradationStage, label: '全速' },
+                              { st: 1 as LicenseDegradationStage, label: '临期' },
+                              { st: 2 as LicenseDegradationStage, label: '轻降速' },
+                              { st: 3 as LicenseDegradationStage, label: '导出受限' },
+                              { st: 4 as LicenseDegradationStage, label: '保底只读' },
+                            ]
+                          ).map(({ st, label }) => {
+                            const active = licenseInfo.degradationStage === st;
+                            return (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() => void handleSwitchStageDemo(st)}
+                                className={`whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                                  active
+                                    ? 'bg-[#2356D8] text-white'
+                                    : 'border border-[#E2E8F0] bg-white text-slate-600 hover:border-[#93B4FD] hover:text-[#1D46B8]'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 版本升级历史记录表 */}
+                  {localUpdateInfo && (
+                    <div className="px-4 py-3 sm:px-5">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-slate-800">版本升级历史</span>
+                        <span className="font-mono text-[11px] tabular-nums text-slate-500">
+                          当前程序 {localUpdateInfo.currentVersion}
+                          {localUpdateInfo.hasUpdate ? ` · 可升级至 ${localUpdateInfo.latestVersion}` : ' · 已是最新'}
+                        </span>
+                      </div>
+                      {localUpdateInfo.history.length === 0 ? (
+                        <div className="py-6 text-center text-xs text-slate-400">暂无版本升级记录</div>
+                      ) : (
+                        <>
+                          <div className="divide-y divide-[#EDF2F7] md:hidden">
+                            {localUpdateInfo.history.map((row) => (
+                              <div key={row.id} className="space-y-1 py-2.5 text-xs">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono font-semibold tabular-nums text-slate-900">
+                                    {row.fromVersion} → {row.targetVersion}
+                                  </span>
+                                  <StatusBadge
+                                    value={
+                                      row.state === 'COMPLETED'
+                                        ? '已完成'
+                                        : row.state === 'ROLLED_BACK'
+                                        ? '已回滚'
+                                        : row.state === 'FAILED'
+                                        ? '失败'
+                                        : '进行中'
+                                    }
+                                  />
+                                </div>
+                                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                                  <span>
+                                    {LICENSE_EDITION_LABELS[row.fromEdition]} → {LICENSE_EDITION_LABELS[row.targetEdition]}
+                                  </span>
+                                  <span className="font-mono tabular-nums">{row.completedAt || row.createdAt}</span>
+                                </div>
+                                {row.backupFile && (
+                                  <div className="truncate font-mono text-[10.5px] text-slate-400">
+                                    备份：{row.backupFile}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                          <div className="hidden md:block [&_.ant-table-thead_th::before]:!hidden">
+                            <Table<LocalUpgradeHistoryItem>
+                              rowKey="id"
+                              size="small"
+                              pagination={false}
+                              dataSource={localUpdateInfo.history}
+                              scroll={{ x: 760 }}
+                              columns={[
+                                {
+                                  title: '升级版本',
+                                  key: 'ver',
+                                  render: (_, row) => (
+                                    <span className="font-mono text-xs font-semibold tabular-nums text-slate-800">
+                                      {row.fromVersion} → {row.targetVersion}
+                                    </span>
+                                  ),
+                                },
+                                {
+                                  title: '版本规格',
+                                  key: 'ed',
+                                  render: (_, row) => (
+                                    <span className="text-xs text-slate-700">
+                                      {LICENSE_EDITION_LABELS[row.fromEdition]} → {LICENSE_EDITION_LABELS[row.targetEdition]}
+                                    </span>
+                                  ),
+                                },
+                                {
+                                  title: '数据备份归档',
+                                  dataIndex: 'backupFile',
+                                  key: 'backupFile',
+                                  render: (v?: string) => (
+                                    <span className="font-mono text-[11px] text-slate-500">{v || '-'}</span>
+                                  ),
+                                },
+                                {
+                                  title: '操作人',
+                                  dataIndex: 'triggeredBy',
+                                  key: 'triggeredBy',
+                                  width: 96,
+                                },
+                                {
+                                  title: '完成时间',
+                                  dataIndex: 'completedAt',
+                                  key: 'completedAt',
+                                  width: 145,
+                                  render: (v?: string, row?: LocalUpgradeHistoryItem) => (
+                                    <span className="font-mono text-[11px] tabular-nums text-slate-500">
+                                      {v || row?.createdAt || '-'}
+                                    </span>
+                                  ),
+                                },
+                                {
+                                  title: '状态',
+                                  dataIndex: 'state',
+                                  key: 'state',
+                                  width: 96,
+                                  render: (st: LocalUpgradeHistoryItem['state']) => (
+                                    <StatusBadge
+                                      value={
+                                        st === 'COMPLETED'
+                                          ? '已完成'
+                                          : st === 'ROLLED_BACK'
+                                          ? '已回滚'
+                                          : st === 'FAILED'
+                                          ? '失败'
+                                          : '进行中'
+                                      }
+                                    />
+                                  ),
+                                },
+                              ]}
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </SurfaceCard>
+              )}
+
               <SurfaceCard
                 title="基础设施组件状态"
                 icon={<Server className="h-3.5 w-3.5" />}

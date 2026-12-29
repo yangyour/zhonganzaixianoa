@@ -73,7 +73,9 @@ import {
   createInspection as apiCreateInspection,
   dispatchMspTicket as apiDispatchMspTicket,
   enrichMockTicketAlertMeta,
+  enrichMspTicketWithMopMeta,
   evaluateAssetWarranty,
+  getLocalMopSupportTickets,
   getMockAlertTickets,
   getPublicServiceTicketRules,
   getPushedRenewalSnSet,
@@ -94,6 +96,7 @@ import {
   updateMockAlertTicketStatus,
   upsertWecomBinding as apiUpsertWecomBinding,
   makeIdempotencyKey,
+  type MspServiceMode,
   type MspSyncedTicket,
   type ServiceTicketRuleSet,
   type SimulateMonitorAlertResult,
@@ -102,6 +105,7 @@ import {
   type WecomBindingItem,
   type WecomScreenshotSample,
 } from '@/services/api/serviceTicket.api';
+import { MopSupportDispatchDrawer } from '@/components/consign/MopSupportDispatchDrawer';
 import { useStaffDirectory } from '@/services/api/staffDirectory.api';
 import { ingestWinCase } from '@/services/api/salesUpgrade.api';
 import { API_MODE } from '@/services/http';
@@ -243,6 +247,7 @@ export const ServiceTicketHubPage: React.FC = () => {
     pushToast,
   } = useOAStore();
 
+  const channelEnabled = isFeatureEnabled('basics.channel');
   const wecomEnabled = isFeatureEnabled('integration.wecomTicket');
   const mspEnabled = isFeatureEnabled('integration.msp');
 
@@ -356,7 +361,9 @@ export const ServiceTicketHubPage: React.FC = () => {
   const [statusFilter400, setStatusFilter400] = useState<'全部' | '处理中' | '已完成'>('全部');
   const [sourceFilter400, setSourceFilter400] = useState<string>('全部');
   const [mspStatusFilter, setMspStatusFilter] = useState<'全部' | MspSyncedTicket['status']>('全部');
+  const [mspServiceModeFilter, setMspServiceModeFilter] = useState<'全部' | MspServiceMode>('全部');
   const [mspHighOnly, setMspHighOnly] = useState(false);
+  const [mopTicketVersion, setMopTicketVersion] = useState(0);
   const [inspStatusFilter, setInspStatusFilter] = useState<'全部' | '进行中' | '已完成'>('全部');
   const [sortState, setSortState] = useState<SortState | null>(null);
 
@@ -547,7 +554,17 @@ export const ServiceTicketHubPage: React.FC = () => {
       };
     });
   }, [remote, remoteBindings, storeWecomBindings, mockBindingAssignees, staffNameById]);
-  const mspTickets = remote ? remoteMspRows ?? [] : visibleMspTickets;
+  const mspTickets = useMemo(() => {
+    void mopTicketVersion;
+    if (remote) {
+      return remoteMspRows ?? [];
+    }
+    const localExtra = getLocalMopSupportTickets();
+    const seen = new Set(localExtra.map((t) => t.id));
+    return [...localExtra, ...visibleMspTickets.filter((t) => !seen.has(t.id))].map(
+      enrichMspTicketWithMopMeta
+    );
+  }, [remote, remoteMspRows, visibleMspTickets, mopTicketVersion]);
 
   const enrichRow = useCallback(
     (row: HubRow): HubRow => {
@@ -703,7 +720,7 @@ export const ServiceTicketHubPage: React.FC = () => {
       );
     }
     return list;
-  }, [tickets400, keyword, statusFilter400, sourceFilter400, sortState]);
+  }, [tickets400, keyword, statusFilter400, sourceFilter400, slaFilter400, slaNowMs, serviceRules, sortState]);
 
   const filteredInspections = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
@@ -731,19 +748,24 @@ export const ServiceTicketHubPage: React.FC = () => {
     const kw = keyword.trim().toLowerCase();
     const list = mspTickets.filter((t) => {
       if (mspStatusFilter !== '全部' && t.status !== mspStatusFilter) return false;
+      if (mspServiceModeFilter !== '全部' && t.serviceMode !== mspServiceModeFilter) return false;
       if (mspHighOnly && t.severity !== '紧急' && t.severity !== '高危') return false;
       if (!kw) return true;
       return (
         t.title.toLowerCase().includes(kw) ||
         t.customerName.toLowerCase().includes(kw) ||
+        (t.channelName || '').toLowerCase().includes(kw) ||
+        (t.assetSn || '').toLowerCase().includes(kw) ||
+        (t.contractNo || '').toLowerCase().includes(kw) ||
         t.mspTicketNo.toLowerCase().includes(kw) ||
         t.customerCode.toLowerCase().includes(kw) ||
         t.engineer.toLowerCase().includes(kw)
       );
     });
-    if (sortState?.key === 'workHours') {
+    if (sortState?.key === 'actualManDays' || sortState?.key === 'workHours') {
+      const valOf = (t: MspSyncedTicket) => t.actualManDays ?? Number((t.workHours / 8).toFixed(2));
       return [...list].sort((a, b) =>
-        sortState.dir === 'asc' ? a.workHours - b.workHours : b.workHours - a.workHours
+        sortState.dir === 'asc' ? valOf(a) - valOf(b) : valOf(b) - valOf(a)
       );
     }
     if (sortState?.key === 'createdAt') {
@@ -754,7 +776,7 @@ export const ServiceTicketHubPage: React.FC = () => {
       );
     }
     return list;
-  }, [mspTickets, keyword, mspStatusFilter, mspHighOnly, sortState]);
+  }, [mspTickets, keyword, mspStatusFilter, mspServiceModeFilter, mspHighOnly, sortState]);
 
   // SN 反查结果与维保状态评估（优先采用远端实库反查结果，输入过程本地实时匹配）
   const localSnLookup = useMemo(
@@ -1904,19 +1926,13 @@ export const ServiceTicketHubPage: React.FC = () => {
             {viewTab === 'msp' && mspEnabled && (
               <button
                 type="button"
-                onClick={() => {
-                  setMspCustomer('');
-                  setMspTitle('');
-                  setMspSeverity('高危');
-                  setMspCategory('威胁处置');
-                  setMspModalOpen(true);
-                }}
+                onClick={() => setMspModalOpen(true)}
                 className="oa-btn-create h-8 whitespace-nowrap text-xs"
               >
                 <span className="oa-btn-orb">
                   <DuoPlusStarIcon className="h-3 w-3" />
                 </span>
-                派发 MSP
+                派发技术支持
               </button>
             )}
 
@@ -2431,19 +2447,32 @@ export const ServiceTicketHubPage: React.FC = () => {
                     className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[#FAFBFD] to-transparent md:hidden"
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setMspHighOnly((v) => !v)}
-                  className={`inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[11px] font-semibold transition sm:px-2.5 ${
-                    mspHighOnly
-                      ? 'border-rose-300 bg-rose-50 text-[#BE123C]'
-                      : 'border-[#D8E1EE] bg-white text-slate-600 hover:border-rose-200 hover:text-[#BE123C]'
-                  }`}
-                >
-                  <AlertTriangle className="h-3 w-3" />
-                  <span className="sm:hidden">仅高危</span>
-                  <span className="hidden sm:inline">仅看紧急/高危</span>
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <select
+                    aria-label="按服务方式筛选"
+                    value={mspServiceModeFilter}
+                    onChange={(e) => setMspServiceModeFilter(e.target.value as '全部' | MspServiceMode)}
+                    className="h-[30px] rounded-lg border border-[#D8E1EE] bg-white px-2 text-xs text-slate-700 outline-none focus:border-[#2356D8]"
+                  >
+                    <option value="全部">全部方式</option>
+                    <option value="远程">远程</option>
+                    <option value="上门">上门</option>
+                    <option value="驻场">驻场</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setMspHighOnly((v) => !v)}
+                    className={`inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[11px] font-semibold transition sm:px-2.5 ${
+                      mspHighOnly
+                        ? 'border-rose-300 bg-rose-50 text-[#BE123C]'
+                        : 'border-[#D8E1EE] bg-white text-slate-600 hover:border-rose-200 hover:text-[#BE123C]'
+                    }`}
+                  >
+                    <AlertTriangle className="h-3 w-3" />
+                    <span className="sm:hidden">仅高危</span>
+                    <span className="hidden sm:inline">仅看紧急/高危</span>
+                  </button>
+                </div>
               </div>
 
               {/* 手机端（<768px）MSP 托管工单卡片流 */}
@@ -2482,12 +2511,15 @@ export const ServiceTicketHubPage: React.FC = () => {
                       </div>
 
                       <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-[#F8FAFC] px-2.5 py-2 tabular-nums">
-                        <span className="truncate font-medium text-slate-800">
-                          {t.customerName}
-                        </span>
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-slate-800">{t.customerName}</div>
+                          <div className="truncate text-[10.5px] text-slate-500">
+                            {channelEnabled ? `${t.channelName || '直客托管'} · ` : ''}{t.serviceMode || '远程'} · SN {t.assetSn || '—'}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end">
                           <span className="font-bold text-[#2356D8]">
-                            {t.workHours.toFixed(1)} h
+                            {(t.actualManDays ?? Number((t.workHours / 8).toFixed(2))).toFixed(1)}/{(t.plannedManDays ?? 0.5).toFixed(1)} 人天
                           </span>
                           <span className="text-[10.5px] text-slate-400">{t.createdAt}</span>
                         </div>
@@ -2509,17 +2541,17 @@ export const ServiceTicketHubPage: React.FC = () => {
 
               {/* 平板列分层 & 桌面全量表 */}
               <div className="hidden overflow-x-auto md:block">
-                <table className="oa-table w-full xl:min-w-[840px] text-xs">
+                <table className="oa-table w-full xl:min-w-[1020px] text-xs">
                   <thead>
                     <tr>
-                      <th className="py-2.5 pl-4 pr-2.5 lg:pl-5 lg:pr-3">MSP 工单号与标题</th>
-                      <th className="px-2.5 py-2.5 lg:px-3">托管客户</th>
-                      <th className="hidden px-3 py-2.5 xl:table-cell">服务分类</th>
+                      <th className="py-2.5 pl-4 pr-2.5 lg:pl-5 lg:pr-3">MOP 工单号与标题</th>
+                      <th className="px-2.5 py-2.5 lg:px-3">{channelEnabled ? '关联渠道 / 客户' : '关联客户'}</th>
+                      <th className="hidden px-3 py-2.5 xl:table-cell">服务方式 / SN</th>
                       <th className="px-2.5 py-2.5 lg:px-3">级别</th>
-                      <th className="hidden px-2.5 py-2.5 lg:table-cell lg:px-3">值守工程师</th>
+                      <th className="hidden px-2.5 py-2.5 lg:table-cell lg:px-3">工程师</th>
                       <SortableTh
-                        label="核定工时"
-                        sortKey="workHours"
+                        label="投入人天"
+                        sortKey="actualManDays"
                         sortState={sortState}
                         onSort={(k) => setSortState((prev) => cycleSort(prev, k))}
                         align="right"
@@ -2541,7 +2573,20 @@ export const ServiceTicketHubPage: React.FC = () => {
                       remote && remoteCoreLoading && remoteMspRows === null ? (
                         <TableSkeletonRows cols={8} rows={5} />
                       ) : (
-                        <TableEmptyState colSpan={8} title="暂无匹配的 MSP 托管工单" />
+                        <TableEmptyState
+                          colSpan={8}
+                          title="暂无匹配的 MOP 技术支持工单"
+                          onReset={
+                            mspStatusFilter !== '全部' || mspServiceModeFilter !== '全部' || mspHighOnly || keyword
+                              ? () => {
+                                  setMspStatusFilter('全部');
+                                  setMspServiceModeFilter('全部');
+                                  setMspHighOnly(false);
+                                  setKeyword('');
+                                }
+                              : undefined
+                          }
+                        />
                       )
                     ) : (
                       filteredMsp.map((t) => (
@@ -2550,28 +2595,66 @@ export const ServiceTicketHubPage: React.FC = () => {
                           onClick={() => setActiveMspTicket(t)}
                           className="oa-row group cursor-pointer"
                         >
-                          <td className="max-w-[230px] py-3 pl-4 pr-2.5 xl:max-w-[300px] lg:pl-5 lg:pr-3">
+                          <td className="max-w-[230px] py-3 pl-4 pr-2.5 xl:max-w-[280px] lg:pl-5 lg:pr-3">
                             <div
                               className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
                               title={t.title}
                             >
                               {t.title}
                             </div>
-                            <div className="mt-1">
+                            <div className="mt-1 flex items-center gap-1.5">
                               <CodeChip
                                 value={t.mspTicketNo || "—"}
                                 onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
                               />
+                              <span className="rounded bg-[#F3F6FA] px-1.5 py-0.5 text-[10.5px] text-slate-600">
+                                {t.category}
+                              </span>
                             </div>
                           </td>
-                          <td className="px-2.5 py-3 lg:px-3">
-                            <div className="font-medium text-slate-800">{t.customerName}</div>
-                            <div className="mt-1">
-                              <MspBadge tenantCode={t.customerCode} compact />
-                            </div>
+                          <td className="max-w-[220px] px-2.5 py-3 lg:px-3">
+                            {channelEnabled ? (
+                              <>
+                                <div className="truncate font-semibold text-slate-900" title={t.channelName}>
+                                  {t.channelName || '直客托管'}
+                                </div>
+                                <div className="mt-0.5 truncate text-[11px] text-slate-500" title={t.customerName}>
+                                  {t.customerName}
+                                </div>
+                              </>
+                            ) : (
+                              <div className="truncate font-semibold text-slate-900" title={t.customerName}>
+                                {t.customerName}
+                              </div>
+                            )}
                           </td>
-                          <td className="hidden whitespace-nowrap px-3 py-3 text-slate-700 xl:table-cell">
-                            {t.category}
+                          <td className="hidden whitespace-nowrap px-3 py-3 xl:table-cell">
+                            <div className="flex items-center gap-1.5">
+                              <span className="rounded-md bg-[#EEF3FF] px-1.5 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
+                                {t.serviceMode || '远程'}
+                              </span>
+                              {t.productLine && (
+                                <VendorLogo
+                                  brand={
+                                    t.productLine.includes('华为')
+                                      ? '华为'
+                                      : t.productLine.includes('IP-guard')
+                                      ? 'IP-guard'
+                                      : t.productLine.includes('长亭')
+                                      ? '长亭'
+                                      : t.productLine.includes('文亭')
+                                      ? '文亭'
+                                      : '深信服'
+                                  }
+                                  size="xs"
+                                  variant="glyph"
+                                />
+                              )}
+                              <span className="text-[11px] text-slate-500">{t.productLine || '安全网关'}</span>
+                            </div>
+                            <div className="mt-1 font-mono text-[10.5px] text-slate-400">
+                              SN: {t.assetSn || '—'}
+                            </div>
                           </td>
                           <td className="whitespace-nowrap px-2.5 py-3 lg:px-3">
                             <StatusBadge value={t.severity} />
@@ -2579,8 +2662,11 @@ export const ServiceTicketHubPage: React.FC = () => {
                           <td className="hidden whitespace-nowrap px-2.5 py-3 lg:table-cell lg:px-3">
                             <AvatarChip name={t.engineer} showName size="sm" />
                           </td>
-                          <td className="whitespace-nowrap px-2.5 py-3 text-right font-semibold tabular-nums text-slate-800 lg:px-3">
-                            {t.workHours.toFixed(1)} h
+                          <td className="whitespace-nowrap px-2.5 py-3 text-right tabular-nums lg:px-3">
+                            <div className="font-bold text-[#2356D8]">
+                              {(t.actualManDays ?? Number((t.workHours / 8).toFixed(2))).toFixed(1)} / {(t.plannedManDays ?? 0.5).toFixed(1)} 人天
+                            </div>
+                            <div className="text-[10.5px] text-slate-400">{t.workHours.toFixed(1)} h</div>
                           </td>
                           <td className="whitespace-nowrap px-2.5 py-3 lg:px-3">
                             <StatusBadge value={t.status} />
@@ -2599,9 +2685,14 @@ export const ServiceTicketHubPage: React.FC = () => {
                 filteredTotal={filteredMsp.length}
                 summaryMetrics={[
                   {
+                    label: '实际投入人天',
+                    value: `${filteredMsp.reduce((s, t) => s + (t.actualManDays ?? Number((t.workHours / 8).toFixed(2))), 0).toFixed(1)} 人天`,
+                    tone: 'brand',
+                  },
+                  {
                     label: '累计核定工时',
                     value: `${filteredMsp.reduce((s, t) => s + t.workHours, 0).toFixed(1)} h`,
-                    tone: 'brand',
+                    tone: 'default',
                   },
                   {
                     label: '已闭环',
@@ -4617,91 +4708,29 @@ export const ServiceTicketHubPage: React.FC = () => {
        * ====================================================================== */}
       {mspEnabled && (
         <>
-          <Modal
+          <MopSupportDispatchDrawer
             open={mspModalOpen}
-            onClose={() => { if (!submittingMsp) setMspModalOpen(false); }}
-            title="派发外部 MSP 托管工单"
-            icon={<Cloud className="h-4 w-4" />}
-            tone="cyan"
-            maxWidthClass="max-w-md"
-            footer={
-              <>
-                <button
-                  type="button"
-                  disabled={submittingMsp} onClick={() => setMspModalOpen(false)}
-                  className="oa-btn-ghost text-xs"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  disabled={submittingMsp || !mspCustomer || !mspTitle.trim()}
-                  onClick={() => void handleDispatchMsp()}
-                  className="oa-btn-brand text-xs disabled:opacity-60"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {submittingMsp ? '派发中...' : '确认派发'}
-                </button>
-              </>
-            }
-          >
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="mb-1 block font-medium text-slate-700">MSP 托管客户</label>
-                <select
-                  value={mspCustomer}
-                  onChange={(e) => setMspCustomer(e.target.value)}
-                  className="oa-input"
-                >
-                  <option value="">请选择客户</option>
-                  {mspCustomers.map((c) => (
-                    <option key={c.id} value={c.name}>
-                      {c.name} ({c.mspTenantCode || c.code || 'MSP'})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block font-medium text-slate-700">服务分类</label>
-                  <select
-                    value={mspCategory}
-                    onChange={(e) => setMspCategory(e.target.value as MspSyncedTicket['category'])}
-                    className="oa-input"
-                  >
-                    {serviceRules.mspCategories.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block font-medium text-slate-700">严重级别</label>
-                  <select
-                    value={mspSeverity}
-                    onChange={(e) => setMspSeverity(e.target.value as MspSyncedTicket['severity'])}
-                    className="oa-input"
-                  >
-                    {(['紧急', '高危', '中危', '常规'] as const).map((sv) => (
-                      <option key={sv} value={sv}>
-                        {sv}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-slate-700">工单标题 *</label>
-                <input
-                  value={mspTitle}
-                  onChange={(e) => setMspTitle(e.target.value)}
-                  placeholder="例如：春节重保前置安全基线加固与策略审计"
-                  className="oa-input"
-                />
-              </div>
-            </div>
-          </Modal>
+            onClose={() => {
+              setMspModalOpen(false);
+              setMspTitle('');
+            }}
+            customers={mspCustomers.length > 0 ? mspCustomers : customers}
+            categories={serviceRules.mspCategories}
+            defaultEngineer={user?.name || '何志伟'}
+            initialDraft={{ customerName: mspCustomer, title: mspTitle }}
+            onDispatched={(ticket, source) => {
+              if (source === 'remote') {
+                setRemoteMspRows((prev) => [ticket, ...(prev ?? mspTickets).filter((r) => r.id !== ticket.id)]);
+              } else {
+                setMopTicketVersion((v) => v + 1);
+              }
+              setMspStatusFilter('全部');
+              setMspServiceModeFilter('全部');
+              setViewTab('msp');
+              pushToast(`已派发技术支持工单 ${ticket.mspTicketNo}`, 'success');
+            }}
+            onNotify={pushToast}
+          />
 
           <Drawer
             open={Boolean(activeMspTicket)}
@@ -4825,6 +4854,30 @@ export const ServiceTicketHubPage: React.FC = () => {
                       value: (
                         <strong className="tabular-nums text-[#2356D8]">
                           {activeMspTicket.workHours.toFixed(1)} h
+                        </strong>
+                      ),
+                    },
+                    ...(channelEnabled
+                      ? [
+                          {
+                            label: '关联渠道',
+                            value: activeMspTicket.channelName || '直客托管',
+                          },
+                        ]
+                      : []),
+                    {
+                      label: '服务方式',
+                      value: activeMspTicket.serviceMode || '远程',
+                    },
+                    {
+                      label: '关联资产 SN',
+                      value: <CodeChip value={activeMspTicket.assetSn || '—'} />,
+                    },
+                    {
+                      label: '投入人天（实/计）',
+                      value: (
+                        <strong className="tabular-nums text-[#2356D8]">
+                          {(activeMspTicket.actualManDays ?? 0).toFixed(1)} / {(activeMspTicket.plannedManDays ?? 0.5).toFixed(1)} 人天
                         </strong>
                       ),
                     },

@@ -22,7 +22,7 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import { BRAND_CONFIG } from '@/config/brand';
+import { BrandLogoLockup } from '@/components/common/BrandCrest';
 import {
   COMMAND_SCREEN_REGIONS,
   buildEmptyCommandScreenSnapshot,
@@ -544,20 +544,25 @@ export const CommandScreenPage: React.FC = () => {
           />
         </span>
 
-        {/* 左区：精雕品牌徽标与实时心跳（全视口零截断） */}
+        {/* 左区：一体式矢量图文品牌 Logo 与实时心跳（全视口零截断） */}
         <div className="flex shrink-0 items-center gap-2 sm:gap-2.5 lg:gap-3">
-          <div className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#2356D8] via-[#2B64EC] to-[#38BDF8] text-white shadow-[0_0_20px_rgba(35,86,216,0.45),inset_0_1px_0_rgba(255,255,255,0.3)] sm:h-8 sm:w-8">
-            <TrendingUp className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-          </div>
+          <BrandLogoLockup
+            size="sm"
+            variant={darkMode ? 'dark' : 'light'}
+            className="sm:h-[30px]"
+          />
+          <span
+            aria-hidden="true"
+            className={`hidden h-4 w-px shrink-0 md:inline-block ${
+              darkMode ? 'bg-slate-700/80' : 'bg-[#D4DCE8]'
+            }`}
+          />
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-              <span className="hidden text-[14.5px] font-bold tracking-[-0.01em] xl:inline">
-                {BRAND_CONFIG.shortName} ·
-              </span>
-              <span className="text-[14px] font-bold tracking-[-0.01em] md:hidden lg:inline lg:text-[14.5px]">
+              <span className="text-[13.5px] font-bold tracking-[-0.01em] md:hidden lg:inline lg:text-[14px]">
                 经营指挥大屏
               </span>
-              <span className="hidden text-[13.5px] font-bold tracking-[-0.01em] md:inline lg:hidden">
+              <span className="hidden text-[13px] font-bold tracking-[-0.01em] md:inline lg:hidden">
                 经营大屏
               </span>
             </div>
@@ -1088,6 +1093,7 @@ export const CommandScreenPage: React.FC = () => {
               <SalesBrandScene
                 snap={snap}
                 tokens={tokens}
+                year={currentYear}
                 onDrilldown={setDrilldown}
                 onFocus={setFocusId}
               />

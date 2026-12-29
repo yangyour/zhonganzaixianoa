@@ -275,7 +275,14 @@ function resolveMappedPersonaId(role: OrgRoleItem): RolePersonaId | null {
   if (code === 'ROLE_SALES_DIR' || code === 'ROLE_SALES_MGR') return 'director';
   if (code === 'ROLE_SALES_STAFF' || code === 'ROLE_SALES_LEAD') return 'sales';
   if (code.startsWith('ROLE_PRESALES')) return 'presales';
+  if (code === 'ROLE_DELIVERY_MGR') return 'delivery';
+  if (code.startsWith('ROLE_DELIVERY')) return 'aftersales';
+  if (code === 'ROLE_RENEW') return 'operation';
   if (code.startsWith('ROLE_FINANCE') || code === 'ROLE_CASHIER') return 'finance';
+  if (role.name.includes('人事') || role.name.includes('HR')) return 'hr';
+  if (role.name.includes('续费') || role.name.includes('经营')) return 'operation';
+  if (role.name.includes('售后经理') || role.name.includes('交付总监')) return 'delivery';
+  if (role.name.includes('售后') || role.name.includes('交付')) return 'aftersales';
   if (role.name.includes('财务') || role.name.includes('出纳')) return 'finance';
   if (role.name.includes('售前')) return 'presales';
   if (role.name.includes('销售总监') || role.name.includes('销售经理')) return 'director';

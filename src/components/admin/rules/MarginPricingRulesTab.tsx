@@ -914,7 +914,7 @@ export const MarginPricingRulesTab: React.FC = () => {
       </DataTableCard>
 
       {/* 技术岗位人天标准成本表维护区 */}
-      <div className="px-3 sm:px-4 lg:px-6">
+      <div className="px-3 pb-6 sm:px-4 lg:px-6">
         <SurfaceCard
           title="技术岗位人天标准成本表"
           icon={<Clock className="h-3.5 w-3.5" />}
@@ -955,45 +955,59 @@ export const MarginPricingRulesTab: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EDF2F7]">
-              {laborRates.map((row) => (
+              {laborRates.map((row) => {
+                const locked = isSavedRate(row.id);
+                return (
                 <tr key={row.id} className="hover:bg-[#FAFBFD]">
                   <td className="py-2.5 pr-3">
-                    <select
-                      disabled={isSavedRate(row.id)} value={row.roleTrack}
-                      onChange={(e) =>
-                        setLaborRates((prev) =>
-                          prev.map((it) =>
-                            it.id === row.id ? { ...it, roleTrack: e.target.value } : it
+                    {locked ? (
+                      <span className="inline-flex h-8 items-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-xs font-semibold text-slate-800">
+                        {row.roleTrack}
+                      </span>
+                    ) : (
+                      <select
+                        value={row.roleTrack}
+                        onChange={(e) =>
+                          setLaborRates((prev) =>
+                            prev.map((it) =>
+                              it.id === row.id ? { ...it, roleTrack: e.target.value } : it
+                            )
                           )
-                        )
-                      }
-                      className="h-8 rounded-lg border border-[#D2DCE9] bg-white px-2.5 text-xs text-slate-800 outline-none focus:border-[#2356D8]"
-                    >
-                      {['售前序列', '交付序列', '售后序列', '销售序列'].map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
+                        }
+                        className="oa-input h-8 w-auto py-1 text-xs"
+                      >
+                        {['售前序列', '交付序列', '售后序列', '销售序列'].map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </td>
                   <td className="py-2.5 px-3">
-                    <select
-                      disabled={isSavedRate(row.id)} value={row.gradeLevel}
-                      onChange={(e) =>
-                        setLaborRates((prev) =>
-                          prev.map((it) =>
-                            it.id === row.id ? { ...it, gradeLevel: e.target.value } : it
+                    {locked ? (
+                      <span className="inline-flex h-8 items-center rounded-lg border border-[#DCE4F0] bg-[#EEF3FF]/55 px-2.5 text-xs font-semibold text-[#1D46B8]">
+                        {row.gradeLevel}
+                      </span>
+                    ) : (
+                      <select
+                        value={row.gradeLevel}
+                        onChange={(e) =>
+                          setLaborRates((prev) =>
+                            prev.map((it) =>
+                              it.id === row.id ? { ...it, gradeLevel: e.target.value } : it
+                            )
                           )
-                        )
-                      }
-                      className="h-8 rounded-lg border border-[#D2DCE9] bg-white px-2.5 text-xs text-slate-800 outline-none focus:border-[#2356D8]"
-                    >
-                      {['专家/高级', '中级/骨干', '标准'].map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
+                        }
+                        className="oa-input h-8 w-auto py-1 text-xs"
+                      >
+                        {['专家/高级', '中级/骨干', '标准'].map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </td>
                   <td className="py-2.5 px-3 text-right">
                     <input
@@ -1015,7 +1029,7 @@ export const MarginPricingRulesTab: React.FC = () => {
                           )
                         );
                       }}
-                      className="h-8 w-28 rounded-lg border border-[#D2DCE9] bg-white px-2.5 text-right text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-[#2356D8]"
+                      className="oa-input ml-auto h-8 w-28 py-1 text-right text-xs font-semibold tabular-nums"
                     />
                   </td>
                   <td className="py-2.5 px-3 text-right font-semibold tabular-nums text-slate-600">
@@ -1033,77 +1047,99 @@ export const MarginPricingRulesTab: React.FC = () => {
                         )
                       }
                       placeholder="选填"
-                      className="h-8 w-full min-w-[180px] rounded-lg border border-[#D2DCE9] bg-white px-2.5 text-xs text-slate-700 outline-none focus:border-[#2356D8]"
+                      className="oa-input h-8 min-w-[180px] py-1 text-xs"
                     />
                   </td>
                   <td className="py-2.5 pl-2 text-right">
-                    <button
-                      type="button"
-                      disabled={laborRates.length <= 1 || isSavedRate(row.id)}
-                      onClick={() =>
-                        setLaborRates((prev) => prev.filter((it) => it.id !== row.id))
-                      }
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-35"
-                      aria-label="删除岗位档位"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {!locked ? (
+                      <button
+                        type="button"
+                        disabled={laborRates.length <= 1}
+                        onClick={() =>
+                          setLaborRates((prev) => prev.filter((it) => it.id !== row.id))
+                        }
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-35"
+                        aria-label="删除岗位档位"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-slate-300">—</span>
+                    )}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
 
         <div className="divide-y divide-[#EDF2F7] md:hidden">
-          {laborRates.map((row) => (
+          {laborRates.map((row) => {
+            const locked = isSavedRate(row.id);
+            return (
             <div key={row.id} className="space-y-2 py-3 first:pt-0 last:pb-0">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <select
-                    disabled={isSavedRate(row.id)} value={row.roleTrack}
-                    onChange={(e) =>
-                      setLaborRates((prev) =>
-                        prev.map((it) =>
-                          it.id === row.id ? { ...it, roleTrack: e.target.value } : it
-                        )
-                      )
-                    }
-                    className="h-8 rounded-lg border border-[#D2DCE9] bg-white px-2 text-xs text-slate-800"
-                  >
-                    {['售前序列', '交付序列', '售后序列', '销售序列'].map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    disabled={isSavedRate(row.id)} value={row.gradeLevel}
-                    onChange={(e) =>
-                      setLaborRates((prev) =>
-                        prev.map((it) =>
-                          it.id === row.id ? { ...it, gradeLevel: e.target.value } : it
-                        )
-                      )
-                    }
-                    className="h-8 rounded-lg border border-[#D2DCE9] bg-white px-2 text-xs text-slate-800"
-                  >
-                    {['专家/高级', '中级/骨干', '标准'].map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {locked ? (
+                    <>
+                      <span className="inline-flex h-7 items-center rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-xs font-semibold text-slate-800">
+                        {row.roleTrack}
+                      </span>
+                      <span className="inline-flex h-7 items-center rounded-md border border-[#DCE4F0] bg-[#EEF3FF]/60 px-2 text-xs font-semibold text-[#1D46B8]">
+                        {row.gradeLevel}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <select
+                        value={row.roleTrack}
+                        onChange={(e) =>
+                          setLaborRates((prev) =>
+                            prev.map((it) =>
+                              it.id === row.id ? { ...it, roleTrack: e.target.value } : it
+                            )
+                          )
+                        }
+                        className="oa-input h-8 w-auto py-1 text-xs"
+                      >
+                        {['售前序列', '交付序列', '售后序列', '销售序列'].map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={row.gradeLevel}
+                        onChange={(e) =>
+                          setLaborRates((prev) =>
+                            prev.map((it) =>
+                              it.id === row.id ? { ...it, gradeLevel: e.target.value } : it
+                            )
+                          )
+                        }
+                        className="oa-input h-8 w-auto py-1 text-xs"
+                      >
+                        {['专家/高级', '中级/骨干', '标准'].map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  disabled={laborRates.length <= 1 || isSavedRate(row.id)}
-                  onClick={() => setLaborRates((prev) => prev.filter((it) => it.id !== row.id))}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-35"
-                  aria-label="删除"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                {!locked && (
+                  <button
+                    type="button"
+                    disabled={laborRates.length <= 1}
+                    onClick={() => setLaborRates((prev) => prev.filter((it) => it.id !== row.id))}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-35"
+                    aria-label="删除"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
               <div className="flex items-center justify-between gap-3 text-xs tabular-nums">
                 <label className="flex items-center gap-1.5 text-slate-600">
@@ -1123,13 +1159,14 @@ export const MarginPricingRulesTab: React.FC = () => {
                         )
                       );
                     }}
-                    className="h-8 w-24 rounded-lg border border-[#D2DCE9] bg-white px-2 text-right font-semibold text-slate-900"
+                    className="oa-input h-8 w-24 py-1 text-right text-xs font-semibold tabular-nums"
                   />
                 </label>
-                <span className="text-slate-500">时薪 ¥{(row.dailyCostYuan / 8).toFixed(2)}</span>
+                <span className="font-medium text-slate-500">时薪 ¥{(row.dailyCostYuan / 8).toFixed(2)}</span>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
         </SurfaceCard>
       </div>

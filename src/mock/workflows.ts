@@ -19,12 +19,14 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
   { id: 'tpl-bas-1', code: 'wf_asset', name: '交付资产登记', category: '客户档案', description: '客户现场设备资产台账入库登记与 SN 码变更审核', iconColor: 'bg-emerald-600', avgDays: '1.0天', featureKey: 'basics.asset' },
   { id: 'tpl-bas-2', code: 'wf_client_apply', name: '客户归属与调拨申请', category: '客户档案', description: '客户归属权认领、跨销售接口人调拨及等级变更审批', iconColor: 'bg-emerald-500', avgDays: '1.5天', frequent: true, featureKey: 'basics.customerOp' },
 
-  // 销售管理 (1)
+  // 销售管理
   { id: 'tpl-sal-1', code: 'wf_price_approval', name: '项目价格审批', category: '销售管理', description: '项目特价折扣、成本利润测算及原厂授权价评审', iconColor: 'bg-violet-600', avgDays: '1.2天', frequent: true, featureKey: 'sales.priceApproval' },
+  { id: 'tpl-sal-2', code: 'wf_channel_change', name: '项目渠道变更审批', category: '销售管理', description: '销售项目关联合伙渠道变更、归属权核验与审批回写', iconColor: 'bg-indigo-600', avgDays: '0.8天', featureKey: 'basics.channel' },
 
   // 商务管理 - 合同与供应链（借测绑定 commerce.loan 默认隐藏，ERP 出入库收敛至合同详情）
   { id: 'tpl-com-1', code: 'wf_sales_contract', name: '销售合同', category: '商务管理', description: '销售合同签约、商务/法务会签、产品清单与账期电子用印', iconColor: 'bg-amber-600', avgDays: '2.4天', frequent: true, featureKey: 'commerce.salesContract' },
   { id: 'tpl-com-2', code: 'wf_purchase_contract', name: '采购合同', category: '商务管理', description: '原厂/总代设备采购订单审批与付款节点确认', iconColor: 'bg-orange-600', avgDays: '1.6天', frequent: true, featureKey: 'commerce.purchase' },
+  { id: 'tpl-com-loan', code: 'wf_project_loan', name: '项目设备借测审批', category: '商务管理', description: '渠道/公司设备借测申请、部门主管审核、售前确认与财务押金核销', iconColor: 'bg-amber-500', avgDays: '1.0天', frequent: true, featureKey: 'commerce.loan' },
   { id: 'tpl-com-3', code: 'wf_sales_loan', name: '销售借测申请', category: '商务管理', description: '客户 POC 测试设备借用申请、备货出库与到期归还跟踪', iconColor: 'bg-amber-500', avgDays: '1.5天', featureKey: 'commerce.loan' },
   { id: 'tpl-com-4', code: 'wf_purchase_loan', name: '采购借测流程', category: '商务管理', description: '向原厂或总代申请样机/测试设备借调流程', iconColor: 'bg-orange-500', avgDays: '2.0天', featureKey: 'commerce.loan' },
   { id: 'tpl-com-5', code: 'wf_stock_in', name: '入库单业务流程', category: '商务管理', description: '采购到货验收入库、序列号核对及库位登记', iconColor: 'bg-yellow-600', avgDays: '0.8天', featureKey: 'commerce.purchase', hidden: true },

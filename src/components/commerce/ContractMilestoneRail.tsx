@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -15,6 +16,7 @@ import {
   Scale,
   Trash2,
 } from 'lucide-react';
+import { MoneyInput } from '@/components/ui/OverlayFormKit';
 import {
   buildMilestonePresetItems,
   diffDaysFromToday,
@@ -397,101 +399,106 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[560px] border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[#E2E8F0] text-[11px] font-semibold text-slate-500">
-                    <th className="w-8 py-1.5 pr-1 text-center">期</th>
-                    <th className="py-1.5 pr-2">期次名称</th>
-                    <th className="w-20 px-2 py-1.5 text-right">比例%</th>
-                    <th className="w-32 px-2 py-1.5 text-right">计划金额（元）</th>
-                    <th className="w-36 px-2 py-1.5">触发节点</th>
-                    <th className="w-20 px-2 py-1.5 text-right">宽限天</th>
-                    <th className="w-9 py-1.5 pl-1" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#EDF2F7]">
-                  {drafts.map((d, idx) => (
-                    <tr key={idx}>
-                      <td className="py-1.5 pr-1 text-center font-mono text-[11px] font-semibold text-slate-400 tabular-nums">
-                        {idx + 1}
-                      </td>
-                      <td className="py-1.5 pr-2">
-                        <input
-                          value={d.stageName}
-                          onChange={(e) => updateDraftField(idx, { stageName: e.target.value })}
-                          placeholder="期次名称"
-                          className="oa-input h-8 text-xs"
-                        />
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          value={d.ratioPct}
-                          onChange={(e) => updateDraftRatio(idx, Number(e.target.value) || 0)}
-                          className="oa-input h-8 text-right text-xs tabular-nums"
-                        />
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min={0}
-                          value={d.plannedAmount}
-                          onChange={(e) =>
-                            updateDraftField(idx, { plannedAmount: Number(e.target.value) || 0 })
-                          }
-                          className="oa-input h-8 text-right text-xs tabular-nums"
-                        />
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <select
-                          aria-label={`第 ${idx + 1} 期触发节点`}
-                          value={d.triggerEvent}
-                          onChange={(e) =>
-                            updateDraftField(idx, {
-                              triggerEvent: e.target.value as MilestoneTriggerEvent,
-                            })
-                          }
-                          className="oa-input h-8 text-xs"
-                        >
-                          {TRIGGER_OPTIONS.map((ev) => (
-                            <option key={ev} value={ev}>
-                              {MILESTONE_TRIGGER_LABELS[ev]}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <input
-                          type="number"
-                          min={0}
-                          value={d.graceDays}
-                          onChange={(e) =>
-                            updateDraftField(idx, {
-                              graceDays: Math.max(0, Number(e.target.value) || 0),
-                            })
-                          }
-                          className="oa-input h-8 text-right text-xs tabular-nums"
-                        />
-                      </td>
-                      <td className="py-1.5 pl-1 text-right">
-                        {drafts.length > 1 && (
-                          <button
-                            type="button"
-                            aria-label={`删除第 ${idx + 1} 期`}
-                            onClick={() => setDrafts((p) => p.filter((_, i) => i !== idx))}
-                            className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626] active:scale-95"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </td>
+              <div className="overflow-x-auto rounded-xl border border-[#DCE4F0] bg-white">
+                <table className="oa-table w-full min-w-[580px] text-left text-xs">
+                  <thead>
+                    <tr>
+                      <th className="w-8 py-2 pl-2.5 pr-1 text-center">期</th>
+                      <th className="py-2 pr-2">期次名称</th>
+                      <th className="w-24 px-2 py-2 text-right">比例</th>
+                      <th className="w-36 px-2 py-2 text-right">计划金额</th>
+                      <th className="w-40 px-2 py-2">触发节点</th>
+                      <th className="w-24 px-2 py-2 text-right">宽限期</th>
+                      <th className="w-9 py-2 pr-2" />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-[#EDF2F7]">
+                    {drafts.map((d, idx) => (
+                      <tr key={idx} className="group/row transition-colors hover:bg-[#F8FAFF]/75">
+                        <td className="py-1.5 pl-2.5 pr-1 text-center font-mono text-[11px] font-semibold text-slate-400 tabular-nums">
+                          {idx + 1}
+                        </td>
+                        <td className="py-1.5 pr-2">
+                          <input
+                            value={d.stageName}
+                            onChange={(e) => updateDraftField(idx, { stageName: e.target.value })}
+                            placeholder="期次名称"
+                            className="oa-cell-input h-7 font-medium text-slate-900"
+                          />
+                        </td>
+                        <td className="border-r border-[#F1F5F9] px-2 py-1.5">
+                          <MoneyInput
+                            surface="cell"
+                            prefix=""
+                            suffix="%"
+                            step="1"
+                            min={0}
+                            max={100}
+                            value={d.ratioPct}
+                            onChange={(raw) => updateDraftRatio(idx, Number(raw) || 0)}
+                          />
+                        </td>
+                        <td className="py-1.5 pl-2.5 pr-1.5">
+                          <MoneyInput
+                            surface="cell"
+                            value={d.plannedAmount}
+                            onChange={(raw) =>
+                              updateDraftField(idx, { plannedAmount: Number(raw) || 0 })
+                            }
+                            inputClassName="font-semibold"
+                          />
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <Select
+                            aria-label={`第 ${idx + 1} 期触发节点`}
+                            size="small"
+                            popupMatchSelectWidth={false}
+                            value={d.triggerEvent}
+                            onChange={(val) =>
+                              updateDraftField(idx, {
+                                triggerEvent: val as MilestoneTriggerEvent,
+                              })
+                            }
+                            className="oa-antd-select-xs oa-antd-select-ghost w-full"
+                            styles={{ popup: { root: { minWidth: 168 } } }}
+                            options={TRIGGER_OPTIONS.map((ev) => ({
+                              value: ev,
+                              label: MILESTONE_TRIGGER_LABELS[ev],
+                            }))}
+                          />
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <MoneyInput
+                            surface="cell"
+                            prefix=""
+                            suffix="天"
+                            step="1"
+                            min={0}
+                            value={d.graceDays}
+                            onChange={(raw) =>
+                              updateDraftField(idx, {
+                                graceDays: Math.max(0, Number(raw) || 0),
+                              })
+                            }
+                          />
+                        </td>
+                        <td className="py-1.5 pr-2 text-right">
+                          {drafts.length > 1 && (
+                            <button
+                              type="button"
+                              aria-label={`删除第 ${idx + 1} 期`}
+                              onClick={() => setDrafts((p) => p.filter((_, i) => i !== idx))}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 opacity-65 transition hover:bg-rose-50 hover:text-[#DC2626] group-hover/row:opacity-100"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11.5px]">

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle, CalendarClock, CheckCircle2, ClipboardCheck, Loader2, Send, ShieldAlert, ShieldCheck,
 } from 'lucide-react';
@@ -6,6 +7,7 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import {
   getProjectsTruthfulnessAudit, submitProjectCoachReview, type DealTruthAuditItem,
 } from '@/services/api/salesUpgrade.api';
+import { useOAStore } from '@/store/OAStoreContext';
 import { getTodayStr } from '@/utils/date';
 
 export interface DealTruthRiskBadgesProps {
@@ -63,6 +65,7 @@ const defaultDueDate = () => getTodayStr(new Date(Date.now() + 2 * 86_400_000));
 export const DealTruthCoachPanel: React.FC<DealTruthCoachPanelProps> = ({
   projectId, salesOwner, audit: externalAudit, compact = false, onReviewed, onNotify, className = '',
 }) => {
+  const { projects } = useOAStore();
   const [fetchedAudit, setFetchedAudit] = useState<DealTruthAuditItem | null>(null);
   const [loading, setLoading] = useState(externalAudit === undefined);
   const [dismissedCodes, setDismissedCodes] = useState<string[]>([]);
@@ -85,11 +88,11 @@ export const DealTruthCoachPanel: React.FC<DealTruthCoachPanelProps> = ({
     }
     const ctrl = new AbortController();
     setLoading(true);
-    void getProjectsTruthfulnessAudit({}, ctrl.signal)
+    void getProjectsTruthfulnessAudit({ projects }, ctrl.signal)
       .then((map) => { if (!ctrl.signal.aborted) setFetchedAudit(map[projectId] || null); })
       .finally(() => { if (!ctrl.signal.aborted) setLoading(false); });
     return () => ctrl.abort();
-  }, [externalAudit, projectId]);
+  }, [externalAudit, projectId, projects]);
 
   const rawAudit = externalAudit !== undefined ? externalAudit : fetchedAudit;
   const activeSignals = (rawAudit?.signals || []).filter((s) => !dismissedCodes.includes(s.code));
@@ -141,9 +144,13 @@ export const DealTruthCoachPanel: React.FC<DealTruthCoachPanelProps> = ({
     }
   };
 
+  const cardShellCls = compact
+    ? 'bg-[#F8FAFF]'
+    : 'overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]';
+
   if (loading) {
     return (
-      <div className={`space-y-2.5 p-3.5 ${className}`} aria-busy="true">
+      <div className={`space-y-2.5 p-3.5 ${cardShellCls} ${className}`} aria-busy="true">
         <span className="oa-skeleton block h-5 w-44 rounded" />
         <span className="oa-skeleton block h-14 w-full rounded-lg" />
       </div>
@@ -152,7 +159,7 @@ export const DealTruthCoachPanel: React.FC<DealTruthCoachPanelProps> = ({
 
   if (!rawAudit) {
     return (
-      <div className={`flex items-center gap-2 text-xs text-slate-500 ${compact ? 'px-3.5 py-2.5' : 'px-4 py-3'} ${className}`}>
+      <div className={`flex items-center gap-2 text-xs text-slate-500 ${compact ? 'px-3.5 py-2.5 bg-[#F8FAFF]' : 'px-4 py-3 ' + cardShellCls} ${className}`}>
         <ShieldCheck className="h-4 w-4 shrink-0 text-[#0F8A5F]" />
         <span>当前商机暂无待核实异常项</span>
       </div>
@@ -160,8 +167,8 @@ export const DealTruthCoachPanel: React.FC<DealTruthCoachPanelProps> = ({
   }
 
   return (
-    <div className={`divide-y divide-[#EDF2F7] text-xs tabular-nums ${compact ? 'bg-[#F8FAFF]' : 'bg-white'} ${className}`}>
-      <div className={`flex flex-wrap items-center justify-between gap-2.5 ${compact ? 'px-4 py-2.5' : 'px-4 py-3'}`}>
+    <div className={`divide-y divide-[#EDF2F7] text-xs tabular-nums ${cardShellCls} ${className}`}>
+      <div className={`flex flex-wrap items-center justify-between gap-2.5 ${compact ? 'px-4 py-2.5' : 'bg-[#FAFBFD] px-4 py-3'}`}>
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <div className="flex items-baseline gap-1.5">
             <span className="text-[11px] font-medium text-slate-500">赢单健康分</span>
@@ -189,16 +196,26 @@ export const DealTruthCoachPanel: React.FC<DealTruthCoachPanelProps> = ({
         </div>
       </div>
 
-      {showNoteInput && (
-        <div className="px-4 py-2">
-          <input
-            value={managerNote}
-            onChange={(e) => setManagerNote(e.target.value)}
-            placeholder="填写周例会核实意见或督办要求（派发整改计划或核实忽略时一并带入）"
-            className="oa-input h-8 text-xs"
-          />
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {showNoteInput && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="overflow-hidden"
+          >
+            <div className="px-4 py-2.5">
+              <input
+                value={managerNote}
+                onChange={(e) => setManagerNote(e.target.value)}
+                placeholder="填写周例会核实意见或督办要求（派发整改计划或核实忽略时一并带入）"
+                className="oa-input h-8 text-xs"
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="px-4 py-2.5">
         {activeSignals.length === 0 ? (

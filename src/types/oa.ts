@@ -32,7 +32,17 @@ export type PermissionCode =
 
 export type DataScopeMode = 'ALL' | 'DEPT_AND_SUB' | 'SELF_ONLY' | 'BUSINESS_RELATED';
 
-export type RolePersonaId = 'admin' | 'director' | 'sales' | 'sales_peer' | 'presales' | 'finance';
+export type RolePersonaId =
+  | 'admin'
+  | 'director'
+  | 'sales'
+  | 'sales_peer'
+  | 'presales'
+  | 'delivery'
+  | 'aftersales'
+  | 'finance'
+  | 'operation'
+  | 'hr';
 
 export interface UserActionOverride {
   userId: string;
@@ -40,6 +50,109 @@ export interface UserActionOverride {
   permission: PermissionCode;
   effect: 'ALLOW' | 'DENY';
   reason?: string;
+}
+
+export type OrgMode = 'distributor' | 'reseller';
+
+export interface UserOrgPosting {
+  id: string;
+  userId: string;
+  orgMode: OrgMode;
+  deptId: string;
+  deptName: string;
+  postTitle: string;
+  roleIds: string[];
+  roleName: string;
+  managerId?: string | null;
+  managerName?: string;
+  isDeptLead?: boolean;
+  dataScope: DataScopeMode;
+  isPrimary: boolean;
+  status: 'active' | 'disabled';
+}
+
+export interface OrgSharingPolicy {
+  defaultOrgMode: OrgMode;
+  enableDualOrg: boolean;
+  shareProducts: boolean;
+  shareCustomers: boolean;
+  shareSuppliers: boolean;
+  shareKnowledgeBase: boolean;
+  distributorLabel: string;
+  resellerLabel: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export type LicenseDegradationStage = 0 | 1 | 2 | 3 | 4;
+
+export type LicenseEditionCode = EditionId | 'distributor';
+
+export interface LicenseStatus {
+  licenseId: string;
+  customerName: string;
+  instanceFingerprint: string;
+  editionId: LicenseEditionCode;
+  editionName: string;
+  maxSeats: number;
+  activeSeats?: number;
+  issuedAt: string;
+  expiresAt: string;
+  remainingDays: number;
+  degradationStage: LicenseDegradationStage;
+  throttleDelayMs: number;
+  allowBatchExport: boolean;
+  allowCreatePrimaryDoc: boolean;
+  allowCloudUpgrade: boolean;
+  clockRollbackDetected: boolean;
+  upgradeChannel?: 'stable' | 'preview';
+  signatureValid?: boolean;
+  activatedBy?: string;
+  updatedAt?: string;
+}
+
+export type LocalUpgradeJobState =
+  | 'IDLE'
+  | 'QUEUED'
+  | 'DOWNLOADING'
+  | 'BACKING_UP'
+  | 'MIGRATING'
+  | 'SWITCHING'
+  | 'VERIFYING'
+  | 'COMPLETED'
+  | 'ROLLED_BACK'
+  | 'FAILED';
+
+export interface LocalUpgradeHistoryItem {
+  id: string;
+  fromEdition: LicenseEditionCode;
+  targetEdition: LicenseEditionCode;
+  fromVersion: string;
+  targetVersion: string;
+  licenseId: string;
+  state: LocalUpgradeJobState;
+  backupFile?: string;
+  triggeredBy: string;
+  createdAt: string;
+  completedAt?: string;
+  note?: string;
+}
+
+export interface LocalUpdateStatus {
+  currentVersion: string;
+  latestVersion: string;
+  currentEdition: LicenseEditionCode;
+  targetEdition: LicenseEditionCode;
+  hasUpdate: boolean;
+  releaseNotes: string[];
+  packageSizeMb: number;
+  state: LocalUpgradeJobState;
+  activeJobId?: string;
+  progressPct: number;
+  stepMessage: string;
+  backupFile?: string;
+  errorDetail?: string;
+  history: LocalUpgradeHistoryItem[];
 }
 
 export interface UserProfile {
@@ -59,6 +172,9 @@ export interface UserProfile {
   managerName?: string;
   authMethod?: '账号密码' | '企业微信 SSO' | '钉钉统一认证' | 'LDAP 域控' | '手机验证码';
   permissions?: PermissionCode[];
+  activeOrgMode?: OrgMode;
+  availablePostings?: UserOrgPosting[];
+  orgSharingPolicy?: OrgSharingPolicy;
 }
 
 export interface EditionStateConfig {

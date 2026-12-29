@@ -1,19 +1,24 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowRight,
   Award,
+  BarChart3,
   Check,
   CheckCheck,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Compass,
+  Crosshair,
   FileBadge2,
   FileText,
   HelpCircle,
   RefreshCw,
+  RotateCcw,
   Save,
   ShieldAlert,
   Sparkles,
@@ -25,7 +30,12 @@ import {
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo, isKnownVendor } from '@/components/common/VendorLogo';
-import { TalentRoiQuadrantChart } from '@/components/hr/HrAdvancedCharts';
+import {
+  ROI_QUADRANT_META,
+  ROI_QUADRANT_ORDER,
+  TalentRoiQuadrantChart,
+  type TalentRoiQuadrant,
+} from '@/components/hr/HrAdvancedCharts';
 import {
   HR_DRAWER_BODY_CLS,
   HR_HSCROLL_TABS_CLS,
@@ -35,10 +45,17 @@ import {
 } from '@/components/hr/HrMobileKit';
 import { DualPortraitRadar, RecruitStageTrack, TrackLevelChip } from '@/components/hr/HrVizWidgets';
 import { useViewport } from '@/hooks/useViewport';
+import { BenchmarkRankChart } from '@/components/ui/BenchmarkRankChart';
 import { BulletBar, RingGauge } from '@/components/ui/DataVizKit';
 import { FormField, LivePreviewStrip, MetricSliderRow } from '@/components/ui/OverlayFormKit';
-import { ActionPill, AvatarChip, SegmentedTabs } from '@/components/ui/StripeKit';
-import { AmountCell, CodeChip } from '@/components/ui/TableKit';
+import {
+  ActionPill,
+  AvatarChip,
+  FormattedMetricValue,
+  SearchPillInput,
+  SegmentedTabs,
+} from '@/components/ui/StripeKit';
+import { AmountCell, CodeChip, SortableTh, cycleSort, type SortState } from '@/components/ui/TableKit';
 import { TRACK_DIMENSION_LABELS, calcPortraitMatchScore } from '@/mock/hrSeedData';
 import { isRemoteApiMode } from '@/services/api/auth.api';
 import { hrApi } from '@/services/api/hr.api';
@@ -60,6 +77,7 @@ import {
   computeOrgTalentRoi,
   computeRetentionAndMeritPlan,
   polishInterviewNotes,
+  summarizeTalentRoiScope,
   type MeritAndRetentionPlan,
   type ParsedResumeResult,
 } from '@/utils/hrAiEngine';
@@ -1751,6 +1769,41 @@ export const EmployeeIdpDrawer: React.FC<{
 /* ============================================================================
  * 6. 业财人一体化「组织人效 ROI 驾驶舱」抽屉（薪酬成本 × 业务产出四象限）
  * ========================================================================== */
+const fmtWan = (val: number, decimals = 1) =>
+  Number(val || 0).toLocaleString('zh-CN', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+
+const fmtRoi = (val: number) => `${Number(val || 0).toFixed(1)}x`;
+
+const shortDeptLabel = (dept: string) => dept.replace(/（.*?）|\(.*?\)/g, '').trim() || dept;
+
+function allocateIntegerPercents(values: number[]): number[] {
+  const total = values.reduce((s, v) => s + Math.max(0, v), 0);
+  if (total <= 0) return values.map(() => 0);
+  const raw = values.map((v) => (Math.max(0, v) / total) * 100);
+  const floors = raw.map((v) => Math.floor(v));
+  let remainder = 100 - floors.reduce((s, v) => s + v, 0);
+  const order = raw
+    .map((v, idx) => ({ idx, frac: v - floors[idx], val: values[idx] }))
+    .filter((item) => item.val > 0)
+    .sort((a, b) => b.frac - a.frac);
+  for (let i = 0; i < order.length && remainder > 0; i += 1) {
+    floors[order[i].idx] += 1;
+    remainder -= 1;
+  }
+  return floors;
+}
+
+const GRADE_PILL_CLS: Record<string, string> = {
+  S: 'bg-[#EEF3FF] text-[#1D46B8]',
+  A: 'bg-emerald-50 text-[#0F8A5F]',
+  'B+': 'bg-cyan-50 text-[#0E7490]',
+  B: 'bg-amber-50 text-[#B45309]',
+  C: 'bg-rose-50 text-[#BE123C]',
+};
+
 export const TalentRoiAnalyticsDrawer: React.FC<{
   open: boolean;
   onClose: () => void;
@@ -1758,9 +1811,22 @@ export const TalentRoiAnalyticsDrawer: React.FC<{
   const { isMobile } = useViewport();
   const { projects } = useOAStore();
   const { employees, payrollSlips, getLiveOaMetrics, openEmployee360 } = useHRStore();
-  const [quadFilter, setQuadFilter] = useState<string>('全部');
+  const [quadFilter, setQuadFilter] = useState<'全部' | TalentRoiQuadrant>('全部');
+  const [trackFilter, setTrackFilter] = useState<string>('全部');
+  const [chartMode, setChartMode] = useState<'quadrant' | 'rank'>('quadrant');
+  const [hoveredQuad, setHoveredQuad] = useState<TalentRoiQuadrant | null>(null);
+  const [focusedEmpId, setFocusedEmpId] = useState<string | null>(null);
+  const [searchText, setSearchText] = useState('');
+  const [sortState, setSortState] = useState<SortState | null>({ key: 'roiMultiple', dir: 'desc' });
 
-  const roiReport = useMemo(
+  useEffect(() => {
+    if (!open) {
+      setFocusedEmpId(null);
+      setHoveredQuad(null);
+    }
+  }, [open]);
+
+  const fullRoiReport = useMemo(
     () =>
       computeOrgTalentRoi({
         employees,
@@ -1771,339 +1837,795 @@ export const TalentRoiAnalyticsDrawer: React.FC<{
     [employees, payrollSlips, projects, getLiveOaMetrics]
   );
 
-  const filteredRows = useMemo(
-    () =>
-      quadFilter === '全部'
-        ? roiReport.rows
-        : roiReport.rows.filter((r) => r.quadrant === quadFilter),
-    [roiReport.rows, quadFilter]
+  const trackOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    fullRoiReport.rows.forEach((r) => {
+      counts.set(r.track, (counts.get(r.track) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([track, count]) => ({ value: track, label: `${track} (${count})` }));
+  }, [fullRoiReport.rows]);
+
+  const scopedReport = useMemo(() => {
+    if (trackFilter === '全部') return fullRoiReport;
+    const subRows = fullRoiReport.rows.filter((r) => r.track === trackFilter);
+    return summarizeTalentRoiScope(subRows);
+  }, [fullRoiReport, trackFilter]);
+
+  const quadSummaryMap = useMemo(() => {
+    const totalCount = scopedReport.rows.length;
+    const grouped = ROI_QUADRANT_ORDER.map((q) => {
+      const members = scopedReport.rows.filter((r) => r.quadrant === q);
+      const qCost = members.reduce((s, r) => s + r.annualCostWan, 0);
+      const qOut = members.reduce((s, r) => s + r.attributedOutputWan, 0);
+      return { q, members, qCost, qOut };
+    });
+    const outputPcts = allocateIntegerPercents(grouped.map((g) => g.qOut));
+
+    const map = {} as Record<
+      TalentRoiQuadrant,
+      { count: number; headcountPct: number; outputSharePct: number; avgRoi: number }
+    >;
+
+    grouped.forEach(({ q, members, qCost, qOut }, idx) => {
+      map[q] = {
+        count: members.length,
+        headcountPct: totalCount > 0 ? Math.round((members.length / totalCount) * 100) : 0,
+        outputSharePct: outputPcts[idx],
+        avgRoi: members.length > 0 ? Number((qOut / Math.max(1, qCost)).toFixed(1)) : 0,
+      };
+    });
+    return map;
+  }, [scopedReport]);
+
+  const aboveAvgCount = useMemo(
+    () => scopedReport.rows.filter((r) => r.roiMultiple >= scopedReport.avgRoiMultiple).length,
+    [scopedReport]
   );
 
-  const quadCounts = useMemo(
-    () => ({
-      star: roiReport.rows.filter((r) => r.quadrant === '高产领航标杆').length,
-      value: roiReport.rows.filter((r) => r.quadrant === '高产低薪洼地').length,
-      grow: roiReport.rows.filter((r) => r.quadrant === '新锐蓄力成长').length,
-      watch: roiReport.rows.filter((r) => r.quadrant === '高薪低效关注').length,
-    }),
-    [roiReport.rows]
+  const topRow = scopedReport.rows[0] || null;
+  const spotlightRow = useMemo(() => {
+    if (focusedEmpId) {
+      return scopedReport.rows.find((r) => r.empId === focusedEmpId) || topRow;
+    }
+    if (quadFilter !== '全部') {
+      return scopedReport.rows.find((r) => r.quadrant === quadFilter) || topRow;
+    }
+    return scopedReport.rows.find((r) => r.quadrant === '高产低薪洼地') || topRow;
+  }, [focusedEmpId, quadFilter, scopedReport.rows, topRow]);
+
+  const quadFilteredRows = useMemo(
+    () =>
+      quadFilter === '全部'
+        ? scopedReport.rows
+        : scopedReport.rows.filter((r) => r.quadrant === quadFilter),
+    [scopedReport.rows, quadFilter]
+  );
+
+  const visibleRows = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    const list = q
+      ? quadFilteredRows.filter(
+          (r) =>
+            r.name.toLowerCase().includes(q) ||
+            r.dept.toLowerCase().includes(q) ||
+            r.track.toLowerCase().includes(q) ||
+            r.outputNote.toLowerCase().includes(q)
+        )
+      : [...quadFilteredRows];
+
+    if (sortState) {
+      const mul = sortState.dir === 'asc' ? 1 : -1;
+      list.sort((a, b) => {
+        if (sortState.key === 'annualCostWan') return (a.annualCostWan - b.annualCostWan) * mul;
+        if (sortState.key === 'attributedOutputWan')
+          return (a.attributedOutputWan - b.attributedOutputWan) * mul;
+        return (a.roiMultiple - b.roiMultiple) * mul;
+      });
+    }
+    return list;
+  }, [quadFilteredRows, searchText, sortState]);
+
+  const rankChartItems = useMemo(
+    () =>
+      [...quadFilteredRows]
+        .sort((a, b) => b.roiMultiple - a.roiMultiple)
+        .map((r) => ({
+          id: r.empId,
+          name: r.name,
+          subtitle: `${r.track} · ¥${fmtWan(r.annualCostWan)}万 → ¥${fmtWan(r.attributedOutputWan)}万`,
+          value: r.roiMultiple,
+        })),
+    [quadFilteredRows]
   );
 
   const filteredCostWan = useMemo(
-    () => Number(filteredRows.reduce((s, r) => s + r.annualCostWan, 0).toFixed(1)),
-    [filteredRows]
+    () => Number(visibleRows.reduce((s, r) => s + r.annualCostWan, 0).toFixed(1)),
+    [visibleRows]
   );
   const filteredOutputWan = useMemo(
-    () => Number(filteredRows.reduce((s, r) => s + r.attributedOutputWan, 0).toFixed(1)),
-    [filteredRows]
+    () => Number(visibleRows.reduce((s, r) => s + r.attributedOutputWan, 0).toFixed(1)),
+    [visibleRows]
+  );
+  const filteredAvgRoi = useMemo(
+    () => Number((filteredOutputWan / Math.max(1, filteredCostWan)).toFixed(1)),
+    [filteredOutputWan, filteredCostWan]
   );
   const maxRoi = useMemo(
-    () => Math.max(8, ...roiReport.rows.map((r) => r.roiMultiple)),
-    [roiReport.rows]
+    () => Math.max(8, ...scopedReport.rows.map((r) => r.roiMultiple)),
+    [scopedReport.rows]
   );
+
+  const hasActiveFilter = quadFilter !== '全部' || trackFilter !== '全部' || searchText.trim() !== '';
+
+  const resetFilters = () => {
+    setQuadFilter('全部');
+    setTrackFilter('全部');
+    setSearchText('');
+    setFocusedEmpId(null);
+  };
+
+  const handleOpenEmployee = (empId: string) => {
+    onClose();
+    openEmployee360(empId);
+  };
+
+  const valuePoolSummary = quadSummaryMap['高产低薪洼地'];
 
   return (
     <Drawer
       open={open}
       onClose={onClose}
       title="组织人效与投入产出 ROI"
-      subtitle={`在岗 ${roiReport.rows.length} 人 · 平均人效 ${roiReport.avgRoiMultiple}x · 高产低薪洼地 ${quadCounts.value} 人`}
+      subtitle={`${trackFilter === '全部' ? '全司' : trackFilter} · 在岗 ${scopedReport.rows.length} 人`}
       tone="brand"
-      widthClass="max-w-5xl"
+      widthClass="max-w-[1060px]"
       allowFullscreen={!isMobile}
       bodyClassName={HR_DRAWER_BODY_CLS}
+      headerExtra={
+        trackOptions.length > 1 ? (
+          <Select
+            size="small"
+            value={trackFilter}
+            onChange={(val) => {
+              setTrackFilter(val);
+              setQuadFilter('全部');
+              setFocusedEmpId(null);
+            }}
+            popupMatchSelectWidth={false}
+            className="w-[106px] sm:w-[128px]"
+            options={[
+              { value: '全部', label: `全部序列 (${fullRoiReport.rows.length})` },
+              ...trackOptions,
+            ]}
+          />
+        ) : undefined
+      }
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <span className="text-xs text-slate-500 tabular-nums">
-            {filteredRows.length} 人 · 成本 <strong className="text-slate-800">¥{filteredCostWan}万</strong> · 产出{' '}
-            <strong className="text-[#2356D8]">¥{filteredOutputWan}万</strong>
-          </span>
-          <button type="button" onClick={onClose} className="oa-btn-ghost ml-auto h-9 px-3 text-xs sm:h-8">
-            关闭
-          </button>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 tabular-nums">
+            <span>
+              {visibleRows.length === scopedReport.rows.length
+                ? `共 ${visibleRows.length} 人`
+                : `筛选 ${visibleRows.length} / ${scopedReport.rows.length} 人`}
+            </span>
+            <span className="h-3 w-px bg-[#E2E8F0]" aria-hidden="true" />
+            <span>
+              成本 <strong className="font-semibold text-slate-800">¥{fmtWan(filteredCostWan)}万</strong>
+            </span>
+            <span className="h-3 w-px bg-[#E2E8F0]" aria-hidden="true" />
+            <span>
+              产出 <strong className="font-semibold text-slate-900">¥{fmtWan(filteredOutputWan)}万</strong>
+            </span>
+            {visibleRows.length > 0 && (
+              <>
+                <span className="hidden h-3 w-px bg-[#E2E8F0] sm:inline-block" aria-hidden="true" />
+                <span className="hidden sm:inline">
+                  均效 <strong className="font-semibold text-[#0F8A5F]">{fmtRoi(filteredAvgRoi)}</strong>
+                </span>
+              </>
+            )}
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="oa-btn-ghost inline-flex h-8 items-center gap-1 px-2.5 text-xs text-slate-600"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>重置筛选</span>
+              </button>
+            )}
+            <button type="button" onClick={onClose} className="oa-btn-ghost h-9 px-3.5 text-xs sm:h-8">
+              关闭
+            </button>
+          </div>
         </div>
       }
     >
       <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
-          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4 sm:py-3">
-            <div className="min-w-0">
-              <div className="truncate text-[11px] font-medium text-slate-400">在岗年化总包</div>
-              <div className="mt-1 text-[15px] font-bold text-slate-900 tabular-nums sm:text-base">
-                ¥{roiReport.totalAnnualCostWan} 万
+        {/* 1. 极简金融级核心指标带（纯排版秩序，零杂乱图标盒与多色徽章堆砌） */}
+        <section className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="grid grid-cols-2 divide-[#EDF2F7] lg:grid-cols-4 lg:divide-x">
+            <div className="px-4 py-3.5 sm:px-5 sm:py-4">
+              <div className="text-[11.5px] font-medium text-slate-500">在岗年化总包</div>
+              <div className="mt-1.5 flex items-baseline gap-1 text-[22px] font-semibold leading-none tracking-[-0.03em] text-slate-900 tabular-nums sm:text-[25px]">
+                <FormattedMetricValue value={`¥${fmtWan(scopedReport.totalAnnualCostWan)}`} />
+                <span className="text-xs font-medium text-slate-400">万</span>
+              </div>
+              <div className="mt-1.5 text-[11px] text-slate-400 tabular-nums">
+                人均 ¥{fmtWan(scopedReport.avgAnnualCostWan)}万/年
               </div>
             </div>
-            <span className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600 sm:flex">
-              <Wallet className="h-4 w-4" />
-            </span>
-          </div>
-          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4 sm:py-3">
-            <div className="min-w-0">
-              <div className="truncate text-[11px] font-medium text-slate-400">关联业务产出</div>
-              <div className="mt-1 text-[15px] font-bold text-[#2356D8] tabular-nums sm:text-base">
-                ¥{roiReport.totalAttributedWan} 万
-              </div>
-            </div>
-            <span className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/80 sm:flex">
-              <TrendingUp className="h-4 w-4" />
-            </span>
-          </div>
-          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4 sm:py-3">
-            <div className="min-w-0">
-              <div className="truncate text-[11px] font-medium text-slate-400">平均投入产出比</div>
-              <div className="mt-1 text-[15px] font-bold text-[#0F8A5F] tabular-nums sm:text-base">
-                {roiReport.avgRoiMultiple}x
-              </div>
-            </div>
-            <span className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80 sm:flex">
-              <Award className="h-4 w-4" />
-            </span>
-          </div>
-          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4 sm:py-3">
-            <div className="min-w-0">
-              <div className="truncate text-[11px] font-medium text-slate-400">高产低薪洼地</div>
-              <div className="mt-1 text-[15px] font-bold text-[#B45309] tabular-nums sm:text-base">
-                {quadCounts.value}
-                <span className="ml-1 text-xs font-medium text-slate-400">人</span>
-              </div>
-            </div>
-            <span className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-[#D97706] ring-1 ring-inset ring-amber-200/80 sm:flex">
-              <Sparkles className="h-4 w-4" />
-            </span>
-          </div>
-        </div>
 
-        <TalentRoiQuadrantChart
-          rows={roiReport.rows}
-          activeQuadrant={quadFilter}
-          onSelectEmployee={(empId) => {
-            onClose();
-            openEmployee360(empId);
-          }}
-        />
+            <div className="border-l border-[#EDF2F7] px-4 py-3.5 sm:px-5 sm:py-4 lg:border-l-0">
+              <div className="text-[11.5px] font-medium text-slate-500">关联业务产出</div>
+              <div className="mt-1.5 flex items-baseline gap-1 text-[22px] font-semibold leading-none tracking-[-0.03em] text-[#2356D8] tabular-nums sm:text-[25px]">
+                <FormattedMetricValue value={`¥${fmtWan(scopedReport.totalAttributedWan)}`} />
+                <span className="text-xs font-medium text-slate-400">万</span>
+              </div>
+              <div className="mt-1.5 text-[11px] text-slate-400 tabular-nums">
+                人均 ¥{fmtWan(scopedReport.avgAttributedWan)}万/年
+              </div>
+            </div>
 
-        <HrHScrollFade>
-          <SegmentedTabs
-            layoutId="hr-roi-quad-tabs"
-            value={quadFilter}
-            onChange={setQuadFilter}
-            className={`w-full pr-4 ${HR_HSCROLL_TABS_CLS}`}
-            options={[
-              { value: '全部', label: '全员', count: roiReport.rows.length },
-              { value: '高产领航标杆', label: '领航标杆', count: quadCounts.star },
-              { value: '高产低薪洼地', label: '低薪洼地', count: quadCounts.value },
-              { value: '新锐蓄力成长', label: '新锐成长', count: quadCounts.grow },
-              { value: '高薪低效关注', label: '效能关注', count: quadCounts.watch },
-            ]}
-          />
-        </HrHScrollFade>
+            <div className="border-t border-[#EDF2F7] px-4 py-3.5 sm:px-5 sm:py-4 lg:border-t-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-medium text-slate-500">团队投入产出比</span>
+                <span className="text-[11px] font-medium text-[#0F8A5F] tabular-nums">
+                  {aboveAvgCount}/{scopedReport.rows.length} 超均效
+                </span>
+              </div>
+              <div className="mt-1.5 flex items-baseline gap-1 text-[22px] font-semibold leading-none tracking-[-0.03em] text-slate-900 tabular-nums sm:text-[25px]">
+                <FormattedMetricValue value={fmtRoi(scopedReport.avgRoiMultiple)} />
+              </div>
+              <div className="mt-1.5 text-[11px] text-slate-400 tabular-nums">
+                中位 {fmtRoi(scopedReport.medianRoiMultiple)}
+                {topRow ? ` · 峰值 ${fmtRoi(topRow.roiMultiple)}` : ''}
+              </div>
+            </div>
 
-        <DrawerSection
-          title="个人薪酬投入与业务产出效能对照表"
-          icon={<TrendingUp className="h-3.5 w-3.5" />}
-          noPadding
-        >
-          {/* 手机端扁平细线清单 (<768px，单层白卡零套盒) */}
-          <div className="divide-y divide-[#EDF2F7] md:hidden">
-            {filteredRows.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-400">当前人效象限下暂无员工</div>
-            ) : (
-              filteredRows.map((row) => (
-                <div
-                  key={row.empId}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    onClose();
-                    openEmployee360(row.empId);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onClose();
-                      openEmployee360(row.empId);
-                    }
-                  }}
-                  className="cursor-pointer px-3.5 py-3 transition active:bg-[#F8FAFF]"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <AvatarChip name={row.name} size="sm" />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-xs font-bold text-slate-900">{row.name}</span>
-                          <StatusBadge value={row.perfGrade} />
+            <button
+              type="button"
+              onClick={() =>
+                setQuadFilter((prev) => (prev === '高产低薪洼地' ? '全部' : '高产低薪洼地'))
+              }
+              className={`group relative border-l border-t border-[#EDF2F7] px-4 py-3.5 text-left transition-colors sm:px-5 sm:py-4 lg:border-l-0 lg:border-t-0 ${
+                quadFilter === '高产低薪洼地' ? 'bg-[#FFFDF7]' : 'hover:bg-[#FAFBFD]'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-[#D97706] transition-transform duration-200 ${
+                  quadFilter === '高产低薪洼地'
+                    ? 'scale-x-100'
+                    : 'scale-x-0 group-hover:scale-x-100'
+                }`}
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-medium text-slate-500">高产低薪洼地</span>
+                <ChevronRight
+                  className={`h-3.5 w-3.5 transition-transform ${
+                    quadFilter === '高产低薪洼地'
+                      ? 'translate-x-0.5 text-[#D97706]'
+                      : 'text-slate-300 group-hover:translate-x-0.5 group-hover:text-slate-500'
+                  }`}
+                />
+              </div>
+              <div className="mt-1.5 flex items-baseline gap-1 text-[22px] font-semibold leading-none tracking-[-0.03em] tabular-nums sm:text-[25px]">
+                <span className={valuePoolSummary.count > 0 ? 'text-[#B45309]' : 'text-slate-400'}>
+                  {valuePoolSummary.count}
+                </span>
+                <span className="text-xs font-medium text-slate-400">人</span>
+              </div>
+              <div className="mt-1.5 text-[11px] text-slate-400 tabular-nums">
+                {valuePoolSummary.count > 0
+                  ? `贡献 ${valuePoolSummary.outputSharePct}% 产出 · 优先激励`
+                  : '当前分布均衡'}
+              </div>
+            </button>
+          </div>
+        </section>
+
+        {/* 2. 主分析工作台（Bento 左右分栏：纯白编辑式主图 + 248px 象限筛选与聚焦侧栏） */}
+        <section className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_248px]">
+            {/* 左侧主可视化舞台 */}
+            <div className="flex min-w-0 flex-col">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F1F5F9] px-4 py-3 sm:px-5">
+                <h3 className="text-[13.5px] font-semibold tracking-tight text-slate-900">
+                  {chartMode === 'quadrant' ? '人效四象限分布' : '投入产出比排行'}
+                </h3>
+                <SegmentedTabs
+                  layoutId="hr-roi-chart-mode"
+                  value={chartMode}
+                  onChange={(v) => setChartMode(v as 'quadrant' | 'rank')}
+                  options={[
+                    {
+                      value: 'quadrant',
+                      label: '四象限',
+                      icon: <Crosshair className="h-3 w-3" />,
+                    },
+                    {
+                      value: 'rank',
+                      label: '效率排行',
+                      icon: <BarChart3 className="h-3 w-3" />,
+                    },
+                  ]}
+                />
+              </div>
+
+              <div className="flex-1">
+                <AnimatePresence mode="wait" initial={false}>
+                  {chartMode === 'quadrant' ? (
+                    <motion.div
+                      key="quadrant-view"
+                      initial={{ opacity: 0, y: 3 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -3 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                    >
+                      <TalentRoiQuadrantChart
+                        embedded
+                        rows={scopedReport.rows}
+                        activeQuadrant={quadFilter}
+                        hoveredQuadrant={hoveredQuad}
+                        focusedEmpId={focusedEmpId}
+                        onFocusEmployee={setFocusedEmpId}
+                        onSelectEmployee={handleOpenEmployee}
+                      />
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="rank-view"
+                      initial={{ opacity: 0, y: 3 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -3 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      className="max-h-[344px] overflow-y-auto px-4 py-3.5 sm:px-5"
+                    >
+                      {rankChartItems.length === 0 ? (
+                        <div className="flex h-[260px] flex-col items-center justify-center gap-2 text-xs text-slate-400">
+                          <span>当前象限暂无成员</span>
+                          <button
+                            type="button"
+                            onClick={() => setQuadFilter('全部')}
+                            className="font-semibold text-[#2356D8] hover:underline"
+                          >
+                            查看全员
+                          </button>
                         </div>
-                        <div className="mt-0.5">
-                          <TrackLevelChip track={row.track} compact />
+                      ) : (
+                        <BenchmarkRankChart
+                          items={rankChartItems}
+                          variant="attainment"
+                          unit="x"
+                          compact={rankChartItems.length > 6}
+                          targetThreshold={scopedReport.avgRoiMultiple}
+                          thresholdLabel="团队均效"
+                          qualifiedLabel="超均效"
+                          showAvatar
+                          animateKey={`${trackFilter}-${quadFilter}`}
+                          onItemClick={(item) => handleOpenEmployee(item.id)}
+                        />
+                      )}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            </div>
+
+            {/* 右侧 248px 象限结构与实时聚焦侧栏（无套盒，1px 细线分隔） */}
+            <aside className="flex flex-col justify-between border-t border-[#EDF2F7] bg-[#FCFDFE] md:border-l md:border-t-0">
+              <div className="p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11.5px] font-semibold text-slate-500">象限产出占比</span>
+                  {quadFilter !== '全部' && (
+                    <button
+                      type="button"
+                      onClick={() => setQuadFilter('全部')}
+                      className="text-[11px] font-medium text-[#2356D8] hover:underline"
+                    >
+                      查看全员
+                    </button>
+                  )}
+                </div>
+
+                {/* 单条极简比例分段轨 */}
+                <div className="mt-2.5 flex h-[6px] w-full gap-[2px] overflow-hidden rounded-full bg-[#EDF2F7]">
+                  {ROI_QUADRANT_ORDER.map((q) => {
+                    const stat = quadSummaryMap[q];
+                    if (stat.outputSharePct <= 0) return null;
+                    const meta = ROI_QUADRANT_META[q];
+                    const dimmed =
+                      (hoveredQuad !== null && hoveredQuad !== q) ||
+                      (quadFilter !== '全部' && quadFilter !== q);
+                    return (
+                      <div
+                        key={q}
+                        style={{
+                          width: `${stat.outputSharePct}%`,
+                          backgroundColor: meta.color,
+                          opacity: dimmed ? 0.22 : 0.9,
+                        }}
+                        className="h-full transition-all duration-200 first:rounded-l-full last:rounded-r-full"
+                      />
+                    );
+                  })}
+                </div>
+
+                {/* 4 象限极简列表（悬浮联动主图，点击即筛选） */}
+                <div className="mt-3 grid grid-cols-2 gap-1 md:grid-cols-1 md:gap-0.5">
+                  {ROI_QUADRANT_ORDER.map((q) => {
+                    const meta = ROI_QUADRANT_META[q];
+                    const stat = quadSummaryMap[q];
+                    const isActive = quadFilter === q;
+                    const isDimmed = quadFilter !== '全部' && !isActive;
+
+                    return (
+                      <button
+                        key={q}
+                        type="button"
+                        onMouseEnter={() => setHoveredQuad(q)}
+                        onMouseLeave={() => setHoveredQuad(null)}
+                        onClick={() => setQuadFilter((prev) => (prev === q ? '全部' : q))}
+                        className={`group relative flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-all duration-150 ${
+                          isActive
+                            ? `${meta.activeSurface} ring-1 ring-inset ring-[#E2E8F0]`
+                            : 'hover:bg-[#F3F6FA]'
+                        } ${isDimmed ? 'opacity-45 hover:opacity-90' : 'opacity-100'}`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`absolute bottom-2 left-0 top-2 w-[2.5px] rounded-r-full transition-opacity ${
+                            isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-60'
+                          }`}
+                          style={{ backgroundColor: meta.color }}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: meta.color }}
+                            />
+                            <span className="truncate text-xs font-semibold text-slate-800">
+                              {meta.shortLabel}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 pl-3.5 text-[10.5px] text-slate-400 tabular-nums">
+                            {stat.count > 0 ? `均效 ${fmtRoi(stat.avgRoi)}` : meta.actionHint}
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 text-right tabular-nums">
+                          <div className="text-xs font-semibold text-slate-900">
+                            {stat.count}
+                            <span className="ml-0.5 text-[10px] font-normal text-slate-400">人</span>
+                          </div>
+                          <div className="text-[10.5px] text-slate-400">{stat.outputSharePct}%</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 底部聚焦成员卡片（随悬停实时切换，无悬停时默认展示重点激励/领航对象） */}
+              {spotlightRow && (
+                <div className="border-t border-[#EDF2F7] px-4 py-3">
+                  <div className="flex items-center justify-between text-[10.5px] text-slate-400">
+                    <span>{focusedEmpId ? '当前聚焦' : '优先关注'}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEmployee(spotlightRow.empId)}
+                      className="font-medium text-[#2356D8] hover:underline"
+                    >
+                      360° 档案 →
+                    </button>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <AvatarChip name={spotlightRow.name} size="sm" />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-slate-900">
+                          {spotlightRow.name}
+                        </div>
+                        <div className="truncate text-[10.5px] text-slate-400">
+                          {spotlightRow.track}
                         </div>
                       </div>
                     </div>
                     <span
-                      className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset ${
-                        row.quadrant === '高产领航标杆'
-                          ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
-                          : row.quadrant === '高产低薪洼地'
-                          ? 'bg-amber-50 text-[#B45309] ring-amber-200/80'
-                          : row.quadrant === '高薪低效关注'
-                          ? 'bg-rose-50 text-[#BE123C] ring-rose-200/80'
-                          : 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]/80'
-                      }`}
+                      className="shrink-0 font-mono text-sm font-bold tabular-nums"
+                      style={{ color: ROI_QUADRANT_META[spotlightRow.quadrant].color }}
                     >
-                      {row.quadrant}
+                      {fmtRoi(spotlightRow.roiMultiple)}
                     </span>
                   </div>
-
-                  <HrCardMetricStrip
-                    className="mt-2.5"
-                    items={[
-                      { label: '年化成本', value: `¥${row.annualCostWan}万` },
-                      {
-                        label: '业务产出',
-                        value: <span className="text-[#2356D8]">¥{row.attributedOutputWan}万</span>,
-                      },
-                      {
-                        label: '投入产出比',
-                        value: (
-                          <span
-                            className={
-                              row.roiMultiple >= 5
-                                ? 'text-[#0F8A5F]'
-                                : row.roiMultiple >= 3.8
-                                ? 'text-[#1D46B8]'
-                                : 'text-[#B45309]'
-                            }
-                          >
-                            {row.roiMultiple}x
-                          </span>
-                        ),
-                      },
-                    ]}
-                  />
-
-                  <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2 text-[11px] text-slate-500">
-                    <span className="min-w-0 truncate">{row.outputNote}</span>
-                    <span className="shrink-0 font-semibold text-[#2356D8]">360° →</span>
+                  <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
+                    <span>成本 ¥{fmtWan(spotlightRow.annualCostWan)}万</span>
+                    <span className="font-medium text-slate-800">
+                      产出 ¥{fmtWan(spotlightRow.attributedOutputWan)}万
+                    </span>
                   </div>
                 </div>
-              ))
+              )}
+            </aside>
+          </div>
+        </section>
+
+        {/* 3. 低噪金融级效能明细表（行悬停与散点脉动双向联动） */}
+        <section className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F1F5F9] px-4 py-3 sm:px-5">
+            <div className="flex items-center gap-2">
+              <h3 className="text-[13.5px] font-semibold tracking-tight text-slate-900">
+                个人效能明细
+              </h3>
+              <span className="font-mono text-xs text-slate-400 tabular-nums">
+                {visibleRows.length}
+              </span>
+              {quadFilter !== '全部' && (
+                <button
+                  type="button"
+                  onClick={() => setQuadFilter('全部')}
+                  className="inline-flex h-6 items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-[11px] font-medium text-slate-700 transition hover:border-slate-300"
+                >
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: ROI_QUADRANT_META[quadFilter].color }}
+                  />
+                  <span>{ROI_QUADRANT_META[quadFilter].shortLabel}</span>
+                  <X className="h-3 w-3 text-slate-400" />
+                </button>
+              )}
+            </div>
+
+            <SearchPillInput
+              value={searchText}
+              onChange={setSearchText}
+              placeholder="搜索姓名、部门或序列"
+              widthClass="w-40 sm:w-52"
+            />
+          </div>
+
+          {/* 手机端极简细线清单 (<768px) */}
+          <div className="divide-y divide-[#F1F5F9] md:hidden">
+            {visibleRows.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">暂无匹配员工</div>
+            ) : (
+              visibleRows.map((row) => {
+                const meta = ROI_QUADRANT_META[row.quadrant];
+                const delta = Number((row.roiMultiple - scopedReport.avgRoiMultiple).toFixed(1));
+                return (
+                  <div
+                    key={row.empId}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => handleOpenEmployee(row.empId)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleOpenEmployee(row.empId);
+                      }
+                    }}
+                    className="cursor-pointer px-4 py-3 transition active:bg-[#F8FAFF]"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <AvatarChip name={row.name} size="sm" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-semibold text-slate-900">
+                              {row.name}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-[1px] text-[10px] font-semibold ${
+                                GRADE_PILL_CLS[row.perfGrade] || 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {row.perfGrade}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                            {row.track} · {shortDeptLabel(row.dept)}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: meta.color }}
+                        />
+                        <span>{meta.shortLabel}</span>
+                      </span>
+                    </div>
+
+                    <HrCardMetricStrip
+                      className="mt-2.5"
+                      items={[
+                        { label: '年化成本', value: `¥${fmtWan(row.annualCostWan)}万` },
+                        { label: '业务产出', value: `¥${fmtWan(row.attributedOutputWan)}万` },
+                        {
+                          label: '投入产出比',
+                          value: (
+                            <span style={{ color: meta.color }}>
+                              {fmtRoi(row.roiMultiple)}
+                              <span className="ml-1 text-[10px] font-normal text-slate-400">
+                                {delta === 0 ? '持平' : `${delta > 0 ? '+' : ''}${delta.toFixed(1)}x`}
+                              </span>
+                            </span>
+                          ),
+                        },
+                      ]}
+                    />
+
+                    <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                      <span className="min-w-0 truncate">{row.outputNote}</span>
+                      <span className="shrink-0 font-medium text-[#2356D8]">档案 →</span>
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
 
+          {/* 桌面端金融级低噪表格 (>=768px) */}
           <div className="hidden overflow-x-auto md:block">
-            <table className="oa-table text-xs">
+            <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr>
-                  <th className="whitespace-nowrap py-2.5 pl-4 pr-2.5">员工 / 序列</th>
-                  <th className="whitespace-nowrap px-2.5 py-2.5 text-right">年化成本</th>
-                  <th className="whitespace-nowrap px-2.5 py-2.5 text-right">业务产出</th>
-                  <th className="whitespace-nowrap px-2.5 py-2.5">投入产出比</th>
-                  <th className="hidden whitespace-nowrap px-2.5 py-2.5 lg:table-cell">实绩构成</th>
-                  <th className="whitespace-nowrap px-2.5 py-2.5">人效象限</th>
-                  <th className="whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right">档案</th>
+                <tr className="border-b border-[#EDF2F7] bg-[#FAFBFD] text-[11px] font-medium text-slate-500">
+                  <th className="whitespace-nowrap py-2.5 pl-5 pr-3">员工</th>
+                  <SortableTh
+                    label="年化成本"
+                    sortKey="annualCostWan"
+                    sortState={sortState}
+                    onSort={(k) => setSortState((prev) => cycleSort(prev, k))}
+                    align="right"
+                    className="px-3"
+                  />
+                  <SortableTh
+                    label="业务产出"
+                    sortKey="attributedOutputWan"
+                    sortState={sortState}
+                    onSort={(k) => setSortState((prev) => cycleSort(prev, k))}
+                    align="right"
+                    className="px-3"
+                  />
+                  <SortableTh
+                    label="投入产出比"
+                    sortKey="roiMultiple"
+                    sortState={sortState}
+                    onSort={(k) => setSortState((prev) => cycleSort(prev, k))}
+                    className="px-3"
+                  />
+                  <th className="hidden whitespace-nowrap px-3 py-2.5 lg:table-cell">实绩构成</th>
+                  <th className="whitespace-nowrap px-3 py-2.5">人效象限</th>
+                  <th className="w-16 whitespace-nowrap py-2.5 pl-2 pr-5 text-right" aria-label="操作" />
                 </tr>
               </thead>
-              <tbody>
-                {filteredRows.length === 0 ? (
+              <tbody className="divide-y divide-[#F1F5F9]">
+                {visibleRows.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="py-10 text-center text-xs text-slate-400">
-                      当前人效象限下暂无员工
+                      暂无匹配员工
                     </td>
                   </tr>
                 ) : (
-                  filteredRows.map((row) => (
-                    <tr key={row.empId} className="oa-row">
-                      <td className="whitespace-nowrap py-3 pl-4 pr-2.5">
-                        <div className="flex items-center gap-2">
-                          <AvatarChip name={row.name} size="sm" />
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-slate-900">{row.name}</span>
-                              <StatusBadge value={row.perfGrade} />
-                            </div>
-                            <div className="mt-0.5">
-                              <TrackLevelChip track={row.track} compact />
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap px-2.5 py-3 text-right font-medium text-slate-600 tabular-nums">
-                        ¥{row.annualCostWan} 万
-                      </td>
-                      <td className="whitespace-nowrap px-2.5 py-3 text-right font-bold text-[#2356D8] tabular-nums">
-                        ¥{row.attributedOutputWan} 万
-                      </td>
-                      <td className="px-2.5 py-3">
-                        <div className="w-24 space-y-1">
-                          <div className="flex items-center justify-between text-[11px] tabular-nums">
+                  visibleRows.map((row, idx) => {
+                    const meta = ROI_QUADRANT_META[row.quadrant];
+                    const delta = Number((row.roiMultiple - scopedReport.avgRoiMultiple).toFixed(1));
+                    const isFocused = focusedEmpId === row.empId;
+
+                    return (
+                      <tr
+                        key={row.empId}
+                        onMouseEnter={() => setFocusedEmpId(row.empId)}
+                        onMouseLeave={() => setFocusedEmpId(null)}
+                        onClick={() => handleOpenEmployee(row.empId)}
+                        className={`group cursor-pointer transition-colors ${
+                          isFocused ? 'bg-[#F5F8FF]' : 'hover:bg-[#FAFBFD]'
+                        }`}
+                      >
+                        <td className="whitespace-nowrap py-3 pl-5 pr-3">
+                          <div className="flex items-center gap-2.5">
                             <span
-                              className={`font-bold ${
-                                row.roiMultiple >= 5
-                                  ? 'text-[#0F8A5F]'
-                                  : row.roiMultiple >= 3.8
-                                  ? 'text-[#1D46B8]'
-                                  : 'text-[#B45309]'
+                              className={`w-4 shrink-0 text-center font-mono text-[11px] tabular-nums ${
+                                idx === 0
+                                  ? 'font-bold text-[#2356D8]'
+                                  : 'font-medium text-slate-300'
                               }`}
                             >
-                              {row.roiMultiple}x
+                              {String(idx + 1).padStart(2, '0')}
                             </span>
-                            <span className="text-[10px] text-slate-400">
-                              均 {roiReport.avgRoiMultiple}x
-                            </span>
+                            <AvatarChip name={row.name} size="sm" />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-semibold text-slate-900">{row.name}</span>
+                                <span
+                                  className={`rounded px-1.5 py-[1px] text-[10px] font-semibold leading-tight ${
+                                    GRADE_PILL_CLS[row.perfGrade] || 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {row.perfGrade}
+                                </span>
+                              </div>
+                              <div
+                                title={`${row.track} · ${row.dept}`}
+                                className="mt-0.5 max-w-[168px] truncate text-[11px] text-slate-400"
+                              >
+                                {row.track} · {shortDeptLabel(row.dept)}
+                              </div>
+                            </div>
                           </div>
-                          <BulletBar
-                            value={Math.min(100, Math.round((row.roiMultiple / maxRoi) * 100))}
-                            target={Math.min(
-                              100,
-                              Math.round((roiReport.avgRoiMultiple / maxRoi) * 100)
-                            )}
-                            color={
-                              row.roiMultiple >= 5
-                                ? '#0F8A5F'
-                                : row.roiMultiple >= 3.8
-                                ? '#2356D8'
-                                : '#D97706'
-                            }
-                            height={5}
-                          />
-                        </div>
-                      </td>
-                      <td className="hidden max-w-[220px] px-2.5 py-3 text-[11px] leading-snug text-slate-500 lg:table-cell">
-                        {row.outputNote}
-                      </td>
-                      <td className="whitespace-nowrap px-2.5 py-3">
-                        <span
-                          className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
-                            row.quadrant === '高产领航标杆'
-                              ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
-                              : row.quadrant === '高产低薪洼地'
-                              ? 'bg-amber-50 text-[#B45309] ring-amber-200/80'
-                              : row.quadrant === '高薪低效关注'
-                              ? 'bg-rose-50 text-[#BE123C] ring-rose-200/80'
-                              : 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]/80'
-                          }`}
-                        >
-                          {row.quadrant}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap py-3 pl-2.5 pr-4 text-right">
-                        <ActionPill
-                          variant="neutral"
-                          onClick={() => {
-                            onClose();
-                            openEmployee360(row.empId);
-                          }}
-                        >
-                          360°
-                        </ActionPill>
-                      </td>
-                    </tr>
-                  ))
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 text-right">
+                          <AmountCell value={row.annualCostWan} decimals={1} unit="万" tone="muted" />
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 text-right">
+                          <AmountCell value={row.attributedOutputWan} decimals={1} unit="万" tone="default" />
+                        </td>
+                        <td className="px-3 py-3">
+                          <div className="w-[118px] space-y-1.5">
+                            <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                              <span
+                                className="font-mono text-[13px] font-bold leading-none"
+                                style={{ color: meta.color }}
+                              >
+                                {fmtRoi(row.roiMultiple)}
+                              </span>
+                              <span
+                                className={`font-mono text-[10.5px] font-medium leading-none ${
+                                  delta > 0 ? 'text-[#0F8A5F]' : 'text-slate-400'
+                                }`}
+                              >
+                                {delta === 0
+                                  ? '持平'
+                                  : delta > 0
+                                  ? `+${delta.toFixed(1)}x`
+                                  : `${delta.toFixed(1)}x`}
+                              </span>
+                            </div>
+                            <BulletBar
+                              value={Math.min(100, Math.round((row.roiMultiple / maxRoi) * 100))}
+                              target={Math.min(
+                                100,
+                                Math.round((scopedReport.avgRoiMultiple / maxRoi) * 100)
+                              )}
+                              color={meta.color}
+                              height={4}
+                            />
+                          </div>
+                        </td>
+                        <td className="hidden max-w-[295px] px-3 py-3 text-[11.5px] leading-snug text-slate-500 lg:table-cell">
+                          <span className="line-clamp-1" title={row.outputNote}>
+                            {row.outputNote}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3">
+                          <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-slate-700">
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: meta.color }}
+                            />
+                            <span>{row.quadrant}</span>
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap py-3 pl-2 pr-5 text-right">
+                          <span className="inline-flex items-center gap-0.5 text-[11.5px] font-medium text-slate-400 transition-colors group-hover:text-[#2356D8]">
+                            <span>档案</span>
+                            <ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
           </div>
-        </DrawerSection>
+        </section>
       </div>
     </Drawer>
   );

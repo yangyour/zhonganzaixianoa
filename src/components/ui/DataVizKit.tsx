@@ -1,5 +1,21 @@
 import React, { useId, useState } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
+
+function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
+  const rad = (angleDeg * Math.PI) / 180;
+  return {
+    x: cx + r * Math.cos(rad),
+    y: cy + r * Math.sin(rad),
+  };
+}
+
+function describeSvgArc(cx: number, cy: number, r: number, startDeg: number, endDeg: number) {
+  const start = polarToCartesian(cx, cy, r, startDeg);
+  const end = polarToCartesian(cx, cy, r, endDeg);
+  const sweep = Math.abs(endDeg - startDeg);
+  const largeArc = sweep > 180 ? 1 : 0;
+  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r.toFixed(2)} ${r.toFixed(2)} 0 ${largeArc} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+}
 
 /**
  * 2026 现代企业 BI 可视化组件体系（融合 Stripe / Tremor Raw / Linear / shadcn charts 范式）：
@@ -82,12 +98,13 @@ export const Sparkline: React.FC<SparklineProps> = ({
         d={linePath}
         fill="none"
         stroke={color}
-        strokeWidth="1.85"
+        strokeWidth="1.9"
         strokeLinecap="round"
         strokeLinejoin="round"
         initial={{ pathLength: 0.25, opacity: 0.6 }}
         animate={{ pathLength: 1, opacity: 1 }}
         transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+        style={{ filter: `drop-shadow(0 2px 4px ${color}42)` }}
       />
       {showEndDot && (
         <>
@@ -148,36 +165,50 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
                 onMouseEnter={() => setHovered(seg.label)}
                 onMouseLeave={() => setHovered(null)}
                 onClick={() => setHovered((prev) => (prev === seg.label ? null : seg.label))}
-                className="h-full cursor-pointer first:rounded-l-full last:rounded-r-full transition-opacity duration-150"
+                className="h-full cursor-pointer first:rounded-l-full last:rounded-r-full transition-all duration-150"
                 style={{
-                  background: `linear-gradient(90deg, ${seg.color}E6 0%, ${seg.color} 100%)`,
+                  background: `linear-gradient(90deg, ${seg.color}E0 0%, ${seg.color} 100%)`,
+                  boxShadow:
+                    hovered === seg.label ? `0 0 10px ${seg.color}66` : 'none',
                 }}
               />
             );
           })}
         </div>
 
-        {hoveredSeg && (
-          <div className="pointer-events-none absolute -top-9 right-0 z-20 flex max-w-full items-center gap-1.5 sm:gap-2 truncate rounded-lg border border-[#DCE3EE] bg-white/95 px-2.5 py-1 text-[11px] shadow-[0_6px_18px_rgba(15,23,42,0.1)] backdrop-blur-md">
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: hoveredSeg.color }}
-            />
-            <span className="truncate font-medium text-slate-600">{hoveredSeg.label}</span>
-            <span className="shrink-0 font-bold tabular-nums text-slate-900">
-              {hoveredSeg.displayValue ?? `${hoveredSeg.value}${unit}`}
-            </span>
-            {!hasPercentValue(hoveredSeg) && (
-              <span className="shrink-0 rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8]">
-                {total > 0 ? ((hoveredSeg.value / total) * 100).toFixed(1) : '0.0'}%
+        <AnimatePresence>
+          {hoveredSeg && (
+            <motion.div
+              key={hoveredSeg.label}
+              initial={{ opacity: 0, y: 4, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 3, scale: 0.97 }}
+              transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+              className="pointer-events-none absolute -top-9 right-0 z-20 flex max-w-full items-center gap-1.5 truncate rounded-xl border border-[#DCE3EE] bg-white/95 px-2.5 py-1 text-[11px] shadow-[0_10px_24px_rgba(15,23,42,0.11)] backdrop-blur-md sm:gap-2"
+            >
+              <span
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{
+                  backgroundColor: hoveredSeg.color,
+                  boxShadow: `0 0 6px ${hoveredSeg.color}80`,
+                }}
+              />
+              <span className="truncate font-medium text-slate-600">{hoveredSeg.label}</span>
+              <span className="shrink-0 font-bold tabular-nums text-slate-900">
+                {hoveredSeg.displayValue ?? `${hoveredSeg.value}${unit}`}
               </span>
-            )}
-          </div>
-        )}
+              {!hasPercentValue(hoveredSeg) && (
+                <span className="shrink-0 rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8]">
+                  {total > 0 ? ((hoveredSeg.value / total) * 100).toFixed(1) : '0.0'}%
+                </span>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       {showLegend && (
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] sm:gap-x-3.5">
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[11px] sm:gap-x-3">
           {segments.map((seg) => {
             const pct = total > 0 ? ((seg.value / total) * 100).toFixed(1) : '0.0';
             const active = hovered === seg.label;
@@ -189,13 +220,18 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
                 onMouseEnter={() => setHovered(seg.label)}
                 onMouseLeave={() => setHovered(null)}
                 onClick={() => setHovered((prev) => (prev === seg.label ? null : seg.label))}
-                className={`inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 transition ${
-                  active ? 'bg-[#EEF3FF] text-slate-900 ring-1 ring-[#C7D8FE]' : 'text-slate-600'
-                } ${dimmed ? 'opacity-45' : ''}`}
+                className={`inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-0.5 transition-all duration-150 ${
+                  active
+                    ? 'border-[#C7D8FE] bg-[#EEF3FF]/95 text-slate-900 shadow-[0_3px_10px_rgba(35,86,216,0.08)]'
+                    : 'border-transparent bg-transparent text-slate-600 hover:border-[#E8EDF5] hover:bg-white/90'
+                } ${dimmed ? 'opacity-40' : ''}`}
               >
                 <span
                   className="h-2 w-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: seg.color }}
+                  style={{
+                    backgroundColor: seg.color,
+                    boxShadow: `0 0 ${active ? 7 : 4}px ${seg.color}70`,
+                  }}
                 />
                 <span className="truncate">{seg.label}</span>
                 <span className="shrink-0 font-semibold tabular-nums text-slate-900">
@@ -316,6 +352,7 @@ export const BulletBar: React.FC<BulletBarProps> = ({
           className="h-full rounded-full"
           style={{
             background: `linear-gradient(90deg, ${color}B8 0%, ${color} 100%)`,
+            boxShadow: fillPct > 4 ? `0 0 8px ${color}38` : 'none',
           }}
         />
       </div>
@@ -339,6 +376,11 @@ interface RingGaugeProps {
   subLabel?: string;
 }
 
+/**
+ * EvilCharts 2026 发光单环仪表：
+ * - >= 56px：270° 底部开口对称发光弧 + 渐变光泽 + 柔和光学微辉 + 末端精亮点（底部开口自然承接副标签，彻底告别死板灰圈与内虚线）
+ * - < 56px：表格/微标紧凑 360° 极简发光环，确保行内数字清晰零裁切
+ */
 export const RingGauge: React.FC<RingGaugeProps> = ({
   value,
   size = 46,
@@ -349,15 +391,98 @@ export const RingGauge: React.FC<RingGaugeProps> = ({
 }) => {
   const rawId = useId();
   const gradId = `rg-${rawId.replace(/:/g, '')}`;
-  const pct = Math.min(100, Math.max(0, value));
+  const pct = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0;
+  const cx = size / 2;
+  const cy = size / 2;
   const r = (size - strokeWidth) / 2;
-  const c = 2 * Math.PI * r;
-  const offset = c - (pct / 100) * c;
-  const isLarge = size >= 76;
+  const isOpenArc = size >= 56;
+  const isLarge = size >= 72;
+  const displayLabel = label ?? `${Math.round(pct)}%`;
+
+  if (isOpenArc) {
+    const startDeg = 135;
+    const endDeg = 405;
+    const sweepDeg = endDeg - startDeg;
+    const trackPath = describeSvgArc(cx, cy, r, startDeg, endDeg);
+    const tipDeg = startDeg + (pct / 100) * sweepDeg;
+    const tipPt = polarToCartesian(cx, cy, r, tipDeg);
+
+    return (
+      <div
+        className="relative inline-flex shrink-0 items-center justify-center"
+        style={{ width: size, height: size }}
+      >
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="overflow-visible">
+          <defs>
+            <linearGradient id={gradId} x1="0%" y1="100%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor={color} stopOpacity="0.72" />
+              <stop offset="100%" stopColor={color} stopOpacity="1" />
+            </linearGradient>
+          </defs>
+          <path
+            d={trackPath}
+            fill="none"
+            stroke="#E8EDF5"
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+          />
+          {pct > 0 && (
+            <motion.path
+              d={trackPath}
+              fill="none"
+              stroke={`url(#${gradId})`}
+              strokeWidth={strokeWidth}
+              strokeLinecap="round"
+              initial={{ pathLength: 0, opacity: 0.35 }}
+              animate={{ pathLength: Math.max(0.015, pct / 100), opacity: 1 }}
+              transition={{ duration: 0.72, ease: [0.22, 1, 0.36, 1] }}
+              style={{ filter: `drop-shadow(0 0 ${isLarge ? 5 : 3.5}px ${color}55)` }}
+            />
+          )}
+          {pct >= 4 && (
+            <motion.circle
+              cx={tipPt.x}
+              cy={tipPt.y}
+              r={Math.max(1.8, strokeWidth * 0.34)}
+              fill="#FFFFFF"
+              stroke={color}
+              strokeWidth={1.5}
+              initial={{ scale: 0, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ delay: 0.45, duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+            />
+          )}
+        </svg>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+          <span
+            className={`font-bold leading-none tracking-tight tabular-nums text-slate-900 ${
+              isLarge
+                ? displayLabel.length >= 5
+                  ? 'text-[14px]'
+                  : 'text-[16px]'
+                : displayLabel.length >= 5
+                ? 'text-[11.5px]'
+                : 'text-[13px]'
+            }`}
+          >
+            {displayLabel}
+          </span>
+          {subLabel && (
+            <span className="mt-1 max-w-[82%] truncate text-[9.5px] font-medium leading-none text-slate-400">
+              {subLabel}
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="relative inline-flex shrink-0 items-center justify-center" style={{ width: size, height: size }}>
-      <svg width={size} height={size} className="-rotate-90">
+    <div
+      className="relative inline-flex shrink-0 items-center justify-center"
+      style={{ width: size, height: size }}
+    >
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90 overflow-visible">
         <defs>
           <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor={color} stopOpacity="0.72" />
@@ -365,49 +490,364 @@ export const RingGauge: React.FC<RingGaugeProps> = ({
           </linearGradient>
         </defs>
         <circle
-          cx={size / 2}
-          cy={size / 2}
+          cx={cx}
+          cy={cy}
           r={r}
           fill="none"
           stroke="#E8EDF5"
           strokeWidth={strokeWidth}
         />
-        {isLarge && (
-          <circle
-            cx={size / 2}
-            cy={size / 2}
-            r={r - strokeWidth - 3}
+        {pct > 0 && (
+          <motion.circle
+            cx={cx}
+            cy={cy}
+            r={r}
             fill="none"
-            stroke="#E2E8F0"
-            strokeWidth="1"
-            strokeDasharray="2 3"
+            stroke={`url(#${gradId})`}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            initial={{ pathLength: 0, opacity: 0.35 }}
+            animate={{ pathLength: Math.max(0.02, pct / 100), opacity: 1 }}
+            transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+            style={{ filter: `drop-shadow(0 0 2.5px ${color}42)` }}
           />
         )}
-        <motion.circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke={`url(#${gradId})`}
-          strokeWidth={strokeWidth}
-          strokeDasharray={c}
-          initial={{ strokeDashoffset: c }}
-          animate={{ strokeDashoffset: offset }}
-          transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-          strokeLinecap="round"
-        />
       </svg>
-      <div className="absolute flex flex-col items-center justify-center text-center">
+      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
         <span
           className={`font-bold leading-none tabular-nums text-slate-900 ${
-            isLarge ? 'text-[15px]' : 'text-[10.5px]'
+            size <= 38 ? 'text-[9.5px]' : 'text-[10.5px]'
           }`}
         >
-          {label ?? `${Math.round(pct)}%`}
+          {displayLabel}
         </span>
-        {subLabel && isLarge && (
-          <span className="mt-0.5 text-[9.5px] font-medium text-slate-400">{subLabel}</span>
+      </div>
+    </div>
+  );
+};
+
+export interface RadialClusterItem {
+  id: string;
+  label: string;
+  /** 0–100 弧线占比进度 */
+  value: number;
+  /** 格式化主读数（如 23%、6.8%、112%） */
+  displayValue?: string;
+  /** 辅助上下文标签（如 金额比、8/13、¥45.7万） */
+  subLabel?: string;
+  /** 中心短标题（省略时自动去除末尾“率”字以防内环拥挤） */
+  shortLabel?: string;
+  color: string;
+  /** 设为默认中心焦点项 */
+  isPrimary?: boolean;
+}
+
+interface GlowingRadialClusterProps {
+  items: RadialClusterItem[];
+  size?: number;
+  showDotGrid?: boolean;
+  className?: string;
+}
+
+/**
+ * EvilCharts 2026 点阵发光径向多环集群（270° 嵌套发光弧 + 中心动态焦点读数 + 磨砂浮卡图例双向联动）
+ */
+export const GlowingRadialCluster: React.FC<GlowingRadialClusterProps> = ({
+  items,
+  size = 162,
+  showDotGrid = true,
+  className = '',
+}) => {
+  const rawId = useId();
+  const uid = `grc-${rawId.replace(/:/g, '')}`;
+  const hostRef = React.useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number | null>(null);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
+
+  React.useEffect(() => {
+    const el = hostRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect?.width;
+      if (typeof w === 'number' && w > 0) setContainerWidth(w);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const defaultIdx = React.useMemo(() => {
+    const primary = items.findIndex((it) => it.isPrimary);
+    if (primary >= 0) return primary;
+    if (!items.length) return 0;
+    let best = 0;
+    items.forEach((it, idx) => {
+      if ((it.value || 0) > (items[best]?.value || 0)) best = idx;
+    });
+    return best;
+  }, [items]);
+
+  const activeIdx = hoveredIdx ?? pinnedIdx;
+  const focusItem = items[activeIdx ?? defaultIdx] ?? items[0];
+
+  // 容器宽度自适应：在紧凑卡片中自动微缩环径留足图例文字宽度，超窄屏自动优雅堆叠
+  const isStacked = containerWidth !== null && containerWidth < 330;
+  const effectiveSize =
+    containerWidth !== null && !isStacked && containerWidth < 410
+      ? Math.min(size, 140)
+      : size;
+
+  const cx = effectiveSize / 2;
+  const cy = effectiveSize / 2;
+  const count = Math.max(1, items.length);
+  const strokeW = count >= 4 ? 7.5 : effectiveSize <= 144 ? 8.5 : 9.5;
+  const ringGap = count >= 4 ? 5 : effectiveSize <= 144 ? 5.5 : 6.5;
+  const outerR = effectiveSize / 2 - strokeW / 2 - 5;
+
+  const focusDisplay = focusItem
+    ? focusItem.displayValue ?? `${Math.round(focusItem.value)}%`
+    : '0%';
+  const focusShort = focusItem
+    ? focusItem.shortLabel ?? focusItem.label.replace(/率$/, '')
+    : '';
+
+  return (
+    <div
+      ref={hostRef}
+      className={`relative rounded-xl ${
+        showDotGrid ? 'oa-chart-dot-grid px-2.5 py-2 sm:px-3 sm:py-2.5' : ''
+      } ${className}`}
+    >
+      {/* 磨砂玻璃悬浮读数卡（仅悬浮弧线/条目时柔和浮现） */}
+      <AnimatePresence>
+        {hoveredIdx !== null && items[hoveredIdx] && (
+          <motion.div
+            key={items[hoveredIdx].id}
+            initial={{ opacity: 0, y: 4, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 3, scale: 0.97 }}
+            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-none absolute right-2 top-1.5 z-20 hidden items-center gap-2 rounded-xl border border-[#DCE3EE] bg-white/95 px-2.5 py-1 text-[11px] shadow-[0_10px_26px_rgba(15,23,42,0.11)] backdrop-blur-md sm:flex"
+          >
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{
+                backgroundColor: items[hoveredIdx].color,
+                boxShadow: `0 0 7px ${items[hoveredIdx].color}88`,
+              }}
+            />
+            <span className="font-semibold text-slate-700">{items[hoveredIdx].label}</span>
+            <span
+              className="font-bold tabular-nums"
+              style={{ color: items[hoveredIdx].color }}
+            >
+              {items[hoveredIdx].displayValue ?? `${Math.round(items[hoveredIdx].value)}%`}
+            </span>
+            {items[hoveredIdx].subLabel && (
+              <span className="border-l border-[#E2E8F0] pl-1.5 tabular-nums text-slate-400">
+                {items[hoveredIdx].subLabel}
+              </span>
+            )}
+          </motion.div>
         )}
+      </AnimatePresence>
+
+      <div
+        className={`flex ${
+          isStacked
+            ? 'flex-col items-center gap-3.5'
+            : 'flex-row items-center gap-3.5 sm:gap-4'
+        }`}
+      >
+        {/* 左侧：270° 嵌套发光径向多环 */}
+        <div
+          className="relative shrink-0"
+          style={{ width: effectiveSize, height: effectiveSize }}
+        >
+          <svg
+            width={effectiveSize}
+            height={effectiveSize}
+            viewBox={`0 0 ${effectiveSize} ${effectiveSize}`}
+            className="overflow-visible"
+          >
+            <defs>
+              {items.map((item, idx) => (
+                <linearGradient
+                  key={item.id}
+                  id={`${uid}-g-${idx}`}
+                  x1="0%"
+                  y1="0%"
+                  x2="100%"
+                  y2="100%"
+                >
+                  <stop offset="0%" stopColor={item.color} stopOpacity="0.74" />
+                  <stop offset="100%" stopColor={item.color} stopOpacity="1" />
+                </linearGradient>
+              ))}
+            </defs>
+
+            {items.map((item, idx) => {
+              const r = Math.max(22, outerR - idx * (strokeW + ringGap));
+              const pct = Number.isFinite(item.value)
+                ? Math.min(100, Math.max(0, item.value))
+                : 0;
+              const pathD = describeSvgArc(cx, cy, r, -90, 180);
+              const isHi = activeIdx === idx;
+              const isDim = activeIdx !== null && activeIdx !== idx;
+              const tipAngle = -90 + (pct / 100) * 270;
+              const tipPt = polarToCartesian(cx, cy, r, tipAngle);
+
+              return (
+                <g
+                  key={item.id}
+                  className="cursor-pointer"
+                  onMouseEnter={() => setHoveredIdx(idx)}
+                  onMouseLeave={() => setHoveredIdx(null)}
+                  onClick={() => setPinnedIdx((prev) => (prev === idx ? null : idx))}
+                >
+                  {/* 透明加宽命中区，让鼠标更易精准捕捉细弧 */}
+                  <path
+                    d={pathD}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={strokeW + 5}
+                    strokeLinecap="round"
+                  />
+                  {/* 底轨 */}
+                  <path
+                    d={pathD}
+                    fill="none"
+                    stroke="#E2E8F0"
+                    strokeOpacity={isDim ? 0.45 : 0.78}
+                    strokeWidth={strokeW}
+                    strokeLinecap="round"
+                    style={{ transition: 'stroke-opacity 180ms ease' }}
+                  />
+                  {/* 发光进度弧 */}
+                  {pct > 0 && (
+                    <motion.path
+                      d={pathD}
+                      fill="none"
+                      stroke={`url(#${uid}-g-${idx})`}
+                      strokeWidth={isHi ? strokeW + 1.2 : strokeW}
+                      strokeLinecap="round"
+                      initial={{ pathLength: 0, opacity: 0.3 }}
+                      animate={{
+                        pathLength: Math.max(0.018, pct / 100),
+                        opacity: isDim ? 0.24 : 1,
+                      }}
+                      transition={{
+                        pathLength: {
+                          duration: 0.78,
+                          delay: idx * 0.08,
+                          ease: [0.22, 1, 0.36, 1],
+                        },
+                        opacity: { duration: 0.18 },
+                      }}
+                      style={{
+                        filter: isHi
+                          ? `drop-shadow(0 0 9px ${item.color}99)`
+                          : isDim
+                          ? 'none'
+                          : `drop-shadow(0 0 5px ${item.color}5E)`,
+                        transition: 'filter 180ms ease, stroke-width 180ms ease',
+                      }}
+                    />
+                  )}
+                  {/* 悬浮高光端点微珠 */}
+                  {isHi && pct >= 3 && (
+                    <circle
+                      cx={tipPt.x}
+                      cy={tipPt.y}
+                      r={strokeW * 0.34}
+                      fill="#FFFFFF"
+                      stroke={item.color}
+                      strokeWidth={1.8}
+                      className="pointer-events-none"
+                    />
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+
+          {/* 中心动态指标焦点 */}
+          {focusItem && (
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-2.5 text-center">
+              <span
+                className={`font-bold leading-none tracking-tight tabular-nums transition-colors duration-150 ${
+                  focusDisplay.length >= 5
+                    ? 'text-[14px]'
+                    : effectiveSize <= 144
+                    ? 'text-[16.5px]'
+                    : 'text-[19px]'
+                }`}
+                style={{ color: activeIdx !== null ? focusItem.color : '#0F172A' }}
+              >
+                {focusDisplay}
+              </span>
+              <span className="mt-1 max-w-[70px] truncate text-[10px] font-medium text-slate-500">
+                {focusShort}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* 右侧：双行清晰层级磨砂浮卡图例（零截断） */}
+        <div className="w-full min-w-0 flex-1 space-y-1.5">
+          {items.map((item, idx) => {
+            const isHi = activeIdx === idx;
+            const isDim = activeIdx !== null && activeIdx !== idx;
+            const valText = item.displayValue ?? `${Math.round(item.value)}%`;
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onMouseEnter={() => setHoveredIdx(idx)}
+                onMouseLeave={() => setHoveredIdx(null)}
+                onClick={() => setPinnedIdx((prev) => (prev === idx ? null : idx))}
+                className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-left backdrop-blur-sm transition-all duration-150 ${
+                  isHi
+                    ? 'border-[#C7D8FE] bg-white shadow-[0_6px_18px_rgba(35,86,216,0.09)]'
+                    : 'border-[#E6ECF5] bg-white/90 hover:border-[#CBD5E1] hover:bg-white'
+                } ${isDim ? 'opacity-40' : 'opacity-100'}`}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <span
+                    className={`h-2.5 w-2.5 shrink-0 rounded-full transition-transform duration-150 ${
+                      isHi ? 'scale-125' : ''
+                    }`}
+                    style={{
+                      backgroundColor: item.color,
+                      boxShadow: `0 0 ${isHi ? 9 : 6}px ${item.color}80`,
+                    }}
+                  />
+                  <span className="min-w-0">
+                    <span
+                      className={`block truncate text-xs font-semibold leading-tight transition-colors ${
+                        isHi ? 'text-slate-950' : 'text-slate-800'
+                      }`}
+                    >
+                      {item.label}
+                    </span>
+                    {item.subLabel && (
+                      <span className="mt-0.5 block truncate text-[10.5px] font-medium leading-tight tabular-nums text-slate-400">
+                        {item.subLabel}
+                      </span>
+                    )}
+                  </span>
+                </span>
+                <span
+                  className="shrink-0 text-sm font-bold leading-none tabular-nums"
+                  style={{ color: item.color }}
+                >
+                  {valText}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
@@ -438,8 +878,8 @@ const FUNNEL_GRADIENTS = [
 ];
 
 /**
- * 2026 Linear / Stripe 风格阶梯商机转化漏斗组件
- * 告别生硬梯形文字挤压，采用平滑渐进色阶条 + 等宽指标列 + 悬浮聚焦 + 点击下钻。
+ * EvilCharts 2026 点阵发光阶梯商机转化漏斗：
+ * - 极细点阵画布 + 渐进发光比例条 + 等宽数值列 + 悬浮磨砂玻璃透视浮层（加权预测金额 & 占总盘比）
  */
 export const PipelineFunnel: React.FC<PipelineFunnelProps> = ({
   stages,
@@ -450,108 +890,150 @@ export const PipelineFunnel: React.FC<PipelineFunnelProps> = ({
   const [hovered, setHovered] = useState<string | null>(null);
   const maxAmt = Math.max(...stages.map((s) => Math.max(0, s.amountWan)), 0);
   const maxCount = Math.max(...stages.map((s) => Math.max(0, s.count)), 0);
+  const totalAmt = stages.reduce((sum, s) => sum + Math.max(0, Number.isFinite(s.amountWan) ? s.amountWan : 0), 0);
+  const hoveredStage = hovered ? stages.find((s) => s.stage === hovered) : null;
+  const hoveredWeighted = hoveredStage
+    ? Number(((Math.max(0, hoveredStage.amountWan) * hoveredStage.winRate) / 100).toFixed(1))
+    : 0;
+  const hoveredShare =
+    hoveredStage && totalAmt > 0
+      ? ((Math.max(0, hoveredStage.amountWan) / totalAmt) * 100).toFixed(1)
+      : '0.0';
 
   return (
-    <div className={`space-y-2 ${className}`}>
-      {stages.map((s, idx) => {
-        const [from, to] = FUNNEL_GRADIENTS[idx % FUNNEL_GRADIENTS.length];
-        const safeAmt = Math.max(0, Number.isFinite(s.amountWan) ? s.amountWan : 0);
-        const safeCount = Math.max(0, Number.isFinite(s.count) ? s.count : 0);
-        const isEmpty = safeAmt <= 0 && safeCount <= 0;
-        const barPct = isEmpty
-          ? 0
-          : safeAmt > 0 && maxAmt > 0
-          ? Math.min(100, Math.max(12, (safeAmt / maxAmt) * 100))
-          : maxCount > 0
-          ? Math.min(100, Math.max(12, (safeCount / maxCount) * 100))
-          : 0;
-        const amtText =
-          safeAmt > 0 && safeAmt < 10 ? safeAmt.toFixed(1) : safeAmt.toFixed(0);
-        const isActive = activeStage === s.stage;
-        const isDimmed =
-          (hovered !== null && hovered !== s.stage) ||
-          (activeStage && activeStage !== '全部' && activeStage !== s.stage);
-
-        return (
-          <button
-            key={s.stage}
-            type="button"
-            onMouseEnter={() => setHovered(s.stage)}
-            onMouseLeave={() => setHovered(null)}
-            onClick={() => onSelect?.(s.stage)}
-            className={`group flex min-h-[38px] w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition-all duration-150 sm:gap-2.5 sm:px-2 ${
-              onSelect ? 'cursor-pointer hover:bg-[#F5F8FF]' : 'cursor-default'
-            } ${isActive ? 'bg-[#EEF3FF] ring-1 ring-[#C7D8FE]' : ''} ${
-              isDimmed ? 'opacity-45' : 'opacity-100'
-            }`}
+    <div className={`relative oa-chart-dot-grid-subtle rounded-xl p-1.5 sm:p-2 ${className}`}>
+      <AnimatePresence>
+        {hoveredStage && (
+          <motion.div
+            key={hoveredStage.stage}
+            initial={{ opacity: 0, y: 4, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 3, scale: 0.97 }}
+            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-none absolute -top-8 right-1.5 z-20 hidden items-center gap-2 rounded-xl border border-[#DCE3EE] bg-white/95 px-2.5 py-1 text-[11px] shadow-[0_10px_24px_rgba(15,23,42,0.11)] backdrop-blur-md sm:flex"
           >
-            {/* 阶段序号与名称 */}
-            <div className="flex w-[68px] shrink-0 items-center gap-1 sm:w-[84px] sm:gap-1.5">
+            <span className="font-semibold text-slate-800">{hoveredStage.stage}</span>
+            <span className="tabular-nums text-slate-500">
+              加权 <strong className="text-[#2356D8]">¥{hoveredWeighted}万</strong>
+            </span>
+            <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8]">
+              占总盘 {hoveredShare}%
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <div className="space-y-1.5">
+        {stages.map((s, idx) => {
+          const [from, to] = FUNNEL_GRADIENTS[idx % FUNNEL_GRADIENTS.length];
+          const safeAmt = Math.max(0, Number.isFinite(s.amountWan) ? s.amountWan : 0);
+          const safeCount = Math.max(0, Number.isFinite(s.count) ? s.count : 0);
+          const isEmpty = safeAmt <= 0 && safeCount <= 0;
+          const barPct = isEmpty
+            ? 0
+            : safeAmt > 0 && maxAmt > 0
+            ? Math.min(100, Math.max(12, (safeAmt / maxAmt) * 100))
+            : maxCount > 0
+            ? Math.min(100, Math.max(12, (safeCount / maxCount) * 100))
+            : 0;
+          const amtText =
+            safeAmt > 0 && safeAmt < 10 ? safeAmt.toFixed(1) : safeAmt.toFixed(0);
+          const isHovered = hovered === s.stage;
+          const isActive = activeStage === s.stage;
+          const isDimmed =
+            (hovered !== null && hovered !== s.stage) ||
+            (activeStage && activeStage !== '全部' && activeStage !== s.stage);
+
+          return (
+            <button
+              key={s.stage}
+              type="button"
+              onMouseEnter={() => setHovered(s.stage)}
+              onMouseLeave={() => setHovered(null)}
+              onClick={() => onSelect?.(s.stage)}
+              className={`group flex min-h-[38px] w-full items-center gap-1.5 rounded-xl border px-2 py-1 text-left backdrop-blur-sm transition-all duration-150 sm:gap-2.5 sm:px-2.5 ${
+                onSelect ? 'cursor-pointer' : 'cursor-default'
+              } ${
+                isActive || isHovered
+                  ? 'border-[#C7D8FE] bg-white shadow-[0_5px_16px_rgba(35,86,216,0.08)]'
+                  : 'border-transparent bg-white/85 hover:border-[#DCE3EE] hover:bg-white'
+              } ${isDimmed ? 'opacity-40' : 'opacity-100'}`}
+            >
+              {/* 阶段序号与名称 */}
+              <div className="flex w-[68px] shrink-0 items-center gap-1 sm:w-[84px] sm:gap-1.5">
+                <span
+                  className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md font-mono text-[10px] font-bold text-white"
+                  style={{
+                    background: isEmpty
+                      ? '#CBD5E1'
+                      : `linear-gradient(135deg, ${from}, ${to})`,
+                    boxShadow: isEmpty ? 'none' : `0 2px 6px ${to}48`,
+                  }}
+                >
+                  {idx + 1}
+                </span>
+                <span
+                  className={`truncate text-[11.5px] font-semibold sm:text-xs ${
+                    isEmpty
+                      ? 'text-slate-400 group-hover:text-slate-600'
+                      : 'text-slate-800 group-hover:text-[#1D46B8]'
+                  }`}
+                >
+                  {s.stage}
+                </span>
+              </div>
+
+              {/* 发光渐进转化条 */}
+              <div className="relative h-5 min-w-[28px] flex-1 overflow-hidden rounded-lg bg-[#EDF2F7]/90">
+                {!isEmpty && (
+                  <motion.div
+                    initial={{ width: 0 }}
+                    animate={{ width: `${barPct}%` }}
+                    transition={{ duration: 0.54, delay: idx * 0.045, ease: [0.22, 1, 0.36, 1] }}
+                    className="h-full rounded-lg transition-shadow duration-150"
+                    style={{
+                      background: `linear-gradient(90deg, ${from} 0%, ${to} 100%)`,
+                      boxShadow:
+                        isHovered || isActive
+                          ? `0 0 12px ${to}66, inset 0 1px 0 rgba(255,255,255,0.28)`
+                          : `inset 0 1px 0 rgba(255,255,255,0.22)`,
+                    }}
+                  />
+                )}
+              </div>
+
+              {/* 统一右对齐等宽指标列（数量 + 金额） */}
               <span
-                className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md font-mono text-[10px] font-bold text-white shadow-sm"
-                style={{
-                  background: isEmpty
-                    ? '#CBD5E1'
-                    : `linear-gradient(135deg, ${from}, ${to})`,
-                }}
-              >
-                {idx + 1}
-              </span>
-              <span
-                className={`truncate text-[11.5px] font-semibold sm:text-xs ${
-                  isEmpty
-                    ? 'text-slate-400 group-hover:text-slate-600'
-                    : 'text-slate-800 group-hover:text-[#1D46B8]'
+                className={`w-[30px] shrink-0 whitespace-nowrap text-right text-[10.5px] font-semibold tabular-nums sm:w-[36px] sm:text-[11px] ${
+                  isEmpty ? 'text-slate-400' : 'text-slate-700'
                 }`}
               >
-                {s.stage}
+                {safeCount}个
               </span>
-            </div>
+              <span
+                className={`w-[54px] shrink-0 whitespace-nowrap text-right text-[11px] font-bold tabular-nums sm:w-[62px] sm:text-[11.5px] ${
+                  isEmpty ? 'text-slate-400 font-medium' : 'text-slate-900'
+                }`}
+              >
+                ¥{amtText}万
+              </span>
 
-            {/* 渐进转化条（纯视觉比例条，配合右侧对齐指标列实现全阶统一排布） */}
-            <div className="relative h-5 min-w-[28px] flex-1 overflow-hidden rounded-md bg-[#F1F5F9]">
-              {!isEmpty && (
-                <motion.div
-                  initial={{ width: 0 }}
-                  animate={{ width: `${barPct}%` }}
-                  transition={{ duration: 0.52, delay: idx * 0.045, ease: [0.22, 1, 0.36, 1] }}
-                  className="h-full rounded-md shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]"
-                  style={{ background: `linear-gradient(90deg, ${from} 0%, ${to} 100%)` }}
-                />
-              )}
-            </div>
-
-            {/* 统一右对齐等宽指标列（数量 + 金额） */}
-            <span
-              className={`w-[30px] shrink-0 whitespace-nowrap text-right text-[10.5px] font-semibold tabular-nums sm:w-[36px] sm:text-[11px] ${
-                isEmpty ? 'text-slate-400' : 'text-slate-700'
-              }`}
-            >
-              {safeCount}个
-            </span>
-            <span
-              className={`w-[54px] shrink-0 whitespace-nowrap text-right text-[11px] font-bold tabular-nums sm:w-[62px] sm:text-[11.5px] ${
-                isEmpty ? 'text-slate-400 font-medium' : 'text-slate-900'
-              }`}
-            >
-              ¥{amtText}万
-            </span>
-
-            {/* 右侧赢率权重徽标 */}
-            <span
-              className={`w-[38px] shrink-0 rounded-full py-0.5 text-center font-mono text-[10px] font-bold tabular-nums ring-1 ring-inset sm:w-[44px] sm:text-[10.5px] ${
-                s.winRate >= 90
-                  ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
-                  : s.winRate >= 60
-                  ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
-                  : 'bg-[#F8FAFC] text-slate-500 ring-[#E2E8F0]'
-              }`}
-            >
-              {s.winRate}%
-            </span>
-          </button>
-        );
-      })}
+              {/* 右侧赢率权重徽标 */}
+              <span
+                className={`w-[38px] shrink-0 rounded-full py-0.5 text-center font-mono text-[10px] font-bold tabular-nums ring-1 ring-inset sm:w-[44px] sm:text-[10.5px] ${
+                  s.winRate >= 90
+                    ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
+                    : s.winRate >= 60
+                    ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
+                    : 'bg-[#F8FAFC] text-slate-500 ring-[#E2E8F0]'
+                }`}
+              >
+                {s.winRate}%
+              </span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 };
@@ -563,16 +1045,16 @@ export interface TrackerItem {
   detail?: string;
 }
 
-const TRACKER_TONE: Record<TrackerItem['status'], string> = {
-  emerald: 'bg-[#0F8A5F]',
-  brand: 'bg-[#2356D8]',
-  amber: 'bg-[#D97706]',
-  rose: 'bg-[#DC2626]',
-  slate: 'bg-[#CBD5E1]',
+const TRACKER_HEX: Record<TrackerItem['status'], string> = {
+  emerald: '#0F8A5F',
+  brand: '#2356D8',
+  amber: '#D97706',
+  rose: '#DC2626',
+  slate: '#CBD5E1',
 };
 
 /**
- * Tremor 风格高密状态追踪条（用于 SLA 健康度 / 交付及时率 / 回款履约日历条）
+ * EvilCharts 2026 微光状态追踪条（柔和光学渐变胶囊 + 弹簧磨砂悬浮透视）
  */
 export const TrackerStrip: React.FC<{
   items: TrackerItem[];
@@ -583,25 +1065,51 @@ export const TrackerStrip: React.FC<{
 
   return (
     <div className={`relative ${className}`}>
-      {hovered && (
-        <div className="pointer-events-none absolute -top-9 right-0 z-20 flex max-w-full items-center gap-2 truncate rounded-lg border border-[#DCE3EE] bg-white/95 px-2.5 py-1 text-[11px] shadow-[0_6px_18px_rgba(15,23,42,0.1)] backdrop-blur-md">
-          <span className={`h-2 w-2 shrink-0 rounded-full ${TRACKER_TONE[hovered.status]}`} />
-          <span className="truncate font-semibold text-slate-800">{hovered.label}</span>
-          {hovered.detail && <span className="shrink-0 tabular-nums text-slate-500">{hovered.detail}</span>}
-        </div>
-      )}
-      <div className="flex w-full items-center gap-[3px]" style={{ height }}>
-        {items.map((it) => (
-          <div
-            key={it.id}
-            onMouseEnter={() => setHovered(it)}
-            onMouseLeave={() => setHovered(null)}
-            onClick={() => setHovered((prev) => (prev?.id === it.id ? null : it))}
-            className={`h-full flex-1 cursor-pointer rounded-[3px] transition-all duration-150 hover:scale-y-110 hover:brightness-110 ${TRACKER_TONE[it.status]} ${
-              hovered && hovered.id !== it.id ? 'opacity-50' : 'opacity-90'
-            }`}
-          />
-        ))}
+      <AnimatePresence>
+        {hovered && (
+          <motion.div
+            key={hovered.id}
+            initial={{ opacity: 0, y: 4, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 3, scale: 0.97 }}
+            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-none absolute -top-9 right-0 z-20 flex max-w-full items-center gap-2 truncate rounded-xl border border-[#DCE3EE] bg-white/95 px-2.5 py-1 text-[11px] shadow-[0_10px_24px_rgba(15,23,42,0.11)] backdrop-blur-md"
+          >
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{
+                backgroundColor: TRACKER_HEX[hovered.status],
+                boxShadow: `0 0 6px ${TRACKER_HEX[hovered.status]}80`,
+              }}
+            />
+            <span className="truncate font-semibold text-slate-800">{hovered.label}</span>
+            {hovered.detail && (
+              <span className="shrink-0 tabular-nums text-slate-500">{hovered.detail}</span>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <div className="flex w-full items-center gap-[3.5px]" style={{ height }}>
+        {items.map((it) => {
+          const hex = TRACKER_HEX[it.status];
+          const isHi = hovered?.id === it.id;
+          const isDim = hovered !== null && !isHi;
+          return (
+            <div
+              key={it.id}
+              onMouseEnter={() => setHovered(it)}
+              onMouseLeave={() => setHovered(null)}
+              onClick={() => setHovered((prev) => (prev?.id === it.id ? null : it))}
+              className={`h-full flex-1 cursor-pointer rounded-[4px] transition-all duration-150 ${
+                isHi ? 'scale-y-110' : ''
+              } ${isDim ? 'opacity-35' : 'opacity-95'}`}
+              style={{
+                background: `linear-gradient(180deg, ${hex}D4 0%, ${hex} 100%)`,
+                boxShadow: isHi ? `0 0 10px ${hex}70` : `0 1px 2px ${hex}24`,
+              }}
+            />
+          );
+        })}
       </div>
     </div>
   );
@@ -613,7 +1121,8 @@ export interface ScoreRadarItem {
 }
 
 /**
- * 2026 Retina 级居中五维评分雷达图（纯 SVG 精确坐标系，绝对居中零偏移、零裁切）
+ * EvilCharts 2026 点阵发光五维评分雷达图：
+ * - 极细点阵画布 + 发光多边形描边 + 悬停轴线光束高亮 + 顶点脉冲光环 + 磨砂差值浮标
  */
 export const ScoreRadar: React.FC<{
   items: ScoreRadarItem[];
@@ -650,28 +1159,54 @@ export const ScoreRadar: React.FC<{
   const benchRatio = Math.min(1, benchmark / max);
   const dataRatios = items.map((it) => Math.min(1, Math.max(0.08, it.score / max)));
   const hoveredItem = hoveredIdx !== null ? items[hoveredIdx] : null;
+  const hoveredDelta = hoveredItem ? Number((hoveredItem.score - benchmark).toFixed(2)) : 0;
 
   return (
-    <div className={`relative flex flex-col items-center ${className}`}>
-      {hoveredItem && (
-        <div className="pointer-events-none absolute right-2 top-0 z-20 flex items-center gap-2 rounded-lg border border-[#DCE3EE] bg-white/95 px-2.5 py-1 text-[11px] shadow-[0_6px_18px_rgba(15,23,42,0.1)] backdrop-blur-md">
-          <span className="h-2 w-2 rounded-full bg-[#2356D8]" />
-          <span className="font-semibold text-slate-800">{hoveredItem.label}</span>
-          <span className="font-bold tabular-nums text-[#2356D8]">{hoveredItem.score.toFixed(2)}</span>
-          <span className="text-[10px] text-slate-400">标杆 {benchmark}</span>
-        </div>
-      )}
+    <div
+      className={`relative flex flex-col items-center rounded-xl oa-chart-dot-grid-subtle px-2 py-1.5 ${className}`}
+    >
+      <AnimatePresence>
+        {hoveredItem && (
+          <motion.div
+            key={hoveredItem.label}
+            initial={{ opacity: 0, y: 4, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 3, scale: 0.97 }}
+            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-none absolute right-2 top-1.5 z-20 flex items-center gap-2 rounded-xl border border-[#DCE3EE] bg-white/95 px-2.5 py-1 text-[11px] shadow-[0_10px_24px_rgba(15,23,42,0.12)] backdrop-blur-md"
+          >
+            <span
+              className="h-2 w-2 rounded-full bg-[#2356D8]"
+              style={{ boxShadow: '0 0 6px rgba(35,86,216,0.75)' }}
+            />
+            <span className="font-semibold text-slate-800">{hoveredItem.label}</span>
+            <span className="font-bold tabular-nums text-[#2356D8]">
+              {hoveredItem.score.toFixed(2)}
+            </span>
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                hoveredDelta >= 0
+                  ? 'bg-emerald-50 text-[#0F8A5F]'
+                  : 'bg-amber-50 text-[#B45309]'
+              }`}
+            >
+              {hoveredDelta >= 0 ? '+' : ''}
+              {hoveredDelta.toFixed(2)}
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <svg
         viewBox="-14 0 368 226"
-        className="h-[212px] w-full max-w-[340px] sm:h-[222px]"
+        className="h-[212px] w-full max-w-[340px] overflow-visible sm:h-[222px]"
         role="img"
         aria-label="五维服务满意度雷达图"
       >
         <defs>
-          <radialGradient id={gradId} cx="50%" cy="50%" r="55%">
-            <stop offset="0%" stopColor="#2356D8" stopOpacity="0.28" />
-            <stop offset="100%" stopColor="#4C7CF3" stopOpacity="0.10" />
+          <radialGradient id={gradId} cx="50%" cy="50%" r="58%">
+            <stop offset="0%" stopColor="#2356D8" stopOpacity="0.32" />
+            <stop offset="100%" stopColor="#4C7CF3" stopOpacity="0.08" />
           </radialGradient>
         </defs>
 
@@ -680,16 +1215,29 @@ export const ScoreRadar: React.FC<{
           <polygon
             key={r}
             points={polyPoints(Array(n).fill(r))}
-            fill={ri % 2 === 0 ? 'rgba(35,86,216,0.03)' : 'rgba(248,250,252,0.85)'}
+            fill={ri % 2 === 0 ? 'rgba(255,255,255,0.72)' : 'rgba(248,250,252,0.82)'}
             stroke="#DCE3EE"
             strokeWidth="1"
             strokeDasharray={ri === 0 ? undefined : '2.5 2.5'}
           />
         ))}
 
-        {/* 辐射坐标轴 */}
+        {/* 精密刻度标尺（外圈刻度右移避让顶部顶点圆点） */}
+        {[0.5, 1].map((r) => (
+          <text
+            key={r}
+            x={cx + (r === 1 ? 11 : 6)}
+            y={cy - radius * r + (r === 1 ? 9 : 3)}
+            className="fill-slate-400/75 font-mono text-[8.5px] font-medium"
+          >
+            {(max * r).toFixed(r === 1 ? 0 : 1)}
+          </text>
+        ))}
+
+        {/* 辐射坐标轴（悬停轴线发光高亮） */}
         {items.map((it, i) => {
           const outer = pt(i, 1);
+          const isHovered = hoveredIdx === i;
           return (
             <line
               key={it.label}
@@ -697,8 +1245,10 @@ export const ScoreRadar: React.FC<{
               y1={cy}
               x2={outer.x}
               y2={outer.y}
-              stroke="#E2E8F0"
-              strokeWidth="1"
+              stroke={isHovered ? '#2356D8' : '#E2E8F0'}
+              strokeWidth={isHovered ? '1.7' : '1'}
+              strokeOpacity={isHovered ? 0.72 : 1}
+              style={{ transition: 'stroke 160ms ease, stroke-width 160ms ease' }}
             />
           );
         })}
@@ -712,12 +1262,15 @@ export const ScoreRadar: React.FC<{
           strokeDasharray="4 3"
         />
 
-        {/* 当前团队发光多边形 */}
+        {/* 当前团队光学发光多边形 */}
         <motion.polygon
           initial={{ opacity: 0, scale: 0.72 }}
           animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-          style={{ transformOrigin: `${cx}px ${cy}px` }}
+          transition={{ duration: 0.56, ease: [0.22, 1, 0.36, 1] }}
+          style={{
+            transformOrigin: `${cx}px ${cy}px`,
+            filter: 'drop-shadow(0 0 8px rgba(35, 86, 216, 0.36))',
+          }}
           points={polyPoints(dataRatios)}
           fill={`url(#${gradId})`}
           stroke="#2356D8"
@@ -725,7 +1278,7 @@ export const ScoreRadar: React.FC<{
           strokeLinejoin="round"
         />
 
-        {/* 交互式顶点圆点与精确不裁切维度标签 */}
+        {/* 交互式发光顶点与精确不裁切维度标签 */}
         {items.map((it, i) => {
           const p = pt(i, dataRatios[i]);
           const lbl = pt(i, 1.24);
@@ -741,16 +1294,20 @@ export const ScoreRadar: React.FC<{
               onMouseLeave={() => setHoveredIdx(null)}
               onClick={() => setHoveredIdx((prev) => (prev === i ? null : i))}
             >
+              <circle cx={p.x} cy={p.y} r="16" fill="transparent" />
               {isHovered && (
-                <circle cx={p.x} cy={p.y} r="8" fill="#2356D8" fillOpacity="0.16" />
+                <circle cx={p.x} cy={p.y} r="9.5" fill="#2356D8" fillOpacity="0.18" />
               )}
               <circle
                 cx={p.x}
                 cy={p.y}
-                r={isHovered ? 4.8 : 3.6}
+                r={isHovered ? 5 : 3.8}
                 fill="#2356D8"
                 stroke="#FFFFFF"
-                strokeWidth="1.6"
+                strokeWidth="1.7"
+                style={{
+                  filter: isHovered ? 'drop-shadow(0 0 6px rgba(35,86,216,0.75))' : 'none',
+                }}
               />
               <text
                 x={lbl.x}
@@ -770,7 +1327,10 @@ export const ScoreRadar: React.FC<{
       {/* 居中紧凑图例 */}
       <div className="flex items-center justify-center gap-4 text-[11px] text-slate-500">
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-[#2356D8]" />
+          <span
+            className="h-2 w-2 rounded-full bg-[#2356D8]"
+            style={{ boxShadow: '0 0 6px rgba(35,86,216,0.7)' }}
+          />
           技服团队实绩
         </span>
         <span className="inline-flex items-center gap-1.5">

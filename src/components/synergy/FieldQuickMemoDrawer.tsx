@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  CloudOff,
   Loader2,
   Mic,
   MicOff,
@@ -58,7 +59,21 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
   const [committing, setCommitting] = useState(false);
   const [draft, setDraft] = useState<FieldMemoDraft | null>(null);
   const [resultError, setResultError] = useState(false);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
   const recRef = useRef<SpeechRecognitionLike | null>(null);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     if (open) return;
@@ -227,6 +242,23 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
       }
     >
       <div className="space-y-4">
+        <AnimatePresence initial={false}>
+          {!isOnline && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.18 }}
+              className="overflow-hidden"
+            >
+              <div className="flex items-center gap-2 rounded-xl border border-[#FBC882] bg-gradient-to-r from-[#FFFDF5] to-[#FEF3C7]/60 px-3.5 py-2 text-xs font-medium text-[#9A3412]">
+                <CloudOff className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                <span>当前网络离线，点击一次提交将安全暂存本机，恢复联网后自动同步。</span>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* 轻量三步进度条 */}
         <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-xs">
           {[

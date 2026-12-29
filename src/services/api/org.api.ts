@@ -1,7 +1,12 @@
 import { API_MODE, request } from '@/services/http';
 import { INITIAL_ADMIN_ROLES } from '@/mock/adminData';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
-import type { DataScopeMode } from '@/types/oa';
+import type { DataScopeMode, OrgMode, OrgSharingPolicy, UserOrgPosting } from '@/types/oa';
+import {
+  DEFAULT_ORG_SHARING_POLICY,
+  getCachedOrgSharingPolicy,
+  setCachedOrgSharingPolicy,
+} from '@/utils/orgModeStore';
 
 /**
  * 组织架构、成员与角色管理双模 API（mock | remote）
@@ -12,6 +17,8 @@ export const ORG_API_ENDPOINTS = {
   deptById: (id: string) => `/admin/org/depts/${encodeURIComponent(id)}`,
   users: '/admin/org/users',
   userById: (id: string) => `/admin/org/users/${encodeURIComponent(id)}`,
+  userPostings: (id: string) => `/admin/org/users/${encodeURIComponent(id)}/postings`,
+  sharingPolicy: '/admin/org/sharing-policy',
   resetPassword: (id: string) => `/admin/org/users/${encodeURIComponent(id)}/reset-password`,
   handover: (id: string) => `/admin/org/users/${encodeURIComponent(id)}/handover`,
   roles: '/admin/org/roles',
@@ -22,6 +29,7 @@ export const ORG_API_ENDPOINTS = {
 export interface OrgDeptNode {
   id: string;
   parentId: string | null;
+  orgMode?: OrgMode;
   name: string;
   code: string;
   leaderId: string | null;
@@ -35,6 +43,7 @@ export interface OrgDeptNode {
 
 export interface UpsertOrgDeptPayload {
   parentId: string | null;
+  orgMode?: OrgMode;
   name: string;
   code?: string;
   leaderId?: string | null;
@@ -63,9 +72,13 @@ export interface OrgUserItem {
   status: OrgUserStatus;
   joinDate?: string;
   resignDate?: string;
+  orgMode?: OrgMode;
+  isConcurrentPosting?: boolean;
+  concurrentOrgModes?: OrgMode[];
 }
 
 export interface OrgUserQuery {
+  orgMode?: OrgMode;
   deptId?: string | null;
   includeSub?: boolean;
   status?: 'all' | 'active_group' | OrgUserStatus;
@@ -106,6 +119,7 @@ export interface UpdateOrgUserPayload {
   managerId?: string | null;
   status?: OrgUserStatus;
   resignDate?: string;
+  orgMode?: OrgMode;
 }
 
 export interface ResetPasswordResult {
@@ -305,11 +319,72 @@ export function normalizeDeptTree(raw: OrgDeptNode[]): OrgDeptNode[] {
 // ============================================================================
 
 const MOCK_STORAGE_KEY = 'zhonganoa_fe2_org_store_v1';
+const MOCK_POSTINGS_STORAGE_KEY = 'zhonganoa_dual_org_postings_v1';
 
 interface MockOrgState {
   depts: Omit<OrgDeptNode, 'children' | 'memberCount' | 'directMemberCount'>[];
   users: OrgUserItem[];
   roles: OrgRoleItem[];
+}
+
+const DISTRIBUTOR_SEED_DEPTS: MockOrgState['depts'] = [
+  { id: 'dist-root', parentId: null, orgMode: 'distributor', name: '总代业务总部', code: 'DIST_HQ', leaderId: 'u-admin', leaderName: '向望俊', sortOrder: 1, status: 'active' },
+  { id: 'dist-channel-mgmt', parentId: 'dist-root', orgMode: 'distributor', name: '总代渠道管理部', code: 'DIST_CHN_MGMT', leaderId: 'u-director', leaderName: '陈志远', sortOrder: 10, status: 'active' },
+  { id: 'dist-sales-1', parentId: 'dist-channel-mgmt', orgMode: 'distributor', name: '渠道销售一部（华南核心）', code: 'DIST_SALES_1', leaderId: 'u-sales', leaderName: '王海洋', sortOrder: 11, status: 'active' },
+  { id: 'dist-sales-2', parentId: 'dist-channel-mgmt', orgMode: 'distributor', name: '渠道销售二部（广佛莞）', code: 'DIST_SALES_2', leaderId: 'u4', leaderName: '刘思远', sortOrder: 12, status: 'active' },
+  { id: 'dist-sales-3', parentId: 'dist-channel-mgmt', orgMode: 'distributor', name: '渠道销售三部（深珠中）', code: 'DIST_SALES_3', leaderId: 'u-sales-lead', leaderName: '许嘉诚', sortOrder: 13, status: 'active' },
+  { id: 'dist-sales-4', parentId: 'dist-channel-mgmt', orgMode: 'distributor', name: '渠道销售四部（行业总代）', code: 'DIST_SALES_4', leaderId: 'u4', leaderName: '刘思远', sortOrder: 14, status: 'active' },
+  { id: 'dist-group-hh', parentId: 'dist-channel-mgmt', orgMode: 'distributor', name: '惠河组', code: 'DIST_GRP_HH', leaderId: 'u-sales-lead', leaderName: '许嘉诚', sortOrder: 15, status: 'active' },
+  { id: 'dist-group-yd', parentId: 'dist-channel-mgmt', orgMode: 'distributor', name: '粤东组', code: 'DIST_GRP_YD', leaderId: 'u-sales', leaderName: '王海洋', sortOrder: 16, status: 'active' },
+  { id: 'dist-presales', parentId: 'dist-root', orgMode: 'distributor', name: '总代渠道技术支持部', code: 'DIST_PRESALES', leaderId: 'u-presales', leaderName: '李嘉豪', sortOrder: 20, status: 'active' },
+  { id: 'dist-commerce', parentId: 'dist-root', orgMode: 'distributor', name: '总代商务与备货中心', code: 'DIST_COMMERCE', leaderId: 'u7', leaderName: '周明辉', sortOrder: 30, status: 'active' },
+  { id: 'dist-ops', parentId: 'dist-root', orgMode: 'distributor', name: '渠道赋能与运营部', code: 'DIST_OPS', leaderId: 'u-finance', leaderName: '孙晓梅', sortOrder: 40, status: 'active' },
+];
+
+const SEED_DUAL_ORG_POSTINGS: UserOrgPosting[] = [
+  { id: 'post-admin-dist', userId: 'u-admin', orgMode: 'distributor', deptId: 'dist-root', deptName: '总代业务总部', postTitle: '总经理', roleIds: ['r1'], roleName: '超级管理员', managerId: null, managerName: '', isDeptLead: true, dataScope: 'ALL', isPrimary: true, status: 'active' },
+  { id: 'post-admin-res', userId: 'u-admin', orgMode: 'reseller', deptId: 'org-exec', deptName: '总经办 / 战略运营中心', postTitle: '总经理', roleIds: ['r1'], roleName: '超级管理员', managerId: null, managerName: '', isDeptLead: true, dataScope: 'ALL', isPrimary: false, status: 'active' },
+  { id: 'post-dir-dist', userId: 'u-director', orgMode: 'distributor', deptId: 'dist-channel-mgmt', deptName: '总代渠道管理部', postTitle: '总代渠道总监', roleIds: ['r2', 'r3'], roleName: '销售总监', managerId: 'u-admin', managerName: '向望俊', isDeptLead: true, dataScope: 'DEPT_AND_SUB', isPrimary: false, status: 'active' },
+  { id: 'post-dir-res', userId: 'u-director', orgMode: 'reseller', deptId: 'org-sales1', deptName: '销售一部（政企与制造）', postTitle: '销售总监', roleIds: ['r2', 'r3'], roleName: '销售总监', managerId: 'u-admin', managerName: '向望俊', isDeptLead: true, dataScope: 'DEPT_AND_SUB', isPrimary: true, status: 'active' },
+  { id: 'post-sales-dist', userId: 'u-sales', orgMode: 'distributor', deptId: 'dist-sales-1', deptName: '渠道销售一部（华南核心）', postTitle: '华南核心渠道经理', roleIds: ['r4'], roleName: '销售组长', managerId: 'u-director', managerName: '陈志远', isDeptLead: true, dataScope: 'DEPT_AND_SUB', isPrimary: false, status: 'active' },
+  { id: 'post-sales-res', userId: 'u-sales', orgMode: 'reseller', deptId: 'org-sales1-gov', deptName: '政企大客户一组', postTitle: '高级客户经理', roleIds: ['r5'], roleName: '销售职员', managerId: 'u-director', managerName: '陈志远', isDeptLead: false, dataScope: 'SELF_ONLY', isPrimary: true, status: 'active' },
+  { id: 'post-sales-peer-res', userId: 'u-sales_peer', orgMode: 'reseller', deptId: 'org-sales1-mfg', deptName: '智能制造二组', postTitle: '客户经理', roleIds: ['r5'], roleName: '销售职员', managerId: 'u-director', managerName: '陈志远', isDeptLead: false, dataScope: 'SELF_ONLY', isPrimary: true, status: 'active' },
+  { id: 'post-pre-dist', userId: 'u-presales', orgMode: 'distributor', deptId: 'dist-presales', deptName: '总代渠道技术支持部', postTitle: '渠道方案总架构师', roleIds: ['r6'], roleName: '售前主管', managerId: 'u-admin', managerName: '向望俊', isDeptLead: true, dataScope: 'DEPT_AND_SUB', isPrimary: false, status: 'active' },
+  { id: 'post-pre-res', userId: 'u-presales', orgMode: 'reseller', deptId: 'org-presales', deptName: '技术售前与解决方案部', postTitle: '售前架构师', roleIds: ['r6'], roleName: '售前主管', managerId: 'u-admin', managerName: '向望俊', isDeptLead: true, dataScope: 'BUSINESS_RELATED', isPrimary: true, status: 'active' },
+  { id: 'post-fin-dist', userId: 'u-finance', orgMode: 'distributor', deptId: 'dist-ops', deptName: '渠道赋能与运营部', postTitle: '总代业财运营负责人', roleIds: ['r15'], roleName: '财务主管', managerId: 'u-admin', managerName: '向望俊', isDeptLead: true, dataScope: 'ALL', isPrimary: false, status: 'active' },
+  { id: 'post-fin-res', userId: 'u-finance', orgMode: 'reseller', deptId: 'org-finance', deptName: '财务与综合管理部', postTitle: '商务财务主管', roleIds: ['r15'], roleName: '财务主管', managerId: 'u-admin', managerName: '向望俊', isDeptLead: true, dataScope: 'ALL', isPrimary: true, status: 'active' },
+  { id: 'post-u4-dist', userId: 'u4', orgMode: 'distributor', deptId: 'dist-sales-2', deptName: '渠道销售二部（广佛莞）', postTitle: '广佛莞渠道总监', roleIds: ['r3'], roleName: '销售主管', managerId: 'u-director', managerName: '陈志远', isDeptLead: true, dataScope: 'DEPT_AND_SUB', isPrimary: false, status: 'active' },
+  { id: 'post-u4-res', userId: 'u4', orgMode: 'reseller', deptId: 'org-sales2', deptName: '销售二部（金融与大客户）', postTitle: '金融大客户总监', roleIds: ['r3'], roleName: '销售主管', managerId: 'u-admin', managerName: '向望俊', isDeptLead: true, dataScope: 'DEPT_AND_SUB', isPrimary: true, status: 'active' },
+  { id: 'post-slead-dist', userId: 'u-sales-lead', orgMode: 'distributor', deptId: 'dist-sales-3', deptName: '渠道销售三部（深珠中）', postTitle: '深珠中及惠河组主管', roleIds: ['r4'], roleName: '销售组长', managerId: 'u-director', managerName: '陈志远', isDeptLead: true, dataScope: 'DEPT_AND_SUB', isPrimary: false, status: 'active' },
+  { id: 'post-slead-res', userId: 'u-sales-lead', orgMode: 'reseller', deptId: 'org-sales1-gov', deptName: '政企大客户一组', postTitle: '政企销售组长', roleIds: ['r4'], roleName: '销售组长', managerId: 'u-director', managerName: '陈志远', isDeptLead: true, dataScope: 'DEPT_AND_SUB', isPrimary: true, status: 'active' },
+  { id: 'post-u7-dist', userId: 'u7', orgMode: 'distributor', deptId: 'dist-commerce', deptName: '总代商务与备货中心', postTitle: '总代备货商务主管', roleIds: ['r9'], roleName: '商务主管', managerId: 'u-admin', managerName: '向望俊', isDeptLead: true, dataScope: 'DEPT_AND_SUB', isPrimary: false, status: 'active' },
+  { id: 'post-u6-dist', userId: 'u6', orgMode: 'distributor', deptId: 'dist-presales', deptName: '总代渠道技术支持部', postTitle: '渠道售前方案顾问', roleIds: ['r8'], roleName: '售前工程师', managerId: 'u-presales', managerName: '李嘉豪', isDeptLead: false, dataScope: 'BUSINESS_RELATED', isPrimary: false, status: 'active' },
+  { id: 'post-u9-dist', userId: 'u9', orgMode: 'distributor', deptId: 'dist-commerce', deptName: '总代商务与备货中心', postTitle: '原厂备货采购专员', roleIds: ['r11'], roleName: '采购专员', managerId: 'u7', managerName: '周明辉', isDeptLead: false, dataScope: 'BUSINESS_RELATED', isPrimary: false, status: 'active' },
+  { id: 'post-yd-dist', userId: 'u-presales-lead', orgMode: 'distributor', deptId: 'dist-group-yd', deptName: '粤东组', postTitle: '粤东渠道拓展顾问', roleIds: ['r7'], roleName: '售前组长', managerId: 'u-sales', managerName: '王海洋', isDeptLead: false, dataScope: 'DEPT_AND_SUB', isPrimary: false, status: 'active' },
+  { id: 'post-hh-dist', userId: 'u-delivery-lead', orgMode: 'distributor', deptId: 'dist-group-hh', deptName: '惠河组', postTitle: '惠河渠道交付支持', roleIds: ['r13'], roleName: '售后组长', managerId: 'u-sales-lead', managerName: '许嘉诚', isDeptLead: false, dataScope: 'DEPT_AND_SUB', isPrimary: false, status: 'active' },
+  { id: 'post-s4-dist', userId: 'u10', orgMode: 'distributor', deptId: 'dist-sales-4', deptName: '渠道销售四部（行业总代）', postTitle: '行业总代交付负责人', roleIds: ['r12'], roleName: '交付主管', managerId: 'u4', managerName: '刘思远', isDeptLead: false, dataScope: 'DEPT_AND_SUB', isPrimary: false, status: 'active' },
+];
+
+function loadMockPostings(): UserOrgPosting[] {
+  try {
+    const raw = window.localStorage.getItem(MOCK_POSTINGS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as UserOrgPosting[];
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  saveMockPostings(SEED_DUAL_ORG_POSTINGS);
+  return SEED_DUAL_ORG_POSTINGS.map((p) => ({ ...p }));
+}
+
+function saveMockPostings(list: UserOrgPosting[]) {
+  try {
+    window.localStorage.setItem(MOCK_POSTINGS_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
 }
 
 function mapLegacyScopeToMode(scopeText: string): DataScopeMode {
@@ -356,7 +431,8 @@ function buildSeedMockState(): MockOrgState {
     { id: 'org-delivery', parentId: 'org-root', name: '交付工程与售后服务中心', code: 'DEPT_DELIVERY', leaderId: 'u10', leaderName: '赵建国', sortOrder: 60, status: 'active' },
     { id: 'org-delivery-msp', parentId: 'org-delivery', name: '400 与 MSP 运维组', code: 'TEAM_MSP', leaderId: 'u11', leaderName: '何志伟', sortOrder: 61, status: 'active' },
     { id: 'org-finance', parentId: 'org-root', name: '财务与综合管理部', code: 'DEPT_FINANCE', leaderId: 'u-finance', leaderName: '孙晓梅', sortOrder: 70, status: 'active' },
-    { id: 'org-rd', parentId: 'org-root', name: '数字化与软件研发部', code: 'DEPT_RD', leaderId: 'u-rd1', leaderName: '唐文亭', sortOrder: 80, status: 'active' },
+    { id: 'org-rd', parentId: 'org-root', orgMode: 'reseller', name: '数字化与软件研发部', code: 'DEPT_RD', leaderId: 'u-rd1', leaderName: '唐文亭', sortOrder: 80, status: 'active' },
+    ...DISTRIBUTOR_SEED_DEPTS,
   ];
 
   const deptByName = new Map(depts.map((d) => [d.name, d]));
@@ -594,7 +670,22 @@ function loadMockState(): MockOrgState {
     if (raw) {
       const parsed = JSON.parse(raw) as MockOrgState;
       if (Array.isArray(parsed.depts) && Array.isArray(parsed.users) && Array.isArray(parsed.roles)) {
-        return parsed;
+        let mutated = false;
+        const normalizedDepts = parsed.depts.map((d) => {
+          if (!d.orgMode) {
+            mutated = true;
+            return { ...d, orgMode: (d.id.startsWith('dist-') ? 'distributor' : 'reseller') as OrgMode };
+          }
+          return d;
+        });
+        const hasDistributorDepts = normalizedDepts.some((d) => d.orgMode === 'distributor');
+        if (!hasDistributorDepts) {
+          mutated = true;
+          normalizedDepts.push(...DISTRIBUTOR_SEED_DEPTS);
+        }
+        const nextState = { ...parsed, depts: normalizedDepts };
+        if (mutated) saveMockState(nextState);
+        return nextState;
       }
     }
   } catch {
@@ -613,21 +704,42 @@ function saveMockState(state: MockOrgState) {
   }
 }
 
-function buildComputedMockDeptTree(state: MockOrgState): OrgDeptNode[] {
-  const directCountMap = new Map<string, number>();
+function buildComputedMockDeptTree(state: MockOrgState, orgMode?: OrgMode): OrgDeptNode[] {
+  const targetMode: OrgMode = orgMode || 'reseller';
+  const filteredDepts = state.depts.filter(
+    (d) => (d.orgMode || (d.id.startsWith('dist-') ? 'distributor' : 'reseller')) === targetMode
+  );
+  const deptIds = new Set(filteredDepts.map((d) => d.id));
+  const postings = loadMockPostings().filter((p) => p.status === 'active' && p.orgMode === targetMode);
+
+  const directUserSets = new Map<string, Set<string>>();
+  const addMember = (deptId: string, userId: string) => {
+    if (!deptIds.has(deptId)) return;
+    if (!directUserSets.has(deptId)) directUserSets.set(deptId, new Set());
+    directUserSets.get(deptId)!.add(userId);
+  };
+
   for (const user of state.users) {
     if (user.status === 'resigned') continue;
-    directCountMap.set(user.deptId, (directCountMap.get(user.deptId) || 0) + 1);
+    if (deptIds.has(user.deptId)) addMember(user.deptId, user.id);
+  }
+  for (const post of postings) {
+    const u = state.users.find((item) => item.id === post.userId);
+    if (u && u.status !== 'resigned') addMember(post.deptId, u.id);
   }
 
   const userNameMap = new Map(state.users.map((u) => [u.id, u.name]));
 
-  const nodes: OrgDeptNode[] = state.depts.map((d) => ({
-    ...d,
-    leaderName: d.leaderId ? userNameMap.get(d.leaderId) || d.leaderName : '',
-    directMemberCount: directCountMap.get(d.id) || 0,
-    memberCount: directCountMap.get(d.id) || 0,
-  }));
+  const nodes: OrgDeptNode[] = filteredDepts.map((d) => {
+    const directCount = directUserSets.get(d.id)?.size || 0;
+    return {
+      ...d,
+      orgMode: targetMode,
+      leaderName: d.leaderId ? userNameMap.get(d.leaderId) || d.leaderName : '',
+      directMemberCount: directCount,
+      memberCount: directCount,
+    };
+  });
 
   const tree = normalizeDeptTree(nodes);
 
@@ -688,13 +800,14 @@ function syncRoleDerivedFields(state: MockOrgState): MockOrgState {
 // 1. 树形部门 CRUD API
 // ============================================================================
 
-export async function listOrgDepts(): Promise<OrgDeptNode[]> {
+export async function listOrgDepts(orgMode?: OrgMode): Promise<OrgDeptNode[]> {
   if (API_MODE === 'remote') {
-    const res = await request<OrgDeptNode[]>(ORG_API_ENDPOINTS.depts, { method: 'GET' });
+    const qs = orgMode ? `?orgMode=${encodeURIComponent(orgMode)}` : '';
+    const res = await request<OrgDeptNode[]>(`${ORG_API_ENDPOINTS.depts}${qs}`, { method: 'GET' });
     return normalizeDeptTree(res.data || []);
   }
   const state = loadMockState();
-  return buildComputedMockDeptTree(state);
+  return buildComputedMockDeptTree(state, orgMode);
 }
 
 export async function createOrgDept(payload: UpsertOrgDeptPayload): Promise<OrgDeptNode> {
@@ -707,12 +820,21 @@ export async function createOrgDept(payload: UpsertOrgDeptPayload): Promise<OrgD
   }
 
   const state = loadMockState();
-  const siblings = state.depts.filter((d) => (d.parentId || null) === (payload.parentId || null));
+  const resolvedMode: OrgMode =
+    payload.orgMode ||
+    state.depts.find((d) => d.id === payload.parentId)?.orgMode ||
+    'reseller';
+  const siblings = state.depts.filter(
+    (d) =>
+      (d.parentId || null) === (payload.parentId || null) &&
+      (d.orgMode || 'reseller') === resolvedMode
+  );
   const maxSort = siblings.reduce((max, item) => Math.max(max, item.sortOrder), 0);
   const leader = payload.leaderId ? state.users.find((u) => u.id === payload.leaderId) : undefined;
   const newDept: MockOrgState['depts'][number] = {
-    id: `dept-${Date.now()}`,
+    id: `${resolvedMode === 'distributor' ? 'dist' : 'dept'}-${Date.now()}`,
     parentId: payload.parentId || null,
+    orgMode: resolvedMode,
     name: payload.name.trim(),
     code:
       payload.code?.trim().toUpperCase() ||
@@ -746,9 +868,12 @@ export async function updateOrgDept(
   }
 
   const state = loadMockState();
-  const tree = buildComputedMockDeptTree(state);
   const idx = state.depts.findIndex((d) => d.id === id);
   if (idx === -1) throw new Error('部门不存在');
+
+  const current = state.depts[idx];
+  const deptMode: OrgMode = payload.orgMode || current.orgMode || (current.id.startsWith('dist-') ? 'distributor' : 'reseller');
+  const tree = buildComputedMockDeptTree(state, deptMode);
 
   if (payload.parentId !== undefined && payload.parentId !== null) {
     const descendants = collectDescendantDeptIds(tree, id);
@@ -757,12 +882,12 @@ export async function updateOrgDept(
     }
   }
 
-  const current = state.depts[idx];
   const nextLeaderId = payload.leaderId !== undefined ? payload.leaderId : current.leaderId;
   const leaderUser = nextLeaderId ? state.users.find((u) => u.id === nextLeaderId) : undefined;
 
   const updated = {
     ...current,
+    orgMode: deptMode,
     parentId: payload.parentId !== undefined ? payload.parentId : current.parentId,
     name: payload.name !== undefined ? payload.name.trim() : current.name,
     code: payload.code !== undefined ? payload.code.trim().toUpperCase() : current.code,
@@ -776,7 +901,7 @@ export async function updateOrgDept(
   const synced = syncRoleDerivedFields(state);
   saveMockState(synced);
 
-  const rebuilt = buildComputedMockDeptTree(synced);
+  const rebuilt = buildComputedMockDeptTree(synced, deptMode);
   return findDeptById(rebuilt, id) || { ...updated, memberCount: 0, directMemberCount: 0 };
 }
 
@@ -791,9 +916,13 @@ export async function deleteOrgDept(id: string): Promise<void> {
   if (hasChild) {
     throw new Error('请先删除或移出下级部门');
   }
+  const activeUserIds = new Set(state.users.filter((u) => u.status !== 'resigned').map((u) => u.id));
   const hasMembers = state.users.some((u) => u.deptId === id && u.status !== 'resigned');
-  if (hasMembers) {
-    throw new Error('该部门下仍有在职成员，请先调岗后再删除');
+  const hasPostedMembers = loadMockPostings().some(
+    (p) => p.deptId === id && p.status === 'active' && activeUserIds.has(p.userId)
+  );
+  if (hasMembers || hasPostedMembers) {
+    throw new Error('该部门下仍有在职或兼岗成员，请先调岗后再删除');
   }
 
   state.depts = state.depts.filter((d) => d.id !== id);
@@ -803,9 +932,10 @@ export async function deleteOrgDept(id: string): Promise<void> {
 export async function reorderOrgDept(
   dragId: string,
   targetId: string,
-  position: 'inside' | 'before' | 'after'
+  position: 'inside' | 'before' | 'after',
+  orgMode?: OrgMode
 ): Promise<OrgDeptNode[]> {
-  const currentTree = await listOrgDepts();
+  const currentTree = await listOrgDepts(orgMode);
   const targetNode = findDeptById(currentTree, targetId);
   if (!targetNode) return currentTree;
 
@@ -832,7 +962,7 @@ export async function reorderOrgDept(
     }
 
     await updateOrgDept(dragId, { parentId: nextParentId, sortOrder });
-    return listOrgDepts();
+    return listOrgDepts(orgMode);
   }
 
   const state = loadMockState();
@@ -841,8 +971,13 @@ export async function reorderOrgDept(
 
   dragEntry.parentId = nextParentId;
 
+  const effectiveMode: OrgMode =
+    orgMode || dragEntry.orgMode || (dragEntry.id.startsWith('dist-') ? 'distributor' : 'reseller');
   const siblings = state.depts
-    .filter((d) => (d.parentId || null) === (nextParentId || null) && d.id !== dragId)
+    .filter((d) => {
+      const dMode: OrgMode = d.orgMode || (d.id.startsWith('dist-') ? 'distributor' : 'reseller');
+      return dMode === effectiveMode && (d.parentId || null) === (nextParentId || null) && d.id !== dragId;
+    })
     .sort((a, b) => a.sortOrder - b.sortOrder);
 
   if (position === 'inside') {
@@ -859,14 +994,15 @@ export async function reorderOrgDept(
 
   const synced = syncRoleDerivedFields(state);
   saveMockState(synced);
-  return buildComputedMockDeptTree(synced);
+  return buildComputedMockDeptTree(synced, orgMode || dragEntry.orgMode);
 }
 
 export async function moveOrgDeptOrder(
   deptId: string,
-  direction: 'up' | 'down'
+  direction: 'up' | 'down',
+  orgMode?: OrgMode
 ): Promise<OrgDeptNode[]> {
-  const tree = await listOrgDepts();
+  const tree = await listOrgDepts(orgMode);
   const flat = flattenDeptTree(tree);
   const current = flat.find((d) => d.id === deptId);
   if (!current) return tree;
@@ -881,7 +1017,7 @@ export async function moveOrgDeptOrder(
     return tree;
   }
 
-  return reorderOrgDept(deptId, siblings[swapIdx].id, direction === 'up' ? 'before' : 'after');
+  return reorderOrgDept(deptId, siblings[swapIdx].id, direction === 'up' ? 'before' : 'after', orgMode);
 }
 
 // ============================================================================
@@ -962,6 +1098,7 @@ function normalizeOrgRole(raw: Partial<OrgRoleItem> & Record<string, unknown>): 
 export async function listOrgUsers(query: OrgUserQuery = {}): Promise<OrgUserListResult> {
   if (API_MODE === 'remote') {
     const params = new URLSearchParams();
+    if (query.orgMode) params.set('orgMode', query.orgMode);
     if (query.deptId) params.set('deptId', query.deptId);
     if (query.includeSub !== undefined) params.set('includeSub', String(query.includeSub));
     if (query.status && query.status !== 'all') params.set('status', query.status);
@@ -997,8 +1134,68 @@ export async function listOrgUsers(query: OrgUserQuery = {}): Promise<OrgUserLis
   }
 
   const state = syncRoleDerivedFields(loadMockState());
-  const tree = buildComputedMockDeptTree(state);
-  const allUsers = state.users;
+  const postings = loadMockPostings().filter((p) => p.status === 'active');
+  const postingsByUser = new Map<string, UserOrgPosting[]>();
+  postings.forEach((p) => {
+    const arr = postingsByUser.get(p.userId) || [];
+    arr.push(p);
+    postingsByUser.set(p.userId, arr);
+  });
+
+  const deptModeMap = new Map<string, OrgMode>();
+  state.depts.forEach((d) => {
+    deptModeMap.set(d.id, d.orgMode || (d.id.startsWith('dist-') ? 'distributor' : 'reseller'));
+  });
+  const roleMap = new Map(state.roles.map((r) => [r.id, r]));
+
+  let allUsers: OrgUserItem[];
+  if (query.orgMode) {
+    const targetMode = query.orgMode;
+    allUsers = [];
+    for (const u of state.users) {
+      const uPostings = postingsByUser.get(u.id) || [];
+      const modes = new Set<OrgMode>([deptModeMap.get(u.deptId) || 'reseller']);
+      uPostings.forEach((p) => modes.add(p.orgMode));
+      const matchedPosting = uPostings.find((p) => p.orgMode === targetMode);
+      const primaryMode = deptModeMap.get(u.deptId) || 'reseller';
+
+      if (matchedPosting) {
+        const pRoleIds = matchedPosting.roleIds.length ? matchedPosting.roleIds : u.roleIds;
+        const pRoleNames = pRoleIds.map((rid) => roleMap.get(rid)?.name || matchedPosting.roleName).filter(Boolean);
+        allUsers.push({
+          ...u,
+          deptId: matchedPosting.deptId,
+          deptName: matchedPosting.deptName,
+          title: matchedPosting.postTitle || u.title,
+          roleIds: pRoleIds,
+          roleNames: pRoleNames.length ? pRoleNames : [matchedPosting.roleName || u.primaryRole],
+          primaryRole: pRoleNames[0] || matchedPosting.roleName || u.primaryRole,
+          managerId: matchedPosting.managerId !== undefined ? matchedPosting.managerId : u.managerId,
+          managerName: matchedPosting.managerName ?? u.managerName,
+          dataScope: matchedPosting.dataScope || u.dataScope,
+          orgMode: targetMode,
+          isConcurrentPosting: !matchedPosting.isPrimary && modes.size > 1,
+          concurrentOrgModes: Array.from(modes),
+        });
+      } else if (primaryMode === targetMode) {
+        allUsers.push({
+          ...u,
+          orgMode: targetMode,
+          isConcurrentPosting: false,
+          concurrentOrgModes: Array.from(modes),
+        });
+      }
+    }
+  } else {
+    allUsers = state.users.map((u) => {
+      const uPostings = postingsByUser.get(u.id) || [];
+      const modes = new Set<OrgMode>([deptModeMap.get(u.deptId) || 'reseller']);
+      uPostings.forEach((p) => modes.add(p.orgMode));
+      return { ...u, concurrentOrgModes: Array.from(modes) };
+    });
+  }
+
+  const tree = buildComputedMockDeptTree(state, query.orgMode);
 
   const activeCount = allUsers.filter((u) => u.status === 'active').length;
   const disabledCount = allUsers.filter((u) => u.status === 'disabled').length;
@@ -1153,6 +1350,40 @@ export async function updateOrgUser(
 
   const synced = syncRoleDerivedFields(state);
   saveMockState(synced);
+
+  // 若该成员存在双组织兼岗记录，同步更新对应组织架构下的部门/角色/职位，避免列表刷新回弹
+  const targetOrgMode: OrgMode | undefined =
+    payload.orgMode ||
+    (payload.deptId
+      ? nextDept?.orgMode || (payload.deptId.startsWith('dist-') ? 'distributor' : 'reseller')
+      : undefined);
+  const allPostings = loadMockPostings();
+  let postingsMutated = false;
+  const updatedPostings = allPostings.map((p) => {
+    if (p.userId !== id || p.status !== 'active') return p;
+    const matchesTarget = targetOrgMode ? p.orgMode === targetOrgMode : p.isPrimary;
+    if (!matchesTarget) return p;
+    postingsMutated = true;
+    const pRoleIds = payload.roleIds !== undefined ? nextRoleIds : p.roleIds;
+    const pPrimaryRole = state.roles.find((r) => r.id === pRoleIds[0]);
+    const pDeptId = payload.deptId !== undefined ? nextDeptId : p.deptId;
+    const pDept = state.depts.find((d) => d.id === pDeptId);
+    return {
+      ...p,
+      deptId: pDeptId,
+      deptName: pDept?.name || p.deptName,
+      postTitle: payload.title !== undefined ? payload.title.trim() : p.postTitle,
+      roleIds: pRoleIds,
+      roleName: pPrimaryRole?.name || p.roleName,
+      managerId: payload.managerId !== undefined ? nextManagerId ?? null : p.managerId,
+      managerName: payload.managerId !== undefined ? nextManager?.name ?? '' : p.managerName,
+      dataScope: pPrimaryRole?.dataScope || p.dataScope,
+    };
+  });
+  if (postingsMutated) {
+    saveMockPostings(updatedPostings);
+  }
+
   return synced.users[idx];
 }
 
@@ -1375,4 +1606,124 @@ export async function assignOrgRoleMembers(
   const synced = syncRoleDerivedFields(state);
   saveMockState(synced);
   return synced.roles[roleIdx];
+}
+
+// ============================================================================
+// 4. 双组织共享策略与跨组织兼岗任职 API（D01）
+// ============================================================================
+
+export async function getOrgSharingPolicy(): Promise<OrgSharingPolicy> {
+  if (API_MODE === 'remote') {
+    const res = await request<Partial<OrgSharingPolicy>>(ORG_API_ENDPOINTS.sharingPolicy, {
+      method: 'GET',
+    });
+    const merged: OrgSharingPolicy = {
+      ...DEFAULT_ORG_SHARING_POLICY,
+      ...(res.data || {}),
+    };
+    setCachedOrgSharingPolicy(merged);
+    return merged;
+  }
+  return getCachedOrgSharingPolicy();
+}
+
+export async function updateOrgSharingPolicy(
+  patch: Partial<OrgSharingPolicy>
+): Promise<OrgSharingPolicy> {
+  if (API_MODE === 'remote') {
+    const res = await request<OrgSharingPolicy>(ORG_API_ENDPOINTS.sharingPolicy, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    });
+    const merged: OrgSharingPolicy = { ...DEFAULT_ORG_SHARING_POLICY, ...(res.data || {}) };
+    setCachedOrgSharingPolicy(merged);
+    return merged;
+  }
+  const current = getCachedOrgSharingPolicy();
+  const next: OrgSharingPolicy = {
+    ...current,
+    ...patch,
+    updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+  };
+  setCachedOrgSharingPolicy(next);
+  return next;
+}
+
+export function getUserPostingsSync(userId: string): UserOrgPosting[] {
+  const postings = loadMockPostings().filter((p) => p.userId === userId && p.status === 'active');
+  if (postings.length > 0) return postings;
+
+  const state = loadMockState();
+  const user = state.users.find((u) => u.id === userId);
+  if (!user) return [];
+  const dept = state.depts.find((d) => d.id === user.deptId);
+  const mode: OrgMode = dept?.orgMode || (user.deptId.startsWith('dist-') ? 'distributor' : 'reseller');
+  return [
+    {
+      id: `post:${user.id}:${mode}`,
+      userId: user.id,
+      orgMode: mode,
+      deptId: user.deptId,
+      deptName: user.deptName,
+      postTitle: user.title,
+      roleIds: user.roleIds,
+      roleName: user.primaryRole,
+      managerId: user.managerId,
+      managerName: user.managerName,
+      isDeptLead: dept?.leaderId === user.id,
+      dataScope: user.dataScope,
+      isPrimary: true,
+      status: 'active',
+    },
+  ];
+}
+
+export async function listUserPostings(userId: string): Promise<UserOrgPosting[]> {
+  if (API_MODE === 'remote') {
+    const res = await request<UserOrgPosting[]>(ORG_API_ENDPOINTS.userPostings(userId), {
+      method: 'GET',
+    });
+    return Array.isArray(res.data) ? res.data : [];
+  }
+  return getUserPostingsSync(userId);
+}
+
+export async function saveUserPostings(
+  userId: string,
+  postings: Array<Omit<UserOrgPosting, 'id' | 'userId'> & { id?: string }>
+): Promise<UserOrgPosting[]> {
+  if (API_MODE === 'remote') {
+    const res = await request<UserOrgPosting[]>(ORG_API_ENDPOINTS.userPostings(userId), {
+      method: 'PUT',
+      body: JSON.stringify({ postings }),
+    });
+    return Array.isArray(res.data) ? res.data : [];
+  }
+
+  const state = loadMockState();
+  const deptMap = new Map(state.depts.map((d) => [d.id, d]));
+  const roleMap = new Map(state.roles.map((r) => [r.id, r]));
+  const userMap = new Map(state.users.map((u) => [u.id, u]));
+
+  const normalized: UserOrgPosting[] = postings.map((p, idx) => {
+    const dept = deptMap.get(p.deptId);
+    const roleName =
+      p.roleName ||
+      p.roleIds.map((rid) => roleMap.get(rid)?.name).filter(Boolean)[0] ||
+      '普通成员';
+    const mgrName = p.managerId ? userMap.get(p.managerId)?.name || p.managerName || '' : '';
+    return {
+      ...p,
+      id: p.id || `post:${userId}:${p.orgMode}:${idx + 1}`,
+      userId,
+      deptName: dept?.name || p.deptName || '',
+      roleName,
+      managerName: mgrName,
+      status: p.status || 'active',
+    };
+  });
+
+  const existing = loadMockPostings().filter((p) => p.userId !== userId);
+  saveMockPostings([...existing, ...normalized]);
+  return normalized;
 }

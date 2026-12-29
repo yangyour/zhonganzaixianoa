@@ -1,5 +1,5 @@
-import { PriceVoucherInput } from '@/components/crm/PriceVoucher';
-import { QuoteTerms, initialQuoteTerms } from '@/components/crm/QuoteTerms';
+import { PriceApprovalCreateModal } from '@/components/crm/PriceApprovalCreateModal';
+import { initialQuoteTerms } from '@/components/crm/QuoteTerms';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -7,7 +7,6 @@ import {
   AlertTriangle,
   ArrowRight,
   Banknote,
-  Calculator,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -15,7 +14,6 @@ import {
   Plus,
   Send,
   ShieldCheck,
-  Trash2,
   TrendingUp,
   Wallet,
   XCircle,
@@ -163,20 +161,6 @@ const HUB_CONFIG: Record<
   },
 };
 
-const PRICE_BRAND_OPTIONS = [
-  '深信服',
-  '华为',
-  'IP-guard',
-  '腾讯云',
-  '阿里云',
-  '长亭',
-  '天融信',
-  '安恒',
-  '华三',
-  '思科',
-  '文亭',
-];
-
 function buildInitialPriceItems(project?: ProjectRecord | null): EquipmentLineItem[] {
   const remote = API_MODE === 'remote';
   if (project?.items && project.items.length > 0) {
@@ -188,6 +172,7 @@ function buildInitialPriceItems(project?: ProjectRecord | null): EquipmentLineIt
       return {
         ...it,
         id: it.id || `pa-item-${Date.now()}-${idx}`,
+        model: it.model && it.model !== it.productName ? it.model : '',
         qty: Math.max(1, Math.round(Number(it.qty) || 1)),
         listPrice: list,
         unitPrice: unit,
@@ -204,7 +189,7 @@ function buildInitialPriceItems(project?: ProjectRecord | null): EquipmentLineIt
         brand: pl.brand || project.brand || '深信服',
         productName: pl.productLine || '网络安全产品',
         invoiceName: pl.productLine || '信息安全产品',
-        model: pl.productLine || '标准配置',
+        model: '',
         spec: pl.salesScene || '标准配置',
         unit: '套',
         qty: 1,
@@ -225,7 +210,7 @@ function buildInitialPriceItems(project?: ProjectRecord | null): EquipmentLineIt
       brand,
       productName: `${brand}安全方案`,
       invoiceName: '信息安全设备',
-      model: '标准配置',
+      model: '',
       spec: '标准配置',
       unit: '套',
       qty: 1,
@@ -2456,547 +2441,53 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
       </Drawer>
       {/* 发起价格审批弹窗（直连 POST /api/v1/sales/price-approvals） */}
       {hub === 'priceApproval' && (
-        <Modal
+        <PriceApprovalCreateModal
           open={priceCreateOpen}
-          onClose={() => {
-            if (!priceCreateSubmitting) setPriceCreateOpen(false);
-          }}
-          title="发起价格审批"
-          icon={<Calculator className="h-4 w-4" />}
-          tone="brand"
-          maxWidthClass="max-w-4xl"
-          footerLeft={
-            <div className="flex w-full flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] tabular-nums sm:w-auto sm:gap-x-3 sm:text-xs">
-              <span className="text-slate-500">
-                含税总额 <strong className="text-slate-900">¥{priceCreatePreview.salesAmount.toLocaleString('zh-CN')}</strong>
-              </span>
-              {missingCost ? <span className="font-medium text-[#B45309]">采购单价待填写</span> : <>
-              <span className="text-slate-500">
-                净毛利{' '}
-                <strong
-                  className={
-                    priceCreatePreview.grossProfitAmount < 0 ? 'text-[#DC2626]' : 'text-[#0F8A5F]'
-                  }
-                >
-                  ¥{priceCreatePreview.grossProfitAmount.toLocaleString('zh-CN')}
-                </strong>
-              </span>
-              <span
-                className={`rounded-full px-2 py-0.5 font-bold ${
-                  API_MODE === 'remote' ? 'bg-[#EEF3FF] text-[#2356D8]' : priceCreatePreview.isHealthy
-                    ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
-                    : 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
-                }`}
-              >
-                预估毛利率 {priceCreatePreview.grossMarginRate.toFixed(1)}%
-                {API_MODE !== 'remote' && !priceCreatePreview.isHealthy ? `（低于 ${DEFAULT_MARGIN_REDLINE}% 红线）` : ''}
-              </span>
-              </>}
-            </div>
+          onClose={() => setPriceCreateOpen(false)}
+          onSubmit={() => void handleSubmitPriceApproval()}
+          submitting={priceCreateSubmitting}
+          submitError={priceCreateError}
+          projectOptions={priceProjectOptions}
+          selectedProjectId={priceProjectId}
+          onSelectProject={handleSelectPriceProject}
+          project={selectedPriceProject}
+          items={priceItems}
+          onUpdateItem={handleUpdatePriceItem}
+          onAddItem={handleAddPriceItem}
+          onRemoveItem={(id) => setPriceItems((prev) => prev.filter((row) => row.id !== id))}
+          expenseInput={priceExpenseInput}
+          onChangeExpense={setPriceExpenseInput}
+          terms={terms}
+          onChangeTerms={setTerms}
+          reason={priceApplyReason}
+          onChangeReason={setPriceApplyReason}
+          reasonPlaceholder="填写特价背景、竞争态势或付款条款说明（选填）"
+          costMissing={missingCost}
+          preview={priceCreatePreview}
+          missingCostHint="采购单价待填写"
+          payments={payments}
+          onAddPayment={() =>
+            setPayments((rows) => [
+              ...rows,
+              {
+                id: 'payment-' + Date.now(),
+                supplierName: '',
+                brandLine: '',
+                supplierPhone: '',
+                supplierContact: '',
+                paymentCycle: '',
+                purchaseAmount: Number.NaN,
+                purchaseDiscountRate: Number.NaN,
+                isSpecialPurchase: false,
+              },
+            ])
           }
-          footer={
-            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
-              <button
-                type="button"
-                disabled={priceCreateSubmitting}
-                onClick={() => setPriceCreateOpen(false)}
-                className="oa-btn-ghost min-h-[36px] justify-center text-xs sm:min-h-[32px]"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                disabled={priceCreateSubmitting || !selectedPriceProject}
-                onClick={() => void handleSubmitPriceApproval()}
-                className="oa-btn-brand min-h-[36px] justify-center text-xs disabled:opacity-50 sm:min-h-[32px]"
-              >
-                <Check className="h-3.5 w-3.5" />
-                {priceCreateSubmitting ? '提交中...' : '提交价格审批'}
-              </button>
-            </div>
-          }
-        >
-          <div className="space-y-4 text-xs">
-            {priceCreateError && (
-              <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[#BE123C]">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>{priceCreateError}</span>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-              <div className="sm:col-span-8">
-                <label className="mb-1.5 block font-semibold text-slate-700">
-                  关联销售项目 <span className="text-[#DC2626]">*</span>
-                </label>
-                <select
-                  value={priceProjectId}
-                  onChange={(e) => handleSelectPriceProject(e.target.value)}
-                  className="oa-input h-9 text-xs"
-                >
-                  {priceProjectOptions.length === 0 ? (
-                    <option value="">暂无可关联的在跟项目</option>
-                  ) : (
-                    priceProjectOptions.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} · {p.customerName}（{p.stage} / ¥{(p.expectedAmount / 10000).toFixed(1)}万）
-                      </option>
-                    ))
-                  )}
-                </select>
-              </div>
-              <div className="sm:col-span-4">
-                <label className="mb-1.5 block font-semibold text-slate-700">预估项目费用（元）</label>
-                <input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={priceExpenseInput}
-                  onChange={(e) => setPriceExpenseInput(e.target.value)}
-                  placeholder="0"
-                  className="oa-input h-9 text-right text-xs tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                />
-              </div>
-            </div>
-
-            {selectedPriceProject && (
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-[11.5px] text-slate-600">
-                <span>
-                  客户：<strong className="text-slate-900">{selectedPriceProject.customerName}</strong>
-                </span>
-                <span>
-                  负责人：<strong className="text-slate-900">{selectedPriceProject.salesOwner}</strong>
-                </span>
-                <span>
-                  阶段：<strong className="text-[#1D46B8]">{selectedPriceProject.stage}</strong>
-                </span>
-                <span>
-                  单据类型：
-                  <strong className={priceCreatePreview.isSpecialPrice === '特价单' ? 'text-[#B45309]' : 'text-[#0F8A5F]'}>
-                    {priceCreatePreview.isSpecialPrice}
-                  </strong>
-                </span>
-              </div>
-            )}
-
-            <div>
-              <div className="mb-2 flex items-center justify-between">
-                <span className="font-semibold text-slate-800">
-                  产品报价明细（{priceItems.length} 项）
-                </span>
-                <button
-                  type="button"
-                  onClick={handleAddPriceItem}
-                  className="oa-btn-ghost h-7 px-2.5 text-[11px]"
-                >
-                  <Plus className="h-3 w-3" />
-                  新增明细行
-                </button>
-              </div>
-              {/* 手机与平板竖屏（<1024px）：堆叠式报价行项编辑卡（彻底消灭 768px 8列表单压扁） */}
-              <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white lg:hidden">
-                {priceItems.map((it, idx) => {
-                  const lineTotal = it.isGift ? 0 : (Number(it.qty) || 0) * (Number(it.unitPrice) || 0);
-                  return (
-                    <div key={it.id} className="space-y-2.5 p-3.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#EEF3FF] font-mono text-[10.5px] font-bold text-[#1D46B8]">
-                            {idx + 1}
-                          </span>
-                          <span className="font-semibold tabular-nums text-slate-800">
-                            ¥{lineTotal.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleUpdatePriceItem(it.id, { isStrategic: !it.isStrategic })}
-                            className={`rounded-md px-2 py-1 text-[10.5px] font-semibold transition ${
-                              it.isStrategic
-                                ? 'bg-[#EEF3FF] text-[#2356D8] ring-1 ring-[#C7D8FE]'
-                                : 'bg-slate-100 text-slate-400'
-                            }`}
-                          >
-                            战略
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleUpdatePriceItem(it.id, { isGift: !it.isGift })}
-                            className={`rounded-md px-2 py-1 text-[10.5px] font-semibold transition ${
-                              it.isGift
-                                ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
-                                : 'bg-slate-100 text-slate-400'
-                            }`}
-                          >
-                            赠送
-                          </button>
-                          {priceItems.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPriceItems((prev) => prev.filter((row) => row.id !== it.id))
-                              }
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
-                              title="移除该行"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                        <div>
-                          <label className="mb-0.5 block text-[10.5px] text-slate-500">原厂品牌</label>
-                          <select
-                            value={it.brand}
-                            onChange={(e) => handleUpdatePriceItem(it.id, { brand: e.target.value })}
-                            className="oa-input h-8 py-0 px-2 text-xs leading-normal"
-                          >
-                            {Array.from(new Set([it.brand, ...PRICE_BRAND_OPTIONS].filter(Boolean))).map((b) => (
-                              <option key={b} value={b}>
-                                {b}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="mb-0.5 block text-[10.5px] text-slate-500">税率</label>
-                          <select
-                            value={it.taxRate ?? 13}
-                            onChange={(e) => handleUpdatePriceItem(it.id, { taxRate: Number(e.target.value) })}
-                            className="oa-input h-8 py-0 px-2 text-left text-xs leading-normal tabular-nums"
-                          >
-                            <option value={13}>13%</option>
-                            <option value={9}>9%</option>
-                            <option value={6}>6%</option>
-                            <option value={0}>0%</option>
-                          </select>
-                        </div>
-                        <div className="col-span-2">
-                          <label className="mb-0.5 block text-[10.5px] text-slate-500">产品名称</label>
-                          <input
-                            value={it.productName}
-                            onChange={(e) => handleUpdatePriceItem(it.id, { productName: e.target.value })}
-                            placeholder="产品名称"
-                            className="oa-input h-8 px-2.5 py-0 text-xs"
-                          />
-                        </div>
-                        <div className="col-span-2 sm:col-span-2">
-                          <label className="mb-0.5 block text-[10.5px] text-slate-500">型号</label>
-                          <input
-                            value={it.model}
-                            onChange={(e) => handleUpdatePriceItem(it.id, { model: e.target.value })}
-                            placeholder="规格型号"
-                            className="oa-input h-8 px-2.5 py-0 text-xs"
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-0.5 block text-[10.5px] text-slate-500">数量</label>
-                          <input
-                            type="number"
-                            min={1}
-                            value={it.qty}
-                            onChange={(e) =>
-                              handleUpdatePriceItem(it.id, {
-                                qty: Math.max(1, Math.round(Number(e.target.value) || 1)),
-                              })
-                            }
-                            className="oa-input h-8 px-2 py-0 text-right text-xs tabular-nums"
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-0.5 block text-[10.5px] text-slate-500">目录单价 (元)</label>
-                          <input
-                            type="number"
-                            min={0}
-                            value={it.listPrice ?? 0}
-                            onChange={(e) =>
-                              handleUpdatePriceItem(it.id, {
-                                listPrice: Math.max(0, Number(e.target.value) || 0),
-                              })
-                            }
-                            className="oa-input h-8 px-2 py-0 text-right text-xs tabular-nums"
-                          />
-                        </div>
-                        <div className="sm:col-span-2">
-                          <label className="mb-0.5 block text-[10.5px] text-slate-500">含税售单价 (元)</label>
-                          <input
-                            type="number"
-                            min={0}
-                            disabled={Boolean(it.isGift)}
-                            value={it.isGift ? 0 : it.unitPrice}
-                            onChange={(e) =>
-                              handleUpdatePriceItem(it.id, {
-                                unitPrice: Math.max(0, Number(e.target.value) || 0),
-                              })
-                            }
-                            className="oa-input h-8 px-2 py-0 text-right text-xs tabular-nums disabled:bg-slate-100"
-                          />
-                        </div>
-                        <div className="sm:col-span-2">
-                          <label className="mb-0.5 block text-[10.5px] text-slate-500">含税采单价 (元)</label>
-                          <input
-                            type="number"
-                            min={0}
-                            aria-label="含税采购单价"
-                            placeholder="待填写"
-                            value={it.costPrice ?? ''}
-                            onChange={(e) =>
-                              handleUpdatePriceItem(it.id, {
-                                costPrice: e.target.value === '' ? undefined : Number(e.target.value),
-                              })
-                            }
-                            className="oa-input h-8 px-2 py-0 text-right text-xs tabular-nums"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="hidden overflow-x-auto rounded-xl border border-[#E2E8F0] lg:block">
-                <table className="oa-table w-full min-w-[720px] text-[11.5px]">
-                  <thead>
-                    <tr>
-                      <th className="w-[108px] px-2.5 py-2">原厂品牌</th>
-                      <th className="px-2.5 py-2">产品线 / 型号</th>
-                      <th className="w-[64px] px-2 py-2 text-right">数量</th>
-                      <th className="w-[96px] px-2 py-2 text-right">目录单价</th>
-                      <th className="w-[96px] px-2 py-2 text-right">含税售单价</th>
-                      <th className="w-[96px] px-2 py-2 text-right">含税采单价</th>
-                      <th className="w-[68px] px-2 py-2 text-right">税率</th>
-                      <th className="w-[92px] px-2 py-2 text-center">标记</th>
-                      <th className="w-[42px] px-2 py-2 text-center" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {priceItems.map((it) => (
-                      <tr key={it.id} className="border-t border-[#EDF2F7]">
-                        <td className="px-2 py-2">
-                          <select
-                            value={it.brand}
-                            onChange={(e) => handleUpdatePriceItem(it.id, { brand: e.target.value })}
-                            className="oa-input h-7 px-1.5 py-0 text-[11px]"
-                          >
-                            {Array.from(new Set([it.brand, ...PRICE_BRAND_OPTIONS].filter(Boolean))).map((b) => (
-                              <option key={b} value={b}>
-                                {b}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="px-2 py-2">
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <input
-                              value={it.productName}
-                              onChange={(e) =>
-                                handleUpdatePriceItem(it.id, { productName: e.target.value })
-                              }
-                              placeholder="产品名称"
-                              className="oa-input h-7 px-2 py-0 text-[11px]"
-                            />
-                            <input
-                              value={it.model}
-                              onChange={(e) => handleUpdatePriceItem(it.id, { model: e.target.value })}
-                              placeholder="型号"
-                              className="oa-input h-7 px-2 py-0 text-[11px]"
-                            />
-                          </div>
-                        </td>
-                        <td className="px-1.5 py-2">
-                          <input
-                            type="number"
-                            min={1}
-                            value={it.qty}
-                            onChange={(e) =>
-                              handleUpdatePriceItem(it.id, {
-                                qty: Math.max(1, Math.round(Number(e.target.value) || 1)),
-                              })
-                            }
-                            className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums"
-                          />
-                        </td>
-                        <td className="px-1.5 py-2">
-                          <input
-                            type="number"
-                            min={0}
-                            value={it.listPrice ?? 0}
-                            onChange={(e) =>
-                              handleUpdatePriceItem(it.id, {
-                                listPrice: Math.max(0, Number(e.target.value) || 0),
-                              })
-                            }
-                            className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums"
-                          />
-                        </td>
-                        <td className="px-1.5 py-2">
-                          <input
-                            type="number"
-                            min={0}
-                            disabled={Boolean(it.isGift)}
-                            value={it.isGift ? 0 : it.unitPrice}
-                            onChange={(e) =>
-                              handleUpdatePriceItem(it.id, {
-                                unitPrice: Math.max(0, Number(e.target.value) || 0),
-                              })
-                            }
-                            className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums disabled:bg-slate-100"
-                          />
-                        </td>
-                        <td className="px-1.5 py-2">
-                          <input
-                            type="number"
-                            min={0}
-                            aria-label="含税采购单价"
-                            placeholder="待填写"
-                            value={it.costPrice ?? ''}
-                            onChange={(e) =>
-                              handleUpdatePriceItem(it.id, {
-                                costPrice: e.target.value === '' ? undefined : Number(e.target.value),
-                              })
-                            }
-                            className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums"
-                          />
-                        </td>
-                        <td className="px-1.5 py-2">
-                          <select
-                            value={it.taxRate ?? 13}
-                            onChange={(e) =>
-                              handleUpdatePriceItem(it.id, { taxRate: Number(e.target.value) })
-                            }
-                            className="oa-input h-7 px-1 py-0 text-right text-[11px] tabular-nums"
-                          >
-                            <option value={13}>13%</option>
-                            <option value={9}>9%</option>
-                            <option value={6}>6%</option>
-                            <option value={0}>0%</option>
-                          </select>
-                        </td>
-                        <td className="px-1.5 py-2 text-center">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleUpdatePriceItem(it.id, { isStrategic: !it.isStrategic })
-                              }
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
-                                it.isStrategic
-                                  ? 'bg-[#EEF3FF] text-[#2356D8] ring-1 ring-[#C7D8FE]'
-                                  : 'bg-slate-100 text-slate-400'
-                              }`}
-                            >
-                              战略
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleUpdatePriceItem(it.id, { isGift: !it.isGift })}
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
-                                it.isGift
-                                  ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
-                                  : 'bg-slate-100 text-slate-400'
-                              }`}
-                            >
-                              赠送
-                            </button>
-                          </div>
-                        </td>
-                        <td className="px-1.5 py-2 text-center">
-                          {priceItems.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPriceItems((prev) => prev.filter((row) => row.id !== it.id))
-                              }
-                              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
-                              title="移除该行"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <fieldset disabled={priceCreateSubmitting} className="space-y-2">
-              <button type="button" className="oa-btn-ghost h-7 text-xs"
-                onClick={() => setPayments(rows => [...rows, {
-                  id: 'payment-' + Date.now(), supplierName: '', brandLine: '', supplierPhone: '', supplierContact: '',
-                  paymentCycle: '', purchaseAmount: Number.NaN, purchaseDiscountRate: Number.NaN,
-                  isSpecialPurchase: false,
-                }])}>
-                <Plus className="h-3.5 w-3.5" />添加采购付款明细
-              </button>
-              {payments.map((row, pIdx) => (
-                <div key={row.id} className="space-y-2 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD]/65 p-3 sm:rounded-none sm:border-0 sm:border-t sm:border-[#EDF2F7] sm:bg-transparent sm:p-0 sm:pt-2">
-                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 sm:hidden">
-                    <span>采购付款 #{pIdx + 1}</span>
-                    <button
-                      type="button"
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
-                      aria-label="移除采购付款明细"
-                      onClick={() => setPayments(rows => rows.filter(item => item.id !== row.id))}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-4">
-                    <input className="oa-input h-9 sm:h-8" placeholder="供应商" aria-label="供应商" value={row.supplierName}
-                      onChange={e => updatePayment(row.id, { supplierName: e.target.value })} />
-                    <input className="oa-input h-9 sm:h-8" placeholder="品牌线" aria-label="品牌线" value={row.brandLine}
-                      onChange={e => updatePayment(row.id, { brandLine: e.target.value })} />
-                    <input className="oa-input h-9 tabular-nums sm:h-8" type="number" min={0} step="0.01" placeholder="采购金额（元）" aria-label="采购金额"
-                      value={Number.isFinite(row.purchaseAmount) ? row.purchaseAmount : ''}
-                      onChange={e => updatePayment(row.id, { purchaseAmount: e.target.valueAsNumber })} />
-                    <input className="oa-input h-9 tabular-nums sm:h-8" type="number" min={0} max={100} step="0.01" placeholder="采购折扣（%）" aria-label="采购折扣"
-                      value={Number.isFinite(row.purchaseDiscountRate) ? row.purchaseDiscountRate : ''}
-                      onChange={e => updatePayment(row.id, { purchaseDiscountRate: e.target.valueAsNumber })} />
-                    <input className="oa-input h-9 sm:h-8" placeholder="付款账期" aria-label="付款账期" value={row.paymentCycle}
-                      onChange={e => updatePayment(row.id, { paymentCycle: e.target.value })} />
-                    <input className="oa-input h-9 sm:h-8" placeholder="原厂批复编号" aria-label="原厂批复编号" value={row.vendorApprovalNo ?? ''}
-                      onChange={e => updatePayment(row.id, { vendorApprovalNo: e.target.value })} />
-                    <label className="flex min-h-[34px] items-center gap-2 sm:min-h-0">
-                      <input type="checkbox" checked={row.isSpecialPurchase}
-                        onChange={e => updatePayment(row.id, { isSpecialPurchase: e.target.checked })} />特价采购
-                    </label>
-                    {API_MODE === 'remote' && hasPermission('field:unmaskAmount') && (
-                      <div className="flex min-w-0 items-center gap-2 sm:order-last sm:col-span-2 md:col-span-4">
-                        {row.scan && <label className="text-xs text-slate-600">有效至 <input type="date" className="oa-input h-8 tabular-nums"
-                          value={row.validUntil || ''} onChange={e => updatePayment(row.id, { validUntil: e.target.value })} /></label>}
-                        <PriceVoucherInput
-                          file={row.scan}
-                          disabled={priceCreateSubmitting}
-                          onChange={scan => updatePayment(row.id, { scan })}
-                          onError={setPriceCreateError}
-                        />
-                      </div>
-                    )}
-                    <button type="button" className="oa-btn-ghost hidden justify-self-end sm:inline-flex" aria-label="移除采购付款明细"
-                      onClick={() => setPayments(rows => rows.filter(item => item.id !== row.id))}>
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </fieldset>
-            <QuoteTerms value={terms} onChange={setTerms} />
-            <div>
-              <label className="mb-1.5 block font-semibold text-slate-700">申请说明</label>
-              <textarea
-                rows={2}
-                value={priceApplyReason}
-                onChange={(e) => setPriceApplyReason(e.target.value)}
-                placeholder="填写特价背景、竞争态势或付款条款说明（选填）"
-                className="oa-input text-xs"
-              />
-            </div>
-          </div>
-        </Modal>
+          onUpdatePayment={updatePayment}
+          onRemovePayment={(id) => setPayments((rows) => rows.filter((item) => item.id !== id))}
+          canUploadVoucher={API_MODE === 'remote' && hasPermission('field:unmaskAmount')}
+          onVoucherError={setPriceCreateError}
+          costAriaLabel="含税采购单价"
+        />
       )}
     </PageShell>
   );

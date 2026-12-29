@@ -11,8 +11,10 @@ import {
   RouteFallback,
 } from '@/components/common/ErrorBoundary';
 import { AntdThemeProvider } from '@/components/ui/AntdThemeProvider';
+import { ToastViewport } from '@/components/common/ToastViewport';
 import { LoginPage } from '@/pages/LoginPage';
 import { EDITION_PACKAGES, FEATURE_META_LIST, type FeatureKey } from '@/config/editions';
+import { ROUTER_BASENAME } from '@/config/productLine';
 import { lazyNamed } from '@/utils/lazyRetry';
 
 const CustomerCollaborationPage = lazyNamed(() => import('@/pages/public/CustomerCollaborationPage'), 'CustomerCollaborationPage');
@@ -37,6 +39,7 @@ const ProductDistributionWarnPage = lazyNamed(() => import('@/pages/crm/SalesAna
 const OverviewHubPage = lazyNamed(() => import('@/pages/crm/OverviewHubPage'), 'OverviewHubPage');
 const SalesContractBoardPage = lazyNamed(() => import('@/pages/commerce/SalesContractBoardPage'), 'SalesContractBoardPage');
 const PurchaseContractBoardPage = lazyNamed(() => import('@/pages/commerce/PurchaseContractBoardPage'), 'PurchaseContractBoardPage');
+const ProjectLoanBoardPage = lazyNamed(() => import('@/pages/commerce/ProjectLoanBoardPage'), 'ProjectLoanBoardPage');
 const PmpDeliveryBoardPage = lazyNamed(() => import('@/pages/consign/PmpDeliveryBoardPage'), 'PmpDeliveryBoardPage');
 const ServiceTicketHubPage = lazyNamed(() => import('@/pages/consign/ServiceTicketHubPage'), 'ServiceTicketHubPage');
 const RenewProjectBoardPage = lazyNamed(() => import('@/pages/operation/RenewProjectBoardPage'), 'RenewProjectBoardPage');
@@ -122,12 +125,12 @@ export const App: React.FC = () => {
     <AntdThemeProvider>
     <ArtisanSvgDefs />
     <ErrorBoundary>
-      <BrowserRouter>
+      <BrowserRouter basename={ROUTER_BASENAME}>
           <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route path="/client-space/:spaceToken" element={<ClientServiceSpacePage />} />
               <Route path="/p/:token" element={<CustomerCollaborationPage />} />
-              <Route element={<OAStoreProvider><Outlet /></OAStoreProvider>}>
+              <Route element={<OAStoreProvider><Outlet /><ToastViewport /></OAStoreProvider>}>
               <Route path="/login" element={<LoginPage />} />
               <Route element={<AuthenticatedHRScope />}>
                 <Route path="/screen/command" element={<ProtectedScreen />} />
@@ -266,7 +269,7 @@ export const App: React.FC = () => {
                   path="/application/commerce/loanContractsOverview"
                   element={
                     <FeatureRouteGuard featureKey="commerce.loan">
-                      <OverviewHubPage hub="loanContracts" />
+                      <ProjectLoanBoardPage />
                     </FeatureRouteGuard>
                   }
                 />

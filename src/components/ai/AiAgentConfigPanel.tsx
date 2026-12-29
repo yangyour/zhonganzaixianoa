@@ -32,7 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import { Drawer } from '@/components/common/Drawer';
-import { ProgressBar, SegmentedTabs, SurfaceCard } from '@/components/ui/StripeKit';
+import { ProgressBar, SegmentedTabs, STRIPE_TONE_CHIP, SurfaceCard } from '@/components/ui/StripeKit';
 import {
   INITIAL_AI_PLATFORM_CONFIG,
   cloneAiPlatformConfig,
@@ -541,15 +541,15 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
     }
     return (
       <div className={compact ? 'space-y-3.5' : 'space-y-4 p-3.5 sm:p-5 lg:p-6'} role="status" aria-busy="true">
-        <div className="h-12 animate-pulse rounded-xl border border-[#E2E8F0] bg-white" />
+        <div className="oa-skeleton h-12 rounded-xl border border-[#E2E8F0]" />
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
           {[0, 1, 2, 3, 4, 5].map((idx) => (
-            <div key={idx} className="h-16 animate-pulse rounded-xl border border-[#E2E8F0] bg-white" />
+            <div key={idx} className="oa-skeleton h-16 rounded-xl border border-[#E2E8F0]" />
           ))}
         </div>
         <div className="space-y-3 rounded-xl border border-[#E2E8F0] bg-white p-4">
           {[0, 1, 2].map((idx) => (
-            <div key={idx} className="h-10 animate-pulse rounded-lg bg-slate-100" />
+            <div key={idx} className="oa-skeleton h-10 rounded-lg" />
           ))}
         </div>
       </div>
@@ -655,18 +655,20 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
 
       {/* 今日智能体额度余量与受控工具接入地址（单层轻量白卡） */}
       {usageSummary && (
-        <div className="grid grid-cols-1 divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
-          <div className="flex flex-col justify-center gap-1.5 px-3.5 py-2.5 sm:px-4 lg:col-span-7">
+        <div className="grid grid-cols-1 divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#DCE4F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03),inset_0_1px_0_#FFFFFF] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+          <div className="flex flex-col justify-center gap-2 px-3.5 py-3 sm:px-4 lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+                <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] ${STRIPE_TONE_CHIP.brand}`}>
+                  <Sparkles className="h-3.5 w-3.5" />
+                </span>
                 <span className="font-semibold text-slate-900">今日智能体额度余量</span>
-                <span className="font-semibold tabular-nums text-[#2356D8]">
+                <span className="rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[#1D46B8]">
                   剩余 {formatQuotaUnit(Math.max(0, usageSummary.dailyTokenLimit - usageSummary.todayTokensUsed))}
                 </span>
               </div>
               <span className="text-[11px] tabular-nums text-slate-500">
-                已用 {formatQuotaUnit(usageSummary.todayTokensUsed)} / 上限{' '}
+                已用 <strong className="font-semibold text-slate-700">{formatQuotaUnit(usageSummary.todayTokensUsed)}</strong> / 上限{' '}
                 {formatQuotaUnit(usageSummary.dailyTokenLimit)}
               </span>
             </div>
@@ -683,22 +685,30 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 }
               />
               <span className="text-[11px] tabular-nums text-slate-500">
-                今日业务核查 {usageSummary.toolCallsToday} 次 · 采纳率 {Number(usageSummary.adoptionRatePct.toFixed(1))}%
+                今日业务核查 <strong className="font-semibold text-slate-700">{usageSummary.toolCallsToday}</strong> 次 · 采纳率{' '}
+                <strong className="font-semibold text-[#0F8A5F]">{Number(usageSummary.adoptionRatePct.toFixed(1))}%</strong>
               </span>
             </div>
           </div>
 
-          <div className="flex flex-col justify-center gap-1.5 px-3.5 py-2.5 sm:px-4 lg:col-span-5">
+          <div className="flex flex-col justify-center gap-2 bg-[#FAFBFD]/60 px-3.5 py-3 sm:px-4 lg:col-span-5">
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
-                <Link2 className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
+              <span className="inline-flex items-center gap-2 font-semibold text-slate-900">
+                <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] ${STRIPE_TONE_CHIP.emerald}`}>
+                  <Link2 className="h-3.5 w-3.5" />
+                </span>
                 受控工具接入地址
               </span>
+              {usageSummary.adoptedCount > 0 ? (
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                  累计采纳 {usageSummary.adoptedCount} 项
+                </span>
+              ) : null}
             </div>
             <div className="flex min-w-0 items-center gap-2">
               <code
                 title={toolEndpointUrl}
-                className="min-w-0 flex-1 truncate rounded-lg bg-[#F7F9FC] px-2.5 py-1 font-mono text-[11px] text-slate-700"
+                className="min-w-0 flex-1 truncate rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 font-mono text-[11px] text-slate-700"
               >
                 {toolEndpointUrl}
               </code>
@@ -1595,6 +1605,8 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 </div>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={Boolean(draft.llm.includeCompanyArticles)}
                   onClick={() =>
                     setDraft((p) => ({
                       ...p,
@@ -1619,6 +1631,8 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 </div>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={Boolean(draft.llm.includeLiveBusinessData)}
                   onClick={() =>
                     setDraft((p) => ({
                       ...p,

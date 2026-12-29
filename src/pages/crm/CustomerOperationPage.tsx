@@ -30,7 +30,9 @@ import {
   EChart,
   OA_CHART_COLORS,
   areaFade,
+  computeNicePercentAxis,
   createRichAxisTooltip,
+  glowLineStyle,
   vGradient,
 } from '@/components/common/EChart';
 import { BulletBar, RingGauge, Sparkline } from '@/components/ui/DataVizKit';
@@ -295,7 +297,10 @@ function CustomerOperations() {
     const barAmounts = points.map(v => Number(v.actualWan.toFixed(4)));
     const perfData = points.map(v => v.targetWan > 0 ? v.perfPct : null);
     const oppData = points.map(v => v.targetWan > 0 ? v.oppPct : null);
-    const yAxisPctMax = Math.ceil(Math.max(100, ...points.map(v => v.oppPct)) / 20) * 20;
+    const { max: yAxisPctMax, interval: yAxisPctInterval } = computeNicePercentAxis(
+      Math.max(100, ...points.map(v => Math.max(v.oppPct, v.perfPct))),
+      125
+    );
 
     return {
       tooltip: createRichAxisTooltip({
@@ -332,7 +337,9 @@ function CustomerOperations() {
         },
         {
           type: 'value',
+          min: 0,
           max: yAxisPctMax,
+          interval: yAxisPctInterval,
           axisLabel: { formatter: '{value}%', color: OA_CHART_COLORS.muted, fontSize: isMobile ? 9.5 : 10.5 },
           splitLine: { show: false },
         },
@@ -354,9 +361,11 @@ function CustomerOperations() {
           symbol: 'circle',
           symbolSize: isMobile ? 5 : 6,
           data: perfData,
-          lineStyle: { color: OA_CHART_COLORS.cobalt, width: 2.2 },
-          itemStyle: { color: OA_CHART_COLORS.cobalt, borderColor: '#FFFFFF', borderWidth: 1.5 },
-          areaStyle: { color: areaFade('35, 86, 216', 0.12, 0.01) },
+          lineStyle: glowLineStyle(OA_CHART_COLORS.cobalt, 2.4),
+          itemStyle: { color: OA_CHART_COLORS.cobalt, borderColor: '#FFFFFF', borderWidth: 1.5, shadowBlur: 6, shadowColor: 'rgba(35,86,216,0.4)' },
+          areaStyle: { color: areaFade('35, 86, 216', 0.13, 0.01) },
+          emphasis: { focus: 'series' },
+          blur: { lineStyle: { opacity: 0.25 } },
         },
         {
           name: '商机覆盖率',
@@ -366,8 +375,10 @@ function CustomerOperations() {
           symbol: 'circle',
           symbolSize: isMobile ? 5 : 6,
           data: oppData,
-          lineStyle: { color: OA_CHART_COLORS.emerald, width: 2.2 },
-          itemStyle: { color: OA_CHART_COLORS.emerald, borderColor: '#FFFFFF', borderWidth: 1.5 },
+          lineStyle: glowLineStyle(OA_CHART_COLORS.emerald, 2.4),
+          itemStyle: { color: OA_CHART_COLORS.emerald, borderColor: '#FFFFFF', borderWidth: 1.5, shadowBlur: 6, shadowColor: 'rgba(15,138,95,0.4)' },
+          emphasis: { focus: 'series' },
+          blur: { lineStyle: { opacity: 0.25 } },
         },
       ],
     };
@@ -745,7 +756,7 @@ function CustomerOperations() {
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
           >
-            <EChart option={chartOption} height={isMobile ? 194 : 206} />
+            <EChart option={chartOption} height={isMobile ? 194 : 206} dotGrid />
           </motion.div>
         ) : (
           <motion.div
@@ -761,8 +772,8 @@ function CustomerOperations() {
               centerValue={scopedCustomers.length}
               centerLabel={isScopedView ? '当前视角' : '可见客户'}
               unit="家"
-              layout={isMobile ? 'stacked' : 'side'}
-              ringSize={isMobile ? 124 : 148}
+              layout="auto"
+              ringSize={isMobile ? 116 : 136}
               activeName={activeTierDisplay}
               onSelect={(displayName) => {
                 const matched = tierStats.find((item) => item.displayName === displayName);
@@ -808,8 +819,9 @@ function CustomerOperations() {
             centerValue={`${goalCompletionData.over100}家`}
             centerLabel="已达标"
             unit="家"
-            layout={width >= 768 && width < 1280 ? 'side' : isMobile ? 'side' : 'stacked'}
-            ringSize={94}
+            layout="auto"
+            ringSize={96}
+            showDotGrid={false}
           />
         )}
       </div>

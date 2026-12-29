@@ -6,6 +6,7 @@ import {
   generateIdempotencyKey,
   normalizePurchaseOrderRow,
   parseSnCodes,
+  saveContractD08Override,
   type ApiCallResult,
 } from '@/services/api/commerce.api';
 import {
@@ -51,10 +52,12 @@ export interface SalesContractLineItem {
   id: string;
   brand: string;
   productId?: string;
+  productLine?: string;
   productName: string;
   model?: string;
   spec?: string;
   unit?: string;
+  serviceMode?: string;
   qty: number;
   unitPrice: number;
   costPrice?: number;
@@ -444,9 +447,19 @@ export function resolveContractProfile(contract: HubRow | null | undefined): Con
     legalChecklist?: Partial<LegalChecklistState>;
   }) | null | undefined;
   const saved = API_MODE !== 'remote' && contract?.id ? readJsonMap<Partial<ContractUpgradeProfile>>(PROFILE_STORAGE_KEY)[contract.id] : undefined;
+  const defaultMockTemplateMode: ContractTemplateMode =
+    API_MODE !== 'remote' && (contract?.id === 'sc6' || contract?.id === 'sc3')
+      ? 'party_a_custom'
+      : 'standard';
+  const defaultMockChecklist: Partial<LegalChecklistState> =
+    API_MODE !== 'remote' && contract?.id === 'sc3'
+      ? { liabilityCap: true, ipOwnership: true, paymentTerms: true, disputeJurisdiction: true }
+      : API_MODE !== 'remote' && contract?.id === 'sc6'
+      ? { liabilityCap: false, ipOwnership: true, paymentTerms: false, disputeJurisdiction: true }
+      : {};
   return {
     fulfillmentMode: saved?.fulfillmentMode || fallbackMode,
-    contractTemplateMode: saved?.contractTemplateMode || ext?.contractTemplateMode || 'standard',
+    contractTemplateMode: saved?.contractTemplateMode || ext?.contractTemplateMode || defaultMockTemplateMode,
     clausePreset:
       saved?.clausePreset ||
       ext?.clausePreset ||
@@ -457,6 +470,7 @@ export function resolveContractProfile(contract: HubRow | null | undefined): Con
         : 'hardware'),
     legalChecklist: {
       ...DEFAULT_LEGAL_CHECKLIST,
+      ...defaultMockChecklist,
       ...(ext?.legalChecklist || {}),
       ...(saved?.legalChecklist || {}),
     },
@@ -1233,6 +1247,17 @@ export interface UpgradedSalesContractPayload {
   title: string;
   customerId: string;
   customerName?: string;
+  channelId?: string;
+  channelName?: string;
+  overallDiscountPct?: number;
+  priceApprovalNo?: string;
+  isAbnormal?: boolean;
+  abnormalType?: string;
+  abnormalNote?: string;
+  trainingFee?: number;
+  fundingInterest?: number;
+  serviceStartDate?: string;
+  serviceEndDate?: string;
   amount: number;
   brand: string;
   businessType: string;
@@ -1256,6 +1281,17 @@ export async function submitUpgradedSalesContract(
         body: JSON.stringify({
           title: payload.title,
           customerId: payload.customerId,
+          channelId: payload.channelId,
+          channelName: payload.channelName,
+          overallDiscountPct: payload.overallDiscountPct,
+          priceApprovalNo: payload.priceApprovalNo,
+          isAbnormal: payload.isAbnormal,
+          abnormalType: payload.abnormalType,
+          abnormalNote: payload.abnormalNote,
+          trainingFee: payload.trainingFee,
+          fundingInterest: payload.fundingInterest,
+          serviceStartDate: payload.serviceStartDate,
+          serviceEndDate: payload.serviceEndDate,
           amount: payload.amount,
           brand: payload.brand,
           businessType: payload.businessType,
@@ -1265,8 +1301,10 @@ export async function submitUpgradedSalesContract(
           clausePreset: payload.clausePreset,
           items: payload.items.map((it) => ({
             brand: it.brand,
+            productLine: it.productLine,
             productName: it.productName,
             model: it.model,
+            serviceMode: it.serviceMode,
             unit: it.unit || '台',
             quantity: it.qty,
             unitPrice: it.unitPrice,
@@ -1288,6 +1326,19 @@ export async function submitUpgradedSalesContract(
     contractTemplateMode: payload.contractTemplateMode,
     clausePreset: payload.clausePreset,
     lineItems: payload.items,
+  });
+  saveContractD08Override(id, {
+    channelId: payload.channelId,
+    channelName: payload.channelName,
+    overallDiscountPct: payload.overallDiscountPct,
+    priceApprovalNo: payload.priceApprovalNo,
+    isAbnormal: payload.isAbnormal,
+    abnormalType: payload.abnormalType,
+    abnormalNote: payload.abnormalNote,
+    trainingFee: payload.trainingFee,
+    fundingInterest: payload.fundingInterest,
+    serviceStartDate: payload.serviceStartDate,
+    serviceEndDate: payload.serviceEndDate,
   });
   return { id, code };
 }
@@ -1561,6 +1612,84 @@ export async function reviewContractRedlines(
   return { data: review, source: 'mock' };
 }
 
+const DEFAULT_MOCK_REDLINE_REVIEWS: Record<string, ContractRedlineReview> = {
+  sc6: {
+    id: 'rl-seed-sc6',
+    contractId: 'sc6',
+    draftFileName: '邦彦技术安全审计与WAF防护合同_甲方非标初稿_v2.docx',
+    overallRiskLevel: 'high',
+    highRiskCount: 2,
+    mediumRiskCount: 1,
+    findings: [
+      {
+        ruleCode: 'BACK_TO_BACK_PAY',
+        ruleName: '背靠背付款条款风险',
+        severity: 'high',
+        locator: '第四条（第 1 段）',
+        matchedExcerpt: '甲方在收到最终业主全部项目结算款后 30 日内向乙方支付合同 40% 尾款。',
+        riskExplain: '命中「背靠背付款」高危红线，可能导致我司回款周期失控，须明确独立结算时限。',
+        suggestedClause: '建议修改为：项目通过甲方初验/终验后 15 个工作日内，甲方应独立向乙方支付合同款项，不以第三方付款为前提。',
+      },
+      {
+        ruleCode: 'UNLIMITED_PENALTY',
+        ruleName: '无限违约赔偿责任',
+        severity: 'high',
+        locator: '第九条（第 3 段）',
+        matchedExcerpt: '如因系统部署或设备故障引发业务中断，乙方应赔偿甲方全部直接及间接损失并承担一切连带责任。',
+        riskExplain: '命中「无限连带赔偿」高危红线，且全文未检测到违约金封顶比例保护条款。',
+        suggestedClause: '建议补充封顶条款：乙方累计违约及赔偿总额不超过本合同总金额的 20%，且不含间接利润损失。',
+      },
+      {
+        ruleCode: 'NO_SILENT_ACCEPT',
+        ruleName: '缺失默示验收期限',
+        severity: 'medium',
+        locator: '第六条（第 2 段）',
+        matchedExcerpt: '项目交付完成后由甲方另行安排终验并出具验收报告。',
+        riskExplain: '未约定甲方逾期未组织验收的自动视同通过期限，存在长期拖延验收风险。',
+        suggestedClause: '建议补充：乙方提交验收申请后 15 个工作日内甲方未提出书面异议的，视为验收合格。',
+      },
+    ],
+    autoChecklist: {
+      liabilityCap: false,
+      ipOwnership: true,
+      paymentTerms: false,
+      disputeJurisdiction: true,
+    },
+    humanAckNote: '',
+    acknowledgedBy: '',
+    createdAt: '2026-12-25 14:20',
+  },
+  sc3: {
+    id: 'rl-seed-sc3',
+    contractId: 'sc3',
+    draftFileName: '迈瑞医疗安全态势感知平台合同_定稿.docx',
+    overallRiskLevel: 'medium',
+    highRiskCount: 0,
+    mediumRiskCount: 1,
+    findings: [
+      {
+        ruleCode: 'JURISDICTION_CHECK',
+        ruleName: '争议管辖法院核对',
+        severity: 'medium',
+        locator: '第十二条（第 4 段）',
+        matchedExcerpt: '因履行本合同产生争议协商不成的，向甲方所在地人民法院提起诉讼。',
+        riskExplain: '合同约定甲方所在地管辖，双方同处深圳南山区，实务风险可控。',
+        suggestedClause: '可接受深圳市南山区人民法院管辖，已与法务确认。',
+      },
+    ],
+    autoChecklist: {
+      liabilityCap: true,
+      ipOwnership: true,
+      paymentTerms: true,
+      disputeJurisdiction: true,
+    },
+    humanAckNote: '已与迈瑞医疗法务完成终版核对，付款节点与赔偿上限（20%）已落入补充协议。',
+    acknowledgedBy: '孙晓梅',
+    acknowledgedAt: '2026-12-18 17:15',
+    createdAt: '2026-12-18 15:10',
+  },
+};
+
 export async function getLatestContractRedline(
   contractId: string
 ): Promise<ApiCallResult<ContractRedlineReview | null>> {
@@ -1582,7 +1711,7 @@ export async function getLatestContractRedline(
     }
   }
   const map = readJsonMap<ContractRedlineReview>(REDLINE_REVIEW_STORAGE_KEY);
-  return { data: map[contractId] || null, source: 'mock' };
+  return { data: map[contractId] || DEFAULT_MOCK_REDLINE_REVIEWS[contractId] || null, source: 'mock' };
 }
 
 export async function acknowledgeContractRedline(
@@ -1608,7 +1737,7 @@ export async function acknowledgeContractRedline(
   }
 
   const map = readJsonMap<ContractRedlineReview>(REDLINE_REVIEW_STORAGE_KEY);
-  const current = map[contractId];
+  const current = map[contractId] || DEFAULT_MOCK_REDLINE_REVIEWS[contractId];
   const updated: ContractRedlineReview = {
     ...(current || {
       id: reviewId,

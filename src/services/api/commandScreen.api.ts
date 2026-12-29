@@ -1547,3 +1547,366 @@ export async function getCommandScreenSnapshot(
   });
   return { data: adaptRemoteCommandScreen(res.data, ctx), source: 'remote' };
 }
+
+// ============================================================================
+// D10 总代销售业绩大屏（8 维联动筛选 + 三栏综合经营视图）
+// ============================================================================
+
+export interface DistributorSalesScreenParams {
+  year?: number;
+  quarter?: string;
+  region?: string;
+  ownerId?: string;
+  brand?: string;
+  channelLevel?: string;
+  contractMode?: string;
+  coopStage?: string;
+}
+
+export interface DistributorSalesScreenData {
+  summary: {
+    targetAmount: number;
+    actualAmount: number;
+    completionPct: number;
+    activeChannelCount: number;
+    dealCount: number;
+  };
+  top10Channels: {
+    id: string;
+    name: string;
+    level: string;
+    region: string;
+    amount: number;
+    target: number;
+    completionPct: number;
+    dealCount: number;
+  }[];
+  top10ProductLines: {
+    line: string;
+    brand: string;
+    amount: number;
+    count: number;
+    sharePct: number;
+  }[];
+  quarterlyTrend: {
+    quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4';
+    target: number;
+    actual: number;
+    completionPct: number;
+  }[];
+  renewalAmountBuckets: {
+    bucket: '5K以下' | '5K-2W' | '2W-5W' | '5W-10W' | '10W+';
+    followingAmount: number;
+    wonAmount: number;
+    count: number;
+  }[];
+  channelLevelYearlyCompare: {
+    level: string;
+    y2024: number;
+    y2025: number;
+    y2026: number;
+  }[];
+  byRegion: {
+    region: string;
+    amount: number;
+    target: number;
+    pct: number;
+    channelCount: number;
+  }[];
+  byTeam: {
+    deptName: string;
+    leadName: string;
+    amount: number;
+    target: number;
+    pct: number;
+    headcount: number;
+  }[];
+  byPerson: {
+    userId: string;
+    userName: string;
+    deptName: string;
+    region: string;
+    amount: number;
+    target: number;
+    pct: number;
+    dealCount: number;
+  }[];
+  filterOptions: {
+    years: number[];
+    quarters: string[];
+    regions: string[];
+    owners: { id: string; name: string }[];
+    brands: string[];
+    channelLevels: string[];
+    contractModes: string[];
+    coopStages: string[];
+  };
+}
+
+const DIST_REGIONS = ['深圳', '广州', '珠海', '东莞', '粤东', '惠河'] as const;
+const DIST_BRANDS = ['深信服', '华为', 'IP-guard', '长亭', '天融信', '阿里云'] as const;
+const DIST_LEVELS = ['战略总代', '核心金牌', '区域银牌', '认证代理'] as const;
+const DIST_OWNERS = [
+  { id: 'u:chenzy', name: '陈志远', dept: '销售一部', region: '深圳' },
+  { id: 'u:wanghy', name: '王海洋', dept: '销售一部', region: '深圳' },
+  { id: 'u:zhoukm', name: '周凯明', dept: '销售二部', region: '广州' },
+  { id: 'u:huangj', name: '黄健', dept: '销售二部', region: '广州' },
+  { id: 'u:liuw', name: '刘威', dept: '销售三部', region: '珠海' },
+  { id: 'u:fangm', name: '方明', dept: '销售一部', region: '东莞' },
+  { id: 'u:zhengh', name: '郑浩', dept: '销售四部', region: '粤东' },
+  { id: 'u:caox', name: '曹雪', dept: '销售四部', region: '惠河' },
+] as const;
+
+const SEED_DIST_CHANNELS = [
+  { id: 'ch-1', name: '深圳华智信安科技', level: '战略总代', region: '深圳', baseAmt: 1180, target: 1250, deals: 26, ownerId: 'u:chenzy', brand: '深信服', contractMode: '过单', stage: '深度合作' },
+  { id: 'ch-2', name: '广州凌云数科系统', level: '战略总代', region: '广州', baseAmt: 965, target: 1020, deals: 21, ownerId: 'u:zhoukm', brand: '华为', contractMode: '过单', stage: '深度合作' },
+  { id: 'ch-3', name: '东莞金盾网络安全', level: '核心金牌', region: '东莞', baseAmt: 782, target: 850, deals: 18, ownerId: 'u:fangm', brand: 'IP-guard', contractMode: '自产', stage: '稳定复购' },
+  { id: 'ch-4', name: '珠海浩瀚集成工程', level: '核心金牌', region: '珠海', baseAmt: 694, target: 740, deals: 16, ownerId: 'u:liuw', brand: '深信服', contractMode: '过单', stage: '稳定复购' },
+  { id: 'ch-5', name: '深圳鹏城云盾信息', level: '核心金牌', region: '深圳', baseAmt: 618, target: 680, deals: 15, ownerId: 'u:wanghy', brand: '长亭', contractMode: '自产', stage: '深度合作' },
+  { id: 'ch-6', name: '广州穗安数字科技', level: '核心金牌', region: '广州', baseAmt: 542, target: 600, deals: 13, ownerId: 'u:huangj', brand: '阿里云', contractMode: '过单', stage: '稳定复购' },
+  { id: 'ch-7', name: '汕头粤东智联信息', level: '区域银牌', region: '粤东', baseAmt: 468, target: 520, deals: 12, ownerId: 'u:zhengh', brand: '深信服', contractMode: '过单', stage: '成长拓展' },
+  { id: 'ch-8', name: '惠州东江数字科技', level: '区域银牌', region: '惠河', baseAmt: 412, target: 460, deals: 11, ownerId: 'u:caox', brand: '天融信', contractMode: '自产', stage: '成长拓展' },
+  { id: 'ch-9', name: '深圳前海安泰数科', level: '区域银牌', region: '深圳', baseAmt: 375, target: 420, deals: 9, ownerId: 'u:wanghy', brand: '华为', contractMode: '过单', stage: '稳定复购' },
+  { id: 'ch-10', name: '中山博创智汇科技', level: '认证代理', region: '珠海', baseAmt: 328, target: 380, deals: 8, ownerId: 'u:liuw', brand: 'IP-guard', contractMode: '自产', stage: '新签导入' },
+  { id: 'ch-11', name: '佛山岭南安全集成', level: '区域银牌', region: '广州', baseAmt: 286, target: 340, deals: 7, ownerId: 'u:zhoukm', brand: '深信服', contractMode: '过单', stage: '成长拓展' },
+  { id: 'ch-12', name: '河源智汇网络工程', level: '认证代理', region: '惠河', baseAmt: 234, target: 290, deals: 6, ownerId: 'u:caox', brand: '长亭', contractMode: '自产', stage: '新签导入' },
+] as const;
+
+const SEED_DIST_LINES = [
+  { line: '大安全', brand: '深信服', baseAmt: 1680, count: 44 },
+  { line: '大云', brand: '华为', baseAmt: 1320, count: 31 },
+  { line: 'MSS', brand: '深信服', baseAmt: 895, count: 24 },
+  { line: 'SASE', brand: '深信服', baseAmt: 760, count: 21 },
+  { line: 'EDS', brand: 'IP-guard', baseAmt: 685, count: 27 },
+  { line: '服务续费', brand: '华为', baseAmt: 620, count: 38 },
+  { line: '众安服务包', brand: '深信服', baseAmt: 495, count: 29 },
+  { line: 'SaaS', brand: '阿里云', baseAmt: 382, count: 18 },
+  { line: 'WAF应用安全', brand: '长亭', baseAmt: 340, count: 15 },
+  { line: '边界网关', brand: '天融信', baseAmt: 285, count: 13 },
+] as const;
+
+function buildLocalDistributorSalesScreen(
+  params: DistributorSalesScreenParams
+): DistributorSalesScreenData {
+  const year = params.year || 2026;
+  const yearFactor = year === 2026 ? 1 : year === 2025 ? 0.87 : 0.74;
+  const qFactor =
+    params.quarter && params.quarter !== '全部' && params.quarter !== 'ALL'
+      ? params.quarter === 'Q1'
+        ? 0.21
+        : params.quarter === 'Q2'
+        ? 0.25
+        : params.quarter === 'Q3'
+        ? 0.26
+        : 0.28
+      : 1;
+
+  const matchedChannels = SEED_DIST_CHANNELS.filter((c) => {
+    if (params.region && params.region !== '全部' && c.region !== params.region) return false;
+    if (params.ownerId && params.ownerId !== '全部' && c.ownerId !== params.ownerId) return false;
+    if (params.brand && params.brand !== '全部' && c.brand !== params.brand) return false;
+    if (params.channelLevel && params.channelLevel !== '全部' && c.level !== params.channelLevel) return false;
+    if (params.contractMode && params.contractMode !== '全部' && c.contractMode !== params.contractMode) return false;
+    if (params.coopStage && params.coopStage !== '全部' && c.stage !== params.coopStage) return false;
+    return true;
+  });
+
+  const effectiveChannels = matchedChannels.length > 0 ? matchedChannels : [];
+  const scale = yearFactor * qFactor;
+  const top10Channels = effectiveChannels
+    .map((c) => {
+      const amount = safeRound(c.baseAmt * scale, 1);
+      const target = safeRound(c.target * scale, 1);
+      return {
+        id: c.id,
+        name: c.name,
+        level: c.level,
+        region: c.region,
+        amount,
+        target,
+        completionPct: target > 0 ? safeRound((amount / target) * 100, 1) : 0,
+        dealCount: Math.max(1, Math.round(c.deals * qFactor)),
+      };
+    })
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 10);
+
+  const actualAmount = safeRound(top10Channels.reduce((s, c) => s + c.amount, 0), 1);
+  const targetAmount = safeRound(top10Channels.reduce((s, c) => s + c.target, 0), 1);
+  const completionPct = targetAmount > 0 ? safeRound((actualAmount / targetAmount) * 100, 1) : 0;
+  const ratio = SEED_DIST_CHANNELS.length > 0 ? effectiveChannels.length / SEED_DIST_CHANNELS.length : 0;
+
+  const filteredLines = SEED_DIST_LINES.filter(
+    (l) => !params.brand || params.brand === '全部' || l.brand === params.brand
+  );
+  const rawLineTotal = Math.max(1, filteredLines.reduce((s, l) => s + l.baseAmt, 0));
+  const top10ProductLines =
+    ratio <= 0
+      ? []
+      : filteredLines
+          .map((l) => {
+            const amt = safeRound(l.baseAmt * scale * ratio, 1);
+            return {
+              line: l.line,
+              brand: l.brand,
+              amount: amt,
+              count: Math.max(1, Math.round(l.count * qFactor * ratio)),
+              sharePct: safeRound((l.baseAmt / rawLineTotal) * 100, 1),
+            };
+          })
+          .sort((a, b) => b.amount - a.amount)
+          .slice(0, 10);
+
+  const baseAnnualTarget = targetAmount > 0 ? targetAmount / qFactor : 0;
+  const baseAnnualActual = actualAmount > 0 ? actualAmount / qFactor : 0;
+  const qWeights: { q: 'Q1' | 'Q2' | 'Q3' | 'Q4'; tw: number; aw: number }[] = [
+    { q: 'Q1', tw: 0.2, aw: 0.19 },
+    { q: 'Q2', tw: 0.25, aw: 0.26 },
+    { q: 'Q3', tw: 0.27, aw: 0.26 },
+    { q: 'Q4', tw: 0.28, aw: 0.29 },
+  ];
+  const quarterlyTrend = qWeights.map(({ q, tw, aw }) => {
+    const t = safeRound(baseAnnualTarget * tw, 1);
+    const a = safeRound(baseAnnualActual * aw, 1);
+    return {
+      quarter: q,
+      target: t,
+      actual: a,
+      completionPct: t > 0 ? safeRound((a / t) * 100, 1) : 0,
+    };
+  });
+
+  const bucketScale = ratio * scale;
+  const renewalAmountBuckets: DistributorSalesScreenData['renewalAmountBuckets'] = [
+    { bucket: '5K以下', followingAmount: safeRound(24 * bucketScale, 1), wonAmount: safeRound(18 * bucketScale, 1), count: ratio > 0 ? Math.max(1, Math.round(36 * bucketScale)) : 0 },
+    { bucket: '5K-2W', followingAmount: safeRound(86 * bucketScale, 1), wonAmount: safeRound(68 * bucketScale, 1), count: ratio > 0 ? Math.max(1, Math.round(52 * bucketScale)) : 0 },
+    { bucket: '2W-5W', followingAmount: safeRound(195 * bucketScale, 1), wonAmount: safeRound(148 * bucketScale, 1), count: ratio > 0 ? Math.max(1, Math.round(44 * bucketScale)) : 0 },
+    { bucket: '5W-10W', followingAmount: safeRound(320 * bucketScale, 1), wonAmount: safeRound(235 * bucketScale, 1), count: ratio > 0 ? Math.max(1, Math.round(31 * bucketScale)) : 0 },
+    { bucket: '10W+', followingAmount: safeRound(740 * bucketScale, 1), wonAmount: safeRound(590 * bucketScale, 1), count: ratio > 0 ? Math.max(1, Math.round(24 * bucketScale)) : 0 },
+  ];
+
+  const levelScale = ratio;
+  const channelLevelYearlyCompare = [
+    { level: '战略总代', y2024: ratio > 0 ? Math.max(1, Math.round(6 * levelScale)) : 0, y2025: ratio > 0 ? Math.max(1, Math.round(8 * levelScale)) : 0, y2026: ratio > 0 ? Math.max(1, Math.round(11 * levelScale)) : 0 },
+    { level: '核心金牌', y2024: ratio > 0 ? Math.max(1, Math.round(18 * levelScale)) : 0, y2025: ratio > 0 ? Math.max(1, Math.round(24 * levelScale)) : 0, y2026: ratio > 0 ? Math.max(1, Math.round(31 * levelScale)) : 0 },
+    { level: '区域银牌', y2024: ratio > 0 ? Math.max(1, Math.round(36 * levelScale)) : 0, y2025: ratio > 0 ? Math.max(1, Math.round(45 * levelScale)) : 0, y2026: ratio > 0 ? Math.max(1, Math.round(56 * levelScale)) : 0 },
+    { level: '认证代理', y2024: ratio > 0 ? Math.max(1, Math.round(58 * levelScale)) : 0, y2025: ratio > 0 ? Math.max(1, Math.round(72 * levelScale)) : 0, y2026: ratio > 0 ? Math.max(1, Math.round(89 * levelScale)) : 0 },
+  ];
+
+  const regionMap = new Map<string, { amount: number; target: number; channelCount: number }>();
+  effectiveChannels.forEach((c) => {
+    const cur = regionMap.get(c.region) || { amount: 0, target: 0, channelCount: 0 };
+    cur.amount += c.baseAmt * scale;
+    cur.target += c.target * scale;
+    cur.channelCount += 1;
+    regionMap.set(c.region, cur);
+  });
+  const byRegion = Array.from(regionMap.entries())
+    .map(([region, v]) => ({
+      region,
+      amount: safeRound(v.amount, 1),
+      target: safeRound(v.target, 1),
+      pct: v.target > 0 ? safeRound((v.amount / v.target) * 100, 1) : 0,
+      channelCount: v.channelCount,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+
+  const teamMap = new Map<string, { leadName: string; amount: number; target: number; headcount: number }>();
+  const personMap = new Map<
+    string,
+    { userId: string; userName: string; deptName: string; region: string; amount: number; target: number; dealCount: number }
+  >();
+  effectiveChannels.forEach((c) => {
+    const owner = DIST_OWNERS.find((o) => o.id === c.ownerId) || DIST_OWNERS[0];
+    const tCur = teamMap.get(owner.dept) || { leadName: owner.name, amount: 0, target: 0, headcount: 4 };
+    tCur.amount += c.baseAmt * scale;
+    tCur.target += c.target * scale;
+    teamMap.set(owner.dept, tCur);
+
+    const pCur = personMap.get(owner.id) || {
+      userId: owner.id,
+      userName: owner.name,
+      deptName: owner.dept,
+      region: owner.region,
+      amount: 0,
+      target: 0,
+      dealCount: 0,
+    };
+    pCur.amount += c.baseAmt * scale;
+    pCur.target += c.target * scale;
+    pCur.dealCount += Math.max(1, Math.round(c.deals * qFactor));
+    personMap.set(owner.id, pCur);
+  });
+
+  const byTeam = Array.from(teamMap.entries())
+    .map(([deptName, v]) => ({
+      deptName,
+      leadName: v.leadName,
+      amount: safeRound(v.amount, 1),
+      target: safeRound(v.target, 1),
+      pct: v.target > 0 ? safeRound((v.amount / v.target) * 100, 1) : 0,
+      headcount: v.headcount,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+
+  const byPerson = Array.from(personMap.values())
+    .map((p) => ({
+      ...p,
+      amount: safeRound(p.amount, 1),
+      target: safeRound(p.target, 1),
+      pct: p.target > 0 ? safeRound((p.amount / p.target) * 100, 1) : 0,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+
+  return {
+    summary: {
+      targetAmount,
+      actualAmount,
+      completionPct,
+      activeChannelCount: effectiveChannels.length,
+      dealCount: top10Channels.reduce((s, c) => s + c.dealCount, 0),
+    },
+    top10Channels,
+    top10ProductLines,
+    quarterlyTrend,
+    renewalAmountBuckets,
+    channelLevelYearlyCompare,
+    byRegion,
+    byTeam,
+    byPerson,
+    filterOptions: {
+      years: [2026, 2025, 2024],
+      quarters: ['全部', 'Q1', 'Q2', 'Q3', 'Q4'],
+      regions: ['全部', ...DIST_REGIONS],
+      owners: DIST_OWNERS.map((o) => ({ id: o.id, name: o.name })),
+      brands: ['全部', ...DIST_BRANDS],
+      channelLevels: ['全部', ...DIST_LEVELS],
+      contractModes: ['全部', '自产', '过单'],
+      coopStages: ['全部', '深度合作', '稳定复购', '成长拓展', '新签导入'],
+    },
+  };
+}
+
+export async function getDistributorSalesScreen(
+  params: DistributorSalesScreenParams = {},
+  signal?: AbortSignal
+): Promise<AnalyticsApiResult<DistributorSalesScreenData>> {
+  const local = buildLocalDistributorSalesScreen(params);
+  if (API_MODE !== 'remote') return { data: local, source: 'mock' };
+  try {
+    const sp = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== '' && v !== '全部') sp.set(k, String(v));
+    });
+    const qs = sp.toString() ? `?${sp.toString()}` : '';
+    const res = await request<DistributorSalesScreenData>(
+      `/analytics/distributor-sales-screen${qs}`,
+      { method: 'GET', signal }
+    );
+    if (res.data?.summary) return { data: res.data, source: 'remote' };
+    return { data: local, source: 'fallback' };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    return { data: local, source: 'fallback', fallbackReason: err instanceof Error ? err.message : 'fallback' };
+  }
+}

@@ -2,10 +2,16 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { BRAND_CONFIG } from '@/config/brand';
 import {
   EDITION_PACKAGES,
+  applyProductLineFeatureLocks,
   type EditionId,
   type FeatureFlagsMap,
   type FeatureKey,
 } from '@/config/editions';
+import {
+  IS_ECP,
+  isFeatureAllowedByProductLine,
+  stripRouterBase,
+} from '@/config/productLine';
 import {
   ACTIVE_PROJECT_STAGES,
   IRON_DELIVERY_KCP_LIST,
@@ -60,6 +66,12 @@ import {
 import { API_MODE, getAuthToken, setAuthToken } from '@/services/http';
 import { authApi } from '@/services/api/auth.api';
 import { editionApi } from '@/services/api/edition.api';
+import { getUserPostingsSync } from '@/services/api/org.api';
+import {
+  getCachedOrgSharingPolicy,
+  setActiveOrgMode,
+  useActiveOrgMode,
+} from '@/utils/orgModeStore';
 import {
   DEFAULT_RUNTIME_SETTINGS,
   getRuntimeMenus,
@@ -262,6 +274,8 @@ interface OAStoreValue {
     salesOwner?: string;
     preSalesOwner?: string;
     afterSalesOwner?: string;
+    projectOwner?: string;
+    operationOwner?: string;
     dept?: string;
   }) => boolean;
   getSalesFunnelMetrics: (sourceProjects?: ProjectRecord[]) => SalesFunnelStageMetric[];
@@ -269,6 +283,7 @@ interface OAStoreValue {
   login: (username: string, password: string) => boolean;
   loginWithSSO: (method: NonNullable<UserProfile['authMethod']>, identity: UserProfile | RolePersonaId) => void;
   switchPersona: (personaId: RolePersonaId) => void;
+  applyActiveUserPatch: (patch: Partial<UserProfile>) => void;
   hasPermission: (code: PermissionCode) => boolean;
   logout: () => Promise<void>;
   toggleWatermark: () => void;
@@ -324,7 +339,7 @@ interface OAStoreValue {
   ) => void;
 
   // Project mutations & 7-step stage gate & Win analysis & Iron Triangle
-  addProject: (project: Omit<ProjectRecord, 'id' | 'code'>) => void;
+  addProject: (project: Omit<ProjectRecord, 'id' | 'code'>) => string;
   updateProject: (id: string, patch: Partial<ProjectRecord>) => void;
   updateProjectStrategy: (id: string, strategyPlan: string) => void;
   updateProjectCheckpoint: (
@@ -546,15 +561,19 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return () => window.removeEventListener('oa:auth-expired', onExpired);
   }, []);
 
+  const { orgMode: activeOrgMode } = useActiveOrgMode();
+
   const refreshWorkflowBadges = useCallback(() => {
     if (API_MODE !== 'remote') return;
     const token = getAuthToken()?.trim();
     const hasValidToken = Boolean(
       token && token !== 'null' && token !== 'undefined' && !token.startsWith('local-session-')
     );
+    const currentPath =
+      typeof window !== 'undefined' ? stripRouterBase(window.location.pathname) : '';
     const onLoginPage =
       typeof window !== 'undefined' &&
-      (window.location.pathname === '/login' || window.location.pathname.startsWith('/login/'));
+      (currentPath === '/login' || currentPath.startsWith('/login/'));
     if (!state.user?.id || !hasValidToken || onLoginPage) {
       badgeFetchSeqRef.current += 1;
       setRemoteBadgeCounts(null);
@@ -592,10 +611,10 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       config?.editionId && EDITION_PACKAGES[config.editionId] ? config.editionId : 'enterprise';
     const normalized: EditionStateConfig = {
       editionId,
-      features: {
+      features: applyProductLineFeatureLocks({
         ...EDITION_PACKAGES[editionId].features,
         ...(config?.features || {}),
-      },
+      }),
     };
     editionFetchSeqRef.current += 1;
     setState((prev) =>
@@ -611,9 +630,11 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const hasValidToken = Boolean(
       token && token !== 'null' && token !== 'undefined' && !token.startsWith('local-session-')
     );
+    const currentPath =
+      typeof window !== 'undefined' ? stripRouterBase(window.location.pathname) : '';
     const onLoginPage =
       typeof window !== 'undefined' &&
-      (window.location.pathname === '/login' || window.location.pathname.startsWith('/login/'));
+      (currentPath === '/login' || currentPath.startsWith('/login/'));
     if (!state.user?.id || !hasValidToken || onLoginPage) {
       return;
     }
@@ -638,10 +659,10 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const normalized: EditionStateConfig = {
         editionId,
         deniedMenuKeys: remoteEdition.deniedMenuKeys,
-        features: {
+        features: applyProductLineFeatureLocks({
           ...EDITION_PACKAGES[editionId].features,
           ...(remoteEdition.features || {}),
-        },
+        }),
       };
       setState((prev) =>
         isSameEditionConfig(prev.editionConfig, normalized)
@@ -663,9 +684,11 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const hasValidToken = Boolean(
         token && token !== 'null' && token !== 'undefined' && !token.startsWith('local-session-')
       );
+      const currentPath =
+        typeof window !== 'undefined' ? stripRouterBase(window.location.pathname) : '';
       const onLoginPage =
         typeof window !== 'undefined' &&
-        (window.location.pathname === '/login' || window.location.pathname.startsWith('/login/'));
+        (currentPath === '/login' || currentPath.startsWith('/login/'));
       if (!state.user?.id || !hasValidToken || onLoginPage) {
         return;
       }
@@ -749,6 +772,41 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     []
   );
 
+  const syncOrgModeForUser = useCallback((targetUser: UserProfile) => {
+    const policy = getCachedOrgSharingPolicy();
+    if (!policy.enableDualOrg) {
+      setActiveOrgMode(policy.defaultOrgMode);
+      return;
+    }
+    if (targetUser.activeOrgMode) {
+      setActiveOrgMode(targetUser.activeOrgMode, { deptName: targetUser.department });
+      return;
+    }
+    if (API_MODE !== 'remote') {
+      const postings = getUserPostingsSync(targetUser.id);
+      const modes = new Set(postings.map((p) => p.orgMode));
+      if (!targetUser.isAdmin && modes.size === 1) {
+        const onlyMode = Array.from(modes)[0];
+        setActiveOrgMode(onlyMode, { deptName: postings[0]?.deptName || targetUser.department });
+        return;
+      }
+    }
+    setActiveOrgMode(policy.defaultOrgMode);
+  }, []);
+
+  const applyActiveUserPatch = useCallback((patch: Partial<UserProfile>) => {
+    setState((prev) => {
+      if (!prev.user) return prev;
+      return {
+        ...prev,
+        user: {
+          ...prev.user,
+          ...patch,
+        },
+      };
+    });
+  }, []);
+
   const login = useCallback(
     (username: string, password: string): boolean => {
       const normalizedUser = username.trim().toLowerCase();
@@ -759,6 +817,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return false;
       }
       const nextUser = buildUserFromPersona(matchedPersona.id, '账号密码');
+      syncOrgModeForUser(nextUser);
       badgeFetchSeqRef.current += 1;
       setRemoteBadgeCounts(null);
       setRemotePendingTodos([]);
@@ -770,13 +829,14 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast(`统一身份认证通过，欢迎 ${nextUser.name}（${nextUser.role}）`, 'success');
       return true;
     },
-    [pushToast]
+    [pushToast, syncOrgModeForUser]
   );
 
   const loginWithSSO = useCallback(
     (method: NonNullable<UserProfile['authMethod']>, identity: UserProfile | RolePersonaId) => {
       if (API_MODE === 'remote' && typeof identity === 'string') return;
       const nextUser = typeof identity === 'string' ? buildUserFromPersona(identity, method) : identity;
+      syncOrgModeForUser(nextUser);
       setEditionUserId(null);
       badgeFetchSeqRef.current += 1;
       setRemoteBadgeCounts(null);
@@ -784,7 +844,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setState((prev) => ({ ...prev, user: nextUser }));
       pushToast('已登录', 'success');
     },
-    [pushToast]
+    [pushToast, syncOrgModeForUser]
   );
 
   const switchPersona = useCallback(
@@ -793,23 +853,26 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       badgeFetchSeqRef.current += 1;
       setRemoteBadgeCounts(null);
       setRemotePendingTodos([]);
-      setState((prev) => {
-        const nextUser = buildUserFromPersona(personaId, prev.user?.authMethod || '账号密码');
-        return { ...prev, user: nextUser };
-      });
+      const nextUser = buildUserFromPersona(personaId, state.user?.authMethod || '账号密码');
+      syncOrgModeForUser(nextUser);
+      setState((prev) => ({ ...prev, user: nextUser }));
       const target = BRAND_CONFIG.demoPersonas.find((p) => p.id === personaId);
       if (target) {
         pushToast(`已切换权限视角：${target.name}（${target.role}）`, 'info');
       }
     },
-    [pushToast]
+    [pushToast, state.user?.authMethod, syncOrgModeForUser]
   );
 
   const isFeatureEnabled = useCallback(
     (key: FeatureKey): boolean => {
+      if (!isFeatureAllowedByProductLine(key)) return false;
+      if (!IS_ECP && activeOrgMode === 'reseller' && (key === 'basics.channel' || key === 'commerce.loan')) {
+        return false;
+      }
       return Boolean(state.editionConfig?.features?.[key]);
     },
-    [state.editionConfig]
+    [state.editionConfig, activeOrgMode]
   );
 
   const switchEdition = useCallback(
@@ -821,7 +884,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ...prev,
         editionConfig: {
           editionId,
-          features: { ...pkg.features },
+          features: applyProductLineFeatureLocks({ ...pkg.features }),
         },
       }));
       pushToast(`已切换至「${pkg.name}」`, 'success');
@@ -831,15 +894,16 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const toggleFeature = useCallback(
     (key: FeatureKey) => {
+      if (!isFeatureAllowedByProductLine(key)) return;
       editionFetchSeqRef.current += 1;
       setState((prev) => ({
         ...prev,
         editionConfig: {
           ...prev.editionConfig,
-          features: {
+          features: applyProductLineFeatureLocks({
             ...prev.editionConfig.features,
             [key]: !prev.editionConfig.features[key],
-          },
+          }),
         },
       }));
     },
@@ -935,7 +999,15 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [state.user, state.roleDeniedMenus, state.editionConfig.deniedMenuKeys]);
 
   const canViewRecord = useCallback(
-    (record: { owner?: string; salesOwner?: string; preSalesOwner?: string; afterSalesOwner?: string; dept?: string }): boolean =>
+    (record: {
+      owner?: string;
+      salesOwner?: string;
+      preSalesOwner?: string;
+      afterSalesOwner?: string;
+      projectOwner?: string;
+      operationOwner?: string;
+      dept?: string;
+    }): boolean =>
       canViewRecordForUser(state.user, state.roleDataScopes, record),
     [state.user, state.roleDataScopes]
   );
@@ -2911,12 +2983,13 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const addProject = useCallback(
-    (project: Omit<ProjectRecord, 'id' | 'code'>) => {
+    (project: Omit<ProjectRecord, 'id' | 'code'>): string => {
       const today = getTodayStr();
+      const createdId = `prj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const code = `PRJ-${today.slice(0, 4)}-0${Math.floor(Math.random() * 700 + 260)}`;
       setState((prev) => ({
         ...prev,
-        projects: [{ ...project, id: `prj-${Date.now()}`, code }, ...prev.projects],
+        projects: [{ ...project, id: createdId, code }, ...prev.projects],
         customers: prev.customers.map((c) =>
           c.name === project.customerName ? { ...c, projectCount: c.projectCount + 1 } : c
         ),
@@ -2928,6 +3001,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ),
       }));
       pushToast(`已成功新建项目「${project.name}」(${code})`, 'success');
+      return createdId;
     },
     [pushToast]
   );
@@ -4244,6 +4318,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       login,
       loginWithSSO,
       switchPersona,
+      applyActiveUserPatch,
       hasPermission,
       logout,
       toggleWatermark,
@@ -4387,6 +4462,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       login,
       loginWithSSO,
       switchPersona,
+      applyActiveUserPatch,
       hasPermission,
       logout,
       toggleWatermark,

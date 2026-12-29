@@ -55,6 +55,7 @@ import {
   MetricBand,
   MetricTile,
   PageShell,
+  ProgressBar,
   SearchPillInput,
   SegmentedTabs,
   TableSkeletonRows,
@@ -96,6 +97,8 @@ import {
   type PmpStepName,
 } from '@/services/api/delivery.api';
 import { QrMatrixSvg } from '@/components/common/QrMatrixSvg';
+import { TechTestWorkorderPanel } from '@/components/consign/TechTestWorkorderPanel';
+import { DeliveryStageTemplateModal } from '@/components/consign/DeliveryStageTemplateModal';
 import { createPublicPortalToken, pocLoans, type PocLoan } from '@/services/api/portalRenewUpgrade.api';
 import { diffCalendarDays } from '@/services/api/salesUpgrade.api';
 import { API_MODE } from '@/services/http';
@@ -147,8 +150,20 @@ function buildInitialReviewDraft(row: HubRow | null): Record<string, number> {
 }
 
 export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
+  if (hub !== 'projectDelivery') {
+    return (
+      <PageShell>
+        <TechTestWorkorderPanel />
+      </PageShell>
+    );
+  }
+  return <PmpDeliveryWorkspace hub={hub} />;
+};
+
+const PmpDeliveryWorkspace: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
   const { isMobile } = useViewport();
   const {
+    user,
     getVisibleHubRows,
     openStartWorkflow,
     advanceHubStage,
@@ -174,6 +189,8 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
     () => getChecklistItemsForHub(hub, deliveryRules),
     [hub, deliveryRules]
   );
+  const channelEnabled = isFeatureEnabled('basics.channel');
+  const loanEnabled = isFeatureEnabled('commerce.loan');
   const ironEnabled = isFeatureEnabled('sales.ironTriangle');
   const hrEnabled = isFeatureEnabled('hr.core');
 
@@ -235,6 +252,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
   // 交付复核审批状态
   const [reviewApproval, setReviewApproval] = useState<DeliveryApprovalStatus | null>(null);
   const [approvalLoading, setApprovalLoading] = useState(false);
+  const [stageTemplateOpen, setStageTemplateOpen] = useState(false);
 
   // 五维满意度评价与扫码弹窗
   const [reviewDraftScores, setReviewDraftScores] = useState<Record<string, number>>({
@@ -251,7 +269,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
   const [name, setName] = useState('');
   const [clientId, setClientId] = useState('');
   const [amount, setAmount] = useState('0');
-  const [provider, setProvider] = useState('我司服务');
+  const [provider, setProvider] = useState('总代服务');
   const remote = API_MODE === 'remote';
   const [revision, setRevision] = useState(0);
 
@@ -388,14 +406,17 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
 
     const kw = keyword.trim().toLowerCase();
     const items = sourceRows.filter((r) => {
-      if (
-        isDelivery &&
-        serviceMode !== '全部' &&
-        serviceMode !== '总览' &&
-        r.subGroup &&
-        r.subGroup !== serviceMode
-      ) {
-        return false;
+      if (isDelivery && serviceMode !== '全部' && serviceMode !== '总览') {
+        const rawMode = r.subGroup || '总代服务';
+        const mapped =
+          rawMode === '我司服务'
+            ? '总代服务'
+            : rawMode === '第三方服务'
+            ? '渠道服务'
+            : rawMode;
+        if (mapped !== serviceMode && rawMode !== serviceMode) {
+          return false;
+        }
       }
       if (isDelivery && ironEnabled && onlyIronDelivery && !isKcpRequiredForOrder(r, deliveryRules)) {
         return false;
@@ -1077,10 +1098,20 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                     className="h-8 flex-1 rounded-lg border border-[#D8E1EE] bg-white px-2 text-xs font-medium text-slate-700 outline-none focus:border-[#2356D8]"
                   >
                     <option value="全部">全部服务模式</option>
-                    <option value="我司服务">我司服务</option>
+                    {channelEnabled && <option value="总代服务">总代服务</option>}
+                    <option value="服务中心">服务中心</option>
+                    {channelEnabled && <option value="渠道服务">渠道服务</option>}
                     <option value="原厂服务">原厂服务</option>
-                    <option value="第三方服务">第三方服务</option>
+                    <option value="无服务">无服务</option>
                   </select>
+                  <button
+                    type="button"
+                    onClick={() => setStageTemplateOpen(true)}
+                    className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-[#D8E1EE] bg-white px-2.5 text-xs font-semibold text-slate-700"
+                  >
+                    <SlidersHorizontal className="h-3 w-3 text-[#2356D8]" />
+                    <span>阶段配置</span>
+                  </button>
                   {ironEnabled && (
                     <button
                       type="button"
@@ -1138,12 +1169,14 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                 aria-label="服务模式"
                 value={serviceMode}
                 onChange={(e) => setServiceMode(e.target.value)}
-                className="hidden h-[30px] rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-xs font-medium text-slate-700 outline-none transition hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white xl:block"
+                className="hidden h-8 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-xs font-medium text-slate-700 outline-none transition hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white xl:block"
               >
                 <option value="全部">全部服务</option>
-                <option value="我司服务">我司服务</option>
+                <option value="总代服务">总代服务</option>
+                <option value="服务中心">服务中心</option>
+                <option value="渠道服务">渠道服务</option>
                 <option value="原厂服务">原厂服务</option>
-                <option value="第三方服务">第三方服务</option>
+                <option value="无服务">无服务</option>
               </select>
             )}
 
@@ -1151,10 +1184,10 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
               <button
                 type="button"
                 onClick={() => setOnlyIronDelivery((v) => !v)}
-                className={`hidden h-[30px] items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition xl:inline-flex ${
+                className={`hidden h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition xl:inline-flex ${
                   onlyIronDelivery
                     ? 'bg-[#4338CA] text-white shadow-sm'
-                    : 'bg-indigo-50 text-[#3730A3] ring-1 ring-inset ring-indigo-200 hover:bg-indigo-100'
+                    : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] hover:bg-[#DCE7FF]'
                 }`}
               >
                 <IronTriangleGlyph className="h-3 w-3" />
@@ -1166,7 +1199,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
               <button
                 type="button"
                 onClick={() => setOnlyRisk(false)}
-                className="hidden h-[30px] items-center gap-1 whitespace-nowrap rounded-lg bg-rose-50 px-2.5 text-xs font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200 transition hover:bg-rose-100 xl:inline-flex"
+                className="hidden h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-rose-50 px-2.5 text-xs font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200 transition hover:bg-rose-100 xl:inline-flex"
               >
                 <AlertTriangle className="h-3 w-3" />
                 <span>有风险</span>
@@ -1183,22 +1216,24 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                   aria-label="服务模式"
                   value={serviceMode}
                   onChange={(e) => setServiceMode(e.target.value)}
-                  className="h-[30px] rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-xs font-medium text-slate-700 outline-none transition hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white"
+                  className="h-8 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-xs font-medium text-slate-700 outline-none transition hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white"
                 >
                   <option value="全部">全部服务</option>
-                  <option value="我司服务">我司服务</option>
+                  {channelEnabled && <option value="总代服务">总代服务</option>}
+                  <option value="服务中心">服务中心</option>
+                  {channelEnabled && <option value="渠道服务">渠道服务</option>}
                   <option value="原厂服务">原厂服务</option>
-                  <option value="第三方服务">第三方服务</option>
+                  <option value="无服务">无服务</option>
                 </select>
               )}
               {isDelivery && ironEnabled && (
                 <button
                   type="button"
                   onClick={() => setOnlyIronDelivery((v) => !v)}
-                  className={`inline-flex h-[30px] items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
+                  className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
                     onlyIronDelivery
                       ? 'bg-[#4338CA] text-white shadow-sm'
-                      : 'bg-indigo-50 text-[#3730A3] ring-1 ring-inset ring-indigo-200 hover:bg-indigo-100'
+                      : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] hover:bg-[#DCE7FF]'
                   }`}
                 >
                   <IronTriangleGlyph className="h-3 w-3" />
@@ -1209,7 +1244,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                 <button
                   type="button"
                   onClick={() => setOnlyRisk(false)}
-                  className="inline-flex h-[30px] items-center gap-1 whitespace-nowrap rounded-lg bg-rose-50 px-2.5 text-xs font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200 transition hover:bg-rose-100"
+                  className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-rose-50 px-2.5 text-xs font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200 transition hover:bg-rose-100"
                 >
                   <AlertTriangle className="h-3 w-3" />
                   <span>有风险</span>
@@ -1225,6 +1260,16 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                 placeholder="单号 / 项目 / 客户"
                 widthClass="w-48 lg:w-52 xl:w-48"
               />
+              {isDelivery && (
+                <button
+                  type="button"
+                  onClick={() => setStageTemplateOpen(true)}
+                  className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-[#2356D8]" />
+                  <span>流程阶段配置</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1879,7 +1924,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                 const ratioPct = budgetVal > 0 ? Math.round((actualVal / budgetVal) * 100) : 0;
                 return (
                   <div
-                    className={`flex flex-col gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between ${
+                    className={`flex flex-col gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:flex-row sm:items-center sm:justify-between ${
                       isOver
                         ? 'border-rose-200/90 bg-rose-50/40'
                         : 'border-[#E2E8F0] bg-white'
@@ -1890,6 +1935,14 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                         <Clock className="h-3.5 w-3.5 text-[#2356D8]" />
                         人天校准
                       </span>
+                      {budgetVal > 0 && (
+                        <ProgressBar
+                          value={Math.min(100, ratioPct)}
+                          showLabel={false}
+                          widthClass="w-16"
+                          tone={isOver ? 'rose' : ratioPct >= 85 ? 'amber' : 'brand'}
+                        />
+                      )}
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ring-1 ring-inset ${
                           isOver
@@ -1913,7 +1966,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                           step={0.5}
                           value={budgetManDaysInput}
                           onChange={(e) => setBudgetManDaysInput(e.target.value)}
-                          className="h-7 w-16 rounded-md border border-[#D2DCE9] bg-white px-2 text-right text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-[#2356D8]"
+                          className="oa-input h-7 w-16 px-2 py-0 text-right text-xs font-semibold tabular-nums"
                         />
                         <span className="text-slate-400">人天</span>
                       </label>
@@ -1925,7 +1978,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                           step={0.5}
                           value={actualManDaysInput}
                           onChange={(e) => setActualManDaysInput(e.target.value)}
-                          className="h-7 w-16 rounded-md border border-[#D2DCE9] bg-white px-2 text-right text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-[#2356D8]"
+                          className="oa-input h-7 w-16 px-2 py-0 text-right text-xs font-semibold tabular-nums"
                         />
                         <span className="text-slate-400">人天</span>
                       </label>
@@ -2293,7 +2346,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                     ...(showHandoverTab ? [{ value: 'handover', label: '三方交接' }] : []),
                     { value: 'kickoff', label: `启动会与干系人 (${stakeholders.length})` },
                     { value: 'review', label: '验收与评价' },
-                    ...(!isDelivery ? [{ value: 'loans', label: '借测记录' }] : []),
+                    ...(!isDelivery && loanEnabled ? [{ value: 'loans', label: '借测记录' }] : []),
                   ]}
                 />
               </div>
@@ -2306,7 +2359,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                   exit={{ opacity: 0, y: -4 }}
                   transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                 >
-                  {!isDelivery && drawerTab === 'loans' && <PocLoans key={activeRow.id} id={activeRow.id} />}
+                  {!isDelivery && loanEnabled && drawerTab === 'loans' && <PocLoans key={activeRow.id} id={activeRow.id} />}
                   {/* 页签一：执行清单与风险 */}
                   {drawerTab === 'checklist' && (
                     <div className="space-y-4">
@@ -3443,7 +3496,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
           </select></label>
           <label>合同金额（元）<input className="oa-input mt-1" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} /></label>
           <label>服务方式<select className="oa-input mt-1" value={provider} onChange={e => setProvider(e.target.value)}>
-            <option>我司服务</option><option>原厂服务</option><option>第三方服务</option>
+            {channelEnabled && <option>总代服务</option>}<option>服务中心</option>{channelEnabled && <option>渠道服务</option>}<option>原厂服务</option><option>无服务</option>
           </select></label>
         </fieldset>
       </Modal>
@@ -3527,6 +3580,16 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
           </div>
         </div>
       </Modal>
+
+      <DeliveryStageTemplateModal
+        open={stageTemplateOpen}
+        onClose={() => setStageTemplateOpen(false)}
+        operatorName={user?.name || '管理员'}
+        onSaved={() => {
+          setRevision((r) => r + 1);
+        }}
+        onNotify={pushToast}
+      />
     </PageShell>
   );
 };

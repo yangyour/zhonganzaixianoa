@@ -930,6 +930,7 @@ export const EnterprisePortalPage: React.FC = () => {
                   <EChart
                     key={`portal-rank-chart-${period}-${rankTab}-${isMobile ? 'm' : 'd'}`}
                     option={rankingChartOption}
+                    dotGrid
                     height={Math.max(
                       isMobile ? 210 : 244,
                       rankingItems.length * (isMobile ? 34 : 38) + 50

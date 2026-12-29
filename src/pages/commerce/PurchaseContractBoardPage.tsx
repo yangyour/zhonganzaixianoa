@@ -4,6 +4,7 @@ import { SnBarcodeScannerInput } from '@/components/commerce/SnBarcodeScannerInp
 import { listSuppliers, type SupplierMasterRecord } from '@/services/api/assetChannel.api';
 import { purchaseApproved, type SalesContractFulfillmentAggregate, generateIdempotencyKey, registerReturn } from '@/services/api/commerce.api';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -880,12 +881,12 @@ export const PurchaseContractBoardPage: React.FC<{
         )}
       </MetricBand>
 
-      {/* 核心总代授信水位摘要条（单层纯白条，零多层嵌套） */}
+      {/* 核心总代授信水位摘要卡（单层白卡融入指标区，避免双层顶栏边框碰撞） */}
       {creditWaterlines.length > 0 && (
-        <div className="border-b border-[#E2E8F0] bg-white px-3 py-2 sm:px-4 lg:px-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="px-3 pb-2.5 sm:px-4 sm:pb-3 lg:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#D8E1EE] bg-white px-3.5 py-2 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5">
-              <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-slate-700">
+              <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-slate-800">
                 <Building2 className="h-3.5 w-3.5 text-[#2356D8]" />
                 总代授信水位
               </span>
@@ -895,6 +896,12 @@ export const PurchaseContractBoardPage: React.FC<{
                 return (
                   <div key={w.supplierId} className="inline-flex items-center gap-1.5 tabular-nums">
                     <span className="font-medium text-slate-700">{shortName}</span>
+                    <ProgressBar
+                      value={w.utilizationPct}
+                      showLabel={false}
+                      widthClass="w-12"
+                      tone={high ? 'rose' : w.utilizationPct >= 65 ? 'amber' : 'brand'}
+                    />
                     <span className={`font-semibold ${high ? 'text-[#DC2626]' : 'text-[#2356D8]'}`}>
                       {w.utilizationPct}%
                     </span>
@@ -1081,19 +1088,43 @@ export const PurchaseContractBoardPage: React.FC<{
           </div>
 
           <div className="flex w-full flex-wrap items-center gap-2 xl:w-auto xl:flex-nowrap xl:justify-end">
-            <select
+            <Select
               aria-label="按品牌筛选"
+              size="small"
+              showSearch
+              optionFilterProp="label"
+              popupMatchSelectWidth={false}
               value={brandFilter}
-              onChange={(e) => setBrandFilter(e.target.value)}
-              className="h-8 rounded-lg border border-[#CBD5E1] bg-white pl-3 pr-7 text-xs font-medium text-slate-700 outline-none transition hover:border-[#94A3B8] focus:border-[#2356D8] focus:ring-2 focus:ring-[#2356D8]/15"
-            >
-              <option value="全部">全部品牌</option>
-              {brandOptions.map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
-            </select>
+              onChange={setBrandFilter}
+              className={`oa-antd-select-xs w-[116px] ${
+                brandFilter !== '全部' ? 'oa-antd-select-active' : ''
+              }`}
+              styles={{ popup: { root: { minWidth: 164 } } }}
+              options={[
+                { value: '全部', label: '全部品牌' },
+                ...brandOptions.map((b) => ({ value: b, label: b })),
+              ]}
+              labelRender={(props) => {
+                const b = String(props.value || '');
+                if (!b || b === '全部') return <span>全部品牌</span>;
+                return (
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    {normalizeVendorName(b) && <VendorLogo brand={b} size="xs" variant="glyph" />}
+                    <span className="truncate">{b}</span>
+                  </span>
+                );
+              }}
+              optionRender={(oriOption) => {
+                const b = String(oriOption.data.value || '');
+                if (b === '全部') return <span className="text-slate-600">全部品牌</span>;
+                return (
+                  <div className="flex items-center gap-2 py-0.5">
+                    {normalizeVendorName(b) && <VendorLogo brand={b} size="xs" variant="glyph" />}
+                    <span className="truncate font-medium text-slate-800">{b}</span>
+                  </div>
+                );
+              }}
+            />
             <SearchPillInput
               value={keyword}
               onChange={setKeyword}
@@ -2060,14 +2091,15 @@ export const PurchaseContractBoardPage: React.FC<{
 
                                 {/* 同品牌原厂返点券直接抵扣货款 */}
                                 {matchingVouchers.length > 0 && (
-                                  <div className="rounded-lg border border-[#C7D8FE] bg-[#F8FAFF] p-3">
+                                  <div className="rounded-xl border border-[#C7D8FE] bg-[#F8FAFF] p-3">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <span className="inline-flex items-center gap-1.5 font-semibold text-[#1D46B8]">
-                                        <Ticket className="h-3.5 w-3.5" />
-                                        使用 {activeRow.brand} 可用返点券抵扣货款
+                                        <Ticket className="h-3.5 w-3.5 shrink-0" />
+                                        {activeRow.brand && <VendorLogo brand={activeRow.brand} size="xs" variant="pill" />}
+                                        <span>返点券抵扣货款</span>
                                       </span>
-                                      <span className="text-[11px] tabular-nums text-slate-500">
-                                        同品牌可用 {matchingVouchers.length} 张
+                                      <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium tabular-nums text-slate-600 ring-1 ring-[#DCE7FE]">
+                                        可用 {matchingVouchers.length} 张
                                       </span>
                                     </div>
                                     <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-12">
@@ -2281,32 +2313,27 @@ export const PurchaseContractBoardPage: React.FC<{
                           />
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                             <div className="sm:col-span-3">
-                              <select
+                              <Select
                                 aria-label="入库仓库"
+                                size="small"
+                                className="oa-antd-select-xs w-full"
                                 value={warehouse}
-                                onChange={(e) => setWarehouse(e.target.value)}
-                                className="oa-input h-10 py-1 text-[13px] sm:h-8 sm:text-xs"
-                              >
-                                {WAREHOUSE_OPTIONS.map((wh) => (
-                                  <option key={wh} value={wh}>
-                                    {wh}
-                                  </option>
-                                ))}
-                              </select>
+                                onChange={setWarehouse}
+                                options={WAREHOUSE_OPTIONS.map((wh) => ({ value: wh, label: wh }))}
+                              />
                             </div>
                             <div className="sm:col-span-3">
-                              <select
+                              <Select
                                 aria-label="质保年限"
+                                size="small"
+                                className="oa-antd-select-xs w-full tabular-nums"
                                 value={inboundWarrantyYears}
-                                onChange={(e) => setInboundWarrantyYears(Number(e.target.value))}
-                                className="oa-input h-10 py-1 text-[13px] tabular-nums sm:h-8 sm:text-xs"
-                              >
-                                {WARRANTY_YEAR_OPTIONS.map((yr) => (
-                                  <option key={yr} value={yr}>
-                                    质保 {yr} 年
-                                  </option>
-                                ))}
-                              </select>
+                                onChange={(yr) => setInboundWarrantyYears(Number(yr))}
+                                options={WARRANTY_YEAR_OPTIONS.map((yr) => ({
+                                  value: yr,
+                                  label: `质保 ${yr} 年`,
+                                }))}
+                              />
                             </div>
                             <input
                               value={inboundRemark}
@@ -2374,18 +2401,17 @@ export const PurchaseContractBoardPage: React.FC<{
                           />
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                             <div className="sm:col-span-3">
-                              <select
+                              <Select
                                 aria-label="维保年限"
+                                size="small"
+                                className="oa-antd-select-xs w-full tabular-nums"
                                 value={outWarrantyYears}
-                                onChange={(e) => setOutWarrantyYears(Number(e.target.value))}
-                                className="oa-input h-10 py-1 text-[13px] tabular-nums sm:h-8 sm:text-xs"
-                              >
-                                {WARRANTY_YEAR_OPTIONS.map((yr) => (
-                                  <option key={yr} value={yr}>
-                                    维保 {yr} 年
-                                  </option>
-                                ))}
-                              </select>
+                                onChange={(yr) => setOutWarrantyYears(Number(yr))}
+                                options={WARRANTY_YEAR_OPTIONS.map((yr) => ({
+                                  value: yr,
+                                  label: `维保 ${yr} 年`,
+                                }))}
+                              />
                             </div>
                             <input
                               value={outRemark}

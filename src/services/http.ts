@@ -1,4 +1,6 @@
-import type { ApiResponse } from '@/types/oa';
+import { IS_ECP, PRODUCT_LINE } from '@/config/productLine';
+import type { ApiResponse, LicenseDegradationStage } from '@/types/oa';
+import { getActiveOrgMode, setGlobalLicenseStage } from '@/utils/orgModeStore';
 
 /**
  * Go 后端统一 HTTP 封装
@@ -37,6 +39,8 @@ export async function request<T>(
   const headers: HeadersInit = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    'X-Product-Line': PRODUCT_LINE,
+    'X-Org-Mode': IS_ECP ? 'reseller' : getActiveOrgMode(),
     ...(fetchOpts.headers || {}),
   };
 
@@ -51,6 +55,20 @@ export async function request<T>(
       headers,
       signal: controller.signal,
     });
+
+    const licenseStageHeader = response.headers.get('X-License-Stage');
+    if (licenseStageHeader !== null) {
+      const parsedStage = Number(licenseStageHeader);
+      if (
+        parsedStage === 0 ||
+        parsedStage === 1 ||
+        parsedStage === 2 ||
+        parsedStage === 3 ||
+        parsedStage === 4
+      ) {
+        setGlobalLicenseStage(parsedStage as LicenseDegradationStage);
+      }
+    }
 
     // A late response for the previous account must never sign out or populate the next account.
     if (!skipAuth && getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
@@ -114,8 +132,24 @@ export async function request<T>(
 export async function downloadBlob(path: string, filename: string): Promise<void> {
   const token = getAuthToken();
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      'X-Org-Mode': getActiveOrgMode(),
+    },
   });
+  const licenseStageHeader = response.headers.get('X-License-Stage');
+  if (licenseStageHeader !== null) {
+    const parsedStage = Number(licenseStageHeader);
+    if (
+      parsedStage === 0 ||
+      parsedStage === 1 ||
+      parsedStage === 2 ||
+      parsedStage === 3 ||
+      parsedStage === 4
+    ) {
+      setGlobalLicenseStage(parsedStage as LicenseDegradationStage);
+    }
+  }
   if (!response.ok) {
     let message = '';
     try {
@@ -154,6 +188,13 @@ export const GO_API_ENDPOINTS = {
     login: '/auth/login',
     me: '/auth/me',
     changePassword: '/auth/password',
+    switchOrgMode: '/auth/switch-org-mode',
+    licenseStatus: '/auth/license/status',
+    licenseActivate: '/auth/license/activate',
+  },
+  localUpdate: {
+    status: '/admin/local-update/status',
+    trigger: '/admin/local-update/trigger',
   },
   workflows: {
     todos: '/workflows/tasks?mode=todo',

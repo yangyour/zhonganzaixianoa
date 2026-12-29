@@ -1,3 +1,4 @@
+import { BRAND_CONFIG } from '@/config/brand';
 import { API_MODE, downloadBlob, request } from '@/services/http';
 import type { CustomerRecord } from '@/types/oa';
 import { getNowMinuteStr, getTodayStr } from '@/utils/date';
@@ -887,7 +888,7 @@ function buildStandaloneCjkPdfBlob(lines: string[]): Blob {
   contentOps.push(
     '0.580 0.639 0.722 rg',
     'BT /F1 9 Tf 52 38 Td ' +
-      toPdfHexUtf16Be(`智企协同 OA · 报告生成日期 ${getTodayStr()}`) +
+      toPdfHexUtf16Be(`${BRAND_CONFIG.shortName} · 报告生成日期 ${getTodayStr()}`) +
       ' Tj ET'
   );
 
@@ -1125,12 +1126,60 @@ export interface PocLoan {
   returned: boolean;
 }
 
-const mockLoans = new Map<string, PocLoan[]>();
+const MOCK_POC_LOANS_KEY = 'zhonganoa_mock_poc_loans_v1';
+
+const DEFAULT_MOCK_POC_LOANS: Record<string, PocLoan[]> = {
+  pt1: [
+    {
+      snCode: 'SF-HCI-202612-8801',
+      licenseKey: 'POC-HCI-3NODE-90D-A81C',
+      expiryDate: '2027-01-25',
+      returned: false,
+    },
+    {
+      snCode: 'SF-HCI-202612-8802',
+      licenseKey: 'POC-HCI-3NODE-90D-A81D',
+      expiryDate: '2027-01-25',
+      returned: false,
+    },
+  ],
+  pt2: [
+    {
+      snCode: 'IPG-POC-202611-412',
+      licenseKey: 'IPG-EVAL-CAD-50U-2026',
+      expiryDate: '2026-12-20',
+      returned: true,
+    },
+  ],
+};
+
+function readMockPocLoans(): Record<string, PocLoan[]> {
+  try {
+    const raw = localStorage.getItem(MOCK_POC_LOANS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return { ...DEFAULT_MOCK_POC_LOANS, ...(parsed as Record<string, PocLoan[]>) };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { ...DEFAULT_MOCK_POC_LOANS };
+}
 
 export async function pocLoans(id: string, items?: PocLoan[], signal?: AbortSignal): Promise<PocLoan[]> {
   if (API_MODE !== 'remote') {
-    if (items) mockLoans.set(id, items);
-    return mockLoans.get(id) || [];
+    const map = readMockPocLoans();
+    if (items) {
+      map[id] = items;
+      try {
+        localStorage.setItem(MOCK_POC_LOANS_KEY, JSON.stringify(map));
+      } catch {
+        // ignore
+      }
+    }
+    return map[id] || [];
   }
   const res = await request<{ pocLoanItems: PocLoan[] }>(
     `/delivery/orders/${encodeURIComponent(id)}/poc-loans`,

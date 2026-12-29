@@ -18,6 +18,8 @@ export interface ScopedRecordLike {
   salesOwner?: string;
   preSalesOwner?: string;
   afterSalesOwner?: string;
+  projectOwner?: string;
+  operationOwner?: string;
   dept?: string;
 }
 
@@ -35,24 +37,32 @@ export function canViewRecordForUser(
   if (scope === 'ALL' || me.isAdmin) return true;
 
   const primaryOwner = record.salesOwner || record.owner || '';
+  const relatedOwners = [
+    primaryOwner,
+    record.owner,
+    record.preSalesOwner,
+    record.afterSalesOwner,
+    record.projectOwner,
+    record.operationOwner,
+  ].filter((v): v is string => Boolean(v));
+
   if (scope === 'DEPT_AND_SUB') {
-    if (primaryOwner === me.name) return true;
-    const isLeader = pid === 'director' || ORG_EMPLOYEES.some((emp) => emp.manager === me.name);
+    if (relatedOwners.includes(me.name)) return true;
+    const isLeader =
+      pid === 'director' ||
+      pid === 'delivery' ||
+      ORG_EMPLOYEES.some((emp) => emp.manager === me.name);
     if (!isLeader) return false;
     const subordinates = ORG_EMPLOYEES.filter(
       (emp) =>
         emp.manager === me.name ||
         (emp.dept === me.department && emp.name !== me.name && emp.manager !== '向望俊')
     ).map((e) => e.name);
-    return subordinates.includes(primaryOwner);
+    return relatedOwners.some((name) => subordinates.includes(name));
   }
 
   if (scope === 'BUSINESS_RELATED') {
-    return (
-      record.preSalesOwner === me.name ||
-      record.afterSalesOwner === me.name ||
-      primaryOwner === me.name
-    );
+    return relatedOwners.includes(me.name);
   }
 
   return primaryOwner === me.name;

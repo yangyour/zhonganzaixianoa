@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { InputNumber, Popconfirm, Select, Switch, Tooltip } from 'antd';
 import {
@@ -179,6 +180,8 @@ function createFieldItem(type: WorkflowFormFieldConfig['type'], count: number): 
 
 export const WorkflowConfigStudioPage: React.FC = () => {
   const { pushToast } = useOAStore();
+  const [searchParams] = useSearchParams();
+  const requestedCode = searchParams.get('code');
   const { width: viewportWidth } = useViewport();
   const isDesktopSplit = viewportWidth >= 1024;
   const { staff } = useStaffDirectory(true);
@@ -219,6 +222,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
   const [simInitiatorId, setSimInitiatorId] = useState<string>('');
   const [simAmount, setSimAmount] = useState<number>(120000);
   const [simMarginLow, setSimMarginLow] = useState(false);
+  const [simIsAbnormal, setSimIsAbnormal] = useState(false);
   const [simUrgent, setSimUrgent] = useState(false);
   const [simLoading, setSimLoading] = useState(false);
   const [simResult, setSimResult] = useState<PreviewWorkflowRouteResult | null>(null);
@@ -236,6 +240,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
         setRoles(roleList);
         setPosts(postList);
         setSelectedCode((prev) => {
+          if (requestedCode && tplList.some((t) => t.code === requestedCode)) return requestedCode;
           if (prev && tplList.some((t) => t.code === prev)) return prev;
           return tplList[0]?.code ?? null;
         });
@@ -246,7 +251,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
         setRefreshing(false);
       }
     },
-    [pushToast]
+    [pushToast, requestedCode]
   );
 
   useEffect(() => {
@@ -499,14 +504,15 @@ export const WorkflowConfigStudioPage: React.FC = () => {
       amount: number,
       marginBelowRedline: boolean,
       urgent: boolean,
-      draftNodes?: WorkflowNodeConfig[]
+      draftNodes?: WorkflowNodeConfig[],
+      isAbnormal = false
     ) => {
       if (!code || !initiatorId) return;
       setSimLoading(true);
       try {
         const res = await previewWorkflowRoute(
           code,
-          { initiatorId, amount, marginBelowRedline, urgent },
+          { initiatorId, amount, marginBelowRedline, isAbnormal, urgent },
           draftNodes
         );
         setSimResult(res);
@@ -526,7 +532,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
     const defaultInit = simInitiatorId || staff[0]?.id || 'user:admin';
     if (!simInitiatorId) setSimInitiatorId(defaultInit);
     const nodesForMock = draft?.code === tpl.code ? draft.nodes : tpl.nodes;
-    void runSimulation(tpl.code, defaultInit, simAmount, simMarginLow, simUrgent, nodesForMock);
+    void runSimulation(tpl.code, defaultInit, simAmount, simMarginLow, simUrgent, nodesForMock, simIsAbnormal);
   };
 
   const simTargetTemplate = useMemo(
@@ -1538,6 +1544,10 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                     <span>毛利低于红线</span>
                   </label>
                   <label className="inline-flex cursor-pointer items-center gap-2 text-slate-700">
+                    <Switch size="small" checked={simIsAbnormal} onChange={setSimIsAbnormal} />
+                    <span>异常合同</span>
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-slate-700">
                     <Switch size="small" checked={simUrgent} onChange={setSimUrgent} />
                     <span>紧急单</span>
                   </label>
@@ -1554,7 +1564,8 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                       simAmount,
                       simMarginLow,
                       simUrgent,
-                      draft?.code === simTargetTemplate.code ? draft.nodes : simTargetTemplate.nodes
+                      draft?.code === simTargetTemplate.code ? draft.nodes : simTargetTemplate.nodes,
+                      simIsAbnormal
                     )
                   }
                   className="oa-btn-brand h-8 px-3.5 text-xs"

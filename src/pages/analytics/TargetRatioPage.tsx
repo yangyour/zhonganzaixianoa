@@ -161,6 +161,11 @@ export const TargetRatioPage: React.FC = () => {
           barMaxWidth: isMobile ? 34 : 46,
           showBackground: true,
           backgroundStyle: { color: '#F1F5F9', borderRadius: [8, 8, 0, 0] },
+          emphasis: {
+            focus: 'self',
+            itemStyle: { shadowBlur: 14, shadowColor: 'rgba(35,86,216,0.28)' },
+          },
+          blur: { itemStyle: { opacity: 0.35 } },
           data: vals.map((v, i) => ({
             value: v,
             itemStyle: { color: gradients[i], borderRadius: [8, 8, 0, 0] },
@@ -434,7 +439,7 @@ export const TargetRatioPage: React.FC = () => {
           tone="emerald"
           className="lg:col-span-7"
         >
-          <EChart option={option} height={isMobile ? 240 : 328} />
+          <EChart option={option} height={isMobile ? 240 : 328} dotGrid />
         </SurfaceCard>
       </div>
     </PageShell>

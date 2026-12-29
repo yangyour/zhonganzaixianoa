@@ -145,44 +145,65 @@ export const AiActionConfirmCard: React.FC<AiActionConfirmCardProps> = ({
       <div className="space-y-3 px-3.5 py-3 text-xs">
         {action.summary && <p className="text-[11.5px] leading-relaxed text-slate-500">{action.summary}</p>}
 
-        {fields.length > 0 && (
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {fields.map((field) => {
-              const rawVal = values[field.key];
-              const strVal = rawVal == null ? '' : String(rawVal);
-              const spanFull = field.kind === 'textarea' || field.key === 'title';
-              return (
-                <div key={field.key} className={spanFull ? 'sm:col-span-2' : ''}>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-500">{field.label}</label>
-                  {field.kind === 'textarea' ? (
-                    <textarea
-                      rows={2}
-                      disabled={isLocked}
-                      value={strVal}
-                      onChange={(e) => setValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                      className="oa-input py-1.5 text-xs disabled:bg-[#F8FAFC] disabled:text-slate-500"
-                    />
-                  ) : (
-                    <input
-                      type={field.kind === 'date' ? 'date' : field.kind === 'number' ? 'number' : 'text'}
-                      disabled={isLocked}
-                      value={strVal}
-                      onChange={(e) =>
-                        setValues((prev) => ({
-                          ...prev,
-                          [field.key]: field.kind === 'number' ? Number(e.target.value) : e.target.value,
-                        }))
-                      }
-                      className={`oa-input h-8 py-1 text-xs disabled:bg-[#F8FAFC] disabled:text-slate-500 ${
+        {fields.length > 0 &&
+          (status === 'executed' ? (
+            <dl className="grid grid-cols-1 gap-2 rounded-lg border border-emerald-100/90 bg-emerald-50/25 px-3 py-2.5 sm:grid-cols-2">
+              {fields.map((field) => {
+                const rawVal = values[field.key];
+                const strVal = rawVal == null || rawVal === '' ? '—' : String(rawVal);
+                const spanFull = field.kind === 'textarea' || field.key === 'title';
+                return (
+                  <div key={field.key} className={spanFull ? 'sm:col-span-2' : ''}>
+                    <dt className="text-[10.5px] font-medium text-slate-400">{field.label}</dt>
+                    <dd
+                      className={`mt-0.5 text-xs font-medium text-slate-800 ${
                         field.kind === 'date' || field.kind === 'number' ? 'tabular-nums' : ''
                       }`}
-                    />
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
+                    >
+                      {strVal}
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {fields.map((field) => {
+                const rawVal = values[field.key];
+                const strVal = rawVal == null ? '' : String(rawVal);
+                const spanFull = field.kind === 'textarea' || field.key === 'title';
+                return (
+                  <div key={field.key} className={spanFull ? 'sm:col-span-2' : ''}>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-500">{field.label}</label>
+                    {field.kind === 'textarea' ? (
+                      <textarea
+                        rows={2}
+                        disabled={isLocked}
+                        value={strVal}
+                        onChange={(e) => setValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                        className="oa-input py-1.5 text-xs disabled:bg-[#F8FAFC] disabled:text-slate-500"
+                      />
+                    ) : (
+                      <input
+                        type={field.kind === 'date' ? 'date' : field.kind === 'number' ? 'number' : 'text'}
+                        disabled={isLocked}
+                        value={strVal}
+                        onChange={(e) =>
+                          setValues((prev) => ({
+                            ...prev,
+                            [field.key]: field.kind === 'number' ? Number(e.target.value) : e.target.value,
+                          }))
+                        }
+                        className={`oa-input h-8 py-1 text-xs disabled:bg-[#F8FAFC] disabled:text-slate-500 ${
+                          field.kind === 'date' || field.kind === 'number' ? 'tabular-nums' : ''
+                        }`}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
 
         {errorMsg && (
           <div className="rounded-lg bg-rose-50 px-3 py-1.5 text-[11.5px] font-medium text-[#DC2626]">{errorMsg}</div>

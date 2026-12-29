@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { copyText } from '@/utils/copyText';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowUpRight,
@@ -435,10 +436,13 @@ const AssistantReplyCard: React.FC<{
       msg.content,
       ...(msg.bullets || []).map((b) => `• ${b}`),
     ].join('\n');
-    navigator.clipboard?.writeText(full).catch(() => {});
-    setCopied(true);
-    onCopied();
-    window.setTimeout(() => setCopied(false), 1800);
+    copyText(full)
+      .then(() => {
+        setCopied(true);
+        onCopied();
+        window.setTimeout(() => setCopied(false), 1800);
+      })
+      .catch(() => {});
   };
 
   const handleVote = (dir: 'up' | 'down') => {
@@ -712,6 +716,11 @@ const AssistantReplyCard: React.FC<{
                   <RotateCcw className="h-3 w-3" />
                   <span>重写</span>
                 </button>
+              )}
+              {typeof msg.tokensUsed === 'number' && msg.tokensUsed > 0 && (
+                <span className="hidden pl-1 text-[10.5px] tabular-nums text-slate-300 sm:inline">
+                  本次消耗 {msg.tokensUsed.toLocaleString('zh-CN')}
+                </span>
               )}
             </div>
             <div className="flex items-center gap-1">
@@ -1787,6 +1796,18 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                               status: '已闭环',
                               reviewed: false,
                               readByOwner: true,
+                            });
+                          } else if (
+                            !isRemoteApiMode() &&
+                            confirmedAct.endpoint.includes('work-plans')
+                          ) {
+                            const planDate = String(editedPayload.date || getTodayStr());
+                            void dailyReportApi.createWorkPlan({
+                              title: String(editedPayload.title || confirmedAct.title),
+                              owner: user?.name || '向望俊',
+                              dept: user?.department || '销售一部（政企与制造）',
+                              progress: 10,
+                              targetMonth: planDate.slice(0, 7),
                             });
                           }
                         }}

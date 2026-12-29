@@ -26,11 +26,14 @@ import {
   DonutBreakdown,
   EChart,
   OA_CHART_COLORS,
+  computeNicePercentAxis,
   createRichAxisTooltip,
+  glowLineStyle,
   hGradient,
   vGradient,
 } from '@/components/common/EChart';
 import { KpiCard } from '@/components/common/KpiCard';
+import { StaffBusinessReportsPanel } from '@/components/analytics/StaffBusinessReportsPanel';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { DuoExportDocIcon, DuoSlidersIcon } from '@/components/common/ArtisanIcons';
@@ -561,6 +564,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
 
   const { isMobile } = useViewport();
   const [year, setYear] = useState<'2026' | '2025'>('2026');
+  const [analysisView, setAnalysisView] = useState<'matrix' | 'staff9'>('matrix');
   const [contractType, setContractType] = useState<'全部' | '新购' | '续费'>('全部');
   const [quarter, setQuarter] = useState<'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4'>('ALL');
   const [selectedBrands, setSelectedBrands] = useState<string[]>([]);
@@ -732,7 +736,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     const opps = rows.map((b) => b.opp);
     const achieveRates = rows.map((b) => b.achievePct);
     const peakRate = Math.max(...achieveRates, 100);
-    const rateAxisMax = Math.max(130, Math.ceil((peakRate + 25) / 20) * 20);
+    const { max: rateAxisMax, interval: rateInterval } = computeNicePercentAxis(peakRate, 125);
 
     return {
       tooltip: createRichAxisTooltip({
@@ -787,7 +791,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           type: 'value',
           min: 0,
           max: rateAxisMax,
-          splitNumber: 4,
+          interval: rateInterval,
           axisLabel: { formatter: '{value}%', color: OA_CHART_COLORS.muted, fontSize: isMobile ? 9.5 : 10.5 },
           splitLine: { show: false },
         },
@@ -799,7 +803,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           barMaxWidth: isMobile ? 18 : 26,
           barGap: '20%',
           data: targets,
-          itemStyle: { color: '#DCE6F9', borderRadius: [6, 6, 0, 0] },
+          itemStyle: { color: '#DCE6F9', borderRadius: [7, 7, 2, 2] },
           emphasis: { focus: 'series' },
           blur: { itemStyle: { opacity: 0.25 } },
         },
@@ -808,10 +812,10 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           type: 'bar',
           barMaxWidth: isMobile ? 18 : 26,
           data: actuals,
-          itemStyle: { color: vGradient('#2356D8', '#5280F5'), borderRadius: [6, 6, 0, 0] },
+          itemStyle: { color: vGradient('#2356D8', '#5280F5'), borderRadius: [7, 7, 2, 2] },
           emphasis: {
             focus: 'series',
-            itemStyle: { shadowBlur: 12, shadowColor: 'rgba(35,86,216,0.25)' },
+            itemStyle: { shadowBlur: 14, shadowColor: 'rgba(35,86,216,0.28)' },
           },
           blur: { itemStyle: { opacity: 0.25 } },
         },
@@ -822,8 +826,11 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                 type: 'bar' as const,
                 barMaxWidth: isMobile ? 18 : 26,
                 data: opps,
-                itemStyle: { color: vGradient('#0E7490', '#22B8CF'), borderRadius: [6, 6, 0, 0] },
-                emphasis: { focus: 'series' as const },
+                itemStyle: { color: vGradient('#0E7490', '#22B8CF'), borderRadius: [7, 7, 2, 2] },
+                emphasis: {
+                  focus: 'series' as const,
+                  itemStyle: { shadowBlur: 12, shadowColor: 'rgba(14,116,144,0.26)' },
+                },
                 blur: { itemStyle: { opacity: 0.25 } },
               },
             ]
@@ -832,12 +839,15 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           name: '达成率',
           type: 'line',
           yAxisIndex: 1,
+          z: 10,
           smooth: 0.35,
+          showSymbol: true,
           symbol: 'circle',
           symbolSize: 8,
           data: achieveRates,
-          lineStyle: { color: '#0F8A5F', width: 2.4 },
-          itemStyle: { color: '#0F8A5F', borderColor: '#FFFFFF', borderWidth: 2 },
+          lineStyle: glowLineStyle('#0F8A5F', 2.5),
+          itemStyle: { color: '#0F8A5F', borderColor: '#FFFFFF', borderWidth: 2, shadowBlur: 7, shadowColor: 'rgba(15,138,95,0.45)' },
+          emphasis: { focus: 'series', scale: 1.2 },
           label: {
             show: true,
             position: 'top',
@@ -846,6 +856,9 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
             color: '#0F8A5F',
             fontSize: 10.5,
             fontWeight: 700,
+            backgroundColor: 'rgba(255,255,255,0.88)',
+            borderRadius: 99,
+            padding: [1, 5],
           },
           markLine: {
             symbol: ['none', 'none'],
@@ -1115,11 +1128,27 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           name: '签约产出',
           type: 'bar',
           barMaxWidth: 16,
-          data: topIndustries.map((i) => i.wan),
-          itemStyle: { color: hGradient('#2356D8', '#5280F5'), borderRadius: [0, 6, 6, 0] },
+          showBackground: true,
+          backgroundStyle: { color: '#F1F5F9', borderRadius: 6 },
+          data: topIndustries.map((i, idx) => ({
+            value: i.wan,
+            itemStyle: {
+              color:
+                idx === topIndustries.length - 1
+                  ? hGradient('#1B44B0', '#4C7CF3')
+                  : hGradient('#2356D8', '#6B95F7'),
+              borderRadius: [0, 6, 6, 0],
+            },
+          })),
+          emphasis: {
+            focus: 'self',
+            itemStyle: { shadowBlur: 12, shadowColor: 'rgba(35,86,216,0.28)' },
+          },
+          blur: { itemStyle: { opacity: 0.3 } },
           label: {
             show: true,
             position: 'right',
+            distance: 8,
             formatter: (p: unknown) => {
               const val = Number((p as { value?: unknown })?.value ?? 0);
               return `¥${val.toLocaleString('zh-CN')}万`;
@@ -1134,6 +1163,46 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
 
     return (
       <PageShell>
+        <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
+          <SegmentedTabs
+            layoutId="ana-view-customerOp"
+            value={analysisView}
+            onChange={(v) => setAnalysisView(v as 'matrix' | 'staff9')}
+            className="shrink-0 flex-nowrap [&>button]:px-2.5"
+            options={[
+              { value: 'matrix', label: '客户经营分析' },
+              { value: 'staff9', label: '人员业务 9 表' },
+            ]}
+          />
+          {analysisView === 'staff9' && (
+            <div className="flex items-center gap-1.5">
+              <SegmentedTabs
+                layoutId="ana-q-custOp"
+                value={quarter}
+                onChange={(v) => setQuarter(v as 'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4')}
+                className="shrink-0 flex-nowrap [&>button]:px-2"
+                options={(['ALL', 'Q1', 'Q2', 'Q3', 'Q4'] as const).map((q) => ({
+                  value: q,
+                  label: q === 'ALL' ? '全年' : q,
+                }))}
+              />
+              <SegmentedTabs
+                layoutId="ana-y-custOp"
+                value={year}
+                onChange={(v) => setYear(v as '2026' | '2025')}
+                className="shrink-0 flex-nowrap [&>button]:px-2"
+                options={[
+                  { value: '2026', label: '2026' },
+                  { value: '2025', label: '2025' },
+                ]}
+              />
+            </div>
+          )}
+        </FilterToolbar>
+        {analysisView === 'staff9' ? (
+          <StaffBusinessReportsPanel year={Number(year)} quarter={quarter} />
+        ) : (
+        <>
         <MetricBand
           cols={4}
           className="max-sm:px-3 max-sm:py-2.5 [&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4"
@@ -1330,8 +1399,8 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                     centerValue={`¥${revTotalWan.toLocaleString('zh-CN')}`}
                     centerLabel="总产出(万)"
                     unit="万"
-                    layout={isMobile ? 'stacked' : 'side'}
-                    ringSize={isMobile ? 136 : 152}
+                    layout="auto"
+                    ringSize={isMobile ? 120 : 136}
                     className="w-full justify-center"
                   />
                 </div>
@@ -1368,7 +1437,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               className="lg:col-span-7"
             >
               {topIndustries.length > 0 ? (
-                <EChart option={industryBarOption} height={isMobile ? 220 : 212} />
+                <EChart option={industryBarOption} height={isMobile ? 220 : 212} dotGrid />
               ) : (
                 <div className="flex h-[212px] items-center justify-center text-xs text-slate-400">
                   暂无行业产出记录
@@ -1467,6 +1536,8 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
             </SurfaceCard>
           </div>
         </div>
+        </>
+        )}
       </PageShell>
     );
   }
@@ -1502,17 +1573,17 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     return (
       <PageShell>
         <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2.5">
-          {/* 手机端黄金双行 Row 1：季度胶囊 + 年度下拉，零裁切 */}
+          {/* 手机端黄金双行 Row 1：视图切换 + 年度下拉，零裁切 */}
           <div className="flex items-center justify-between gap-2 md:hidden">
             <SegmentedTabs
-              layoutId="prod-op-q-m"
-              value={quarter}
-              onChange={(v) => setQuarter(v as 'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4')}
+              layoutId="ana-view-prodOp-m"
+              value={analysisView}
+              onChange={(v) => setAnalysisView(v as 'matrix' | 'staff9')}
               className="shrink-0 flex-nowrap [&>button]:px-2"
-              options={(['ALL', 'Q1', 'Q2', 'Q3', 'Q4'] as const).map((q) => ({
-                value: q,
-                label: q === 'ALL' ? '全年' : q,
-              }))}
+              options={[
+                { value: 'matrix', label: '产品经营' },
+                { value: 'staff9', label: '人员 9 表' },
+              ]}
             />
             <select
               aria-label="筛选年度"
@@ -1524,26 +1595,51 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               <option value="2025">2025年</option>
             </select>
           </div>
-          {/* 手机端黄金双行 Row 2：合同类型 + 品牌筛选 + 覆盖统计 */}
-          <div className="flex items-center gap-1.5 md:hidden">
-            <select
-              aria-label="筛选合同类型"
-              value={contractType}
-              onChange={(e) => setContractType(e.target.value as '全部' | '新购' | '续费')}
-              className="oa-input h-8 w-auto shrink-0 py-0 text-xs"
-            >
-              <option value="全部">全部</option>
-              <option value="新购">新购</option>
-              <option value="续费">续费</option>
-            </select>
-            {brandPicker}
-            <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-slate-500">
-              {uniqueCoveredClients}/{totalCustomerBase} 家
-            </span>
-          </div>
+          {/* 手机端黄金双行 Row 2：矩阵筛选项 / 人员 9 表季度筛选 */}
+          {analysisView === 'staff9' ? (
+            <div className="flex items-center md:hidden">
+              <SegmentedTabs
+                layoutId="prod-op-q-m-staff9"
+                value={quarter}
+                onChange={(v) => setQuarter(v as 'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4')}
+                className="shrink-0 flex-nowrap [&>button]:px-2"
+                options={(['ALL', 'Q1', 'Q2', 'Q3', 'Q4'] as const).map((q) => ({
+                  value: q,
+                  label: q === 'ALL' ? '全年' : q,
+                }))}
+              />
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 md:hidden">
+              <select
+                aria-label="筛选合同类型"
+                value={contractType}
+                onChange={(e) => setContractType(e.target.value as '全部' | '新购' | '续费')}
+                className="oa-input h-8 w-auto shrink-0 py-0 text-xs"
+              >
+                <option value="全部">全部</option>
+                <option value="新购">新购</option>
+                <option value="续费">续费</option>
+              </select>
+              {brandPicker}
+              <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-slate-500">
+                {uniqueCoveredClients}/{totalCustomerBase} 家
+              </span>
+            </div>
+          )}
 
           {/* 平板与桌面端 (>=768px) */}
           <div className="hidden flex-wrap items-center gap-1.5 md:flex">
+            <SegmentedTabs
+              layoutId="ana-view-prodOp"
+              value={analysisView}
+              onChange={(v) => setAnalysisView(v as 'matrix' | 'staff9')}
+              className="shrink-0 flex-nowrap [&>button]:px-2.5"
+              options={[
+                { value: 'matrix', label: '产品经营分析' },
+                { value: 'staff9', label: '人员业务 9 表' },
+              ]}
+            />
             <SegmentedTabs
               layoutId="prod-op-q"
               value={quarter}
@@ -1554,7 +1650,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                 label:
                   q === 'ALL'
                     ? '全年'
-                    : API_MODE === 'remote' && !remoteRatios ? q : `${q} (${activeRatios[q.toLowerCase() as keyof QuarterRatioConfig]}%)`,
+                    : API_MODE === 'remote' && !remoteRatios ? q : `${q}·${activeRatios[q.toLowerCase() as keyof QuarterRatioConfig]}%`,
               }))}
             />
             <SegmentedTabs
@@ -1567,26 +1663,34 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                 { value: '2025', label: '2025' },
               ]}
             />
-            <SegmentedTabs
-              layoutId="prod-op-type"
-              value={contractType}
-              onChange={(v) => setContractType(v as '全部' | '新购' | '续费')}
-              className="shrink-0 flex-nowrap [&>button]:px-2"
-              options={[
-                { value: '全部', label: '全部合同' },
-                { value: '新购', label: '新购' },
-                { value: '续费', label: '续费' },
-              ]}
-            />
+            {analysisView !== 'staff9' && (
+              <SegmentedTabs
+                layoutId="prod-op-type"
+                value={contractType}
+                onChange={(v) => setContractType(v as '全部' | '新购' | '续费')}
+                className="shrink-0 flex-nowrap [&>button]:px-2"
+                options={[
+                  { value: '全部', label: '全部合同' },
+                  { value: '新购', label: '新购' },
+                  { value: '续费', label: '续费' },
+                ]}
+              />
+            )}
           </div>
-          <div className="hidden items-center justify-between gap-2 md:flex">
-            {brandPicker}
-            <span className="shrink-0 text-xs tabular-nums text-slate-500">
-              覆盖 {uniqueCoveredClients}/{totalCustomerBase} 家
-            </span>
-          </div>
+          {analysisView !== 'staff9' && (
+            <div className="hidden items-center justify-between gap-2 md:flex">
+              {brandPicker}
+              <span className="shrink-0 text-xs tabular-nums text-slate-500">
+                覆盖 {uniqueCoveredClients}/{totalCustomerBase} 家
+              </span>
+            </div>
+          )}
         </FilterToolbar>
 
+        {analysisView === 'staff9' ? (
+          <StaffBusinessReportsPanel year={Number(year)} quarter={quarter} />
+        ) : (
+        <>
         <MetricBand
           cols={4}
           className="pb-1 max-sm:px-3 max-sm:py-2.5 [&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4"
@@ -1629,7 +1733,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
 
         <div className="space-y-4 p-3 sm:p-4 lg:p-6">
           <SurfaceCard title="品牌目标与实绩对比" icon={<TrendingUp className="h-3.5 w-3.5" />} tone="brand">
-            <EChart option={productBarOption} height={isMobile ? 224 : 248} />
+            <EChart option={productBarOption} height={isMobile ? 224 : 248} dotGrid />
           </SurfaceCard>
           <SurfaceCard title="品牌经营明细" icon={<Layers className="h-3.5 w-3.5" />} tone="emerald" noPadding>
             {/* 手机端品牌经营卡片流 (<768px) */}
@@ -1769,6 +1873,8 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
             </div>
           </SurfaceCard>
         </div>
+        </>
+        )}
       </PageShell>
     );
   }
@@ -1872,43 +1978,55 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           </select>
         </div>
 
-        {/* 手机端黄金双行 Row 2：合同类型 + 品牌筛选 + 比例/导出 */}
-        <div className="flex items-center gap-1.5 md:hidden">
-          <select
-            aria-label="筛选合同类型"
-            value={contractType}
-            onChange={(e) => setContractType(e.target.value as '全部' | '新购' | '续费')}
-            className="oa-input h-8 w-auto shrink-0 py-0 text-xs"
-          >
-            <option value="全部">全部</option>
-            <option value="新购">新购</option>
-            <option value="续费">续费</option>
-          </select>
-          {brandPicker}
-          <button
-            type="button"
-            disabled={API_MODE === 'remote' && (!remoteRatios || !hasPermission('kpi:manage'))}
-            onClick={() => {
-              setRatioDraft(activeRatios);
-              setRatioOpen(true);
-            }}
-            className="oa-btn-filter h-8 shrink-0 whitespace-nowrap px-2 text-xs"
-          >
-            <DuoSlidersIcon className="h-3.5 w-3.5" />
-            <span>比例</span>
-          </button>
-          <button
-            type="button"
-            onClick={exportPivotCsv}
-            className="oa-btn-export h-8 shrink-0 whitespace-nowrap px-2.5 text-xs"
-          >
-            <DuoExportDocIcon className="h-3.5 w-3.5" />
-            <span>导出</span>
-          </button>
-        </div>
+        {/* 手机端黄金双行 Row 2：合同类型 + 品牌筛选 + 比例/导出（仅透视经营模式展示） */}
+        {analysisView !== 'staff9' && (
+          <div className="flex items-center gap-1.5 md:hidden">
+            <select
+              aria-label="筛选合同类型"
+              value={contractType}
+              onChange={(e) => setContractType(e.target.value as '全部' | '新购' | '续费')}
+              className="oa-input h-8 w-auto shrink-0 py-0 text-xs"
+            >
+              <option value="全部">全部</option>
+              <option value="新购">新购</option>
+              <option value="续费">续费</option>
+            </select>
+            {brandPicker}
+            <button
+              type="button"
+              disabled={API_MODE === 'remote' && (!remoteRatios || !hasPermission('kpi:manage'))}
+              onClick={() => {
+                setRatioDraft(activeRatios);
+                setRatioOpen(true);
+              }}
+              className="oa-btn-filter h-8 shrink-0 whitespace-nowrap px-2 text-xs"
+            >
+              <DuoSlidersIcon className="h-3.5 w-3.5" />
+              <span>比例</span>
+            </button>
+            <button
+              type="button"
+              onClick={exportPivotCsv}
+              className="oa-btn-export h-8 shrink-0 whitespace-nowrap px-2.5 text-xs"
+            >
+              <DuoExportDocIcon className="h-3.5 w-3.5" />
+              <span>导出</span>
+            </button>
+          </div>
+        )}
 
         {/* 平板与桌面端 (>=768px) */}
         <div className="hidden flex-wrap items-center gap-1.5 md:flex xl:flex-nowrap">
+          <SegmentedTabs
+            layoutId={`ana-view-${mode}`}
+            value={analysisView}
+            onChange={(v) => setAnalysisView(v as 'matrix' | 'staff9')}
+            className="shrink-0 flex-nowrap [&>button]:px-2.5"
+            options={[
+              { value: 'matrix', label: '透视经营分析' },
+              { value: 'staff9', label: '人员业务 9 表' },
+            ]}
+          />
           <SegmentedTabs
             layoutId={`ana-q-${mode}`}
             value={quarter}
@@ -1932,44 +2050,66 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               { value: '2025', label: '2025' },
             ]}
           />
-          <SegmentedTabs
-            layoutId={`ana-type-${mode}`}
-            value={contractType}
-            onChange={(v) => setContractType(v as '全部' | '新购' | '续费')}
-            className="shrink-0 flex-nowrap [&>button]:px-2"
-            options={[
-              { value: '全部', label: '全部' },
-              { value: '新购', label: '新购' },
-              { value: '续费', label: '续费' },
-            ]}
-          />
+          {analysisView !== 'staff9' && (
+            <SegmentedTabs
+              layoutId={`ana-type-${mode}`}
+              value={contractType}
+              onChange={(v) => setContractType(v as '全部' | '新购' | '续费')}
+              className="shrink-0 flex-nowrap [&>button]:px-2"
+              options={[
+                { value: '全部', label: '全部' },
+                { value: '新购', label: '新购' },
+                { value: '续费', label: '续费' },
+              ]}
+            />
+          )}
         </div>
 
-        <div className="hidden items-center gap-1.5 md:flex xl:flex-nowrap">
-          {brandPicker}
-          <button
-            type="button"
-            disabled={API_MODE === 'remote' && (!remoteRatios || !hasPermission('kpi:manage'))}
-            onClick={() => {
-              setRatioDraft(activeRatios);
-              setRatioOpen(true);
-            }}
-            className="oa-btn-filter h-8 shrink-0 whitespace-nowrap px-2.5 text-xs"
-          >
-            <DuoSlidersIcon className="h-3.5 w-3.5" />
-            <span>季度比例</span>
-          </button>
-          <button
-            type="button"
-            onClick={exportPivotCsv}
-            className="oa-btn-export h-8 shrink-0 whitespace-nowrap px-3 text-xs"
-          >
-            <DuoExportDocIcon className="h-3.5 w-3.5" />
-            <span>导出 CSV</span>
-          </button>
-        </div>
+        {analysisView !== 'staff9' && (
+          <div className="hidden items-center gap-1.5 md:flex xl:flex-nowrap">
+            {brandPicker}
+            <button
+              type="button"
+              disabled={API_MODE === 'remote' && (!remoteRatios || !hasPermission('kpi:manage'))}
+              onClick={() => {
+                setRatioDraft(activeRatios);
+                setRatioOpen(true);
+              }}
+              className="oa-btn-filter h-8 shrink-0 whitespace-nowrap px-2.5 text-xs"
+            >
+              <DuoSlidersIcon className="h-3.5 w-3.5" />
+              <span>季度比例</span>
+            </button>
+            <button
+              type="button"
+              onClick={exportPivotCsv}
+              className="oa-btn-export h-8 shrink-0 whitespace-nowrap px-3 text-xs"
+            >
+              <DuoExportDocIcon className="h-3.5 w-3.5" />
+              <span>导出 CSV</span>
+            </button>
+          </div>
+        )}
       </FilterToolbar>
 
+      {/* 手机端视图切换 */}
+      <div className="px-3 pt-2 md:hidden">
+        <SegmentedTabs
+          layoutId={`ana-view-m-${mode}`}
+          value={analysisView}
+          onChange={(v) => setAnalysisView(v as 'matrix' | 'staff9')}
+          className="!flex w-full [&_button]:flex-1 [&_button]:justify-center"
+          options={[
+            { value: 'matrix', label: '透视经营分析' },
+            { value: 'staff9', label: '人员业务 9 表' },
+          ]}
+        />
+      </div>
+
+      {analysisView === 'staff9' ? (
+        <StaffBusinessReportsPanel year={Number(year)} quarter={quarter} />
+      ) : (
+      <>
       {/* 顶部四联指标带：原厂视角突出品牌达标数与头部品牌贡献，销售/战略视角突出总额与差额 */}
       {isOriginalMode ? (
         <MetricBand
@@ -2069,7 +2209,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                 tone="brand"
                 className="lg:col-span-7"
               >
-                <EChart option={brandBarOption} height={isMobile ? 224 : 216} />
+                <EChart option={brandBarOption} height={isMobile ? 224 : 216} dotGrid />
               </SurfaceCard>
               <SurfaceCard
                 title="原厂签约占比分布"
@@ -2083,8 +2223,8 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                     centerValue={`¥${companyTotal.actual.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
                     centerLabel="原厂实绩(万)"
                     unit="万"
-                    layout={isMobile ? 'stacked' : 'side'}
-                    ringSize={isMobile ? 136 : 150}
+                    layout="auto"
+                    ringSize={isMobile ? 120 : 136}
                     activeName={selectedBrands.length === 1 ? selectedBrands[0] : undefined}
                     onSelect={(name) =>
                       setSelectedBrands((prev) => prev.includes(name) ? prev.filter(item => item !== name) : [...prev, name])
@@ -2231,7 +2371,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
             icon={<BarChart3 className="h-3.5 w-3.5" />}
             tone="brand"
           >
-            <EChart option={brandBarOption} height={isMobile ? 224 : 236} />
+            <EChart option={brandBarOption} height={isMobile ? 224 : 236} dotGrid />
           </SurfaceCard>
         )}
 
@@ -2371,6 +2511,8 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           ))}
         </div>
       </Modal>
+      </>
+      )}
     </PageShell>
   );
 };

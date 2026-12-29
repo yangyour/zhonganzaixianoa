@@ -3507,3 +3507,1093 @@ export async function calibrateKpiScore(
 }
 
 export { INITIAL_SALES_TARGETS, INITIAL_KPI_TEMPLATES };
+
+// ============================================================================
+// D10 全自定义产品线多级目标差距树、多岗位分级 KPI 库与人员业务 9 表
+// ============================================================================
+
+export interface CustomTargetProductLine {
+  id: string;
+  code: string;
+  name: string;
+  unit: string;
+  sortOrder: number;
+  enabled: boolean;
+}
+
+export interface TargetTreeNode {
+  id: string;
+  parentId?: string;
+  name: string;
+  roleLabel: string;
+  level: 'org' | 'dept' | 'team' | 'person';
+  totalTarget: number;
+  totalActual: number;
+  totalGap: number;
+  completionPct: number;
+  lineTargets: Record<string, number>;
+  lineActuals: Record<string, number>;
+  lineGaps: Record<string, number>;
+  children?: TargetTreeNode[];
+}
+
+export interface CustomTargetTreeData {
+  year: number;
+  lines: CustomTargetProductLine[];
+  roots: TargetTreeNode[];
+}
+
+const D10_PRODUCT_LINES_KEY = 'zhonganoa_d10_target_product_lines_v1';
+const D10_TARGET_EDITS_KEY = 'zhonganoa_d10_target_tree_edits_v1';
+const D10_KPI_METRICS_KEY = 'zhonganoa_d10_kpi_metrics_v1';
+const D10_GRADED_EVALS_KEY = 'zhonganoa_d10_graded_kpi_evals_v1';
+
+const DEFAULT_CUSTOM_PRODUCT_LINES: CustomTargetProductLine[] = [
+  { id: 'tpl:1', code: 'MSS', name: 'MSS', unit: '万元', sortOrder: 1, enabled: true },
+  { id: 'tpl:2', code: 'EDS', name: 'EDS', unit: '万元', sortOrder: 2, enabled: true },
+  { id: 'tpl:3', code: 'CLOUD', name: '大云', unit: '万元', sortOrder: 3, enabled: true },
+  { id: 'tpl:4', code: 'SEC', name: '大安全', unit: '万元', sortOrder: 4, enabled: true },
+  { id: 'tpl:5', code: 'RENEW', name: '服务续费', unit: '万元', sortOrder: 5, enabled: true },
+  { id: 'tpl:6', code: 'ZA_PKG', name: '众安服务包', unit: '万元', sortOrder: 6, enabled: true },
+  { id: 'tpl:7', code: 'SAAS', name: 'SaaS', unit: '万元', sortOrder: 7, enabled: true },
+  { id: 'tpl:8', code: 'SASE', name: 'SASE', unit: '万元', sortOrder: 8, enabled: true },
+];
+
+function readCustomProductLinesLocal(): CustomTargetProductLine[] {
+  try {
+    const raw = localStorage.getItem(D10_PRODUCT_LINES_KEY);
+    if (!raw) {
+      localStorage.setItem(D10_PRODUCT_LINES_KEY, JSON.stringify(DEFAULT_CUSTOM_PRODUCT_LINES));
+      return DEFAULT_CUSTOM_PRODUCT_LINES.map((x) => ({ ...x }));
+    }
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return (parsed as CustomTargetProductLine[]).sort((a, b) => a.sortOrder - b.sortOrder);
+    }
+    return DEFAULT_CUSTOM_PRODUCT_LINES.map((x) => ({ ...x }));
+  } catch {
+    return DEFAULT_CUSTOM_PRODUCT_LINES.map((x) => ({ ...x }));
+  }
+}
+
+function writeCustomProductLinesLocal(lines: CustomTargetProductLine[]): void {
+  try {
+    localStorage.setItem(D10_PRODUCT_LINES_KEY, JSON.stringify(lines));
+  } catch {
+    // ignore
+  }
+}
+
+function readTargetEditsLocal(): Record<string, Record<string, number>> {
+  try {
+    const raw = localStorage.getItem(D10_TARGET_EDITS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, Record<string, number>>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeTargetEditsLocal(map: Record<string, Record<string, number>>): void {
+  try {
+    localStorage.setItem(D10_TARGET_EDITS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export async function listCustomTargetProductLines(
+  signal?: AbortSignal
+): Promise<AnalyticsApiResult<CustomTargetProductLine[]>> {
+  const local = readCustomProductLinesLocal();
+  if (API_MODE !== 'remote') return { data: local, source: 'mock' };
+  try {
+    const res = await request<{ items?: CustomTargetProductLine[] } | CustomTargetProductLine[]>(
+      '/analytics/target-product-lines',
+      { method: 'GET', signal }
+    );
+    const items = Array.isArray(res.data)
+      ? res.data
+      : Array.isArray(res.data?.items)
+      ? res.data.items
+      : local;
+    return { data: items.sort((a, b) => a.sortOrder - b.sortOrder), source: 'remote' };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+export async function saveCustomTargetProductLine(
+  payload: Partial<CustomTargetProductLine> & { code: string; name: string }
+): Promise<AnalyticsApiResult<CustomTargetProductLine>> {
+  const current = readCustomProductLinesLocal();
+  const existingIdx = current.findIndex(
+    (x) => (payload.id && x.id === payload.id) || x.code.toUpperCase() === payload.code.trim().toUpperCase()
+  );
+  const nextItem: CustomTargetProductLine = {
+    id: payload.id || (existingIdx >= 0 ? current[existingIdx].id : `tpl:${Date.now()}`),
+    code: payload.code.trim().toUpperCase(),
+    name: payload.name.trim(),
+    unit: payload.unit?.trim() || '万元',
+    sortOrder: payload.sortOrder ?? (existingIdx >= 0 ? current[existingIdx].sortOrder : current.length + 1),
+    enabled: payload.enabled ?? true,
+  };
+  const updatedLocal =
+    existingIdx >= 0
+      ? current.map((x, idx) => (idx === existingIdx ? nextItem : x))
+      : [...current, nextItem];
+  writeCustomProductLinesLocal(updatedLocal.sort((a, b) => a.sortOrder - b.sortOrder));
+  if (API_MODE !== 'remote') {
+    return { data: nextItem, source: 'mock' };
+  }
+  const method = payload.id ? 'PUT' : 'POST';
+  const url = payload.id
+    ? `/analytics/target-product-lines/${encodeURIComponent(payload.id)}`
+    : '/analytics/target-product-lines';
+  try {
+    const res = await request<CustomTargetProductLine>(url, {
+      method,
+      body: JSON.stringify(nextItem),
+    });
+    return { data: res.data || nextItem, source: 'remote' };
+  } catch (err) {
+    return { data: nextItem, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+export async function deleteCustomTargetProductLine(id: string): Promise<AnalyticsApiResult<boolean>> {
+  const next = readCustomProductLinesLocal().filter((x) => x.id !== id);
+  writeCustomProductLinesLocal(next);
+  if (API_MODE !== 'remote') {
+    return { data: true, source: 'mock' };
+  }
+  try {
+    await request<unknown>(`/analytics/target-product-lines/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    return { data: true, source: 'remote' };
+  } catch (err) {
+    return { data: true, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+export async function reorderCustomTargetProductLines(
+  orderedIds: string[]
+): Promise<AnalyticsApiResult<CustomTargetProductLine[]>> {
+  const current = readCustomProductLinesLocal();
+  const map = new Map(current.map((x) => [x.id, x]));
+  const reordered = orderedIds
+    .map((id, idx) => {
+      const item = map.get(id);
+      return item ? { ...item, sortOrder: idx + 1 } : null;
+    })
+    .filter((x): x is CustomTargetProductLine => Boolean(x));
+  current.forEach((x) => {
+    if (!orderedIds.includes(x.id)) {
+      reordered.push({ ...x, sortOrder: reordered.length + 1 });
+    }
+  });
+  if (API_MODE !== 'remote') {
+    writeCustomProductLinesLocal(reordered);
+    return { data: reordered, source: 'mock' };
+  }
+  await Promise.all(
+    reordered.map((line) =>
+      request<unknown>(`/analytics/target-product-lines/${encodeURIComponent(line.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(line),
+      })
+    )
+  );
+  return { data: reordered, source: 'remote' };
+}
+
+interface SeedPersonTargetDef {
+  id: string;
+  name: string;
+  roleLabel: string;
+  baseTargets: Record<string, number>;
+  actualFactor: number;
+}
+
+const SEED_TARGET_ORG_STRUCTURE: {
+  id: string;
+  name: string;
+  roleLabel: string;
+  depts: {
+    id: string;
+    name: string;
+    roleLabel: string;
+    teams: { id: string; name: string; roleLabel: string; members: SeedPersonTargetDef[] }[];
+  }[];
+} = {
+  id: 'org:za-dist',
+  name: '众安总代事业部',
+  roleLabel: '总代体系',
+  depts: [
+    {
+      id: 'dept:sales-1',
+      name: '销售一部（深圳/大湾区）',
+      roleLabel: '核心区域部',
+      teams: [
+        {
+          id: 'team:sz-a',
+          name: '深圳大客户一组',
+          roleLabel: '销售小组',
+          members: [
+            { id: 'u:chenzy', name: '陈志远', roleLabel: '高级销售', baseTargets: { MSS: 160, EDS: 120, CLOUD: 320, SEC: 380, RENEW: 110, ZA_PKG: 90, SAAS: 85, SASE: 135 }, actualFactor: 0.94 },
+            { id: 'u:wanghy', name: '王海洋', roleLabel: '高级销售', baseTargets: { MSS: 120, EDS: 95, CLOUD: 260, SEC: 310, RENEW: 90, ZA_PKG: 75, SAAS: 65, SASE: 110 }, actualFactor: 0.88 },
+          ],
+        },
+        {
+          id: 'team:sz-b',
+          name: '深圳渠道拓展二组',
+          roleLabel: '销售小组',
+          members: [
+            { id: 'u:fangm', name: '方明', roleLabel: '中级销售', baseTargets: { MSS: 90, EDS: 85, CLOUD: 210, SEC: 260, RENEW: 80, ZA_PKG: 60, SAAS: 55, SASE: 90 }, actualFactor: 0.79 },
+            { id: 'u:linyq', name: '林宇轩', roleLabel: '初级销售', baseTargets: { MSS: 60, EDS: 55, CLOUD: 130, SEC: 170, RENEW: 50, ZA_PKG: 40, SAAS: 35, SASE: 60 }, actualFactor: 0.71 },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'dept:sales-2',
+      name: '销售二部（广州/佛山）',
+      roleLabel: '重点区域部',
+      teams: [
+        {
+          id: 'team:gz-a',
+          name: '广州政企渠道组',
+          roleLabel: '销售小组',
+          members: [
+            { id: 'u:zhoukm', name: '周凯明', roleLabel: '高级销售', baseTargets: { MSS: 130, EDS: 100, CLOUD: 240, SEC: 300, RENEW: 95, ZA_PKG: 70, SAAS: 75, SASE: 105 }, actualFactor: 1.02 },
+            { id: 'u:huangj', name: '黄健', roleLabel: '中级销售', baseTargets: { MSS: 85, EDS: 75, CLOUD: 185, SEC: 220, RENEW: 70, ZA_PKG: 55, SAAS: 50, SASE: 80 }, actualFactor: 0.84 },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'dept:sales-3',
+      name: '销售三部（珠海/中山）',
+      roleLabel: '珠西区域部',
+      teams: [
+        {
+          id: 'team:zh-a',
+          name: '珠海横琴渠道组',
+          roleLabel: '销售小组',
+          members: [
+            { id: 'u:liuw', name: '刘威', roleLabel: '中级销售', baseTargets: { MSS: 75, EDS: 65, CLOUD: 160, SEC: 205, RENEW: 65, ZA_PKG: 50, SAAS: 45, SASE: 75 }, actualFactor: 0.91 },
+            { id: 'u:xuy', name: '徐洋', roleLabel: '初级销售', baseTargets: { MSS: 50, EDS: 45, CLOUD: 110, SEC: 145, RENEW: 45, ZA_PKG: 35, SAAS: 30, SASE: 50 }, actualFactor: 0.67 },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'dept:sales-4',
+      name: '销售四部（粤东/惠河）',
+      roleLabel: '拓展区域部',
+      teams: [
+        {
+          id: 'team:yd-a',
+          name: '粤东惠河渠道组',
+          roleLabel: '销售小组',
+          members: [
+            { id: 'u:zhengh', name: '郑浩', roleLabel: '中级销售', baseTargets: { MSS: 70, EDS: 60, CLOUD: 145, SEC: 185, RENEW: 60, ZA_PKG: 48, SAAS: 42, SASE: 68 }, actualFactor: 0.82 },
+            { id: 'u:caox', name: '曹雪', roleLabel: '初级销售', baseTargets: { MSS: 45, EDS: 40, CLOUD: 95, SEC: 130, RENEW: 40, ZA_PKG: 32, SAAS: 28, SASE: 45 }, actualFactor: 0.76 },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+function computeNodeFromChildren(
+  base: { id: string; parentId?: string; name: string; roleLabel: string; level: TargetTreeNode['level'] },
+  children: TargetTreeNode[],
+  enabledLines: CustomTargetProductLine[]
+): TargetTreeNode {
+  const lineTargets: Record<string, number> = {};
+  const lineActuals: Record<string, number> = {};
+  const lineGaps: Record<string, number> = {};
+  enabledLines.forEach((line) => {
+    const t = safeRound(children.reduce((s, c) => s + (c.lineTargets[line.code] || 0), 0), 1);
+    const a = safeRound(children.reduce((s, c) => s + (c.lineActuals[line.code] || 0), 0), 1);
+    lineTargets[line.code] = t;
+    lineActuals[line.code] = a;
+    lineGaps[line.code] = safeRound(a - t, 1);
+  });
+  const totalTarget = safeRound(Object.values(lineTargets).reduce((s, v) => s + v, 0), 1);
+  const totalActual = safeRound(Object.values(lineActuals).reduce((s, v) => s + v, 0), 1);
+  return {
+    ...base,
+    totalTarget,
+    totalActual,
+    totalGap: safeRound(totalActual - totalTarget, 1),
+    completionPct: safePercent(totalActual, totalTarget, 1),
+    lineTargets,
+    lineActuals,
+    lineGaps,
+    children,
+  };
+}
+
+function buildLocalTargetTree(year: number, deptFilter?: string): CustomTargetTreeData {
+  const allLines = readCustomProductLinesLocal();
+  const enabledLines = allLines.filter((l) => l.enabled);
+  const edits = readTargetEditsLocal();
+  const yearScale = year === 2026 ? 1 : year > 2026 ? 1.12 : 0.88;
+
+  const deptNodes: TargetTreeNode[] = SEED_TARGET_ORG_STRUCTURE.depts
+    .filter((d) => !deptFilter || deptFilter === '全部部门' || d.name.includes(deptFilter) || d.id === deptFilter)
+    .map((dept) => {
+      const teamNodes: TargetTreeNode[] = dept.teams.map((team) => {
+        const memberNodes: TargetTreeNode[] = team.members.map((m, mIdx) => {
+          const editKey = `${year}:${m.id}`;
+          const savedLineTargets = edits[editKey] || {};
+          const lineTargets: Record<string, number> = {};
+          const lineActuals: Record<string, number> = {};
+          const lineGaps: Record<string, number> = {};
+
+          enabledLines.forEach((line, lIdx) => {
+            const defaultTarget =
+              m.baseTargets[line.code] !== undefined
+                ? safeRound(m.baseTargets[line.code] * yearScale, 1)
+                : safeRound((40 + ((mIdx * 17 + lIdx * 13) % 45)) * yearScale, 1);
+            const targetVal =
+              savedLineTargets[line.code] !== undefined ? savedLineTargets[line.code] : defaultTarget;
+            const variance = 0.86 + (((mIdx + 1) * (lIdx + 3)) % 28) / 100;
+            const actualVal = safeRound(defaultTarget * m.actualFactor * variance, 1);
+            lineTargets[line.code] = targetVal;
+            lineActuals[line.code] = actualVal;
+            lineGaps[line.code] = safeRound(actualVal - targetVal, 1);
+          });
+
+          const totalTarget = safeRound(Object.values(lineTargets).reduce((s, v) => s + v, 0), 1);
+          const totalActual = safeRound(Object.values(lineActuals).reduce((s, v) => s + v, 0), 1);
+          return {
+            id: m.id,
+            parentId: team.id,
+            name: m.name,
+            roleLabel: m.roleLabel,
+            level: 'person',
+            totalTarget,
+            totalActual,
+            totalGap: safeRound(totalActual - totalTarget, 1),
+            completionPct: safePercent(totalActual, totalTarget, 1),
+            lineTargets,
+            lineActuals,
+            lineGaps,
+          };
+        });
+        return computeNodeFromChildren(
+          { id: team.id, parentId: dept.id, name: team.name, roleLabel: team.roleLabel, level: 'team' },
+          memberNodes,
+          enabledLines
+        );
+      });
+      return computeNodeFromChildren(
+        { id: dept.id, parentId: SEED_TARGET_ORG_STRUCTURE.id, name: dept.name, roleLabel: dept.roleLabel, level: 'dept' },
+        teamNodes,
+        enabledLines
+      );
+    });
+
+  const root = computeNodeFromChildren(
+    {
+      id: SEED_TARGET_ORG_STRUCTURE.id,
+      name: SEED_TARGET_ORG_STRUCTURE.name,
+      roleLabel: SEED_TARGET_ORG_STRUCTURE.roleLabel,
+      level: 'org',
+    },
+    deptNodes,
+    enabledLines
+  );
+
+  return { year, lines: allLines, roots: [root] };
+}
+
+export async function getCustomTargetTree(
+  params: { year: number; orgMode?: string; deptId?: string; ownerId?: string },
+  signal?: AbortSignal
+): Promise<AnalyticsApiResult<CustomTargetTreeData>> {
+  const local = buildLocalTargetTree(params.year, params.deptId);
+  if (API_MODE !== 'remote') return { data: local, source: 'mock' };
+  try {
+    const qs = buildQueryString({
+      year: params.year,
+      orgMode: params.orgMode || 'distributor',
+      deptId: params.deptId,
+      ownerId: params.ownerId,
+    });
+    const res = await request<CustomTargetTreeData>(`/analytics/target-tree${qs}`, {
+      method: 'GET',
+      signal,
+    });
+    if (res.data?.roots) return { data: res.data, source: 'remote' };
+    return { data: local, source: 'fallback' };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+export async function saveCustomTargetRow(payload: {
+  year: number;
+  nodeId: string;
+  deptId?: string;
+  lineTargets: Record<string, number>;
+}): Promise<AnalyticsApiResult<CustomTargetTreeData>> {
+  const edits = readTargetEditsLocal();
+  const key = `${payload.year}:${payload.nodeId}`;
+  edits[key] = { ...(edits[key] || {}), ...payload.lineTargets };
+  writeTargetEditsLocal(edits);
+
+  if (API_MODE !== 'remote') {
+    return { data: buildLocalTargetTree(payload.year, payload.deptId), source: 'mock' };
+  }
+  const res = await request<CustomTargetTreeData>('/analytics/target-tree', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+  return { data: res.data || buildLocalTargetTree(payload.year, payload.deptId), source: 'remote' };
+}
+
+// --- D10 多岗位 × 初/中/高级 自定义 KPI 指标库与考核排名 ---
+
+export type KpiPostCategory = '销售' | '售前' | '售后' | '服务专员' | '商务';
+export type KpiGradeLevel = '初级' | '中级' | '高级' | '组长';
+export type KpiPeriodType = '月度' | '季度' | '半年' | '年度';
+
+export const KPI_POST_CATEGORIES: readonly KpiPostCategory[] = [
+  '销售',
+  '售前',
+  '售后',
+  '服务专员',
+  '商务',
+] as const;
+
+export const KPI_GRADE_LEVELS: readonly KpiGradeLevel[] = [
+  '初级',
+  '中级',
+  '高级',
+  '组长',
+] as const;
+
+export const KPI_PERIOD_TYPES: readonly KpiPeriodType[] = [
+  '月度',
+  '季度',
+  '半年',
+  '年度',
+] as const;
+
+export interface CustomKpiMetricItem {
+  id: string;
+  code: string;
+  name: string;
+  category: string;
+  postCategory: KpiPostCategory | '通用';
+  applicableGrades: KpiGradeLevel[];
+  unit: string;
+  defaultWeight: number;
+  formulaDesc: string;
+  sourceType: '自动取数' | '主管评分';
+  isCustom: boolean;
+  enabled: boolean;
+}
+
+export interface GradedKpiEvaluationItemScore {
+  metricId: string;
+  metricName: string;
+  weight: number;
+  target: number;
+  actual: number;
+  unit: string;
+  score: number;
+}
+
+export interface GradedKpiEvaluationRow {
+  id: string;
+  empId: string;
+  empName: string;
+  deptName: string;
+  postCategory: KpiPostCategory;
+  gradeLevel: KpiGradeLevel;
+  periodType: KpiPeriodType;
+  periodValue: string;
+  score: number;
+  rankNo: number;
+  status: '考核中' | '待审批' | '已完成';
+  supervisorName: string;
+  approverName: string;
+  deadlineDate: string;
+  items: GradedKpiEvaluationItemScore[];
+}
+
+const DEFAULT_D10_KPI_METRICS: CustomKpiMetricItem[] = [
+  { id: 'km-1', code: 'SALES_SIGNED_AMT', name: '销售签约额达成率', category: '业绩指标', postCategory: '销售', applicableGrades: ['初级', '中级', '高级', '组长'], unit: '万元', defaultWeight: 40, formulaDesc: '已生效销售合同含税总额 / 周期目标', sourceType: '自动取数', isCustom: false, enabled: true },
+  { id: 'km-2', code: 'SALES_MARGIN_RATE', name: '实际净利率达标', category: '利润质量', postCategory: '销售', applicableGrades: ['中级', '高级', '组长'], unit: '%', defaultWeight: 20, formulaDesc: '扣除资金利息与采购成本后的实际毛利率', sourceType: '自动取数', isCustom: false, enabled: true },
+  { id: 'km-3', code: 'CHANNEL_NEW_ACTIVE', name: '新增活跃代理商数', category: '渠道拓展', postCategory: '销售', applicableGrades: ['初级', '中级', '高级'], unit: '家', defaultWeight: 20, formulaDesc: '本周期产生有效订单的新签约下游渠道数', sourceType: '自动取数', isCustom: false, enabled: true },
+  { id: 'km-4', code: 'SALES_COLLECTION_RATE', name: '账期回款达成率', category: '资金周转', postCategory: '销售', applicableGrades: ['初级', '中级', '高级', '组长'], unit: '%', defaultWeight: 20, formulaDesc: '累计实收核销额 / 应收合同额', sourceType: '自动取数', isCustom: false, enabled: true },
+  { id: 'km-5', code: 'PRE_SOLUTION_COUNT', name: '售前方案与标书产出', category: '售前支撑', postCategory: '售前', applicableGrades: ['初级', '中级', '高级'], unit: '份', defaultWeight: 35, formulaDesc: '按期提交评审通过的技术方案与应标文档数', sourceType: '自动取数', isCustom: false, enabled: true },
+  { id: 'km-6', code: 'PRE_WIN_CONVERSION', name: '技术控标赢单率', category: '赢单贡献', postCategory: '售前', applicableGrades: ['中级', '高级', '组长'], unit: '%', defaultWeight: 40, formulaDesc: '参与支持商机的赢单金额 / 总参与金额', sourceType: '自动取数', isCustom: false, enabled: true },
+  { id: 'km-7', code: 'PRE_POC_PASS_RATE', name: 'POC 借测验收通过率', category: '技术验证', postCategory: '售前', applicableGrades: ['初级', '中级', '高级'], unit: '%', defaultWeight: 25, formulaDesc: '一次验收通过的借测测试单占比', sourceType: '自动取数', isCustom: false, enabled: true },
+  { id: 'km-8', code: 'POST_DELIVERY_ONTIME', name: 'PMP 项目按期验收率', category: '交付质量', postCategory: '售后', applicableGrades: ['初级', '中级', '高级', '组长'], unit: '%', defaultWeight: 45, formulaDesc: '按计划节点完成终验的交付项目占比', sourceType: '自动取数', isCustom: false, enabled: true },
+  { id: 'km-9', code: 'POST_SLA_RATE', name: '400/MSP 工单 SLA 达标率', category: '运维响应', postCategory: '售后', applicableGrades: ['初级', '中级', '高级'], unit: '%', defaultWeight: 35, formulaDesc: '响应与闭环均未超时的技术工单占比', sourceType: '自动取数', isCustom: false, enabled: true },
+  { id: 'km-10', code: 'POST_CSAT_SCORE', name: '客户交付满意度评分', category: '客户口碑', postCategory: '售后', applicableGrades: ['初级', '中级', '高级', '组长'], unit: '分', defaultWeight: 20, formulaDesc: '验收单客户回访满意度加权均值', sourceType: '主管评分', isCustom: false, enabled: true },
+  { id: 'km-11', code: 'SVC_RENEWAL_RATE', name: '维保与订阅续费率', category: '续费增长', postCategory: '服务专员', applicableGrades: ['初级', '中级', '高级', '组长'], unit: '%', defaultWeight: 50, formulaDesc: '到期客户成功续签金额 / 到期应续总额', sourceType: '自动取数', isCustom: false, enabled: true },
+  { id: 'km-12', code: 'SVC_PATROL_FINISH', name: '季度巡检与健康报告完成率', category: '服务履约', postCategory: '服务专员', applicableGrades: ['初级', '中级', '高级'], unit: '%', defaultWeight: 30, formulaDesc: '按期出具原厂及众安服务包巡检报告占比', sourceType: '自动取数', isCustom: false, enabled: true },
+  { id: 'km-13', code: 'COM_ORDER_ACCURACY', name: '合同审核一次准确率', category: '风控合规', postCategory: '商务', applicableGrades: ['初级', '中级', '高级', '组长'], unit: '%', defaultWeight: 40, formulaDesc: '无商务差错驳回的合同单占比', sourceType: '自动取数', isCustom: false, enabled: true },
+  { id: 'km-14', code: 'COM_ORDER_SLA', name: '销采过单平均处理时效', category: '运营效率', postCategory: '商务', applicableGrades: ['初级', '中级', '高级'], unit: '小时', defaultWeight: 35, formulaDesc: '从提审到完成签章/采购下发平均耗时', sourceType: '自动取数', isCustom: false, enabled: true },
+  { id: 'km-15', code: 'COM_AR_FOLLOWUP', name: '超期应收催收闭环率', category: '资金风控', postCategory: '商务', applicableGrades: ['中级', '高级', '组长'], unit: '%', defaultWeight: 25, formulaDesc: '当期超期账款催收核销闭环占比', sourceType: '自动取数', isCustom: false, enabled: true },
+];
+
+function rankGradedEvaluations(rows: GradedKpiEvaluationRow[]): GradedKpiEvaluationRow[] {
+  const grouped = new Map<string, GradedKpiEvaluationRow[]>();
+  rows.forEach((r) => {
+    const key = `${r.postCategory}::${r.periodType}`;
+    const list = grouped.get(key) || [];
+    list.push(r);
+    grouped.set(key, list);
+  });
+  const rankedMap = new Map<string, number>();
+  grouped.forEach((list) => {
+    const sorted = [...list].sort((a, b) => b.score - a.score);
+    sorted.forEach((r, idx) => rankedMap.set(r.id, idx + 1));
+  });
+  return rows
+    .map((r) => ({ ...r, rankNo: rankedMap.get(r.id) || 1 }))
+    .sort((a, b) => a.rankNo - b.rankNo || b.score - a.score);
+}
+
+const DEFAULT_D10_GRADED_EVALS: GradedKpiEvaluationRow[] = rankGradedEvaluations([
+  { id: 'ge-1', empId: 'user:chenzy', empName: '陈志远', deptName: '销售一部', postCategory: '销售', gradeLevel: '组长', periodType: '季度', periodValue: '2026-Q4', score: 95.6, rankNo: 1, status: '已完成', supervisorName: '向总', approverName: '向总', deadlineDate: '2026-12-31', items: [{ metricId: 'km-1', metricName: '销售签约额达成率', weight: 40, target: 1400, actual: 1368, unit: '万元', score: 97.7 }, { metricId: 'km-2', metricName: '实际净利率达标', weight: 30, target: 22, actual: 21.4, unit: '%', score: 97.3 }, { metricId: 'km-4', metricName: '账期回款达成率', weight: 30, target: 92, actual: 84, unit: '%', score: 91.3 }] },
+  { id: 'ge-2', empId: 'user:wanghy', empName: '王海洋', deptName: '销售一部', postCategory: '销售', gradeLevel: '高级', periodType: '季度', periodValue: '2026-Q4', score: 91.2, rankNo: 2, status: '已完成', supervisorName: '陈志远', approverName: '向总', deadlineDate: '2026-12-31', items: [{ metricId: 'km-1', metricName: '销售签约额达成率', weight: 40, target: 1125, actual: 1018, unit: '万元', score: 90.5 }, { metricId: 'km-3', metricName: '新增活跃代理商数', weight: 30, target: 8, actual: 8, unit: '家', score: 100 }, { metricId: 'km-4', metricName: '账期回款达成率', weight: 30, target: 90, actual: 75, unit: '%', score: 83.3 }] },
+  { id: 'ge-3', empId: 'user:fangm', empName: '方明', deptName: '销售一部', postCategory: '销售', gradeLevel: '中级', periodType: '季度', periodValue: '2026-Q4', score: 84.5, rankNo: 3, status: '待审批', supervisorName: '陈志远', approverName: '向总', deadlineDate: '2026-12-31', items: [{ metricId: 'km-1', metricName: '销售签约额达成率', weight: 50, target: 930, actual: 754, unit: '万元', score: 81.1 }, { metricId: 'km-3', metricName: '新增活跃代理商数', weight: 25, target: 6, actual: 5, unit: '家', score: 83.3 }, { metricId: 'km-4', metricName: '账期回款达成率', weight: 25, target: 88, actual: 81, unit: '%', score: 92.0 }] },
+  { id: 'ge-4', empId: 'u:linyq', empName: '林宇轩', deptName: '销售一部', postCategory: '销售', gradeLevel: '初级', periodType: '季度', periodValue: '2026-Q4', score: 78.4, rankNo: 4, status: '考核中', supervisorName: '陈志远', approverName: '陈志远', deadlineDate: '2026-12-31', items: [{ metricId: 'km-1', metricName: '销售签约额达成率', weight: 50, target: 600, actual: 452, unit: '万元', score: 75.3 }, { metricId: 'km-3', metricName: '新增活跃代理商数', weight: 50, target: 5, actual: 4, unit: '家', score: 81.5 }] },
+  { id: 'ge-5', empId: 'user:lijh', empName: '李嘉豪', deptName: '技术售前部', postCategory: '售前', gradeLevel: '高级', periodType: '季度', periodValue: '2026-Q4', score: 93.8, rankNo: 1, status: '已完成', supervisorName: '张总监', approverName: '向总', deadlineDate: '2026-12-31', items: [{ metricId: 'km-5', metricName: '售前方案与标书产出', weight: 35, target: 18, actual: 19, unit: '份', score: 100 }, { metricId: 'km-6', metricName: '技术控标赢单率', weight: 40, target: 65, actual: 59, unit: '%', score: 90.8 }, { metricId: 'km-7', metricName: 'POC 借测验收通过率', weight: 25, target: 90, actual: 81, unit: '%', score: 90.0 }] },
+  { id: 'ge-6', empId: 'u:pre2', empName: '宋泽明', deptName: '技术售前部', postCategory: '售前', gradeLevel: '中级', periodType: '季度', periodValue: '2026-Q4', score: 87.2, rankNo: 2, status: '待审批', supervisorName: '李嘉豪', approverName: '张总监', deadlineDate: '2026-12-31', items: [{ metricId: 'km-5', metricName: '售前方案与标书产出', weight: 50, target: 14, actual: 12, unit: '份', score: 85.7 }, { metricId: 'km-7', metricName: 'POC 借测验收通过率', weight: 50, target: 85, actual: 75, unit: '%', score: 88.7 }] },
+  { id: 'ge-7', empId: 'u:after1', empName: '赵建国', deptName: '工程交付部', postCategory: '售后', gradeLevel: '组长', periodType: '季度', periodValue: '2026-Q4', score: 94.1, rankNo: 1, status: '已完成', supervisorName: '张总监', approverName: '向总', deadlineDate: '2026-12-31', items: [{ metricId: 'km-8', metricName: 'PMP 项目按期验收率', weight: 50, target: 95, actual: 91, unit: '%', score: 95.8 }, { metricId: 'km-9', metricName: '400/MSP 工单 SLA 达标率', weight: 30, target: 98, actual: 93, unit: '%', score: 94.9 }, { metricId: 'km-10', metricName: '客户交付满意度评分', weight: 20, target: 95, actual: 84, unit: '分', score: 88.4 }] },
+  { id: 'ge-8', empId: 'u:after2', empName: '何志伟', deptName: '技服部', postCategory: '售后', gradeLevel: '中级', periodType: '季度', periodValue: '2026-Q4', score: 89.6, rankNo: 2, status: '已完成', supervisorName: '赵建国', approverName: '张总监', deadlineDate: '2026-12-31', items: [{ metricId: 'km-8', metricName: 'PMP 项目按期验收率', weight: 45, target: 92, actual: 83, unit: '%', score: 90.2 }, { metricId: 'km-9', metricName: '400/MSP 工单 SLA 达标率', weight: 55, target: 96, actual: 85.5, unit: '%', score: 89.1 }] },
+  { id: 'ge-9', empId: 'user:wusq', empName: '吴思琪', deptName: '客户经营部', postCategory: '服务专员', gradeLevel: '高级', periodType: '季度', periodValue: '2026-Q4', score: 92.4, rankNo: 1, status: '已完成', supervisorName: '向总', approverName: '向总', deadlineDate: '2026-12-31', items: [{ metricId: 'km-11', metricName: '维保与订阅续费率', weight: 60, target: 88, actual: 83, unit: '%', score: 94.3 }, { metricId: 'km-12', metricName: '季度巡检与健康报告完成率', weight: 40, target: 95, actual: 85, unit: '%', score: 89.5 }] },
+  { id: 'ge-10', empId: 'user:sunxm', empName: '孙晓梅', deptName: '商务运营部', postCategory: '商务', gradeLevel: '组长', periodType: '季度', periodValue: '2026-Q4', score: 96.2, rankNo: 1, status: '已完成', supervisorName: '向总', approverName: '向总', deadlineDate: '2026-12-31', items: [{ metricId: 'km-13', metricName: '合同审核一次准确率', weight: 45, target: 98, actual: 96, unit: '%', score: 98.0 }, { metricId: 'km-14', metricName: '销采过单平均处理时效', weight: 30, target: 4, actual: 3.8, unit: '小时', score: 95.0 }, { metricId: 'km-15', metricName: '超期应收催收闭环率', weight: 25, target: 90, actual: 85, unit: '%', score: 94.4 }] },
+  { id: 'ge-11', empId: 'u:com2', empName: '林嘉琪', deptName: '商务运营部', postCategory: '商务', gradeLevel: '中级', periodType: '季度', periodValue: '2026-Q4', score: 88.9, rankNo: 2, status: '待审批', supervisorName: '孙晓梅', approverName: '孙晓梅', deadlineDate: '2026-12-31', items: [{ metricId: 'km-13', metricName: '合同审核一次准确率', weight: 50, target: 96, actual: 86, unit: '%', score: 89.6 }, { metricId: 'km-14', metricName: '销采过单平均处理时效', weight: 50, target: 6, actual: 5.3, unit: '小时', score: 88.2 }] },
+]);
+
+function readD10KpiMetricsLocal(): CustomKpiMetricItem[] {
+  try {
+    const raw = localStorage.getItem(D10_KPI_METRICS_KEY);
+    if (!raw) {
+      localStorage.setItem(D10_KPI_METRICS_KEY, JSON.stringify(DEFAULT_D10_KPI_METRICS));
+      return DEFAULT_D10_KPI_METRICS.map((x) => ({ ...x }));
+    }
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0
+      ? (parsed as CustomKpiMetricItem[])
+      : DEFAULT_D10_KPI_METRICS.map((x) => ({ ...x }));
+  } catch {
+    return DEFAULT_D10_KPI_METRICS.map((x) => ({ ...x }));
+  }
+}
+
+function writeD10KpiMetricsLocal(items: CustomKpiMetricItem[]): void {
+  try {
+    localStorage.setItem(D10_KPI_METRICS_KEY, JSON.stringify(items));
+  } catch {
+    // ignore
+  }
+}
+
+function readD10GradedEvalsLocal(): GradedKpiEvaluationRow[] {
+  try {
+    const raw = localStorage.getItem(D10_GRADED_EVALS_KEY);
+    if (!raw) {
+      localStorage.setItem(D10_GRADED_EVALS_KEY, JSON.stringify(DEFAULT_D10_GRADED_EVALS));
+      return DEFAULT_D10_GRADED_EVALS.map((x) => ({ ...x }));
+    }
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0
+      ? rankGradedEvaluations(parsed as GradedKpiEvaluationRow[])
+      : DEFAULT_D10_GRADED_EVALS.map((x) => ({ ...x }));
+  } catch {
+    return DEFAULT_D10_GRADED_EVALS.map((x) => ({ ...x }));
+  }
+}
+
+function writeD10GradedEvalsLocal(items: GradedKpiEvaluationRow[]): void {
+  try {
+    localStorage.setItem(D10_GRADED_EVALS_KEY, JSON.stringify(rankGradedEvaluations(items)));
+  } catch {
+    // ignore
+  }
+}
+
+export async function listCustomKpiMetrics(
+  postCategory?: string,
+  signal?: AbortSignal
+): Promise<AnalyticsApiResult<CustomKpiMetricItem[]>> {
+  const filterFn = (list: CustomKpiMetricItem[]) =>
+    !postCategory || postCategory === '全部'
+      ? list
+      : list.filter((m) => m.postCategory === postCategory || m.postCategory === '通用');
+
+  const local = filterFn(readD10KpiMetricsLocal());
+  if (API_MODE !== 'remote') return { data: local, source: 'mock' };
+  try {
+    const qs = buildQueryString({ postCategory });
+    const res = await request<{ items?: CustomKpiMetricItem[] } | CustomKpiMetricItem[]>(
+      `/analytics/kpi/metrics${qs}`,
+      { method: 'GET', signal }
+    );
+    const items = Array.isArray(res.data)
+      ? res.data
+      : Array.isArray(res.data?.items)
+      ? res.data.items
+      : local;
+    return { data: filterFn(items), source: 'remote' };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+export async function saveKpiMetric(
+  payload: Omit<CustomKpiMetricItem, 'id'> & { id?: string }
+): Promise<AnalyticsApiResult<CustomKpiMetricItem>> {
+  const current = readD10KpiMetricsLocal();
+  const next: CustomKpiMetricItem = {
+    ...payload,
+    id: payload.id || `km-custom-${Date.now()}`,
+    code: payload.code.trim().toUpperCase(),
+    name: payload.name.trim(),
+  };
+  const exists = current.some((x) => x.id === next.id);
+  const updatedLocal = exists ? current.map((x) => (x.id === next.id ? next : x)) : [next, ...current];
+  writeD10KpiMetricsLocal(updatedLocal);
+  if (API_MODE !== 'remote') {
+    return { data: next, source: 'mock' };
+  }
+  const url = payload.id ? `/analytics/kpi/metrics/${encodeURIComponent(payload.id)}` : '/analytics/kpi/metrics';
+  try {
+    const res = await request<CustomKpiMetricItem>(url, {
+      method: payload.id ? 'PUT' : 'POST',
+      body: JSON.stringify(next),
+    });
+    return { data: res.data || next, source: 'remote' };
+  } catch (err) {
+    return { data: next, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+export async function deleteCustomKpiMetric(id: string): Promise<AnalyticsApiResult<boolean>> {
+  writeD10KpiMetricsLocal(readD10KpiMetricsLocal().filter((x) => x.id !== id));
+  if (API_MODE !== 'remote') {
+    return { data: true, source: 'mock' };
+  }
+  try {
+    await request<unknown>(`/analytics/kpi/metrics/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    return { data: true, source: 'remote' };
+  } catch (err) {
+    return { data: true, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+export async function listGradedKpiEvaluations(
+  params: {
+    postCategory?: string;
+    gradeLevel?: string;
+    periodType?: string;
+    periodValue?: string;
+  } = {},
+  signal?: AbortSignal
+): Promise<AnalyticsApiResult<GradedKpiEvaluationRow[]>> {
+  const filterFn = (list: GradedKpiEvaluationRow[]) =>
+    rankGradedEvaluations(
+      list.filter((row) => {
+        if (params.postCategory && params.postCategory !== '全部' && row.postCategory !== params.postCategory) {
+          return false;
+        }
+        if (params.gradeLevel && params.gradeLevel !== '全部' && row.gradeLevel !== params.gradeLevel) {
+          return false;
+        }
+        if (params.periodType && params.periodType !== '全部' && row.periodType !== params.periodType) {
+          return false;
+        }
+        return true;
+      })
+    );
+
+  const local = filterFn(readD10GradedEvalsLocal());
+  if (API_MODE !== 'remote') return { data: local, source: 'mock' };
+  try {
+    const qs = buildQueryString(params);
+    const res = await request<{ items?: GradedKpiEvaluationRow[] } | GradedKpiEvaluationRow[]>(
+      `/analytics/kpi/graded-evaluations${qs}`,
+      { method: 'GET', signal }
+    );
+    const items = Array.isArray(res.data)
+      ? res.data
+      : Array.isArray(res.data?.items)
+      ? res.data.items
+      : local;
+    return { data: filterFn(items), source: 'remote' };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}
+
+export async function createGradedKpiEvaluation(payload: {
+  empId: string;
+  empName: string;
+  deptName: string;
+  postCategory: KpiPostCategory;
+  gradeLevel: KpiGradeLevel;
+  periodType: KpiPeriodType;
+  periodValue: string;
+  supervisorName: string;
+  approverName: string;
+  deadlineDate: string;
+  items: { metricId: string; metricName: string; weight: number; target: number; actual: number; unit: string }[];
+}): Promise<AnalyticsApiResult<GradedKpiEvaluationRow>> {
+  const totalWeight = Math.max(1, payload.items.reduce((s, it) => s + it.weight, 0));
+  const scoredItems: GradedKpiEvaluationItemScore[] = payload.items.map((it) => {
+    const ratio = it.target > 0 ? Math.min(1.15, it.actual / it.target) : 0.85;
+    return { ...it, score: safeRound(ratio * 100, 1) };
+  });
+  const totalScore = safeRound(
+    scoredItems.reduce((s, it) => s + (it.score * it.weight) / totalWeight, 0),
+    1
+  );
+
+  const created: GradedKpiEvaluationRow = {
+    id: `ge-${Date.now()}`,
+    empId: payload.empId,
+    empName: payload.empName,
+    deptName: payload.deptName,
+    postCategory: payload.postCategory,
+    gradeLevel: payload.gradeLevel,
+    periodType: payload.periodType,
+    periodValue: payload.periodValue,
+    score: totalScore,
+    rankNo: 1,
+    status: '考核中',
+    supervisorName: payload.supervisorName || '部门主管',
+    approverName: payload.approverName || '向总',
+    deadlineDate: payload.deadlineDate,
+    items: scoredItems,
+  };
+
+  if (API_MODE !== 'remote') {
+    const updated = rankGradedEvaluations([created, ...readD10GradedEvalsLocal()]);
+    writeD10GradedEvalsLocal(updated);
+    const ranked = updated.find((x) => x.id === created.id) || created;
+    return { data: ranked, source: 'mock' };
+  }
+  const res = await request<GradedKpiEvaluationRow>('/analytics/kpi/graded-evaluations', {
+    method: 'POST',
+    body: JSON.stringify(created),
+  });
+  return { data: res.data || created, source: 'remote' };
+}
+
+// --- D10 人员业务分析 9 表统一查询引擎 ---
+
+export type StaffBusinessReportType =
+  | 'presales'
+  | 'aftersales'
+  | 'commerce'
+  | 'sales_perf'
+  | 'sales_profit'
+  | 'perf_yoy'
+  | 'opp_yoy'
+  | 'team_group'
+  | 'product_line';
+
+export const STAFF_BUSINESS_REPORT_DEFS: readonly {
+  key: StaffBusinessReportType;
+  label: string;
+  group: string;
+}[] = [
+  { key: 'presales', label: '售前业绩统计', group: '岗位业绩' },
+  { key: 'aftersales', label: '售后业绩统计', group: '岗位业绩' },
+  { key: 'commerce', label: '商务业绩统计', group: '岗位业绩' },
+  { key: 'sales_perf', label: '销售业绩报表', group: '销售分析' },
+  { key: 'sales_profit', label: '销售利润排名', group: '销售分析' },
+  { key: 'perf_yoy', label: '业绩同比分析', group: '同比趋势' },
+  { key: 'opp_yoy', label: '商机同比分析', group: '同比趋势' },
+  { key: 'team_group', label: '小组情况分析', group: '组织经营' },
+  { key: 'product_line', label: '产品线销售统计', group: '产品结构' },
+] as const;
+
+export interface StaffBusinessReportColumn {
+  key: string;
+  label: string;
+  align?: 'left' | 'right';
+  format?: 'text' | 'wan' | 'pct' | 'count' | 'signed_pct';
+}
+
+export interface StaffBusinessReportData {
+  reportType: StaffBusinessReportType;
+  title: string;
+  columns: StaffBusinessReportColumn[];
+  rows: Record<string, string | number>[];
+  summary: { label: string; value: string; tone?: 'brand' | 'emerald' | 'amber' | 'rose' }[];
+  departments: string[];
+  staffs: string[];
+}
+
+function buildLocalStaffBusinessReport(params: {
+  reportType: StaffBusinessReportType;
+  year: number;
+  quarter?: string;
+  deptId?: string;
+  userId?: string;
+}): StaffBusinessReportData {
+  const qScale =
+    params.quarter && params.quarter !== 'ALL' && params.quarter !== '全部' ? 0.27 : 1;
+  const yScale = params.year === 2026 ? 1 : params.year > 2026 ? 1.12 : 0.88;
+  const scale = (n: number) => safeRound(n * qScale * yScale, 1);
+
+  const tables: Record<
+    StaffBusinessReportType,
+    { title: string; columns: StaffBusinessReportColumn[]; rows: Record<string, string | number>[] }
+  > = {
+    presales: {
+      title: '售前业绩统计',
+      columns: [
+        { key: 'staffName', label: '售前架构师' },
+        { key: 'deptName', label: '所属部门' },
+        { key: 'projectCount', label: '支撑项目数', align: 'right', format: 'count' },
+        { key: 'solutionCount', label: '方案/标书数', align: 'right', format: 'count' },
+        { key: 'pocCount', label: 'POC 测试数', align: 'right', format: 'count' },
+        { key: 'wonAmount', label: '赢单支撑额(万)', align: 'right', format: 'wan' },
+        { key: 'winRate', label: '技术赢单率', align: 'right', format: 'pct' },
+      ],
+      rows: [
+        { staffName: '李嘉豪', deptName: '技术售前部', projectCount: 24, solutionCount: 19, pocCount: 11, wonAmount: scale(1860), winRate: 68.5 },
+        { staffName: '宋泽明', deptName: '技术售前部', projectCount: 19, solutionCount: 15, pocCount: 8, wonAmount: scale(1340), winRate: 61.2 },
+        { staffName: '郭伟林', deptName: '技术售前部', projectCount: 16, solutionCount: 12, pocCount: 7, wonAmount: scale(1085), winRate: 58.4 },
+        { staffName: '彭思宇', deptName: '技术售前部', projectCount: 14, solutionCount: 11, pocCount: 6, wonAmount: scale(910), winRate: 54.0 },
+      ],
+    },
+    aftersales: {
+      title: '售后业绩统计',
+      columns: [
+        { key: 'staffName', label: '交付/售后工程师' },
+        { key: 'deptName', label: '所属部门' },
+        { key: 'deliveryCount', label: '交付验收项目', align: 'right', format: 'count' },
+        { key: 'ticketClosed', label: '闭环工单数', align: 'right', format: 'count' },
+        { key: 'slaRate', label: 'SLA 达标率', align: 'right', format: 'pct' },
+        { key: 'renewalAssist', label: '协助续费额(万)', align: 'right', format: 'wan' },
+        { key: 'csat', label: '客户满意度', align: 'right', format: 'pct' },
+      ],
+      rows: [
+        { staffName: '赵建国', deptName: '工程交付部', deliveryCount: 18, ticketClosed: 64, slaRate: 97.6, renewalAssist: scale(420), csat: 96.4 },
+        { staffName: '何志伟', deptName: '技服部', deliveryCount: 14, ticketClosed: 92, slaRate: 96.2, renewalAssist: scale(315), csat: 95.0 },
+        { staffName: '邓超群', deptName: '工程交付部', deliveryCount: 12, ticketClosed: 58, slaRate: 94.8, renewalAssist: scale(268), csat: 93.5 },
+        { staffName: '梁志强', deptName: '技服部', deliveryCount: 10, ticketClosed: 79, slaRate: 93.1, renewalAssist: scale(195), csat: 92.8 },
+      ],
+    },
+    commerce: {
+      title: '商务业绩统计',
+      columns: [
+        { key: 'staffName', label: '商务专员' },
+        { key: 'deptName', label: '所属部门' },
+        { key: 'salesCount', label: '审核销售单', align: 'right', format: 'count' },
+        { key: 'purchaseCount', label: '处理采购单', align: 'right', format: 'count' },
+        { key: 'abnormalHandled', label: '异常处置数', align: 'right', format: 'count' },
+        { key: 'collectionAmount', label: '核销回款额(万)', align: 'right', format: 'wan' },
+        { key: 'accuracyRate', label: '一次通过率', align: 'right', format: 'pct' },
+      ],
+      rows: [
+        { staffName: '孙晓梅', deptName: '商务运营部', salesCount: 46, purchaseCount: 38, abnormalHandled: 12, collectionAmount: scale(2480), accuracyRate: 97.8 },
+        { staffName: '林嘉琪', deptName: '商务运营部', salesCount: 39, purchaseCount: 32, abnormalHandled: 9, collectionAmount: scale(1960), accuracyRate: 95.4 },
+        { staffName: '陈思远', deptName: '商务运营部', salesCount: 34, purchaseCount: 27, abnormalHandled: 8, collectionAmount: scale(1610), accuracyRate: 94.1 },
+        { staffName: '周雯静', deptName: '商务运营部', salesCount: 28, purchaseCount: 23, abnormalHandled: 6, collectionAmount: scale(1290), accuracyRate: 96.0 },
+      ],
+    },
+    sales_perf: {
+      title: '销售业绩报表',
+      columns: [
+        { key: 'staffName', label: '销售代表' },
+        { key: 'deptName', label: '销售部门' },
+        { key: 'targetAmount', label: '业绩目标(万)', align: 'right', format: 'wan' },
+        { key: 'signedAmount', label: '签约实绩(万)', align: 'right', format: 'wan' },
+        { key: 'receivedAmount', label: '实收回款(万)', align: 'right', format: 'wan' },
+        { key: 'achievePct', label: '目标达成率', align: 'right', format: 'pct' },
+        { key: 'channelCount', label: '活跃渠道数', align: 'right', format: 'count' },
+      ],
+      rows: [
+        { staffName: '陈志远', deptName: '销售一部', targetAmount: scale(1400), signedAmount: scale(1324), receivedAmount: scale(1148), achievePct: 94.6, channelCount: 18 },
+        { staffName: '周凯明', deptName: '销售二部', targetAmount: scale(1115), signedAmount: scale(1138), receivedAmount: scale(982), achievePct: 102.1, channelCount: 15 },
+        { staffName: '王海洋', deptName: '销售一部', targetAmount: scale(1125), signedAmount: scale(992), receivedAmount: scale(865), achievePct: 88.2, channelCount: 14 },
+        { staffName: '方明', deptName: '销售一部', targetAmount: scale(930), signedAmount: scale(742), receivedAmount: scale(650), achievePct: 79.8, channelCount: 11 },
+        { staffName: '刘威', deptName: '销售三部', targetAmount: scale(740), signedAmount: scale(675), receivedAmount: scale(590), achievePct: 91.2, channelCount: 10 },
+        { staffName: '郑浩', deptName: '销售四部', targetAmount: scale(678), signedAmount: scale(558), receivedAmount: scale(472), achievePct: 82.3, channelCount: 9 },
+      ],
+    },
+    sales_profit: {
+      title: '销售利润排名',
+      columns: [
+        { key: 'staffName', label: '销售代表' },
+        { key: 'deptName', label: '销售部门' },
+        { key: 'signedAmount', label: '含税签约额(万)', align: 'right', format: 'wan' },
+        { key: 'costAmount', label: '采购与资金成本(万)', align: 'right', format: 'wan' },
+        { key: 'netProfit', label: '实际净利润(万)', align: 'right', format: 'wan' },
+        { key: 'profitRate', label: '净利率', align: 'right', format: 'pct' },
+      ],
+      rows: [
+        { staffName: '陈志远', deptName: '销售一部', signedAmount: scale(1324), costAmount: scale(1018), netProfit: scale(306), profitRate: 23.1 },
+        { staffName: '周凯明', deptName: '销售二部', signedAmount: scale(1138), costAmount: scale(885), netProfit: scale(253), profitRate: 22.2 },
+        { staffName: '王海洋', deptName: '销售一部', signedAmount: scale(992), costAmount: scale(784), netProfit: scale(208), profitRate: 21.0 },
+        { staffName: '刘威', deptName: '销售三部', signedAmount: scale(675), costAmount: scale(538), netProfit: scale(137), profitRate: 20.3 },
+        { staffName: '方明', deptName: '销售一部', signedAmount: scale(742), costAmount: scale(612), netProfit: scale(130), profitRate: 17.5 },
+        { staffName: '郑浩', deptName: '销售四部', signedAmount: scale(558), costAmount: scale(452), netProfit: scale(106), profitRate: 19.0 },
+      ],
+    },
+    perf_yoy: {
+      title: '业绩同比分析',
+      columns: [
+        { key: 'staffName', label: '部门 / 区域' },
+        { key: 'deptName', label: '归属大区' },
+        { key: 'lastYearAmount', label: '去年同期(万)', align: 'right', format: 'wan' },
+        { key: 'thisYearAmount', label: '本年实绩(万)', align: 'right', format: 'wan' },
+        { key: 'deltaAmount', label: '同比增量(万)', align: 'right', format: 'wan' },
+        { key: 'yoyPct', label: '同比增长率', align: 'right', format: 'signed_pct' },
+      ],
+      rows: [
+        { staffName: '销售一部（深圳）', deptName: '深圳大区', lastYearAmount: scale(2680), thisYearAmount: scale(3058), deltaAmount: scale(378), yoyPct: 14.1 },
+        { staffName: '销售二部（广佛）', deptName: '广佛大区', lastYearAmount: scale(1610), thisYearAmount: scale(1865), deltaAmount: scale(255), yoyPct: 15.8 },
+        { staffName: '销售三部（珠中）', deptName: '珠海大区', lastYearAmount: scale(960), thisYearAmount: scale(1042), deltaAmount: scale(82), yoyPct: 8.5 },
+        { staffName: '销售四部（粤东惠河）', deptName: '粤东大区', lastYearAmount: scale(890), thisYearAmount: scale(862), deltaAmount: scale(-28), yoyPct: -3.1 },
+      ],
+    },
+    opp_yoy: {
+      title: '商机同比分析',
+      columns: [
+        { key: 'staffName', label: '销售代表' },
+        { key: 'deptName', label: '所属部门' },
+        { key: 'lastOppCount', label: '去年商机数', align: 'right', format: 'count' },
+        { key: 'thisOppCount', label: '本年商机数', align: 'right', format: 'count' },
+        { key: 'oppAmount', label: '在途商机额(万)', align: 'right', format: 'wan' },
+        { key: 'yoyPct', label: '商机额同比', align: 'right', format: 'signed_pct' },
+      ],
+      rows: [
+        { staffName: '陈志远', deptName: '销售一部', lastOppCount: 31, thisOppCount: 38, oppAmount: scale(2140), yoyPct: 22.6 },
+        { staffName: '周凯明', deptName: '销售二部', lastOppCount: 25, thisOppCount: 32, oppAmount: scale(1780), yoyPct: 18.4 },
+        { staffName: '王海洋', deptName: '销售一部', lastOppCount: 28, thisOppCount: 30, oppAmount: scale(1520), yoyPct: 9.2 },
+        { staffName: '方明', deptName: '销售一部', lastOppCount: 22, thisOppCount: 21, oppAmount: scale(1080), yoyPct: -4.5 },
+        { staffName: '刘威', deptName: '销售三部', lastOppCount: 18, thisOppCount: 23, oppAmount: scale(940), yoyPct: 16.8 },
+      ],
+    },
+    team_group: {
+      title: '小组情况分析',
+      columns: [
+        { key: 'staffName', label: '业务小组' },
+        { key: 'deptName', label: '所属部门' },
+        { key: 'headcount', label: '在岗人数', align: 'right', format: 'count' },
+        { key: 'targetAmount', label: '小组目标(万)', align: 'right', format: 'wan' },
+        { key: 'actualAmount', label: '小组完成(万)', align: 'right', format: 'wan' },
+        { key: 'perCapita', label: '人均产值(万)', align: 'right', format: 'wan' },
+        { key: 'achievePct', label: '小组达成率', align: 'right', format: 'pct' },
+      ],
+      rows: [
+        { staffName: '深圳大客户一组', deptName: '销售一部', headcount: 6, targetAmount: scale(2525), actualAmount: scale(2316), perCapita: scale(386), achievePct: 91.7 },
+        { staffName: '广州政企渠道组', deptName: '销售二部', headcount: 5, targetAmount: scale(1935), actualAmount: scale(1865), perCapita: scale(373), achievePct: 96.4 },
+        { staffName: '深圳渠道拓展二组', deptName: '销售一部', headcount: 5, targetAmount: scale(1530), actualAmount: scale(1194), perCapita: scale(238.8), achievePct: 78.0 },
+        { staffName: '珠海横琴渠道组', deptName: '销售三部', headcount: 4, targetAmount: scale(1250), actualAmount: scale(1042), perCapita: scale(260.5), achievePct: 83.4 },
+        { staffName: '粤东惠河渠道组', deptName: '销售四部', headcount: 4, targetAmount: scale(1133), actualAmount: scale(862), perCapita: scale(215.5), achievePct: 76.1 },
+      ],
+    },
+    product_line: {
+      title: '产品线销售统计',
+      columns: [
+        { key: 'staffName', label: '产品线' },
+        { key: 'deptName', label: '主力品牌' },
+        { key: 'dealCount', label: '成交单数', align: 'right', format: 'count' },
+        { key: 'targetAmount', label: '年度目标(万)', align: 'right', format: 'wan' },
+        { key: 'signedAmount', label: '实际签约(万)', align: 'right', format: 'wan' },
+        { key: 'achievePct', label: '达成率', align: 'right', format: 'pct' },
+      ],
+      rows: [
+        { staffName: '大安全', deptName: '深信服 / 天融信 / 长亭', dealCount: 48, targetAmount: scale(2170), signedAmount: scale(1985), achievePct: 91.5 },
+        { staffName: '大云', deptName: '华为 / 深信服 / 阿里云', dealCount: 34, targetAmount: scale(1720), signedAmount: scale(1540), achievePct: 89.5 },
+        { staffName: 'MSS', deptName: '深信服 / 众安服务', dealCount: 26, targetAmount: scale(890), signedAmount: scale(842), achievePct: 94.6 },
+        { staffName: 'SASE', deptName: '深信服', dealCount: 22, targetAmount: scale(813), signedAmount: scale(728), achievePct: 89.5 },
+        { staffName: 'EDS', deptName: 'IP-guard / 华为', dealCount: 29, targetAmount: scale(730), signedAmount: scale(648), achievePct: 88.8 },
+        { staffName: '服务续费', deptName: '全品牌维保', dealCount: 41, targetAmount: scale(665), signedAmount: scale(632), achievePct: 95.0 },
+        { staffName: '众安服务包', deptName: '众安原厂服务', dealCount: 33, targetAmount: scale(530), signedAmount: scale(476), achievePct: 89.8 },
+        { staffName: 'SaaS', deptName: '阿里云 / 长亭', dealCount: 19, targetAmount: scale(460), signedAmount: scale(392), achievePct: 85.2 },
+      ],
+    },
+  };
+
+  const def = tables[params.reportType];
+  const allRows = def.rows;
+  const departments = Array.from(new Set(allRows.map((r) => String(r.deptName || ''))));
+  const staffs = Array.from(new Set(allRows.map((r) => String(r.staffName || ''))));
+
+  const rows = allRows.filter((r) => {
+    if (params.deptId && params.deptId !== '全部' && String(r.deptName) !== params.deptId) return false;
+    if (params.userId && params.userId !== '全部' && String(r.staffName) !== params.userId) return false;
+    return true;
+  });
+
+  const numericCol = def.columns.find((c) => c.format === 'wan');
+  const pctCol = def.columns.find((c) => c.format === 'pct' || c.format === 'signed_pct');
+  const totalWan = numericCol
+    ? safeRound(rows.reduce((s, r) => s + Number(r[numericCol.key] || 0), 0), 1)
+    : 0;
+  const avgPct =
+    pctCol && rows.length > 0
+      ? safeRound(rows.reduce((s, r) => s + Number(r[pctCol.key] || 0), 0) / rows.length, 1)
+      : 0;
+
+  return {
+    reportType: params.reportType,
+    title: def.title,
+    columns: def.columns,
+    rows,
+    summary: [
+      { label: '统计对象', value: `${rows.length} 项`, tone: 'brand' },
+      ...(numericCol
+        ? [{ label: `${numericCol.label.replace('(万)', '')}合计`, value: `¥${totalWan.toLocaleString('zh-CN')}万`, tone: 'emerald' as const }]
+        : []),
+      ...(pctCol
+        ? [{ label: `平均${pctCol.label}`, value: `${avgPct}%`, tone: avgPct >= 85 ? ('emerald' as const) : ('amber' as const) }]
+        : []),
+    ],
+    departments,
+    staffs,
+  };
+}
+
+export async function getStaffBusinessReport(
+  params: {
+    reportType: StaffBusinessReportType;
+    year: number;
+    quarter?: string;
+    deptId?: string;
+    userId?: string;
+  },
+  signal?: AbortSignal
+): Promise<AnalyticsApiResult<StaffBusinessReportData>> {
+  const local = buildLocalStaffBusinessReport(params);
+  if (API_MODE !== 'remote') return { data: local, source: 'mock' };
+  try {
+    const qs = buildQueryString(params);
+    const res = await request<StaffBusinessReportData>(`/analytics/staff-business-reports${qs}`, {
+      method: 'GET',
+      signal,
+    });
+    if (res.data?.rows) return { data: res.data, source: 'remote' };
+    return { data: local, source: 'fallback' };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
+}

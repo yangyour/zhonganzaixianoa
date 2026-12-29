@@ -22,6 +22,7 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
 import { VendorLogo, isKnownVendor } from '@/components/common/VendorLogo';
 import { Modal } from '@/components/common/Modal';
+import { DEFAULT_VENDOR_BRANDS, MoneyInput, VendorSelect } from '@/components/ui/OverlayFormKit';
 import {
   ActionPill,
   AvatarChip,
@@ -1711,17 +1712,16 @@ export const SalesLeadsPage: React.FC = () => {
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">主品牌</label>
-              <BluePlatinumSelect
+              <VendorSelect
                 ariaLabel="选择项目主品牌"
-                compact={false}
                 value={projBrand}
+                brands={CONVERT_BRANDS}
                 onChange={(nextBrand) => {
                   setProjBrand(nextBrand);
                   setConvertItems((prev) =>
                     prev.map((it, idx) => (idx === 0 ? { ...it, brand: nextBrand } : it))
                   );
                 }}
-                options={CONVERT_BRANDS.map((b) => ({ value: b, label: b }))}
               />
             </div>
             <div>
@@ -1798,14 +1798,15 @@ export const SalesLeadsPage: React.FC = () => {
                         <div className="grid grid-cols-2 gap-2">
                           <div>
                             <label className="mb-0.5 block text-[10.5px] text-slate-500">品牌</label>
-                            <input
+                            <VendorSelect
+                              size="small"
                               value={it.brand}
-                              onChange={(e) =>
+                              brands={DEFAULT_VENDOR_BRANDS}
+                              onChange={(brandVal) =>
                                 setConvertItems((prev) =>
-                                  prev.map((x) => (x.id === it.id ? { ...x, brand: e.target.value } : x))
+                                  prev.map((x) => (x.id === it.id ? { ...x, brand: brandVal } : x))
                                 )
                               }
-                              className="oa-input h-8 px-2 py-0 text-xs"
                             />
                           </div>
                           <div>
@@ -1818,7 +1819,7 @@ export const SalesLeadsPage: React.FC = () => {
                                 )
                               }
                               placeholder="规格型号"
-                              className="oa-input h-8 px-2 py-0 text-xs"
+                              className="oa-input h-8 px-2 py-0 font-mono text-xs"
                             />
                           </div>
                           <div className="col-span-2">
@@ -1836,37 +1837,33 @@ export const SalesLeadsPage: React.FC = () => {
                           </div>
                           <div>
                             <label className="mb-0.5 block text-[10.5px] text-slate-500">数量</label>
-                            <input
-                              type="number"
+                            <MoneyInput
+                              prefix=""
+                              step="1"
                               min={1}
                               value={it.qty}
-                              onChange={(e) =>
+                              onChange={(raw) =>
                                 setConvertItems((prev) =>
                                   prev.map((x) =>
-                                    x.id === it.id ? { ...x, qty: Math.max(1, Number(e.target.value) || 1) } : x
+                                    x.id === it.id ? { ...x, qty: Math.max(1, Number(raw) || 1) } : x
                                   )
                                 )
                               }
-                              className="oa-input h-8 px-2 py-0 text-right text-xs tabular-nums"
                             />
                           </div>
                           <div>
                             <label className="mb-0.5 block text-[10.5px] text-slate-500">单价 (元)</label>
-                            <input
-                              type="number"
-                              min={0}
-                              step="0.01"
+                            <MoneyInput
                               value={it.unitPrice}
-                              onChange={(e) =>
+                              onChange={(raw) =>
                                 setConvertItems((prev) =>
                                   prev.map((x) =>
                                     x.id === it.id
-                                      ? { ...x, unitPrice: Math.max(0, Number(e.target.value) || 0) }
+                                      ? { ...x, unitPrice: Math.max(0, Number(raw) || 0) }
                                       : x
                                   )
                                 )
                               }
-                              className="oa-input h-8 px-2 py-0 text-right text-xs tabular-nums"
                             />
                           </div>
                         </div>
@@ -1875,36 +1872,38 @@ export const SalesLeadsPage: React.FC = () => {
                   })}
                 </div>
 
-                <div className="hidden overflow-x-auto rounded-lg border border-[#E2E8F0] md:block">
-                  <table className="oa-table min-w-[540px] text-xs">
+                <div className="hidden overflow-x-auto rounded-xl border border-[#DCE4F0] bg-white md:block">
+                  <table className="oa-table min-w-[580px] text-xs">
                   <thead>
                     <tr>
-                      <th className="px-2 py-1.5">品牌</th>
-                      <th className="px-2 py-1.5">产品名称</th>
-                      <th className="px-2 py-1.5">型号</th>
-                      <th className="w-16 px-2 py-1.5 text-right">数量</th>
-                      <th className="w-28 px-2 py-1.5 text-right">单价(元)</th>
-                      <th className="w-24 px-2 py-1.5 text-right">小计(元)</th>
-                      <th className="w-8 px-1 py-1.5" />
+                      <th className="w-[122px] py-2 pl-2.5 pr-1.5">原厂品牌</th>
+                      <th className="px-1.5 py-2">产品名称</th>
+                      <th className="w-[128px] px-1.5 py-2">规格型号</th>
+                      <th className="w-16 px-1.5 py-2 text-right">数量</th>
+                      <th className="w-28 px-1.5 py-2 text-right">单价</th>
+                      <th className="w-24 px-2 py-2 text-right">小计</th>
+                      <th className="w-8 py-2 pr-1.5" />
                     </tr>
                   </thead>
                   <tbody>
                     {convertItems.map((it) => {
                       const rowSub = calculateEquipmentTotal([it]);
                       return (
-                        <tr key={it.id} className="oa-row">
-                          <td className="px-2 py-1.5">
-                            <input
+                        <tr key={it.id} className="group/row transition-colors hover:bg-[#F8FAFF]/75">
+                          <td className="py-1.5 pl-2.5 pr-1.5">
+                            <VendorSelect
+                              size="small"
+                              surface="ghost"
                               value={it.brand}
-                              onChange={(e) =>
+                              brands={DEFAULT_VENDOR_BRANDS}
+                              onChange={(brandVal) =>
                                 setConvertItems((prev) =>
-                                  prev.map((x) => (x.id === it.id ? { ...x, brand: e.target.value } : x))
+                                  prev.map((x) => (x.id === it.id ? { ...x, brand: brandVal } : x))
                                 )
                               }
-                              className="oa-input h-7 px-2 py-0 text-xs"
                             />
                           </td>
-                          <td className="px-2 py-1.5">
+                          <td className="px-1.5 py-1.5">
                             <input
                               value={it.productName}
                               onChange={(e) =>
@@ -1913,10 +1912,10 @@ export const SalesLeadsPage: React.FC = () => {
                                 )
                               }
                               placeholder="设备名称"
-                              className="oa-input h-7 px-2 py-0 text-xs"
+                              className="oa-cell-input h-7 font-medium text-slate-900"
                             />
                           </td>
-                          <td className="px-2 py-1.5">
+                          <td className="px-1.5 py-1.5">
                             <input
                               value={it.model}
                               onChange={(e) =>
@@ -1925,50 +1924,49 @@ export const SalesLeadsPage: React.FC = () => {
                                 )
                               }
                               placeholder="规格型号"
-                              className="oa-input h-7 px-2 py-0 text-xs"
+                              className="oa-cell-input h-7 font-mono text-[11px] text-slate-600"
                             />
                           </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="number"
+                          <td className="px-1.5 py-1.5">
+                            <MoneyInput
+                              surface="cell"
+                              prefix=""
+                              step="1"
                               min={1}
                               value={it.qty}
-                              onChange={(e) =>
+                              onChange={(raw) =>
                                 setConvertItems((prev) =>
                                   prev.map((x) =>
-                                    x.id === it.id ? { ...x, qty: Math.max(1, Number(e.target.value) || 1) } : x
+                                    x.id === it.id ? { ...x, qty: Math.max(1, Number(raw) || 1) } : x
                                   )
                                 )
                               }
-                              className="oa-input h-7 px-2 py-0 text-right text-xs tabular-nums"
                             />
                           </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="number"
-                              min={0}
-                              step="0.01"
+                          <td className="px-1.5 py-1.5">
+                            <MoneyInput
+                              surface="cell"
                               value={it.unitPrice}
-                              onChange={(e) =>
+                              onChange={(raw) =>
                                 setConvertItems((prev) =>
                                   prev.map((x) =>
                                     x.id === it.id
-                                      ? { ...x, unitPrice: Math.max(0, Number(e.target.value) || 0) }
+                                      ? { ...x, unitPrice: Math.max(0, Number(raw) || 0) }
                                       : x
                                   )
                                 )
                               }
-                              className="oa-input h-7 px-2 py-0 text-right text-xs tabular-nums"
+                              inputClassName="font-semibold"
                             />
                           </td>
                           <td className="px-2 py-1.5 text-right font-semibold tabular-nums text-slate-900">
-                            {rowSub.toLocaleString('zh-CN')}
+                            ¥{rowSub.toLocaleString('zh-CN')}
                           </td>
-                          <td className="px-1 py-1.5 text-center">
+                          <td className="py-1.5 pr-1.5 text-center">
                             <button
                               type="button"
                               onClick={() => setConvertItems((prev) => prev.filter((x) => x.id !== it.id))}
-                              className="text-slate-400 transition hover:text-[#DC2626]"
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 opacity-65 transition hover:bg-rose-50 hover:text-[#DC2626] group-hover/row:opacity-100"
                               title="删除设备行"
                             >
                               <Trash2 className="h-3.5 w-3.5" />

@@ -1,10 +1,12 @@
 import React from 'react';
+import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Plus, Users } from 'lucide-react';
 import { DrawerSection } from '@/components/common/Drawer';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { BulletBar } from '@/components/ui/DataVizKit';
+import { FormField, MoneyInput, SegmentedSwitch } from '@/components/ui/OverlayFormKit';
 import { FormattedMetricValue, SearchPillInput } from '@/components/ui/StripeKit';
 import { AmountCell, CodeChip } from '@/components/ui/TableKit';
 import { QuoteBomImporterAndDiff } from '@/components/crm/QuoteBomImporterAndDiff';
@@ -280,47 +282,87 @@ export const ProjectQuotesAndClosingSection: React.FC<ProjectQuotesAndClosingSec
         </button>
       </div>
 
-      <div className="mb-3 flex flex-wrap items-center gap-6">
-        <span className="font-medium text-slate-600"><span className="mr-0.5 text-[#DC2626]">*</span>项目结果：</span>
-        <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-800">
-          <input type="radio" name={`close-result-${project.id}`} checked={closingDraft.result === 'win'} onChange={() => onChangeClosingDraft((p) => ({ ...p, result: 'win', statusDesc: '已签约' }))} className="text-[#2356D8]" />
-          <span>作为赢单结束</span>
-        </label>
-        <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-800">
-          <input type="radio" name={`close-result-${project.id}`} checked={closingDraft.result === 'loss'} onChange={() => onChangeClosingDraft((p) => ({ ...p, result: 'loss', statusDesc: '已丢单', lossReason: p.lossReason || methodologyConfig.options.lossReasons[0] || '' }))} className="text-[#DC2626]" />
-          <span>作为丢单结束</span>
-        </label>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <span className="font-medium text-slate-600"><span className="mr-0.5 text-[#DC2626]">*</span>项目结果</span>
+        <SegmentedSwitch
+          ariaLabel="项目结果"
+          disabled={savingClosing || Boolean(project.closingSummary)}
+          value={closingDraft.result}
+          onChange={(next) => {
+            if (next === 'win') {
+              onChangeClosingDraft((p) => ({ ...p, result: 'win', statusDesc: '已签约' }));
+            } else {
+              onChangeClosingDraft((p) => ({
+                ...p,
+                result: 'loss',
+                statusDesc: '已丢单',
+                lossReason: p.lossReason || methodologyConfig.options.lossReasons[0] || '',
+              }));
+            }
+          }}
+          options={[
+            { value: 'win', label: '作为赢单结束' },
+            { value: 'loss', label: '作为丢单结束' },
+          ]}
+          className="w-full max-w-[260px]"
+        />
       </div>
 
       <div className="space-y-3 border-t border-[#EDF2F7] pt-3">
         {closingDraft.result === 'win' ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block font-medium text-slate-600"><span className="mr-0.5 text-[#DC2626]">*</span>状态描述</label>
-              <select value={closingDraft.statusDesc} onChange={(e) => onChangeClosingDraft((p) => ({ ...p, statusDesc: e.target.value }))} className="oa-input bg-white">
-                <option value="已签约">已签约</option>
-                <option value="已中标待签">已中标待签</option>
-                <option value="已回款结项">已回款结项</option>
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block font-medium text-slate-600"><span className="mr-0.5 text-[#DC2626]">*</span>实际签约金额(w)</label>
-              <input type="number" step="0.01" value={closingDraft.actualSignAmountWan ?? ''} onChange={(e) => onChangeClosingDraft((p) => ({ ...p, actualSignAmountWan: e.target.value ? Number(e.target.value) : undefined }))} placeholder="请输入万元数" className="oa-input bg-white tabular-nums" />
-            </div>
-            <div>
-              <label className="mb-1 block font-medium text-slate-600"><span className="mr-0.5 text-[#DC2626]">*</span>实际签约日期</label>
-              <input type="date" value={closingDraft.actualSignDate || ''} onChange={(e) => onChangeClosingDraft((p) => ({ ...p, actualSignDate: e.target.value }))} className="oa-input bg-white" />
-            </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+            <FormField label="状态描述" required className="sm:col-span-5">
+              <SegmentedSwitch
+                ariaLabel="状态描述"
+                disabled={savingClosing || Boolean(project.closingSummary)}
+                value={closingDraft.statusDesc}
+                onChange={(val) => onChangeClosingDraft((p) => ({ ...p, statusDesc: val }))}
+                options={[
+                  { value: '已签约', label: '已签约' },
+                  { value: '已中标待签', label: '已中标待签' },
+                  { value: '已回款结项', label: '已回款结项' },
+                ]}
+              />
+            </FormField>
+            <FormField label="实际签约金额" required className="sm:col-span-4">
+              <MoneyInput
+                ariaLabel="实际签约金额"
+                suffix="万"
+                step="0.01"
+                disabled={savingClosing || Boolean(project.closingSummary)}
+                value={closingDraft.actualSignAmountWan ?? ''}
+                onChange={(raw) =>
+                  onChangeClosingDraft((p) => ({
+                    ...p,
+                    actualSignAmountWan: raw ? Number(raw) : undefined,
+                  }))
+                }
+                placeholder="请输入万元数"
+              />
+            </FormField>
+            <FormField label="实际签约日期" required className="sm:col-span-3">
+              <input
+                type="date"
+                disabled={savingClosing || Boolean(project.closingSummary)}
+                value={closingDraft.actualSignDate || ''}
+                onChange={(e) => onChangeClosingDraft((p) => ({ ...p, actualSignDate: e.target.value }))}
+                className="oa-input h-[34px] py-0 text-xs tabular-nums"
+              />
+            </FormField>
           </div>
         ) : (
-          <div>
-            <label className="mb-1 block font-medium text-slate-600"><span className="mr-0.5 text-[#DC2626]">*</span>丢单原因</label>
-            <select value={closingDraft.lossReason || ''} onChange={(e) => onChangeClosingDraft((p) => ({ ...p, lossReason: e.target.value }))} className="oa-input bg-white">
-              {methodologyConfig.options.lossReasons.map((r) => (
-                <option key={r} value={r}>{r}</option>
-              ))}
-            </select>
-          </div>
+          <FormField label="丢单原因" required>
+            <Select
+              aria-label="丢单原因"
+              showSearch
+              optionFilterProp="label"
+              disabled={savingClosing || Boolean(project.closingSummary)}
+              className="w-full"
+              value={closingDraft.lossReason || undefined}
+              onChange={(val) => onChangeClosingDraft((p) => ({ ...p, lossReason: val }))}
+              options={methodologyConfig.options.lossReasons.map((r) => ({ value: r, label: r }))}
+            />
+          </FormField>
         )}
 
         <div>

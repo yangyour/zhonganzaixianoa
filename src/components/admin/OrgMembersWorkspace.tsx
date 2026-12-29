@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Dropdown, Empty, Popover, Select, Tooltip } from 'antd';
+import { Dropdown, Empty, Popconfirm, Popover, Select, Tooltip } from 'antd';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import type { MenuProps } from 'antd';
 import {
   ArrowLeftRight,
@@ -19,6 +20,7 @@ import {
   Plus,
   Power,
   RotateCcw,
+  Share2,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -53,13 +55,20 @@ import {
 import {
   DATA_SCOPE_META,
   getDeptPathNames,
+  listUserPostings,
   type OrgDeptNode,
   type OrgRoleItem,
   type OrgUserItem,
   type OrgUserStatus,
 } from '@/services/api/org.api';
+import type { OrgMode, UserOrgPosting } from '@/types/oa';
 
 export interface OrgMembersWorkspaceProps {
+  orgMode?: OrgMode;
+  distributorLabel?: string;
+  resellerLabel?: string;
+  onChangeOrgMode?: (mode: OrgMode) => void;
+  onOpenSharingPolicy?: () => void;
   depts: OrgDeptNode[];
   allUsers: OrgUserItem[];
   filteredUsers: OrgUserItem[];
@@ -109,6 +118,11 @@ function getUserStatusLabel(status: OrgUserStatus): string {
 }
 
 export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
+  orgMode,
+  distributorLabel = '总代组织架构',
+  resellerLabel = '代理商组织架构',
+  onChangeOrgMode,
+  onOpenSharingPolicy,
   depts,
   allUsers,
   filteredUsers,
@@ -163,8 +177,12 @@ export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
   const [deptRailCollapsed, setDeptRailCollapsed] = useState(false);
   const lastSelectedIdRef = useRef<string | null>(null);
 
-  const triggerCopy = (key: string, text: string, msg: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
+  const triggerCopy = async (key: string, text: string, msg: string) => {
+    const ok = await copyTextToClipboard(text);
+    if (!ok) {
+      onNotify('复制失败，请手动选中复制', 'warning');
+      return;
+    }
     setCopiedKey(key);
     onNotify(msg, 'info');
     window.setTimeout(() => {
@@ -192,6 +210,24 @@ export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
         : [],
     [inspectedUser, allUsers]
   );
+
+  const [inspectedPostings, setInspectedPostings] = useState<UserOrgPosting[]>([]);
+
+  useEffect(() => {
+    setInspectedPostings([]);
+    if (!inspectedUser?.id) return;
+    let alive = true;
+    void listUserPostings(inspectedUser.id)
+      .then((list) => {
+        if (alive) setInspectedPostings(list.filter((p) => p.status === 'active'));
+      })
+      .catch(() => {
+        if (alive) setInspectedPostings([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [inspectedUser?.id, orgMode]);
 
   const deptBreadcrumb = useMemo(() => {
     if (!selectedDeptId) return [];
@@ -287,7 +323,7 @@ export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, [inspectedUserId, selectedUserIds.length, sortedUsers, inspectedIndex]);
 
   const toggleSelectPage = () => {
     if (allPageSelected) {
@@ -383,7 +419,7 @@ export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
         {
           key: 'resign',
           icon: <UserMinus className="h-3.5 w-3.5" />,
-          label: protectedAdmin ? '办理离职（超管受保护）' : '办理离职',
+          label: '办理离职',
           danger: true,
           disabled: protectedAdmin,
           onClick: () => onOpenResignConfirm(record),
@@ -494,7 +530,23 @@ export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {orgMode && onChangeOrgMode && (
+              <SegmentedTabs
+                layoutId="admin-org-mode-tab-mobile"
+                value={orgMode}
+                onChange={(v) => {
+                  onChangeOrgMode(v as OrgMode);
+                  setPage(1);
+                  setSelectedUserIds([]);
+                  setInspectedUserId(null);
+                }}
+                options={[
+                  { value: 'distributor', label: distributorLabel.replace(/业务体系$/, '架构') || '总代架构' },
+                  { value: 'reseller', label: resellerLabel.replace(/业务体系$/, '架构') || '代理商架构' },
+                ]}
+              />
+            )}
             <SegmentedTabs
               layoutId="admin-org-emp-tab-mobile"
               value={empTab}
@@ -508,6 +560,16 @@ export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
                 { value: 'resigned', label: '离职', count: resignedCount },
               ]}
             />
+            {onOpenSharingPolicy && (
+              <button
+                type="button"
+                onClick={onOpenSharingPolicy}
+                className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#EEF3FF] px-2.5 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#DCE7FF]"
+              >
+                <Share2 className="h-3 w-3" />
+                <span>共享配置</span>
+              </button>
+            )}
             {selectedDept && (
               <button
                 type="button"
@@ -524,14 +586,37 @@ export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* 平板与桌面端 48px 单行命令条 */}
-        <div className="hidden h-12 shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0] bg-white px-4 md:flex xl:px-5">
-          <div className="flex min-w-0 items-center gap-2">
+        {/* 平板与桌面端自适应单行命令条（窄屏优雅换行防裁切） */}
+        <div className="hidden min-h-[48px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] bg-white px-4 py-1.5 md:flex xl:px-5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <RailCollapseButton
               collapsed={deptRailCollapsed}
               onToggle={() => setDeptRailCollapsed((v) => !v)}
               label="部门树"
             />
+
+            {orgMode && onChangeOrgMode && (
+              <SegmentedTabs
+                layoutId="admin-org-mode-tab"
+                value={orgMode}
+                onChange={(v) => {
+                  onChangeOrgMode(v as OrgMode);
+                  setPage(1);
+                  setSelectedUserIds([]);
+                  setInspectedUserId(null);
+                }}
+                options={[
+                  {
+                    value: 'distributor',
+                    label: distributorLabel.replace(/业务体系$/, '架构') || '总代架构',
+                  },
+                  {
+                    value: 'reseller',
+                    label: resellerLabel.replace(/业务体系$/, '架构') || '代理商架构',
+                  },
+                ]}
+              />
+            )}
 
             <SegmentedTabs
               layoutId="admin-org-emp-tab"
@@ -605,12 +690,26 @@ export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
                 setPage(1);
               }}
               placeholder="搜姓名 / 账号"
-              widthClass="w-32 lg:w-36 xl:w-48"
+              widthClass="w-32 lg:w-36 xl:w-44"
             />
+            {onOpenSharingPolicy && (
+              <button
+                type="button"
+                onClick={onOpenSharingPolicy}
+                className="oa-btn-soft h-8 whitespace-nowrap px-2 text-xs xl:px-2.5"
+                title="双组织与主数据共享配置"
+                aria-label="双组织与主数据共享配置"
+              >
+                <Share2 className="h-3.5 w-3.5 text-[#2356D8]" />
+                <span className="hidden xl:inline">数据共享配置</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onOpenHandover()}
-              className="oa-btn-soft h-8 px-2 text-xs xl:px-2.5"
+              className="oa-btn-soft h-8 whitespace-nowrap px-2 text-xs xl:px-2.5"
+              title="工作交接"
+              aria-label="工作交接"
             >
               <ArrowLeftRight className="h-3.5 w-3.5 text-slate-500" />
               <span className="hidden lg:inline">工作交接</span>
@@ -715,8 +814,14 @@ export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
                                   <HighlightMatchText text={record.name} query={empKeyword} />
                                 </span>
                                 {protectedAdmin && (
-                                  <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[#1D46B8]">
+                                  <span className="shrink-0 whitespace-nowrap rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[#1D46B8]">
                                     超管
+                                  </span>
+                                )}
+                                {(record.isConcurrentPosting ||
+                                  (record.concurrentOrgModes && record.concurrentOrgModes.length > 1)) && (
+                                  <span className="shrink-0 whitespace-nowrap rounded bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[#0E7490] ring-1 ring-inset ring-cyan-200/70">
+                                    兼岗
                                   </span>
                                 )}
                               </div>
@@ -968,8 +1073,14 @@ export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
                                   <HighlightMatchText text={record.name} query={empKeyword} />
                                 </span>
                                 {protectedAdmin && (
-                                  <span className="shrink-0 rounded bg-[#EEF3FF] px-1 py-0.5 text-[9.5px] font-semibold leading-none text-[#1D46B8]">
+                                  <span className="shrink-0 whitespace-nowrap rounded bg-[#EEF3FF] px-1 py-0.5 text-[9.5px] font-semibold leading-none text-[#1D46B8]">
                                     超管
+                                  </span>
+                                )}
+                                {(record.isConcurrentPosting ||
+                                  (record.concurrentOrgModes && record.concurrentOrgModes.length > 1)) && (
+                                  <span className="shrink-0 whitespace-nowrap rounded bg-cyan-50 px-1 py-0.5 text-[9.5px] font-semibold leading-none text-[#0E7490] ring-1 ring-inset ring-cyan-200/70">
+                                    兼岗
                                   </span>
                                 )}
                               </div>
@@ -1310,7 +1421,8 @@ export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
                 >
                   <button
                     type="button"
-                    className="rounded-lg px-2.5 py-1 font-medium text-slate-100 transition hover:bg-slate-800"
+                    disabled={batchBusy}
+                    className="whitespace-nowrap rounded-lg px-2.5 py-1 font-medium text-slate-100 transition hover:bg-slate-800 disabled:opacity-50"
                   >
                     批量调部门
                   </button>
@@ -1360,7 +1472,8 @@ export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
                 >
                   <button
                     type="button"
-                    className="rounded-lg px-2.5 py-1 font-medium text-slate-100 transition hover:bg-slate-800"
+                    disabled={batchBusy}
+                    className="whitespace-nowrap rounded-lg px-2.5 py-1 font-medium text-slate-100 transition hover:bg-slate-800 disabled:opacity-50"
                   >
                     批量改角色
                   </button>
@@ -1368,33 +1481,43 @@ export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
 
                 <button
                   type="button"
+                  disabled={batchBusy}
                   onClick={() => {
                     const picked = selectedUserIds
                       .map((id) => userById.get(id))
                       .filter(Boolean) as OrgUserItem[];
                     onOpenHandover(picked);
                   }}
-                  className="rounded-lg px-2.5 py-1 font-medium text-slate-100 transition hover:bg-slate-800"
+                  className="whitespace-nowrap rounded-lg px-2.5 py-1 font-medium text-slate-100 transition hover:bg-slate-800 disabled:opacity-50"
                 >
                   批量交接
                 </button>
 
                 {empTab === 'active' && (
-                  <button
-                    type="button"
-                    disabled={batchBusy}
-                    onClick={() => void handleConfirmBatchDisable()}
-                    className="rounded-lg px-2.5 py-1 font-medium text-rose-300 transition hover:bg-rose-950/60 hover:text-rose-200"
+                  <Popconfirm
+                    title={`确认批量停用所选 ${selectedUserIds.length} 个账号？`}
+                    description="停用后成员将无法登录，超管账号会自动跳过"
+                    okText="确认停用"
+                    cancelText="取消"
+                    okButtonProps={{ danger: true }}
+                    onConfirm={() => void handleConfirmBatchDisable()}
                   >
-                    批量停用
-                  </button>
+                    <button
+                      type="button"
+                      disabled={batchBusy}
+                      className="whitespace-nowrap rounded-lg px-2.5 py-1 font-medium text-rose-300 transition hover:bg-rose-950/60 hover:text-rose-200 disabled:opacity-50"
+                    >
+                      批量停用
+                    </button>
+                  </Popconfirm>
                 )}
 
                 <span className="mx-0.5 h-4 w-px bg-slate-700" />
                 <button
                   type="button"
+                  disabled={batchBusy}
                   onClick={() => setSelectedUserIds([])}
-                  className="rounded-lg px-2 py-1 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+                  className="whitespace-nowrap rounded-lg px-2 py-1 text-slate-400 transition hover:bg-slate-800 hover:text-white disabled:opacity-50"
                 >
                   取消
                 </button>
@@ -1712,6 +1835,47 @@ export const OrgMembersWorkspace: React.FC<OrgMembersWorkspaceProps> = ({
                       </span>
                     </div>
                   </div>
+
+                  {/* 跨组织兼岗任职概览 */}
+                  {inspectedPostings.length > 1 && (
+                    <div className="py-3">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                          <Building2 className="h-3.5 w-3.5 text-[#0E7490]" />
+                          <span>跨组织兼岗</span>
+                        </span>
+                        <span className="tabular-nums text-[11px] text-slate-400">
+                          {inspectedPostings.length} 个体系
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {inspectedPostings.map((p) => (
+                          <div
+                            key={p.id}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-[#F8FAFC] px-2.5 py-1.5 text-[11.5px]"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-semibold text-slate-800">
+                                {p.orgMode === 'distributor' ? distributorLabel : resellerLabel}
+                              </span>
+                              <div className="truncate text-[11px] text-slate-500">
+                                {p.deptName} · {p.postTitle || p.roleName}
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                p.isPrimary
+                                  ? 'bg-[#EEF3FF] text-[#1D46B8]'
+                                  : 'bg-cyan-50 text-[#0E7490]'
+                              }`}
+                            >
+                              {p.isPrimary ? '主岗' : '兼岗'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* 组织角色（清爽已配角色 + 按需增配浮层，彻底告别 12 枚杂乱带框标签墙） */}
                   <div className="py-3.5">

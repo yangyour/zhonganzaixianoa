@@ -7,7 +7,24 @@ import {
   request,
   setAuthToken,
 } from '@/services/http';
-import type { ApiResponse, DataScopeMode, PermissionCode, RolePersonaId, UserProfile } from '@/types/oa';
+import type { FeatureFlagsMap } from '@/config/editions';
+import type {
+  ApiResponse,
+  DataScopeMode,
+  OrgMode,
+  OrgSharingPolicy,
+  PermissionCode,
+  RolePersonaId,
+  UserOrgPosting,
+  UserProfile,
+} from '@/types/oa';
+import { getUserPostingsSync } from '@/services/api/org.api';
+import {
+  getActiveOrgMode,
+  getCachedOrgSharingPolicy,
+  setActiveOrgMode,
+  setCachedOrgSharingPolicy,
+} from '@/utils/orgModeStore';
 
 const OA_STORAGE_KEY = 'zhonganoa_refined_state_v13';
 const MOCK_SESSIONS_STORAGE_KEY = 'zhonganoa_online_sessions_v1';
@@ -37,6 +54,13 @@ export interface LoginResponseData {
 export interface ChangePasswordPayload {
   oldPassword: string;
   newPassword: string;
+}
+
+export interface SwitchOrgModeResult {
+  activeOrgMode: OrgMode;
+  activePosting?: UserOrgPosting;
+  user: UserProfile;
+  featureFlags?: Partial<FeatureFlagsMap>;
 }
 
 const DEFAULT_ONLINE_SESSIONS: OnlineSessionRecord[] = [
@@ -114,27 +138,52 @@ function normalizeUserProfile(raw: Record<string, unknown> | null | undefined): 
     managerName: raw.managerName ? String(raw.managerName) : undefined,
     authMethod: '账号密码',
     permissions: Array.isArray(raw.permissions) ? (raw.permissions as PermissionCode[]) : [],
+    activeOrgMode:
+      raw.activeOrgMode === 'distributor' || raw.activeOrgMode === 'reseller'
+        ? raw.activeOrgMode
+        : getActiveOrgMode(),
+    availablePostings: Array.isArray(raw.availablePostings)
+      ? (raw.availablePostings as UserOrgPosting[])
+      : undefined,
+    orgSharingPolicy:
+      raw.orgSharingPolicy && typeof raw.orgSharingPolicy === 'object'
+        ? (raw.orgSharingPolicy as OrgSharingPolicy)
+        : undefined,
   };
 }
 
 function buildLocalUser(personaId: RolePersonaId): UserProfile {
   const persona =
     BRAND_CONFIG.demoPersonas.find((p) => p.id === personaId) || BRAND_CONFIG.demoPersonas[0];
+  const userId = `u-${persona.id}`;
+  const postings = getUserPostingsSync(userId);
+  const policy = getCachedOrgSharingPolicy();
+  const preferredMode = getActiveOrgMode();
+  const matchedPosting =
+    postings.find((p) => p.orgMode === preferredMode) ||
+    postings.find((p) => p.isPrimary) ||
+    postings[0];
+  const activeOrgMode: OrgMode = persona.isAdmin
+    ? preferredMode
+    : matchedPosting?.orgMode || 'reseller';
   return {
-    id: `u-${persona.id}`,
+    id: userId,
     username: persona.username,
     name: persona.name,
     phone: persona.phone,
     email: persona.email,
-    department: persona.department,
-    role: persona.role,
+    department: matchedPosting?.deptName || persona.department,
+    role: matchedPosting?.roleName || persona.role,
     avatarText: persona.avatarText,
     isAdmin: persona.isAdmin,
     personaId: persona.id,
-    dataScope: persona.dataScope,
-    managerName: persona.managerName,
+    dataScope: matchedPosting?.dataScope || persona.dataScope,
+    managerName: matchedPosting?.managerName || persona.managerName,
     authMethod: '账号密码',
     permissions: [...persona.permissions],
+    activeOrgMode,
+    availablePostings: postings,
+    orgSharingPolicy: policy,
   };
 }
 
@@ -242,6 +291,8 @@ export async function login(
         data;
       const user = normalizeUserProfile({ ...rawUser, username: rawUser?.username || trimmedUser });
       setAuthToken(token);
+      if (user.orgSharingPolicy) setCachedOrgSharingPolicy(user.orgSharingPolicy);
+      if (user.activeOrgMode) setActiveOrgMode(user.activeOrgMode, { deptName: user.department });
       return okResponse({
         token,
         expiresIn: typeof data.expiresIn === 'number' ? data.expiresIn : undefined,
@@ -281,7 +332,10 @@ export async function getMe(): Promise<ApiResponse<UserProfile | null>> {
   if (API_MODE === 'remote') {
     if (!hasRemoteAuthToken()) return okResponse(null);
     const res = await request<Record<string, unknown>>(GO_API_ENDPOINTS.auth.me);
-    return okResponse(normalizeUserProfile(res.data));
+    const user = normalizeUserProfile(res.data);
+    if (user.orgSharingPolicy) setCachedOrgSharingPolicy(user.orgSharingPolicy);
+    if (user.activeOrgMode) setActiveOrgMode(user.activeOrgMode, { deptName: user.department });
+    return okResponse(user);
   }
   return okResponse(readStoredUser());
 }
@@ -392,6 +446,69 @@ export async function kickSession(
   return okResponse({ sessionId: id, kicked: true });
 }
 
+/** 切换当前活跃组织架构模式（POST /api/v1/auth/switch-org-mode） */
+export async function switchOrgMode(
+  orgMode: OrgMode,
+  deptId?: string
+): Promise<ApiResponse<SwitchOrgModeResult>> {
+  if (API_MODE === 'remote') {
+    const res = await request<Record<string, unknown>>(GO_API_ENDPOINTS.auth.switchOrgMode, {
+      method: 'POST',
+      body: JSON.stringify({ orgMode, deptId }),
+    });
+    const data = res.data || {};
+    const rawUser = (data.user as Record<string, unknown> | undefined) || data;
+    const user = normalizeUserProfile(rawUser);
+    if (user.orgSharingPolicy) setCachedOrgSharingPolicy(user.orgSharingPolicy);
+    setActiveOrgMode(orgMode, {
+      deptId: deptId || undefined,
+      deptName: user.department,
+    });
+    return okResponse({
+      activeOrgMode: orgMode,
+      activePosting: user.availablePostings?.find((p) => p.orgMode === orgMode),
+      user,
+      featureFlags: data.featureFlags as Partial<FeatureFlagsMap> | undefined,
+    });
+  }
+
+  const stored = readStoredUser() || buildLocalUser('admin');
+  const postings = getUserPostingsSync(stored.id);
+  const targetPosting = postings.find(
+    (p) => p.orgMode === orgMode && (!deptId || p.deptId === deptId)
+  );
+  if (!stored.isAdmin && !targetPosting) {
+    throw new Error('当前账号尚未配置该组织的兼岗权限');
+  }
+
+  const nextUser: UserProfile = {
+    ...stored,
+    activeOrgMode: orgMode,
+    department: targetPosting?.deptName || (orgMode === 'distributor' ? '总代业务总部' : stored.department),
+    role: targetPosting?.roleName || stored.role,
+    dataScope: targetPosting?.dataScope || stored.dataScope,
+    managerName: targetPosting?.managerName || stored.managerName,
+    availablePostings: postings,
+    orgSharingPolicy: getCachedOrgSharingPolicy(),
+  };
+
+  setActiveOrgMode(orgMode, {
+    deptId: targetPosting?.deptId,
+    deptName: nextUser.department,
+    postTitle: targetPosting?.postTitle,
+  });
+
+  return okResponse({
+    activeOrgMode: orgMode,
+    activePosting: targetPosting,
+    user: nextUser,
+    featureFlags:
+      orgMode === 'distributor'
+        ? { 'basics.channel': true, 'commerce.loan': true }
+        : undefined,
+  });
+}
+
 export const authApi = {
   login,
   logout,
@@ -399,4 +516,5 @@ export const authApi = {
   changePassword,
   listOnlineSessions,
   kickSession,
+  switchOrgMode,
 };

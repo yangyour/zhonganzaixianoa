@@ -1,543 +1,695 @@
 import React, { useId, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Award, ChevronDown } from 'lucide-react';
+import type { EChartsOption } from 'echarts';
+import { EChart } from '@/components/common/EChart';
 import { AvatarChip } from '@/components/ui/StripeKit';
 import { useViewport } from '@/hooks/useViewport';
 import type { AnnualGrowthRecord, HrPayrollSlip, HrPerformanceGrade } from '@/types/hr';
 import type { EmployeeTalentRoiRow } from '@/utils/hrAiEngine';
 
 /* ============================================================================
- * 1. 组织人效四象限气泡散点图（年化人力成本 × 关联业务产出 + 团队均效斜率线）
+ * 1. 组织人效四象限气泡散点图（Apache ECharts 6.1 精工版：均线象限 + 均效斜率线 + 双向联动）
  * ========================================================================== */
-const QUAD_COLOR: Record<
-  EmployeeTalentRoiRow['quadrant'],
-  { fill: string; light: string; badge: string }
+export type TalentRoiQuadrant = EmployeeTalentRoiRow['quadrant'];
+
+export const ROI_QUADRANT_ORDER: TalentRoiQuadrant[] = [
+  '高产低薪洼地',
+  '高产领航标杆',
+  '新锐蓄力成长',
+  '高薪低效关注',
+];
+
+export const ROI_QUADRANT_META: Record<
+  TalentRoiQuadrant,
+  {
+    shortLabel: string;
+    actionHint: string;
+    color: string;
+    softDot: string;
+    shadowRgba: string;
+    areaTintActive: string;
+    textMuted: string;
+    activeSurface: string;
+  }
 > = {
-  高产领航标杆: {
-    fill: '#0F8A5F',
-    light: '#34D399',
-    badge: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80',
-  },
   高产低薪洼地: {
-    fill: '#D97706',
-    light: '#FBBF24',
-    badge: 'bg-amber-50 text-[#B45309] ring-amber-200/80',
+    shortLabel: '低薪洼地',
+    actionHint: '优先激励',
+    color: '#D97706',
+    softDot: '#F59E0B',
+    shadowRgba: 'rgba(217, 119, 6, 0.30)',
+    areaTintActive: 'rgba(245, 158, 11, 0.055)',
+    textMuted: '#B45309',
+    activeSurface: 'bg-[#FFFDF7]',
+  },
+  高产领航标杆: {
+    shortLabel: '领航标杆',
+    actionHint: '标杆复制',
+    color: '#0F8A5F',
+    softDot: '#10B981',
+    shadowRgba: 'rgba(15, 138, 95, 0.28)',
+    areaTintActive: 'rgba(16, 185, 129, 0.05)',
+    textMuted: '#0F8A5F',
+    activeSurface: 'bg-[#F5FDF9]',
   },
   新锐蓄力成长: {
-    fill: '#2356D8',
-    light: '#60A5FA',
-    badge: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]',
+    shortLabel: '新锐成长',
+    actionHint: '加速培养',
+    color: '#2356D8',
+    softDot: '#3B82F6',
+    shadowRgba: 'rgba(35, 86, 216, 0.26)',
+    areaTintActive: 'rgba(35, 86, 216, 0.04)',
+    textMuted: '#1D46B8',
+    activeSurface: 'bg-[#F6F9FF]',
   },
   高薪低效关注: {
-    fill: '#DC2626',
-    light: '#F87171',
-    badge: 'bg-rose-50 text-[#BE123C] ring-rose-200/80',
+    shortLabel: '效能关注',
+    actionHint: '效能复盘',
+    color: '#DC2626',
+    softDot: '#EF4444',
+    shadowRgba: 'rgba(220, 38, 38, 0.26)',
+    areaTintActive: 'rgba(220, 38, 38, 0.045)',
+    textMuted: '#BE123C',
+    activeSurface: 'bg-[#FFF8F8]',
   },
 };
+
+function computeNiceAxis(
+  rawMin: number,
+  rawMax: number,
+  opts: { forceZeroMin?: boolean; padLow?: number; padHigh?: number; targetSplits?: number }
+): { min: number; max: number; interval: number } {
+  const { forceZeroMin = false, padLow = 0.14, padHigh = 0.15, targetSplits = 4 } = opts;
+  const span = Math.max(1, rawMax - rawMin);
+  const lowBound = forceZeroMin ? 0 : Math.max(0, rawMin - Math.max(span * padLow, 4));
+  const highBound = Math.max(
+    lowBound + 10,
+    rawMax + Math.max(span * padHigh, rawMax * 0.11)
+  );
+  const rawStep = (highBound - lowBound) / targetSplits;
+  const mag = Math.pow(10, Math.floor(Math.log10(Math.max(1e-6, rawStep))));
+  const norm = rawStep / mag;
+  const niceNorm =
+    norm <= 1 ? 1 : norm <= 1.5 ? 1.5 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+  const interval = niceNorm * mag;
+  const snapUnit = interval >= 10 ? interval / 2 : interval;
+  const min = forceZeroMin ? 0 : Math.max(0, Math.floor(lowBound / snapUnit) * snapUnit);
+  let max = Math.ceil(highBound / snapUnit) * snapUnit;
+  const steps = Math.ceil((max - min) / interval);
+  max = min + steps * interval;
+  if (max < rawMax + interval * 0.25) {
+    max += interval;
+  }
+  return { min, max, interval };
+}
+
+function fmtWanPrecise(val: number, decimals = 1): string {
+  return Number(val || 0).toLocaleString('zh-CN', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+}
+
+function gradeBadgeStyle(grade: string): { bg: string; color: string } {
+  switch (grade) {
+    case 'S':
+      return { bg: '#EEF3FF', color: '#1D46B8' };
+    case 'A':
+      return { bg: '#ECFDF5', color: '#0F8A5F' };
+    case 'B+':
+      return { bg: '#ECFEFF', color: '#0E7490' };
+    case 'B':
+      return { bg: '#FFFBEB', color: '#B45309' };
+    case 'C':
+      return { bg: '#FFF1F2', color: '#BE123C' };
+    default:
+      return { bg: '#F1F5F9', color: '#475569' };
+  }
+}
+
+function escapeTooltipHtml(val: unknown): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 export const TalentRoiQuadrantChart: React.FC<{
   rows: EmployeeTalentRoiRow[];
   activeQuadrant: string;
+  hoveredQuadrant?: TalentRoiQuadrant | null;
+  focusedEmpId?: string | null;
+  onFocusEmployee?: (empId: string | null) => void;
   onSelectEmployee: (empId: string) => void;
-}> = ({ rows, activeQuadrant, onSelectEmployee }) => {
-  const uid = useId().replace(/:/g, '');
+  embedded?: boolean;
+}> = ({
+  rows,
+  activeQuadrant,
+  hoveredQuadrant = null,
+  focusedEmpId = null,
+  onFocusEmployee,
+  onSelectEmployee,
+  embedded = false,
+}) => {
   const { isMobile } = useViewport();
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [internalFocusId, setInternalFocusId] = useState<string | null>(null);
   const [tappedId, setTappedId] = useState<string | null>(null);
 
-  const W = isMobile ? 344 : 880;
-  const H = isMobile ? 268 : 290;
-  const pad = isMobile
-    ? { left: 42, right: 18, top: 18, bottom: 40 }
-    : { left: 62, right: 48, top: 20, bottom: 44 };
-  const plotW = W - pad.left - pad.right;
-  const plotH = H - pad.top - pad.bottom;
+  const effectiveFocusId = focusedEmpId ?? internalFocusId ?? (isMobile ? tappedId : null);
 
-  const { minX, maxX, minY, maxY, avgX, avgY, avgRoi } = useMemo(() => {
+  const stats = useMemo(() => {
     if (rows.length === 0) {
-      return { minX: 10, maxX: 60, minY: 50, maxY: 500, avgX: 35, avgY: 250, avgRoi: 7 };
+      return {
+        xAxis: { min: 0, max: 60, interval: 10 },
+        yAxis: { min: 0, max: 500, interval: 100 },
+        avgX: 30,
+        avgY: 200,
+        avgRoi: 6.7,
+        maxRoi: 10,
+      };
     }
     const xs = rows.map((r) => r.annualCostWan);
     const ys = rows.map((r) => r.attributedOutputWan);
-    const aX = xs.reduce((s, v) => s + v, 0) / xs.length;
-    const aY = ys.reduce((s, v) => s + v, 0) / ys.length;
-    return {
-      minX: Math.max(0, Math.floor(Math.min(...xs) * 0.7)),
-      maxX: Math.ceil(Math.max(...xs) * 1.15),
-      minY: Math.max(0, Math.floor(Math.min(...ys) * (isMobile ? 0.12 : 0.45))),
-      maxY: Math.ceil(Math.max(...ys) * 1.16),
-      avgX: aX,
-      avgY: aY,
-      avgRoi: Number((aY / Math.max(1, aX)).toFixed(1)),
-    };
+    const totalX = xs.reduce((s, v) => s + v, 0);
+    const totalY = ys.reduce((s, v) => s + v, 0);
+    const avgX = Number((totalX / rows.length).toFixed(1));
+    const avgY = Number((totalY / rows.length).toFixed(1));
+    const avgRoi = Number((totalY / Math.max(1, totalX)).toFixed(1));
+    const maxRoi = Math.max(6, ...rows.map((r) => r.roiMultiple));
+
+    const xAxis = computeNiceAxis(Math.min(...xs), Math.max(...xs), {
+      forceZeroMin: false,
+      padLow: 0.14,
+      padHigh: 0.14,
+      targetSplits: isMobile ? 4 : 5,
+    });
+    const yAxis = computeNiceAxis(Math.min(...ys), Math.max(...ys), {
+      forceZeroMin: true,
+      padHigh: 0.14,
+      targetSplits: 4,
+    });
+
+    return { xAxis, yAxis, avgX, avgY, avgRoi, maxRoi };
   }, [rows, isMobile]);
 
-  const toX = (v: number) =>
-    pad.left + ((v - minX) / Math.max(1, maxX - minX)) * plotW;
-  const toY = (v: number) =>
-    pad.top + plotH - ((v - minY) / Math.max(1, maxY - minY)) * plotH;
-
-  const midX = toX(avgX);
-  const midY = toY(avgY);
-
-  // 团队均效斜率参考线（y = avgRoi * x）在图区内的裁剪端点
-  const slopeLine = useMemo(() => {
-    const x1 = Math.max(minX, minY / Math.max(0.5, avgRoi));
+  const slopeSegment = useMemo(() => {
+    const { xAxis, yAxis, avgRoi } = stats;
+    if (avgRoi <= 0) return null;
+    const x1 = Math.max(xAxis.min, yAxis.min / avgRoi);
     const y1 = x1 * avgRoi;
-    const x2 = Math.min(maxX, maxY / Math.max(0.5, avgRoi));
+    const x2 = Math.min(xAxis.max, yAxis.max / avgRoi);
     const y2 = x2 * avgRoi;
-    if (x2 <= x1) return null;
-    return { x1: toX(x1), y1: toY(y1), x2: toX(x2), y2: toY(y2) };
-  }, [minX, maxX, minY, maxY, avgRoi]);
+    if (x2 <= x1 + 0.5) return null;
+    return [
+      { coord: [Number(x1.toFixed(2)), Number(y1.toFixed(2))] },
+      {
+        coord: [Number(x2.toFixed(2)), Number(y2.toFixed(2))],
+        label: {
+          show: true,
+          formatter: `均效线 ${avgRoi.toFixed(1)}x`,
+          position: 'insideEndTop' as const,
+          distance: 4,
+          color: 'rgba(35, 86, 216, 0.72)',
+          fontSize: isMobile ? 9.5 : 10.5,
+          fontWeight: 500,
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+        },
+      },
+    ];
+  }, [stats, isMobile]);
 
-  const positionedNodes = useMemo(() => {
-    const nodes = rows.map((r) => {
-      const radius = isMobile
-        ? Math.max(9.5, Math.min(13.5, 6.8 + r.roiMultiple * 0.68))
-        : Math.max(11, Math.min(18, 7.5 + r.roiMultiple * 1.05));
+  const activeHighlightQuad: TalentRoiQuadrant | null =
+    hoveredQuadrant ??
+    (activeQuadrant !== '全部' ? (activeQuadrant as TalentRoiQuadrant) : null);
+
+  const option = useMemo<EChartsOption>(() => {
+    const { xAxis, yAxis, avgX, avgY, avgRoi, maxRoi } = stats;
+    const xSpan = Math.max(1, xAxis.max - xAxis.min);
+    const denseMode = rows.length > 16;
+
+    const resolveAreaTint = (q: TalentRoiQuadrant) => {
+      if (!activeHighlightQuad) return 'transparent';
+      return activeHighlightQuad === q ? ROI_QUADRANT_META[q].areaTintActive : 'transparent';
+    };
+
+    const resolveCornerColor = (q: TalentRoiQuadrant) => {
+      if (activeHighlightQuad === q) return ROI_QUADRANT_META[q].textMuted;
+      if (activeHighlightQuad) return 'rgba(148, 163, 184, 0.35)';
+      return 'rgba(100, 116, 139, 0.62)';
+    };
+
+    const scatterData = rows.map((r) => {
+      const meta = ROI_QUADRANT_META[r.quadrant];
+      const isFocused = effectiveFocusId === r.empId;
+      const dimmedByQuad = activeHighlightQuad !== null && r.quadrant !== activeHighlightQuad;
+      const dimmedByFocus = effectiveFocusId !== null && !isFocused;
+      const dimmed = dimmedByQuad || dimmedByFocus;
+
+      const normRatio = Math.min(1, Math.max(0.08, r.roiMultiple / maxRoi));
+      const baseSize = isMobile
+        ? Math.round(10 + Math.sqrt(normRatio) * 8)
+        : Math.round(11 + Math.sqrt(normRatio) * 11);
+
+      const nearRight = r.annualCostWan > xAxis.min + xSpan * 0.72;
+      const justLeftOfAvg = r.annualCostWan < avgX && avgX - r.annualCostWan < xSpan * 0.17;
+      const labelPos: 'left' | 'right' = nearRight || justLeftOfAvg ? 'left' : 'right';
+
       return {
+        value: [r.annualCostWan, r.attributedOutputWan, r.roiMultiple],
+        empId: r.empId,
         row: r,
-        radius,
-        cx: toX(r.annualCostWan),
-        cy: toY(r.attributedOutputWan),
+        symbolSize: isFocused ? baseSize + 4 : baseSize,
+        itemStyle: {
+          color: meta.color,
+          borderColor: '#FFFFFF',
+          borderWidth: isFocused ? 3 : 2.2,
+          shadowBlur: isFocused ? 18 : 8,
+          shadowOffsetY: isFocused ? 4 : 2,
+          shadowColor: isFocused ? meta.shadowRgba : 'rgba(15, 23, 42, 0.14)',
+          opacity: dimmed ? 0.18 : 0.94,
+        },
+        label: {
+          show: !denseMode || isFocused,
+          position: labelPos,
+          distance: isMobile ? 6 : 7,
+          opacity: dimmed ? 0.2 : 1,
+          formatter: isMobile
+            ? `{name|${r.name}}`
+            : `{name|${r.name}} {roi|${r.roiMultiple.toFixed(1)}x}`,
+          rich: {
+            name: {
+              color: isFocused ? '#0F172A' : '#334155',
+              fontSize: isMobile ? 10.5 : 11.5,
+              fontWeight: isFocused ? 700 : 600,
+              textBorderColor: '#FFFFFF',
+              textBorderWidth: 3.5,
+            },
+            roi: {
+              color: isFocused ? meta.textMuted : '#94A3B8',
+              fontSize: 10.5,
+              fontWeight: isFocused ? 700 : 500,
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+              textBorderColor: '#FFFFFF',
+              textBorderWidth: 3,
+              padding: [0, 0, 0, 2],
+            },
+          },
+        },
       };
     });
 
-    const minPadX = isMobile ? 8 : 12;
-    const minPadYTop = isMobile ? 22 : 26;
-    const minPadYBot = isMobile ? 32 : 26;
-    const gapBetween = isMobile ? 10 : 16;
+    const focusedRow = effectiveFocusId
+      ? rows.find((r) => r.empId === effectiveFocusId) || null
+      : null;
 
-    for (let iter = 0; iter < 8; iter++) {
-      for (let i = 0; i < nodes.length; i++) {
-        for (let j = i + 1; j < nodes.length; j++) {
-          const a = nodes[i];
-          const b = nodes[j];
-          const dx = b.cx - a.cx;
-          const dy = b.cy - a.cy;
-          const dist = Math.hypot(dx, dy) || 0.1;
-          const minDist = a.radius + b.radius + gapBetween;
-          if (dist < minDist) {
-            const push = (minDist - dist) / 2;
-            const ux = dx / dist;
-            const uy = dy / dist;
-            a.cx = Math.max(
-              pad.left + a.radius + minPadX,
-              Math.min(pad.left + plotW - a.radius - minPadX, a.cx - ux * push)
-            );
-            a.cy = Math.max(
-              pad.top + a.radius + minPadYTop,
-              Math.min(pad.top + plotH - a.radius - minPadYBot, a.cy - uy * push)
-            );
-            b.cx = Math.max(
-              pad.left + b.radius + minPadX,
-              Math.min(pad.left + plotW - b.radius - minPadX, b.cx + ux * push)
-            );
-            b.cy = Math.max(
-              pad.top + b.radius + minPadYTop,
-              Math.min(pad.top + plotH - b.radius - minPadYBot, b.cy + uy * push)
-            );
-          }
-        }
-      }
-    }
+    const focusedPulseData = focusedRow
+      ? [
+          {
+            value: [focusedRow.annualCostWan, focusedRow.attributedOutputWan],
+            symbolSize: isMobile ? 16 : 20,
+            itemStyle: {
+              color: ROI_QUADRANT_META[focusedRow.quadrant].color,
+            },
+          },
+        ]
+      : [];
 
-    const lblGap = isMobile ? 4 : 6;
-    const charW = isMobile ? 9.8 : 11.4;
-    const lblH = isMobile ? 11.5 : 13.5;
-
-    type Box = { x1: number; y1: number; x2: number; y2: number };
-    const pillW = isMobile ? 62 : 128;
-    const pillH = isMobile ? 18 : 21;
-    const pillBoxes: Box[] = [
-      { x1: pad.left + 4, y1: pad.top + 4, x2: pad.left + 6 + pillW, y2: pad.top + 6 + pillH },
-      { x1: pad.left + plotW - (isMobile ? 68 : 94), y1: pad.top + 4, x2: pad.left + plotW - 4, y2: pad.top + 6 + pillH },
-      { x1: pad.left + 4, y1: pad.top + plotH - (isMobile ? 24 : 29), x2: pad.left + 6 + (isMobile ? 62 : 84), y2: pad.top + plotH - 4 },
-      { x1: pad.left + plotW - (isMobile ? 68 : 94), y1: pad.top + plotH - (isMobile ? 24 : 29), x2: pad.left + plotW - 4, y2: pad.top + plotH - 4 },
+    const markLineData: unknown[] = [
+      {
+        xAxis: avgX,
+        lineStyle: { color: '#CBD5E1', width: 1, type: [4, 4] },
+        label: {
+          show: true,
+          position: 'end',
+          rotate: 0,
+          distance: 7,
+          formatter: `成本均值 ¥${fmtWanPrecise(avgX)}万`,
+          color: '#94A3B8',
+          fontSize: isMobile ? 9.5 : 10.5,
+          fontWeight: 500,
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+        },
+      },
+      {
+        yAxis: avgY,
+        lineStyle: { color: '#CBD5E1', width: 1, type: [4, 4] },
+        label: {
+          show: true,
+          position: 'insideStartTop',
+          distance: 4,
+          formatter: `产出均值 ¥${Math.round(avgY).toLocaleString('zh-CN')}万`,
+          color: '#94A3B8',
+          fontSize: isMobile ? 9.5 : 10.5,
+          fontWeight: 500,
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+        },
+      },
+      ...(slopeSegment ? [[slopeSegment[0], slopeSegment[1]]] : []),
     ];
 
-    const boxesOverlap = (a: Box, b: Box, margin = 2) =>
-      a.x1 - margin < b.x2 && a.x2 + margin > b.x1 && a.y1 - margin < b.y2 && a.y2 + margin > b.y1;
-
-    const circleHitsBox = (cx: number, cy: number, r: number, b: Box) => {
-      const closestX = Math.max(b.x1, Math.min(cx, b.x2));
-      const closestY = Math.max(b.y1, Math.min(cy, b.y2));
-      const dx = cx - closestX;
-      const dy = cy - closestY;
-      return dx * dx + dy * dy < r * r;
+    return {
+      animationDuration: 380,
+      animationDurationUpdate: 220,
+      animationEasing: 'cubicOut',
+      grid: isMobile
+        ? { left: 46, right: 16, top: 34, bottom: 40, containLabel: false }
+        : { left: 58, right: 24, top: 34, bottom: 44, containLabel: false },
+      tooltip: {
+        trigger: 'item',
+        confine: true,
+        enterable: false,
+        backgroundColor: 'rgba(255, 255, 255, 0.98)',
+        borderColor: '#E2E8F0',
+        borderWidth: 1,
+        padding: [12, 14],
+        extraCssText:
+          'border-radius: 12px; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 18px 40px -10px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.04); min-width: 242px; max-width: 296px;',
+        axisPointer: {
+          type: 'cross',
+          lineStyle: { color: '#E2E8F0', width: 1, type: 'dashed' },
+          crossStyle: { color: '#E2E8F0', width: 1, type: 'dashed' },
+          label: { show: false },
+        },
+        formatter: (raw: unknown) => {
+          const item = raw as { data?: { row?: EmployeeTalentRoiRow } };
+          const r = item?.data?.row;
+          if (!r) return '';
+          const meta = ROI_QUADRANT_META[r.quadrant];
+          const gradeStyle = gradeBadgeStyle(r.perfGrade);
+          const deltaRoi = Number((r.roiMultiple - avgRoi).toFixed(1));
+          const deltaColor = deltaRoi > 0 ? '#0F8A5F' : deltaRoi < 0 ? '#DC2626' : '#64748B';
+          const deltaText =
+            deltaRoi === 0
+              ? '持平'
+              : `${deltaRoi > 0 ? '+' : ''}${deltaRoi.toFixed(1)}x`;
+          return `
+            <div style="font-family: Figtree, 'PingFang SC', -apple-system, sans-serif;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:8px;border-bottom:1px solid #F1F5F9;">
+                <div style="min-width:0;">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span style="font-size:13px;font-weight:700;color:#0F172A;">${escapeTooltipHtml(r.name)}</span>
+                    <span style="font-size:10px;font-weight:700;color:${gradeStyle.color};background:${gradeStyle.bg};border-radius:4px;padding:1px 5px;">${escapeTooltipHtml(r.perfGrade)}</span>
+                  </div>
+                  <div style="font-size:11px;color:#64748B;margin-top:2px;">${escapeTooltipHtml(r.track)} · ${escapeTooltipHtml(r.dept)}</div>
+                </div>
+                <span style="flex-shrink:0;display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:${meta.textMuted};">
+                  <span style="width:6px;height:6px;border-radius:999px;background:${meta.color};display:inline-block;"></span>
+                  ${escapeTooltipHtml(meta.shortLabel)}
+                </span>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:9px 0;border-bottom:1px solid #F1F5F9;font-variant-numeric:tabular-nums;">
+                <div>
+                  <div style="font-size:10px;color:#94A3B8;">年化成本</div>
+                  <div style="font-size:12.5px;font-weight:600;color:#334155;margin-top:2px;">¥${fmtWanPrecise(r.annualCostWan)}万</div>
+                </div>
+                <div>
+                  <div style="font-size:10px;color:#94A3B8;">业务产出</div>
+                  <div style="font-size:12.5px;font-weight:700;color:#0F172A;margin-top:2px;">¥${fmtWanPrecise(r.attributedOutputWan)}万</div>
+                </div>
+                <div>
+                  <div style="font-size:10px;color:#94A3B8;">投入产出比</div>
+                  <div style="font-size:13px;font-weight:700;color:${meta.color};margin-top:2px;">${r.roiMultiple.toFixed(1)}x</div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;padding-top:7px;font-size:11px;font-variant-numeric:tabular-nums;">
+                <span style="color:#94A3B8;">对比团队均效 (${avgRoi.toFixed(1)}x)</span>
+                <span style="font-weight:700;color:${deltaColor};">${deltaText}</span>
+              </div>
+              <div style="margin-top:6px;font-size:11px;line-height:1.45;color:#64748B;white-space:normal;">${escapeTooltipHtml(r.outputNote)}</div>
+              ${
+                !isMobile
+                  ? '<div style="margin-top:7px;font-size:10.5px;font-weight:600;color:#2356D8;">点击进入 360° 档案 →</div>'
+                  : ''
+              }
+            </div>
+          `;
+        },
+      },
+      xAxis: {
+        type: 'value',
+        name: '年化人力成本（万元）',
+        nameLocation: 'middle',
+        nameGap: isMobile ? 25 : 28,
+        nameTextStyle: {
+          color: '#94A3B8',
+          fontSize: isMobile ? 10 : 10.5,
+          fontWeight: 500,
+        },
+        min: xAxis.min,
+        max: xAxis.max,
+        interval: xAxis.interval,
+        axisLine: { show: true, lineStyle: { color: '#E2E8F0', width: 1 } },
+        axisTick: { show: false },
+        splitLine: { show: false },
+        axisLabel: {
+          color: '#94A3B8',
+          fontSize: isMobile ? 10 : 10.5,
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+          formatter: (v: number) => `¥${v}万`,
+        },
+      },
+      yAxis: {
+        type: 'value',
+        name: '业务产出（万元）',
+        nameLocation: 'end',
+        nameGap: 12,
+        nameTextStyle: {
+          color: '#94A3B8',
+          fontSize: isMobile ? 10 : 10.5,
+          fontWeight: 500,
+          align: 'left',
+          padding: [0, 0, 0, isMobile ? -34 : -42],
+        },
+        min: yAxis.min,
+        max: yAxis.max,
+        interval: yAxis.interval,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { show: true, lineStyle: { color: '#F1F5F9', type: 'solid' } },
+        axisLabel: {
+          color: '#94A3B8',
+          fontSize: isMobile ? 10 : 10.5,
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+          formatter: (v: number) => (v === 0 ? '0' : `${v}万`),
+        },
+      },
+      series: [
+        {
+          name: '象限背景',
+          type: 'scatter',
+          silent: true,
+          z: 1,
+          data: [],
+          markArea: {
+            silent: true,
+            data: [
+              [
+                {
+                  name: isMobile ? '低薪洼地' : '高产低薪洼地',
+                  xAxis: xAxis.min,
+                  yAxis: avgY,
+                  itemStyle: { color: resolveAreaTint('高产低薪洼地') },
+                  label: {
+                    show: true,
+                    position: 'insideTopLeft',
+                    distance: 8,
+                    color: resolveCornerColor('高产低薪洼地'),
+                    fontSize: isMobile ? 9.5 : 10.5,
+                    fontWeight: 600,
+                  },
+                },
+                { xAxis: avgX, yAxis: yAxis.max },
+              ],
+              [
+                {
+                  name: isMobile ? '领航标杆' : '高产领航标杆',
+                  xAxis: avgX,
+                  yAxis: avgY,
+                  itemStyle: { color: resolveAreaTint('高产领航标杆') },
+                  label: {
+                    show: true,
+                    position: 'insideTopRight',
+                    distance: 8,
+                    color: resolveCornerColor('高产领航标杆'),
+                    fontSize: isMobile ? 9.5 : 10.5,
+                    fontWeight: 600,
+                  },
+                },
+                { xAxis: xAxis.max, yAxis: yAxis.max },
+              ],
+              [
+                {
+                  name: isMobile ? '新锐成长' : '新锐蓄力成长',
+                  xAxis: xAxis.min,
+                  yAxis: yAxis.min,
+                  itemStyle: { color: resolveAreaTint('新锐蓄力成长') },
+                  label: {
+                    show: true,
+                    position: 'insideBottomLeft',
+                    distance: 8,
+                    color: resolveCornerColor('新锐蓄力成长'),
+                    fontSize: isMobile ? 9.5 : 10.5,
+                    fontWeight: 600,
+                  },
+                },
+                { xAxis: avgX, yAxis: avgY },
+              ],
+              [
+                {
+                  name: isMobile ? '效能关注' : '高薪低效关注',
+                  xAxis: avgX,
+                  yAxis: yAxis.min,
+                  itemStyle: { color: resolveAreaTint('高薪低效关注') },
+                  label: {
+                    show: true,
+                    position: 'insideBottomRight',
+                    distance: 8,
+                    color: resolveCornerColor('高薪低效关注'),
+                    fontSize: isMobile ? 9.5 : 10.5,
+                    fontWeight: 600,
+                  },
+                },
+                { xAxis: xAxis.max, yAxis: avgY },
+              ],
+            ],
+          },
+          markLine: {
+            silent: true,
+            symbol: ['none', 'none'],
+            animation: false,
+            lineStyle: { color: 'rgba(35, 86, 216, 0.22)', width: 1.15, type: [4, 4] },
+            data: markLineData as never,
+          },
+        },
+        {
+          name: '聚焦脉动',
+          type: 'effectScatter',
+          silent: true,
+          z: 4,
+          showEffectOn: 'render',
+          rippleEffect: {
+            scale: 2.6,
+            period: 3.0,
+            brushType: 'stroke',
+          },
+          data: focusedPulseData,
+        },
+        {
+          name: '组织人效分布',
+          type: 'scatter',
+          z: 6,
+          cursor: 'pointer',
+          labelLayout: {
+            moveOverlap: 'shiftY',
+            hideOverlap: false,
+          },
+          labelLine: {
+            show: true,
+            length2: 6,
+            lineStyle: { color: '#E2E8F0', width: 1 },
+          },
+          emphasis: {
+            scale: 1.18,
+            itemStyle: {
+              borderWidth: 3,
+              shadowBlur: 18,
+              shadowColor: 'rgba(15, 23, 42, 0.22)',
+            },
+          },
+          data: scatterData,
+        },
+      ],
     };
+  }, [rows, stats, slopeSegment, activeHighlightQuad, effectiveFocusId, isMobile]);
 
-    const placedBoxes: Box[] = [];
-    const results: (typeof nodes[number] & { lblX: number; lblY: number; anchor: 'start' | 'end' | 'middle' })[] = new Array(nodes.length);
-    const placementOrder = nodes
-      .map((n, idx) => ({ idx, cx: n.cx }))
-      .sort((a, b) => a.cx - b.cx);
-
-    for (const { idx } of placementOrder) {
-      const n = nodes[idx];
-      const w = n.row.name.length * charW + 4;
-      const r = n.radius;
-      const candidates: { lblX: number; lblY: number; anchor: 'start' | 'end' | 'middle'; pref: number }[] = isMobile
-        ? [
-            { lblX: n.cx, lblY: n.cy - r - 4, anchor: 'middle', pref: 0 },
-            { lblX: n.cx + r + lblGap, lblY: n.cy + 3.5, anchor: 'start', pref: 1 },
-            { lblX: n.cx, lblY: n.cy + r + lblH - 1, anchor: 'middle', pref: 2 },
-            { lblX: n.cx - r - lblGap, lblY: n.cy + 3.5, anchor: 'end', pref: 3 },
-            { lblX: n.cx + r * 0.7 + 2, lblY: n.cy - r - 3, anchor: 'start', pref: 4 },
-            { lblX: n.cx - r * 0.7 - 2, lblY: n.cy - r - 3, anchor: 'end', pref: 5 },
-            { lblX: n.cx + r * 0.7 + 2, lblY: n.cy + r + lblH - 1, anchor: 'start', pref: 6 },
-            { lblX: n.cx - r * 0.7 - 2, lblY: n.cy + r + lblH - 1, anchor: 'end', pref: 7 },
-          ]
-        : [
-            { lblX: n.cx + r + lblGap, lblY: n.cy + 3.5, anchor: 'start', pref: 0 },
-            { lblX: n.cx - r - lblGap, lblY: n.cy + 3.5, anchor: 'end', pref: 1 },
-            { lblX: n.cx, lblY: n.cy - r - 5, anchor: 'middle', pref: 2 },
-            { lblX: n.cx, lblY: n.cy + r + lblH, anchor: 'middle', pref: 3 },
-            { lblX: n.cx + r * 0.7 + 2, lblY: n.cy - r - 4, anchor: 'start', pref: 4 },
-            { lblX: n.cx - r * 0.7 - 2, lblY: n.cy - r - 4, anchor: 'end', pref: 5 },
-            { lblX: n.cx + r * 0.7 + 2, lblY: n.cy + r + lblH, anchor: 'start', pref: 6 },
-            { lblX: n.cx - r * 0.7 - 2, lblY: n.cy + r + lblH, anchor: 'end', pref: 7 },
-          ];
-
-      let best = candidates[0];
-      let bestScore = Infinity;
-      let bestBox: Box = { x1: 0, y1: 0, x2: 0, y2: 0 };
-
-      for (const c of candidates) {
-        const x1 = c.anchor === 'start' ? c.lblX : c.anchor === 'end' ? c.lblX - w : c.lblX - w / 2;
-        const x2 = x1 + w;
-        const y2 = c.lblY + 2;
-        const y1 = y2 - lblH;
-        const box: Box = { x1, y1, x2, y2 };
-
-        let score = c.pref;
-        if (x1 < pad.left + 2 || x2 > pad.left + plotW - 2 || y1 < pad.top + 2 || y2 > pad.top + plotH - 2) {
-          score += 1000;
+  const chartEvents = useMemo(
+    () => ({
+      mouseover: (params: unknown) => {
+        const empId = (params as { data?: { empId?: string } })?.data?.empId;
+        if (empId) {
+          setInternalFocusId(empId);
+          onFocusEmployee?.(empId);
         }
-        for (const pb of placedBoxes) {
-          if (boxesOverlap(box, pb, 2.5)) score += 320;
+      },
+      mouseout: () => {
+        setInternalFocusId(null);
+        onFocusEmployee?.(null);
+      },
+      click: (params: unknown) => {
+        const empId = (params as { data?: { empId?: string } })?.data?.empId;
+        if (!empId) return;
+        if (isMobile) {
+          setTappedId((prev) => (prev === empId ? null : empId));
+        } else {
+          onSelectEmployee(empId);
         }
-        for (const o of nodes) {
-          if (circleHitsBox(o.cx, o.cy, o.radius + 2.5, box)) score += 220;
-        }
-        for (const pill of pillBoxes) {
-          if (boxesOverlap(box, pill, 2)) score += 500;
-        }
-        if (box.y1 < midY && box.y2 > midY) {
-          score += 18;
-        }
+      },
+    }),
+    [isMobile, onFocusEmployee, onSelectEmployee]
+  );
 
-        if (score < bestScore) {
-          bestScore = score;
-          best = c;
-          bestBox = box;
-        }
-      }
+  const tappedRow = isMobile && tappedId ? rows.find((r) => r.empId === tappedId) || null : null;
 
-      placedBoxes.push(bestBox);
-      results[idx] = { ...n, lblX: best.lblX, lblY: best.lblY, anchor: best.anchor };
-    }
-
-    return results;
-  }, [rows, minX, maxX, minY, maxY, midY, pad.left, pad.top, plotW, plotH, isMobile]);
-
-  const activeFocusId = hoveredId ?? tappedId;
-  const hoveredRow = rows.find((r) => r.empId === activeFocusId) || null;
-
-  return (
-    <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:p-4">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-800">
-          <span>人效四象限分布图</span>
-          <span className="rounded-full bg-[#F8FAFC] px-2 py-0.5 font-mono text-[10.5px] font-medium text-slate-500 ring-1 ring-inset ring-[#E2E8F0] tabular-nums">
-            均效 {avgRoi}x · ¥{avgX.toFixed(1)}万 / ¥{avgY.toFixed(0)}万
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
-          {(['高产低薪洼地', '高产领航标杆', '新锐蓄力成长', '高薪低效关注'] as const).map(
-            (q) => (
-              <span key={q} className="inline-flex items-center gap-1">
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: QUAD_COLOR[q].fill }}
-                />
-                {q}
-              </span>
-            )
-          )}
-        </div>
+  const chartBody = (
+    <>
+      <div className="px-2 pb-1 pt-1 sm:px-3 sm:pt-1.5">
+        <EChart
+          option={option}
+          height={isMobile ? 276 : 320}
+          dotGrid
+          empty={rows.length === 0}
+          emptyText="当前范围内暂无在岗人效数据"
+          onEvents={chartEvents}
+        />
       </div>
 
-      <div className="relative">
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          className="w-full select-none"
-          role="img"
-          aria-label="组织人效四象限散点图"
-        >
-        <defs>
-          {(Object.keys(QUAD_COLOR) as EmployeeTalentRoiRow['quadrant'][]).map((q, qi) => (
-            <radialGradient key={q} id={`${uid}-q${qi}`} cx="35%" cy="30%" r="70%">
-              <stop offset="0%" stopColor={QUAD_COLOR[q].light} />
-              <stop offset="100%" stopColor={QUAD_COLOR[q].fill} />
-            </radialGradient>
-          ))}
-        </defs>
-
-        {/* 四象限克制语义底色 */}
-        <rect
-          x={pad.left}
-          y={pad.top}
-          width={Math.max(0, midX - pad.left)}
-          height={Math.max(0, midY - pad.top)}
-          fill="rgba(217,119,6,0.045)"
-          rx="4"
-        />
-        <rect
-          x={midX}
-          y={pad.top}
-          width={Math.max(0, pad.left + plotW - midX)}
-          height={Math.max(0, midY - pad.top)}
-          fill="rgba(15,138,95,0.045)"
-          rx="4"
-        />
-        <rect
-          x={pad.left}
-          y={midY}
-          width={Math.max(0, midX - pad.left)}
-          height={Math.max(0, pad.top + plotH - midY)}
-          fill="rgba(248,250,252,0.75)"
-          rx="4"
-        />
-        <rect
-          x={midX}
-          y={midY}
-          width={Math.max(0, pad.left + plotW - midX)}
-          height={Math.max(0, pad.top + plotH - midY)}
-          fill="rgba(220,38,38,0.035)"
-          rx="4"
-        />
-
-        {/* 外框与均效对角线 + 均值十字虚线 */}
-        <rect
-          x={pad.left}
-          y={pad.top}
-          width={plotW}
-          height={plotH}
-          fill="none"
-          stroke="#DCE3EE"
-          strokeWidth="1"
-          rx="6"
-        />
-        {slopeLine && (
-          <line
-            x1={slopeLine.x1}
-            y1={slopeLine.y1}
-            x2={slopeLine.x2}
-            y2={slopeLine.y2}
-            stroke="#2356D8"
-            strokeOpacity="0.2"
-            strokeWidth="1.2"
-            strokeDasharray="3 5"
-          />
-        )}
-        <line
-          x1={midX}
-          y1={pad.top}
-          x2={midX}
-          y2={pad.top + plotH}
-          stroke="#94A3B8"
-          strokeWidth="1"
-          strokeDasharray="4 4"
-        />
-        <line
-          x1={pad.left}
-          y1={midY}
-          x2={pad.left + plotW}
-          y2={midY}
-          stroke="#94A3B8"
-          strokeWidth="1"
-          strokeDasharray="4 4"
-        />
-
-        {/* 磨砂胶囊四象限角标 */}
-        <g transform={`translate(${pad.left + 6}, ${pad.top + 6})`}>
-          <rect width={isMobile ? 60 : 128} height={isMobile ? 16 : 19} rx="8" fill="#FEF3C7" fillOpacity="0.9" />
-          <text
-            x={isMobile ? 30 : 64}
-            y={isMobile ? 11 : 13}
-            textAnchor="middle"
-            className={`fill-[#B45309] font-semibold ${isMobile ? 'text-[8.5px]' : 'text-[10px]'}`}
-          >
-            {isMobile ? '高产低薪' : '高产低薪洼地 · 优先激励'}
-          </text>
-        </g>
-        <g transform={`translate(${pad.left + plotW - (isMobile ? 66 : 92)}, ${pad.top + 6})`}>
-          <rect width={isMobile ? 60 : 84} height={isMobile ? 16 : 19} rx="8" fill="#D1FAE5" fillOpacity="0.9" />
-          <text
-            x={isMobile ? 30 : 42}
-            y={isMobile ? 11 : 13}
-            textAnchor="middle"
-            className={`fill-[#0F8A5F] font-semibold ${isMobile ? 'text-[8.5px]' : 'text-[10px]'}`}
-          >
-            {isMobile ? '高产领航' : '高产领航标杆'}
-          </text>
-        </g>
-        <g transform={`translate(${pad.left + 6}, ${pad.top + plotH - (isMobile ? 22 : 27)})`}>
-          <rect width={isMobile ? 60 : 82} height={isMobile ? 16 : 19} rx="8" fill="#F1F5F9" fillOpacity="0.94" />
-          <text
-            x={isMobile ? 30 : 41}
-            y={isMobile ? 11 : 13}
-            textAnchor="middle"
-            className={`fill-slate-500 font-medium ${isMobile ? 'text-[8.5px]' : 'text-[10px]'}`}
-          >
-            {isMobile ? '新锐成长' : '新锐蓄力成长'}
-          </text>
-        </g>
-        <g transform={`translate(${pad.left + plotW - (isMobile ? 66 : 92)}, ${pad.top + plotH - (isMobile ? 22 : 27)})`}>
-          <rect width={isMobile ? 60 : 84} height={isMobile ? 16 : 19} rx="8" fill="#FFE4E6" fillOpacity="0.9" />
-          <text
-            x={isMobile ? 30 : 42}
-            y={isMobile ? 11 : 13}
-            textAnchor="middle"
-            className={`fill-[#BE123C] font-semibold ${isMobile ? 'text-[8.5px]' : 'text-[10px]'}`}
-          >
-            {isMobile ? '效能关注' : '效能激活关注'}
-          </text>
-        </g>
-
-        {/* 坐标轴刻度 */}
-        {[minY, Math.round(avgY), maxY].map((yv, yi) => (
-          <text
-            key={yv}
-            x={pad.left - (isMobile ? 6 : 10)}
-            y={yi === 0 ? toY(yv) - 3 : toY(yv) + 3.5}
-            textAnchor="end"
-            className={`fill-slate-400 font-mono ${isMobile ? 'text-[8.5px]' : 'text-[10px]'}`}
-          >
-            {yv}万
-          </text>
-        ))}
-        {[minX, Math.round(avgX), maxX].map((xv, xi) => (
-          <text
-            key={xv}
-            x={xi === 0 ? toX(xv) + (isMobile ? 10 : 12) : xi === 2 ? toX(xv) - (isMobile ? 12 : 10) : toX(xv)}
-            y={pad.top + plotH + (isMobile ? 15 : 17)}
-            textAnchor="middle"
-            className={`fill-slate-400 font-mono ${isMobile ? 'text-[8.5px]' : 'text-[10px]'}`}
-          >
-            ¥{xv}万
-          </text>
-        ))}
-        <text
-          x={pad.left + plotW / 2}
-          y={H - 5}
-          textAnchor="middle"
-          className={`fill-slate-500 font-medium ${isMobile ? 'text-[9.5px]' : 'text-[10.5px]'}`}
-        >
-          年化人力综合成本（万元） →
-        </text>
-
-        {/* 员工立体光泽气泡节点 */}
-        {positionedNodes.map(({ row: r, cx, cy, radius, lblX, lblY, anchor }, idx) => {
-          const quadKeys = Object.keys(QUAD_COLOR) as EmployeeTalentRoiRow['quadrant'][];
-          const qIdx = quadKeys.indexOf(r.quadrant);
-          const col = QUAD_COLOR[r.quadrant];
-          const isHovered = activeFocusId === r.empId;
-          const isDimmed =
-            (activeQuadrant !== '全部' && r.quadrant !== activeQuadrant) ||
-            (activeFocusId !== null && !isHovered);
-
-          return (
-            <g
-              key={r.empId}
-              className="cursor-pointer transition-opacity duration-150"
-              style={{ opacity: isDimmed ? 0.22 : 1 }}
-              onMouseEnter={() => setHoveredId(r.empId)}
-              onMouseLeave={() => setHoveredId(null)}
-              onClick={() => {
-                if (isMobile) {
-                  setTappedId((prev) => (prev === r.empId ? null : r.empId));
-                } else {
-                  onSelectEmployee(r.empId);
-                }
-              }}
-            >
-              {isHovered && (
-                <circle cx={cx} cy={cy} r={radius + 7} fill={col.fill} fillOpacity="0.16" />
-              )}
-              <motion.circle
-                initial={{ r: 0, opacity: 0 }}
-                animate={{ r: isHovered ? radius + 2 : radius, opacity: 0.96 }}
-                transition={{ duration: 0.35, delay: idx * 0.03 }}
-                cx={cx}
-                cy={cy}
-                fill={`url(#${uid}-q${qIdx})`}
-                stroke="#FFFFFF"
-                strokeWidth="2"
+      {/* 移动端点击节点后展示精简聚焦条与 360° 跳转 */}
+      {tappedRow && (
+        <div className="mx-3 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-[11px]">
+          <div className="flex min-w-0 items-center gap-2">
+            <AvatarChip name={tappedRow.name} size="sm" />
+            <span className="font-semibold text-slate-900">{tappedRow.name}</span>
+            <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-slate-600">
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: ROI_QUADRANT_META[tappedRow.quadrant].color }}
               />
-              <text
-                x={cx}
-                y={cy + 3}
-                textAnchor="middle"
-                className={`pointer-events-none fill-white font-mono font-bold ${
-                  isMobile ? 'text-[8px]' : 'text-[9.5px]'
-                }`}
-              >
-                {r.roiMultiple}x
-              </text>
-              <text
-                x={lblX}
-                y={lblY}
-                textAnchor={anchor}
-                paintOrder="stroke"
-                stroke="#FFFFFF"
-                strokeWidth="3.5"
-                className={`pointer-events-none font-semibold ${
-                  isMobile ? 'text-[9.5px]' : 'text-[11px]'
-                } ${isHovered ? 'fill-slate-900' : 'fill-slate-700'}`}
-              >
-                {r.name}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-      </div>
-
-      {/* 底部交互遥测条（仅在聚焦成员时展示，消除废话占位） */}
-      {hoveredRow && (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2 text-[11px]">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
-            <AvatarChip name={hoveredRow.name} size="sm" />
-            <span className="shrink-0 font-semibold text-slate-900">{hoveredRow.name}</span>
-            <span
-              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
-                QUAD_COLOR[hoveredRow.quadrant].badge
-              }`}
-            >
-              {hoveredRow.quadrant}
+              {ROI_QUADRANT_META[tappedRow.quadrant].shortLabel}
             </span>
-            <span className="hidden truncate text-slate-500 sm:inline">{hoveredRow.outputNote}</span>
           </div>
-          <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
-            <span className="text-slate-500">成本 ¥{hoveredRow.annualCostWan}万</span>
-            <span className="font-semibold text-[#2356D8]">
-              产出 ¥{hoveredRow.attributedOutputWan}万
+          <div className="flex items-center gap-2 font-mono tabular-nums">
+            <span className="text-slate-500">¥{fmtWanPrecise(tappedRow.annualCostWan)}万</span>
+            <span className="font-semibold text-slate-900">
+              ¥{fmtWanPrecise(tappedRow.attributedOutputWan)}万
             </span>
-            <span className="font-bold text-[#0F8A5F]">{hoveredRow.roiMultiple}x</span>
-            {isMobile && (
-              <button
-                type="button"
-                onClick={() => onSelectEmployee(hoveredRow.empId)}
-                className="rounded-md bg-[#EEF3FF] px-2 py-0.5 font-sans text-[11px] font-semibold text-[#1D46B8]"
-              >
-                360°
-              </button>
-            )}
+            <span
+              className="font-bold"
+              style={{ color: ROI_QUADRANT_META[tappedRow.quadrant].color }}
+            >
+              {tappedRow.roiMultiple.toFixed(1)}x
+            </span>
+            <button
+              type="button"
+              onClick={() => onSelectEmployee(tappedRow.empId)}
+              className="font-sans text-[11px] font-semibold text-[#2356D8]"
+            >
+              档案 →
+            </button>
           </div>
         </div>
       )}
+    </>
+  );
+
+  if (embedded) {
+    return chartBody;
+  }
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-[#DCE4F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+      {chartBody}
     </div>
   );
 };
@@ -635,7 +787,7 @@ export const PerfNormalDistChart: React.FC<{
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="w-full"
+        className="w-full rounded-xl oa-chart-dot-grid-subtle"
         role="img"
         aria-label="绩效正态分布实际柱状与建议曲线对照图"
       >
@@ -745,6 +897,13 @@ export const PerfNormalDistChart: React.FC<{
                   width={barW}
                   rx="7"
                   fill={`url(#${uid}-bar-${idx})`}
+                  style={{
+                    filter:
+                      hovered === s.grade || isSelected
+                        ? `drop-shadow(0 0 10px ${s.topColor}58)`
+                        : 'none',
+                    transition: 'filter 160ms ease',
+                  }}
                 />
               )}
 
@@ -933,7 +1092,7 @@ export const EmployeeGrowthDualChart: React.FC<{
         </div>
       </div>
 
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full select-none">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full select-none rounded-xl oa-chart-dot-grid-subtle">
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#2356D8" stopOpacity="0.22" />
@@ -993,7 +1152,14 @@ export const EmployeeGrowthDualChart: React.FC<{
 
         {salArea && <path d={salArea} fill={`url(#${gradId})`} />}
         {salPts.length > 1 && (
-          <path d={salLine} fill="none" stroke="#2356D8" strokeWidth="2.3" strokeLinecap="round" />
+          <path
+            d={salLine}
+            fill="none"
+            stroke="#2356D8"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            style={{ filter: 'drop-shadow(0 3px 6px rgba(35,86,216,0.36))' }}
+          />
         )}
         {scorePts.length > 1 && (
           <path

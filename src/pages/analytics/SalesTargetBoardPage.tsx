@@ -17,9 +17,11 @@ import {
   EChart,
   OA_CHART_COLORS,
   createRichAxisTooltip,
+  glowLineStyle,
   vGradient,
 } from '@/components/common/EChart';
 import { Modal } from '@/components/common/Modal';
+import { CustomTargetTreePanel } from '@/components/analytics/CustomTargetTreePanel';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import {
   ActionPill,
@@ -101,6 +103,8 @@ export const SalesTargetBoardPage: React.FC = () => {
   const { isMobile } = useViewport();
   const currentYear = new Date().getFullYear();
   const [year, setYear] = useState(currentYear);
+  const [targetViewMode, setTargetViewMode] = useState<'tree' | 'sandbox'>('tree');
+  const [productLineConfigOpen, setProductLineConfigOpen] = useState(false);
   const [month, setMonth] = useState(() => new Date().getMonth() + 1);
   const [period, setPeriod] = useState<SalesTargetPeriod>('YEAR');
   const [deptFilter, setDeptFilter] = useState('全部部门');
@@ -252,7 +256,8 @@ export const SalesTargetBoardPage: React.FC = () => {
       2.5,
       ...plottedCovs.filter((v): v is number => v !== null)
     );
-    const covAxisMax = Math.ceil((maxCov + 0.8) * 2) / 2;
+    const covStep = maxCov <= 3 ? 1 : 2;
+    const covAxisMax = Math.ceil((maxCov + 0.8) / covStep) * covStep;
 
     return {
       tooltip: createRichAxisTooltip({
@@ -292,6 +297,7 @@ export const SalesTargetBoardPage: React.FC = () => {
           type: 'value',
           min: 0,
           max: covAxisMax,
+          interval: covStep,
           axisLabel: { formatter: '{value}x', fontSize: isMobile ? 9.5 : 10.5, color: OA_CHART_COLORS.muted },
           splitLine: { show: false },
         },
@@ -303,7 +309,7 @@ export const SalesTargetBoardPage: React.FC = () => {
           barMaxWidth: 20,
           barGap: '18%',
           data: enrichedRows.map((r) => r.totalTargetWan),
-          itemStyle: { color: '#DCE6F9', borderRadius: [5, 5, 0, 0] },
+          itemStyle: { color: '#DCE6F9', borderRadius: [7, 7, 2, 2] },
           emphasis: { focus: 'series' },
           blur: { itemStyle: { opacity: 0.25 } },
         },
@@ -312,8 +318,11 @@ export const SalesTargetBoardPage: React.FC = () => {
           type: 'bar',
           barMaxWidth: 20,
           data: enrichedRows.map((r) => r.signedWan),
-          itemStyle: { color: vGradient('#0F8A5F', '#2DB887'), borderRadius: [5, 5, 0, 0] },
-          emphasis: { focus: 'series' },
+          itemStyle: { color: vGradient('#0F8A5F', '#2DB887'), borderRadius: [7, 7, 2, 2] },
+          emphasis: {
+            focus: 'series',
+            itemStyle: { shadowBlur: 12, shadowColor: 'rgba(15,138,95,0.28)' },
+          },
           blur: { itemStyle: { opacity: 0.25 } },
         },
         {
@@ -321,21 +330,27 @@ export const SalesTargetBoardPage: React.FC = () => {
           type: 'bar',
           barMaxWidth: 20,
           data: enrichedRows.map((r) => r.mustWinWan),
-          itemStyle: { color: vGradient('#2356D8', '#5280F5'), borderRadius: [5, 5, 0, 0] },
-          emphasis: { focus: 'series' },
+          itemStyle: { color: vGradient('#2356D8', '#5280F5'), borderRadius: [7, 7, 2, 2] },
+          emphasis: {
+            focus: 'series',
+            itemStyle: { shadowBlur: 14, shadowColor: 'rgba(35,86,216,0.28)' },
+          },
           blur: { itemStyle: { opacity: 0.25 } },
         },
         {
           name: '必签缺口覆盖倍数',
           type: 'line',
           yAxisIndex: 1,
+          z: 10,
           smooth: 0.32,
           connectNulls: false,
+          showSymbol: true,
           symbol: 'circle',
           symbolSize: 8,
           data: plottedCovs,
-          lineStyle: { color: '#D97706', width: 2.3 },
-          itemStyle: { color: '#D97706', borderColor: '#FFFFFF', borderWidth: 2 },
+          lineStyle: glowLineStyle('#D97706', 2.5),
+          itemStyle: { color: '#D97706', borderColor: '#FFFFFF', borderWidth: 2, shadowBlur: 7, shadowColor: 'rgba(217,119,6,0.45)' },
+          emphasis: { focus: 'series', scale: 1.2 },
           markLine: {
             symbol: ['none', 'none'],
             silent: true,
@@ -443,6 +458,19 @@ export const SalesTargetBoardPage: React.FC = () => {
     });
   };
 
+  const [treeSummary, setTreeSummary] = useState<{
+    totalTarget: number;
+    totalActual: number;
+    totalGap: number;
+    completionPct: number;
+  } | null>(null);
+
+  const isTreeMode = targetViewMode === 'tree';
+  const bandTargetWan = isTreeMode && treeSummary ? treeSummary.totalTarget : summary.totalTargetWan;
+  const bandSignedWan = isTreeMode && treeSummary ? treeSummary.totalActual : summary.totalSignedWan;
+  const bandAchievePct = isTreeMode && treeSummary ? treeSummary.completionPct : summary.achievePct;
+  const bandGapWan = isTreeMode && treeSummary ? Math.max(0, -treeSummary.totalGap) : summary.totalGapWan;
+
   return (
     <PageShell>
       {/* 四联目标倒推沙盘：总目标 / 已签约 / 待冲刺缺口 / 必签缺口覆盖 */}
@@ -451,10 +479,14 @@ export const SalesTargetBoardPage: React.FC = () => {
         className="max-sm:px-3 max-sm:py-2.5 [&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4"
       >
         <MetricTile
-          label={year + ' 年 ' + (period === 'MONTH' ? month + ' 月目标' : PERIOD_LABELS[period])}
-          value={`¥${summary.totalTargetWan.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
+          label={
+            isTreeMode
+              ? `${year} 年多级产品线目标`
+              : year + ' 年 ' + (period === 'MONTH' ? month + ' 月目标' : PERIOD_LABELS[period])
+          }
+          value={`¥${bandTargetWan.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
           unit="万"
-          subLabel="含新签与续费目标"
+          subLabel={isTreeMode ? '各产品线汇总目标' : '含新签与续费目标'}
           icon={<Target className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
@@ -462,21 +494,21 @@ export const SalesTargetBoardPage: React.FC = () => {
         />
         <MetricTile
           label="已签约实绩"
-          value={`¥${summary.totalSignedWan.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
+          value={`¥${bandSignedWan.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
           unit="万"
-          subLabel={`目标达成 ${summary.achievePct.toFixed(1)}%`}
+          subLabel={`目标达成 ${bandAchievePct.toFixed(1)}%`}
           icon={<CheckCircle2 className="h-3.5 w-3.5" />}
           tone="emerald"
-          progress={summary.achievePct}
+          progress={bandAchievePct}
           className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
         />
         <MetricTile
           label="待冲刺缺口"
-          value={`¥${summary.totalGapWan.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
+          value={`¥${bandGapWan.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
           unit="万"
-          subLabel={summary.totalGapWan > 0 ? '待补齐差额' : '已完成目标'}
+          subLabel={bandGapWan > 0 ? '待补齐差额' : '已完成目标'}
           icon={<TrendingUp className="h-3.5 w-3.5" />}
-          tone={summary.totalGapWan > 0 ? 'amber' : 'emerald'}
+          tone={bandGapWan > 0 ? 'amber' : 'emerald'}
           className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
         />
         <MetricTile
@@ -515,40 +547,50 @@ export const SalesTargetBoardPage: React.FC = () => {
       {/* 单行/移动双行筛选与操作工具条 */}
       <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2.5">
         <div className="flex min-w-0 items-center gap-2 overflow-x-auto no-scrollbar -mx-1 px-1">
-          {API_MODE === 'remote' && (
-            <select aria-label="目标年度" className="oa-input h-8 w-auto shrink-0 py-1 text-xs"
-              value={year} onChange={(e) => setYear(Number(e.target.value))}>
-              {[currentYear + 1, currentYear, currentYear - 1].map(y => <option key={y} value={y}>{y} 年</option>)}
-            </select>
-          )}
           <SegmentedTabs
-            layoutId="sales-target-period"
-            value={period}
-            onChange={(v) => setPeriod(v as SalesTargetPeriod)}
-            className="shrink-0 flex-nowrap [&>button]:px-2 sm:[&>button]:px-2.5"
+            layoutId="sales-target-view-mode"
+            value={targetViewMode}
+            onChange={(v) => setTargetViewMode(v as 'tree' | 'sandbox')}
+            className="shrink-0 flex-nowrap"
             options={[
-              { value: 'YEAR', label: '全年' },
-              {
-                value: 'Q1',
-                label: isMobile || (API_MODE === 'remote' && !remoteRatios) ? 'Q1' : `Q1 (${activeRatios.q1}%)`,
-              },
-              {
-                value: 'Q2',
-                label: isMobile || (API_MODE === 'remote' && !remoteRatios) ? 'Q2' : `Q2 (${activeRatios.q2}%)`,
-              },
-              {
-                value: 'Q3',
-                label: isMobile || (API_MODE === 'remote' && !remoteRatios) ? 'Q3' : `Q3 (${activeRatios.q3}%)`,
-              },
-              {
-                value: 'Q4',
-                label: isMobile || (API_MODE === 'remote' && !remoteRatios) ? 'Q4' : `Q4 (${activeRatios.q4}%)`,
-              },
-              { value: 'MONTH', label: '月度' },
+              { value: 'tree', label: '多级产品线差距表' },
+              { value: 'sandbox', label: '覆盖率沙盘' },
             ]}
           />
+          <select aria-label="目标年度" className="oa-input h-8 w-auto shrink-0 py-1 text-xs"
+            value={year} onChange={(e) => setYear(Number(e.target.value))}>
+            {[currentYear + 1, currentYear, currentYear - 1].map(y => <option key={y} value={y}>{y} 年</option>)}
+          </select>
+          {targetViewMode === 'sandbox' && (
+            <SegmentedTabs
+              layoutId="sales-target-period"
+              value={period}
+              onChange={(v) => setPeriod(v as SalesTargetPeriod)}
+              className="shrink-0 flex-nowrap [&>button]:px-2 sm:[&>button]:px-2.5"
+              options={[
+                { value: 'YEAR', label: '全年' },
+                {
+                  value: 'Q1',
+                  label: isMobile || (API_MODE === 'remote' && !remoteRatios) ? 'Q1' : `Q1 (${activeRatios.q1}%)`,
+                },
+                {
+                  value: 'Q2',
+                  label: isMobile || (API_MODE === 'remote' && !remoteRatios) ? 'Q2' : `Q2 (${activeRatios.q2}%)`,
+                },
+                {
+                  value: 'Q3',
+                  label: isMobile || (API_MODE === 'remote' && !remoteRatios) ? 'Q3' : `Q3 (${activeRatios.q3}%)`,
+                },
+                {
+                  value: 'Q4',
+                  label: isMobile || (API_MODE === 'remote' && !remoteRatios) ? 'Q4' : `Q4 (${activeRatios.q4}%)`,
+                },
+                { value: 'MONTH', label: '月度' },
+              ]}
+            />
+          )}
 
-          {period === 'MONTH' && (
+          {targetViewMode === 'sandbox' && period === 'MONTH' && (
             <select aria-label="目标月份" className="oa-input h-8 w-auto shrink-0 py-1 text-xs"
               value={month} onChange={(e) => setMonth(Number(e.target.value))}>
               {Array.from({ length: 12 }, (_, i) => (
@@ -558,13 +600,15 @@ export const SalesTargetBoardPage: React.FC = () => {
           )}
         </div>
         <div className="flex items-center gap-2">
-          <SearchPillInput
-            value={keyword}
-            onChange={setKeyword}
-            placeholder="搜索销售或部门"
-            widthClass="w-full md:w-44"
-            className="min-w-0 flex-1 md:flex-none"
-          />
+          {targetViewMode === 'sandbox' && (
+            <SearchPillInput
+              value={keyword}
+              onChange={setKeyword}
+              placeholder="搜索销售或部门"
+              widthClass="w-full md:w-44"
+              className="min-w-0 flex-1 md:flex-none"
+            />
+          )}
           <select
             aria-label="筛选部门"
             value={deptFilter}
@@ -577,7 +621,17 @@ export const SalesTargetBoardPage: React.FC = () => {
               </option>
             ))}
           </select>
-          {canManage && <button type="button" onClick={openCreateModal} className="oa-btn-brand h-9 sm:h-8 shrink-0 whitespace-nowrap px-3 sm:px-3.5 text-xs">
+          {targetViewMode === 'tree' && canManage && (
+            <button
+              type="button"
+              onClick={() => setProductLineConfigOpen(true)}
+              className="oa-btn-brand h-8 shrink-0 whitespace-nowrap px-3 text-xs"
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              <span>自定义产品线</span>
+            </button>
+          )}
+          {targetViewMode === 'sandbox' && canManage && <button type="button" onClick={openCreateModal} className="oa-btn-brand h-8 shrink-0 whitespace-nowrap px-3 sm:px-3.5 text-xs">
             <Plus className="h-3.5 w-3.5" />
             <span>新增</span>
             <span className="hidden sm:inline -ml-1">目标</span>
@@ -585,20 +639,35 @@ export const SalesTargetBoardPage: React.FC = () => {
         </div>
       </FilterToolbar>
 
+      {/* 多级产品线差距表视图 */}
+      {targetViewMode === 'tree' && (
+        <div className="pt-3 pb-6">
+          <CustomTargetTreePanel
+            year={year}
+            deptFilter={deptFilter}
+            canManage={canManage}
+            configModalOpen={productLineConfigOpen}
+            onCloseConfigModal={() => setProductLineConfigOpen(false)}
+            onSummaryChange={setTreeSummary}
+          />
+        </div>
+      )}
+
       {/* 目标、实绩与必签商机覆盖倍数对照图 */}
-      {enrichedRows.length > 0 && (
+      {targetViewMode === 'sandbox' && enrichedRows.length > 0 && (
         <div className="px-3 pt-3 sm:px-4 lg:px-6">
           <SurfaceCard
             title={`个人目标 · 已签约 · 必签商机与 ${coverageThreshold}x 覆盖线`}
             icon={<BarChart3 className="h-3.5 w-3.5" />}
             tone="brand"
           >
-            <EChart option={targetCompareOption} height={isMobile ? 236 : 224} />
+            <EChart option={targetCompareOption} height={isMobile ? 236 : 224} dotGrid />
           </SurfaceCard>
         </div>
       )}
 
       {/* 销售目标拆解与覆盖倍数主表（手机端精工卡片流 / 平板优先列 / 桌面全列） */}
+      {targetViewMode === 'sandbox' && (
       <DataTableCard className="max-sm:mx-3">
         {/* 手机端商业卡片流 (<768px) */}
         <div className="divide-y divide-[#EDF2F7] md:hidden">
@@ -920,6 +989,7 @@ export const SalesTargetBoardPage: React.FC = () => {
         </div>
         <TableFooter total={enrichedRows.length} />
       </DataTableCard>
+      )}
 
       {/* 目标与品牌拆解编辑弹窗 */}
       <Modal

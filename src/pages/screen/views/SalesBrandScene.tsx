@@ -10,9 +10,11 @@ import {
   Users,
 } from 'lucide-react';
 import { EChart, createRichAxisTooltip, hGradient } from '@/components/common/EChart';
+import { DistributorSalesScreenPanel } from '@/components/analytics/DistributorSalesScreenPanel';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { IronTriangleGlyph } from '@/components/common/VisualBadges';
 import { useViewport } from '@/hooks/useViewport';
+import { useOAStore } from '@/store/OAStoreContext';
 import type { CommandScreenSnapshot } from '@/services/api/commandScreen.api';
 import {
   AnimatedNumber,
@@ -33,6 +35,7 @@ import {
 interface SalesBrandSceneProps {
   snap: CommandScreenSnapshot;
   tokens: ScreenTokens;
+  year?: number;
   onDrilldown: (payload: DrilldownPayload) => void;
   onFocus: (id: FocusWidgetId) => void;
 }
@@ -40,12 +43,19 @@ interface SalesBrandSceneProps {
 export const SalesBrandScene: React.FC<SalesBrandSceneProps> = ({
   snap,
   tokens,
+  year = 2026,
   onDrilldown,
   onFocus,
 }) => {
   const { darkMode } = tokens;
   const { isMobile } = useViewport();
+  const { isFeatureEnabled } = useOAStore();
+  const channelEnabled = isFeatureEnabled('basics.channel');
   const onRibbonMove = useSpotlightProps();
+  const [sceneMode, setSceneMode] = useState<'distributor' | 'pipeline'>(
+    channelEnabled ? 'distributor' : 'pipeline'
+  );
+  const effectiveSceneMode = channelEnabled ? sceneMode : 'pipeline';
   const [ownerFilter, setOwnerFilter] = useState<'all' | 'top' | 'alert'>('all');
   const [brandFilter, setBrandFilter] = useState<'all' | 'strategic'>('all');
   const [hoveredFunnelIdx, setHoveredFunnelIdx] = useState<number | null>(null);
@@ -197,6 +207,25 @@ export const SalesBrandScene: React.FC<SalesBrandSceneProps> = ({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5 xl:gap-3.5">
+      {channelEnabled && (
+        <div className="flex items-center justify-between gap-2">
+          <SegmentedPill
+            id="sales-scene-mode"
+            value={effectiveSceneMode}
+            onChange={(v) => setSceneMode(v as 'distributor' | 'pipeline')}
+            tokens={tokens}
+            options={[
+              { value: 'distributor', label: '总代销售业绩大屏' },
+              { value: 'pipeline', label: '商机与品牌穿透' },
+            ]}
+          />
+        </div>
+      )}
+
+      {effectiveSceneMode === 'distributor' ? (
+        <DistributorSalesScreenPanel darkMode={darkMode} defaultYear={year} />
+      ) : (
+      <>
       {/* 通栏玻璃指标带（手机/平板 2×2 星辉瓷卡 + 桌面通栏） */}
       <motion.section
         initial={{ opacity: 0, y: -8 }}
@@ -722,6 +751,8 @@ export const SalesBrandScene: React.FC<SalesBrandSceneProps> = ({
           )}
         </ScreenCard>
       </div>
+      </>
+      )}
     </div>
   );
 };

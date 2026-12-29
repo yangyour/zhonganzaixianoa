@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { SegmentedTabs } from '@/components/ui/StripeKit';
 import { DealTruthCoachPanel, DealTruthRiskBadges } from '@/components/crm/DealTruthCoachPanel';
 import {
   getCurrentIsoWeekLabel,
@@ -281,25 +282,12 @@ export const WeeklyPipelineDeltaView: React.FC<WeeklyPipelineDeltaViewProps> = (
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 sm:px-4">
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
           <span className="shrink-0 font-semibold text-slate-800">复盘周期</span>
-          <div className="inline-flex flex-wrap rounded-lg bg-[#F3F6FA] p-0.5">
-            {weekOptions.map((opt) => {
-              const active = compareWeek === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setCompareWeek(opt.value)}
-                  className={`h-7 whitespace-nowrap rounded-md px-2.5 text-[11px] font-semibold tabular-nums transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
-                    active
-                      ? 'bg-white text-[#2356D8] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentedTabs
+            layoutId="weekly-pipeline-period-tabs"
+            value={compareWeek}
+            onChange={setCompareWeek}
+            options={weekOptions}
+          />
           {!isInitialLoading && (
             <span className="hidden text-[11px] tabular-nums text-slate-400 sm:inline">
               共 {totalChangedCount} 项变动

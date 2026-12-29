@@ -20,6 +20,7 @@ import {
   Star,
 } from 'lucide-react';
 import { KpiCard } from '@/components/common/KpiCard';
+import { CommerceAnalyticsBoardPanel } from '@/components/commerce/CommerceAnalyticsBoardPanel';
 import {
   DonutBreakdown,
   EChart,
@@ -33,6 +34,7 @@ import { KeyProjectBadge, StarRatingChip } from '@/components/common/VisualBadge
 import { Drawer } from '@/components/common/Drawer';
 import {
   CategoryBar,
+  GlowingRadialCluster,
   PipelineFunnel,
   RingGauge,
   ScoreRadar,
@@ -472,10 +474,11 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       visibleSalesTargets
         .filter((t) => ownerFilter === '全部可见' || t.owner === ownerFilter)
         .reduce((s, t) => s + t.productTargetWan + t.renewTargetWan, 0) * periodTargetRatio;
-    const channelWan =
-      channels
-        .filter((c) => ownerFilter === '全部可见' || c.owner === ownerFilter)
-        .reduce((s, c) => s + (c.actualAmount || 0), 0) * periodChannelRatio;
+    const channelWan = isFeatureEnabled('basics.channel')
+      ? channels
+          .filter((c) => ownerFilter === '全部可见' || c.owner === ownerFilter)
+          .reduce((s, c) => s + (c.actualAmount || 0), 0) * periodChannelRatio
+      : 0;
     const doneSalesWan =
       scopedSalesContracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000 + channelWan;
     const targetAchievePct = Math.round(safeRate(doneSalesWan, targetSumWan, 0));
@@ -918,19 +921,19 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
           data: [
             {
               value: bizStats.arDueSoonWan,
-              itemStyle: { color: vGradient('#F59E0B', '#D97706'), borderRadius: [6, 6, 0, 0] },
+              itemStyle: { color: vGradient('#F59E0B', '#D97706'), borderRadius: [7, 7, 2, 2] },
             },
             {
               value: bizStats.arOverdueWan,
-              itemStyle: { color: vGradient('#EF4444', '#DC2626'), borderRadius: [6, 6, 0, 0] },
+              itemStyle: { color: vGradient('#EF4444', '#DC2626'), borderRadius: [7, 7, 2, 2] },
             },
             {
               value: bizStats.apDueSoonWan ?? '-',
-              itemStyle: { color: vGradient('#4C7CF3', '#2356D8'), borderRadius: [6, 6, 0, 0] },
+              itemStyle: { color: vGradient('#4C7CF3', '#2356D8'), borderRadius: [7, 7, 2, 2] },
             },
             {
               value: bizStats.apOverdueWan ?? '-',
-              itemStyle: { color: vGradient('#FB923C', '#EA580C'), borderRadius: [6, 6, 0, 0] },
+              itemStyle: { color: vGradient('#FB923C', '#EA580C'), borderRadius: [7, 7, 2, 2] },
             },
           ],
         },
@@ -938,19 +941,23 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
           name: '单据笔数',
           type: 'bar',
           yAxisIndex: 1,
-          barMaxWidth: isMobile ? 18 : 24,
-          emphasis: { focus: 'series' },
+          barMaxWidth: isMobile ? 18 : 22,
+          emphasis: {
+            focus: 'series',
+            itemStyle: { shadowBlur: 10, shadowColor: 'rgba(100,116,139,0.24)' },
+          },
           blur: { itemStyle: { opacity: 0.25 } },
           label: {
             show: true,
-            position: 'inside',
+            position: 'top',
+            distance: isMobile ? 4 : 6,
             formatter: (params: unknown) => {
               const v = Number((params as { value?: unknown })?.value ?? 0);
               return v > 0 ? `${v}笔` : '';
             },
             fontSize: 10,
-            fontWeight: 700,
-            color: '#FFFFFF',
+            fontWeight: 600,
+            color: '#475569',
           },
           data: [
             bizStats.arDueSoonCnt,
@@ -958,7 +965,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
             bizStats.apDueSoonCnt,
             bizStats.apOverdueCnt,
           ],
-          itemStyle: { color: '#64748B', borderRadius: [5, 5, 0, 0] },
+          itemStyle: { color: vGradient('#94A3B8', '#CBD5E1'), borderRadius: [7, 7, 2, 2] },
         },
       ],
     };
@@ -1428,48 +1435,40 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 noPadding
                 className="xl:col-span-5"
               >
-                <div className="p-3.5 sm:p-5">
-                  <div className="grid grid-cols-3 divide-x divide-[#EDF2F7] text-center">
-                    <div className="flex flex-col items-center px-1 py-1">
-                      <RingGauge
-                        value={Math.min(100, salesStats.targetAchievePct)}
-                        size={isMobile ? 68 : 76}
-                        strokeWidth={6}
-                        color={salesStats.targetAchievePct >= 100 ? '#0F8A5F' : '#2356D8'}
-                        label={`${salesStats.targetAchievePct}%`}
-                        subLabel="目标达成"
-                      />
-                      <div className="mt-1.5 text-[10.5px] font-semibold text-slate-700 sm:text-[11px]">
-                        业绩目标率
-                      </div>
-                    </div>
-                    <div className="flex flex-col items-center px-1 py-1">
-                      <RingGauge
-                        value={salesStats.custConvPct}
-                        size={isMobile ? 68 : 76}
-                        strokeWidth={6}
-                        color="#0F8A5F"
-                        subLabel={`${salesStats.activeCustWithRev}/${Math.max(salesStats.activeCustWithOpp, salesStats.activeCustWithRev)}家`}
-                      />
-                      <div className="mt-1.5 text-[10.5px] font-semibold text-slate-700 sm:text-[11px]">
-                        客户转化率
-                      </div>
-                    </div>
-                    <div className="flex flex-col items-center px-1 py-1">
-                      <RingGauge
-                        value={Math.min(100, salesStats.expenseRatioPct)}
-                        size={isMobile ? 68 : 76}
-                        strokeWidth={6}
-                        color={salesStats.expenseRatioPct > 10 ? '#DC2626' : '#D97706'}
-                        label={formatSafePercent(salesStats.expenseRatioPct, 1)}
-                        subLabel={`¥${salesStats.totalExpenseWan}万`}
-                      />
-                      <div className="mt-1.5 text-[10.5px] font-semibold text-slate-700 sm:text-[11px]">
-                        报销费比
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-4 border-t border-[#EDF2F7] pt-3">
+                <div className="p-3.5 sm:p-4">
+                  <GlowingRadialCluster
+                    size={isMobile ? 148 : 162}
+                    items={[
+                      {
+                        id: 'sales-target-achieve',
+                        label: '业绩目标率',
+                        shortLabel: '业绩目标',
+                        value: Math.min(100, salesStats.targetAchievePct),
+                        displayValue: `${salesStats.targetAchievePct}%`,
+                        subLabel: '目标达成',
+                        color: salesStats.targetAchievePct >= 100 ? '#0F8A5F' : '#2356D8',
+                        isPrimary: true,
+                      },
+                      {
+                        id: 'sales-cust-conv',
+                        label: '客户转化率',
+                        shortLabel: '客户转化',
+                        value: salesStats.custConvPct,
+                        subLabel: `${salesStats.activeCustWithRev}/${Math.max(salesStats.activeCustWithOpp, salesStats.activeCustWithRev)}家`,
+                        color: '#0F8A5F',
+                      },
+                      {
+                        id: 'sales-expense-ratio',
+                        label: '报销费比',
+                        shortLabel: '报销费比',
+                        value: Math.min(100, salesStats.expenseRatioPct),
+                        displayValue: formatSafePercent(salesStats.expenseRatioPct, 1),
+                        subLabel: `¥${salesStats.totalExpenseWan}万`,
+                        color: salesStats.expenseRatioPct > 10 ? '#DC2626' : '#D97706',
+                      },
+                    ]}
+                  />
+                  <div className="mt-3.5 border-t border-[#EDF2F7] pt-3">
                     <div className="mb-1.5 text-xs font-semibold text-slate-700">跟进方式占比</div>
                     <CategoryBar
                       height={10}
@@ -1576,46 +1575,38 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 noPadding
                 className="xl:col-span-5"
               >
-                <div className="p-3.5 sm:p-5">
-                  <div className="grid grid-cols-3 divide-x divide-[#EDF2F7] py-1 text-center">
-                    <div className="flex flex-col items-center px-1 py-1">
-                      <RingGauge
-                        value={preSalesStats.winAmtRate}
-                        size={isMobile ? 68 : 78}
-                        strokeWidth={6.5}
-                        color="#2356D8"
-                        subLabel="金额比"
-                      />
-                      <div className="mt-2 text-[11px] font-semibold text-slate-800 sm:text-xs">
-                        赢单金额率
-                      </div>
-                    </div>
-                    <div className="flex flex-col items-center px-1 py-1">
-                      <RingGauge
-                        value={preSalesStats.winCountRate}
-                        size={isMobile ? 68 : 78}
-                        strokeWidth={6.5}
-                        color="#0F8A5F"
-                        subLabel="数量比"
-                      />
-                      <div className="mt-2 text-[11px] font-semibold text-slate-800 sm:text-xs">
-                        赢单项目率
-                      </div>
-                    </div>
-                    <div className="flex flex-col items-center px-1 py-1">
-                      <RingGauge
-                        value={preSalesStats.techOkRate}
-                        size={isMobile ? 68 : 78}
-                        strokeWidth={6.5}
-                        color="#4338CA"
-                        subLabel={`${preSalesStats.techOkCount}/${preSalesStats.totalCount}`}
-                      />
-                      <div className="mt-2 text-[11px] font-semibold text-slate-800 sm:text-xs">
-                        技术认可率
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-4 border-t border-[#EDF2F7] pt-3.5">
+                <div className="p-3.5 sm:p-4">
+                  <GlowingRadialCluster
+                    size={isMobile ? 148 : 162}
+                    items={[
+                      {
+                        id: 'presales-win-amt',
+                        label: '赢单金额率',
+                        shortLabel: '赢单金额',
+                        value: preSalesStats.winAmtRate,
+                        subLabel: '金额比',
+                        color: '#2356D8',
+                      },
+                      {
+                        id: 'presales-win-cnt',
+                        label: '赢单项目率',
+                        shortLabel: '赢单项目',
+                        value: preSalesStats.winCountRate,
+                        subLabel: '数量比',
+                        color: '#0F8A5F',
+                      },
+                      {
+                        id: 'presales-tech-ok',
+                        label: '技术认可率',
+                        shortLabel: '技术认可',
+                        value: preSalesStats.techOkRate,
+                        subLabel: `${preSalesStats.techOkCount}/${preSalesStats.totalCount}`,
+                        color: '#4338CA',
+                        isPrimary: true,
+                      },
+                    ]}
+                  />
+                  <div className="mt-3.5 border-t border-[#EDF2F7] pt-3.5">
                     <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 text-xs">
                       <span className="font-semibold text-slate-700">项目响应达标追踪</span>
                       <span className="text-[11px] font-semibold tabular-nums text-[#0F8A5F] sm:text-xs">
@@ -2136,66 +2127,13 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
           </MetricBand>
 
           <div className="space-y-3.5 px-3.5 pb-5 pt-3 sm:space-y-3 sm:px-4 sm:pb-4 lg:px-6">
-            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
-              <SurfaceCard
-                title="销 / 采合同履约分布"
-                icon={<Activity className="h-3.5 w-3.5" />}
-                tone="brand"
-                extra={
-                  <button
-                    type="button"
-                    onClick={() => navigate('/application/commerce/contractsOverview')}
-                    className="inline-flex min-h-[32px] items-center gap-1 text-xs font-semibold text-[#2356D8] hover:underline"
-                  >
-                    合同总览
-                    <ArrowRight className="h-3 w-3" />
-                  </button>
-                }
-                noPadding
-                className="xl:col-span-6"
-              >
-                <div className="px-3.5 py-3.5 sm:px-5">
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:divide-x sm:divide-[#EDF2F7]">
-                    <div className="sm:pr-2">
-                      <div className="mb-1.5 flex items-center justify-between text-xs">
-                        <span className="font-semibold text-slate-700">销售合同</span>
-                        <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                          共 {bizStats.salesTotal} 单
-                        </span>
-                      </div>
-                      <DonutBreakdown
-                        key={`biz-sales-donut-${period}-${ownerFilter}`}
-                        data={salesDonutData}
-                        centerValue={bizStats.salesTotal}
-                        centerLabel="销售合同"
-                        unit="单"
-                        layout="stacked"
-                        ringSize={isMobile ? 124 : 132}
-                        onSelect={() => navigate('/application/commerce/contractsOverview')}
-                      />
-                    </div>
-                    <div className="border-t border-[#EDF2F7] pt-3.5 sm:border-t-0 sm:pl-5 sm:pt-0">
-                      <div className="mb-1.5 flex items-center justify-between text-xs">
-                        <span className="font-semibold text-slate-700">采购订单</span>
-                        <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                          共 {bizStats.purchaseTotal} 单
-                        </span>
-                      </div>
-                      <DonutBreakdown
-                        key={`biz-purchase-donut-${period}-${ownerFilter}`}
-                        data={purchaseDonutData}
-                        centerValue={bizStats.purchaseTotal}
-                        centerLabel="采购订单"
-                        unit="单"
-                        layout="stacked"
-                        ringSize={isMobile ? 124 : 132}
-                        onSelect={() => navigate('/application/commerce/purchaseContractsOverview')}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </SurfaceCard>
+            <CommerceAnalyticsBoardPanel
+              embedded
+              hideKpiBand
+              onSelectAbnormal={() => navigate('/application/commerce/contractsOverview?view=abnormal')}
+            />
 
+            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
               <SurfaceCard
                 title="应收 / 应付账款预警"
                 icon={<BarChart3 className="h-3.5 w-3.5" />}
@@ -2206,13 +2144,14 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   </span>
                 }
                 noPadding
-                className="xl:col-span-6"
+                className="xl:col-span-7"
               >
                 <div className="px-2.5 py-3 sm:px-4">
                   <EChart
                     key={`biz-ar-ap-chart-${period}-${ownerFilter}-${isMobile ? 'm' : 'd'}`}
                     option={arApAlertOption}
                     height={isMobile ? 225 : 240}
+                    dotGrid
                     empty={bizArApEmpty}
                     emptyText="当前周期暂无到期或超期账款"
                   />
@@ -2223,92 +2162,6 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                       {!!remoteDashboard.bizStats.apUndatedCnt && <span>应付未填到期日 {remoteDashboard.bizStats.apUndatedCnt} 笔</span>}
                     </div>
                   )}
-                </div>
-              </SurfaceCard>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
-              <SurfaceCard
-                title="自产与过单业务履约"
-                icon={<Award className="h-3.5 w-3.5" />}
-                tone="emerald"
-                noPadding
-                className="xl:col-span-7"
-              >
-                <div className="px-3.5 py-3.5 sm:px-5">
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4 sm:gap-0 sm:divide-x sm:divide-[#EDF2F7]">
-                    <div className="py-0.5 sm:pr-4">
-                      <div className="text-[11px] font-medium text-slate-500">自产业务</div>
-                      <div className="mt-1 whitespace-nowrap text-lg font-bold tabular-nums text-[#2356D8] sm:text-xl">
-                        {bizStats.selfOwnedCount}{' '}
-                        <span className="text-xs font-normal text-slate-400">单</span>
-                      </div>
-                      <div className="mt-0.5 truncate text-[11px] tabular-nums text-slate-400">
-                        ¥{bizStats.selfOwnedWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万
-                      </div>
-                    </div>
-                    <div className="border-l border-[#EDF2F7] py-0.5 pl-4 sm:border-l-0 sm:px-4">
-                      <div className="text-[11px] font-medium text-slate-500">过单业务</div>
-                      <div className="mt-1 whitespace-nowrap text-lg font-bold tabular-nums text-slate-900 sm:text-xl">
-                        {bizStats.passThroughCount}{' '}
-                        <span className="text-xs font-normal text-slate-400">单</span>
-                      </div>
-                      <div className="mt-0.5 truncate text-[11px] tabular-nums text-slate-400">
-                        ¥{bizStats.passThroughWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万
-                      </div>
-                    </div>
-                    <div className="border-t border-[#EDF2F7] pt-3 sm:border-t-0 sm:px-4 sm:py-0.5">
-                      <div className="text-[11px] font-medium text-slate-500">ERP 同步率</div>
-                      <div
-                        className={`mt-1 whitespace-nowrap text-lg font-bold tabular-nums sm:text-xl ${
-                          bizStats.erpSyncPct >= 80
-                            ? 'text-[#0F8A5F]'
-                            : bizStats.erpSyncPct > 0
-                            ? 'text-[#D97706]'
-                            : 'text-slate-500'
-                        }`}
-                      >
-                        {formatSafePercent(bizStats.erpSyncPct, 1)}
-                      </div>
-                      <div className="mt-0.5 truncate text-[11px] tabular-nums text-slate-400">
-                        总销单 {bizStats.salesTotal} 份
-                      </div>
-                    </div>
-                    <div className="border-l border-t border-[#EDF2F7] pl-4 pt-3 sm:border-l-0 sm:border-t-0 sm:py-0.5 sm:pl-4">
-                      <div className="text-[11px] font-medium text-slate-500">履约完结率</div>
-                      <div className="mt-1 whitespace-nowrap text-lg font-bold tabular-nums text-[#2356D8] sm:text-xl">
-                        {formatSafePercent(bizStats.closedRatePct, 1)}
-                      </div>
-                      <div className="mt-0.5 truncate text-[11px] tabular-nums text-slate-400">
-                        已完结 {bizStats.doneSales} 单
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-3 border-t border-[#EDF2F7] pt-2.5">
-                    <div className="mb-1.5 flex items-center justify-between text-xs">
-                      <span className="font-semibold text-slate-700">自产 / 过单结构占比</span>
-                      <span className="tabular-nums text-[11px] text-slate-400">
-                        合同总额 ¥{bizStats.totalSalesAmtWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万
-                      </span>
-                    </div>
-                    <CategoryBar
-                      height={9}
-                      segments={[
-                        {
-                          label: '自产业务',
-                          value: bizStats.selfOwnedPct,
-                          displayValue: `${bizStats.selfOwnedPct}%`,
-                          color: '#2356D8',
-                        },
-                        {
-                          label: '过单业务',
-                          value: bizStats.passThroughPct,
-                          displayValue: `${bizStats.passThroughPct}%`,
-                          color: '#0F8A5F',
-                        },
-                      ]}
-                    />
-                  </div>
                 </div>
               </SurfaceCard>
 
@@ -2346,6 +2199,45 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                         className="h-full rounded-full bg-[#D97706] transition-all duration-300"
                         style={{ width: `${Math.min(100, Math.max(0, bizStats.overdueAmtPct))}%` }}
                       />
+                    </div>
+                  </div>
+                  <div className="border-t border-[#EDF2F7] pt-3">
+                    <div className="mb-1.5 flex items-center justify-between text-xs">
+                      <span className="font-semibold text-slate-700">自产 / 过单结构占比</span>
+                      <span className="tabular-nums text-[11px] text-slate-400">
+                        合同总额 ¥{bizStats.totalSalesAmtWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万
+                      </span>
+                    </div>
+                    <CategoryBar
+                      height={9}
+                      segments={[
+                        {
+                          label: '自产业务',
+                          value: bizStats.selfOwnedPct,
+                          displayValue: `${bizStats.selfOwnedPct}%`,
+                          color: '#2356D8',
+                        },
+                        {
+                          label: '过单业务',
+                          value: bizStats.passThroughPct,
+                          displayValue: `${bizStats.passThroughPct}%`,
+                          color: '#0F8A5F',
+                        },
+                      ]}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 border-t border-[#EDF2F7] pt-3 tabular-nums">
+                    <div>
+                      <div className="text-[11px] text-slate-500">ERP 同步率</div>
+                      <div className={`mt-0.5 text-base font-bold ${bizStats.erpSyncPct >= 80 ? 'text-[#0F8A5F]' : 'text-[#D97706]'}`}>
+                        {formatSafePercent(bizStats.erpSyncPct, 1)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500">履约完结率</div>
+                      <div className="mt-0.5 text-base font-bold text-[#2356D8]">
+                        {formatSafePercent(bizStats.closedRatePct, 1)}
+                      </div>
                     </div>
                   </div>
                 </div>

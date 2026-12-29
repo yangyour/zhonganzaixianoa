@@ -20,10 +20,12 @@ import {
   OA_CHART_COLORS,
   areaFade,
   createRichAxisTooltip,
+  glowLineStyle,
   hGradient,
   vGradient,
 } from '@/components/common/EChart';
 import { VendorLogo } from '@/components/common/VendorLogo';
+import { DistributorSalesScreenPanel } from '@/components/analytics/DistributorSalesScreenPanel';
 import { BenchmarkRankChart, type BenchmarkRankItem } from '@/components/ui/BenchmarkRankChart';
 import {
   FilterToolbar,
@@ -80,6 +82,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
   const { user, channels, hasPermission, pushToast } = useOAStore();
   const canExport = hasPermission('data:export');
 
+  const [channelBoardMode, setChannelBoardMode] = useState<'distributor' | 'detail'>('distributor');
   const [region, setRegion] = useState('全部大区');
   const [quarter, setQuarter] = useState<ChannelQuarterFilter>('ALL');
   const [tier, setTier] = useState<'全部' | ChannelPartnerRecord['tier']>('全部');
@@ -222,6 +225,11 @@ export const ChannelAnalyticsPage: React.FC = () => {
           barMaxWidth: isMobile ? 15 : 18,
           showBackground: true,
           backgroundStyle: { color: OA_CHART_COLORS.track, borderRadius: 6 },
+          emphasis: {
+            focus: 'self',
+            itemStyle: { shadowBlur: 12, shadowColor: 'rgba(35,86,216,0.28)' },
+          },
+          blur: { itemStyle: { opacity: 0.3 } },
           data: ordered.map((b, idx) => {
             const actual = safeNum(b?.actual, 0);
             const sharePct = safeNum(b?.sharePct, 0);
@@ -261,7 +269,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
       xAxis: {
         type: 'category',
         data: activityBreakdown.map((b) => b?.label || b?.key || '未分组'),
-        axisLine: { lineStyle: { color: OA_CHART_COLORS.border } },
+        axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
           color: OA_CHART_COLORS.inkSecondary,
@@ -281,6 +289,11 @@ export const ChannelAnalyticsPage: React.FC = () => {
           name: '渠道数量',
           type: 'bar',
           barMaxWidth: isMobile ? 26 : 34,
+          emphasis: {
+            focus: 'self',
+            itemStyle: { shadowBlur: 12, shadowColor: 'rgba(35,86,216,0.26)' },
+          },
+          blur: { itemStyle: { opacity: 0.32 } },
           data: activityBreakdown.map((b) => {
             const count = Math.max(0, Math.round(safeNum(b?.count, 0)));
             const ratioPct = safeNum(b?.ratioPct, 0);
@@ -323,7 +336,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
       xAxis: {
         type: 'category',
         data: names,
-        axisLine: { lineStyle: { color: OA_CHART_COLORS.border } },
+        axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
           color: OA_CHART_COLORS.inkSecondary,
@@ -344,12 +357,19 @@ export const ChannelAnalyticsPage: React.FC = () => {
           type: 'bar',
           barMaxWidth: isMobile ? 16 : 22,
           data: targets,
-          itemStyle: { color: '#D4E0F7', borderRadius: [5, 5, 0, 0] },
+          itemStyle: { color: '#DCE6F9', borderRadius: [7, 7, 2, 2] },
+          emphasis: { focus: 'series' },
+          blur: { itemStyle: { opacity: 0.25 } },
         },
         {
           name: '实际签约',
           type: 'bar',
           barMaxWidth: isMobile ? 16 : 22,
+          emphasis: {
+            focus: 'series',
+            itemStyle: { shadowBlur: 14, shadowColor: 'rgba(35,86,216,0.28)' },
+          },
+          blur: { itemStyle: { opacity: 0.25 } },
           data: actuals.map((val, i) => {
             const t = safeNum(targets[i], 0);
             const pct = t > 0 ? Math.round((val / t) * 100) : 0;
@@ -358,16 +378,20 @@ export const ChannelAnalyticsPage: React.FC = () => {
               label: {
                 show: true,
                 position: 'top',
+                distance: 5,
                 formatter: `${pct}%`,
                 fontSize: isMobile ? 9.5 : 10.5,
                 fontWeight: 700,
                 color: pct >= 100 ? OA_CHART_COLORS.emerald : OA_CHART_COLORS.amber,
+                backgroundColor: 'rgba(255,255,255,0.88)',
+                borderRadius: 99,
+                padding: [1, 5],
               },
             };
           }),
           itemStyle: {
             color: vGradient(OA_CHART_COLORS.cobalt, OA_CHART_COLORS.cobaltLight),
-            borderRadius: [5, 5, 0, 0],
+            borderRadius: [7, 7, 2, 2],
           },
         },
       ],
@@ -387,7 +411,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
       xAxis: {
         type: 'category',
         data: monthlyTrend.map((m) => m?.month || ''),
-        axisLine: { lineStyle: { color: OA_CHART_COLORS.border } },
+        axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: { color: OA_CHART_COLORS.inkSecondary, fontSize: isMobile ? 10 : 11.5 },
       },
@@ -405,8 +429,8 @@ export const ChannelAnalyticsPage: React.FC = () => {
           symbol: 'circle',
           symbolSize: 7,
           data: monthlyTrend.map((m) => safeNum(m?.directAmount, 0)),
-          lineStyle: { width: 2.5, color: OA_CHART_COLORS.cobalt },
-          itemStyle: { color: OA_CHART_COLORS.cobalt, borderColor: '#FFFFFF', borderWidth: 2 },
+          lineStyle: glowLineStyle(OA_CHART_COLORS.cobalt, 2.6),
+          itemStyle: { color: OA_CHART_COLORS.cobalt, borderColor: '#FFFFFF', borderWidth: 2, shadowBlur: 6, shadowColor: 'rgba(35,86,216,0.4)' },
           areaStyle: { color: areaFade('35, 86, 216', 0.2, 0.01) },
           emphasis: { focus: 'series' },
           blur: { lineStyle: { opacity: 0.25 } },
@@ -419,8 +443,8 @@ export const ChannelAnalyticsPage: React.FC = () => {
           symbol: 'circle',
           symbolSize: 7,
           data: monthlyTrend.map((m) => safeNum(m?.channelAmount, 0)),
-          lineStyle: { width: 2.5, color: OA_CHART_COLORS.emerald },
-          itemStyle: { color: OA_CHART_COLORS.emerald, borderColor: '#FFFFFF', borderWidth: 2 },
+          lineStyle: glowLineStyle(OA_CHART_COLORS.emerald, 2.6),
+          itemStyle: { color: OA_CHART_COLORS.emerald, borderColor: '#FFFFFF', borderWidth: 2, shadowBlur: 6, shadowColor: 'rgba(15,138,95,0.4)' },
           areaStyle: { color: areaFade('15, 138, 95', 0.16, 0.01) },
           emphasis: { focus: 'series' },
           blur: { lineStyle: { opacity: 0.25 } },
@@ -472,6 +496,17 @@ export const ChannelAnalyticsPage: React.FC = () => {
       {/* 单行筛选与导出工具条（手机端季度横滑 + 可折叠大区/等级筛选） */}
       <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between xl:flex-nowrap">
         <div className="flex min-w-0 items-center justify-between gap-2 md:flex-wrap md:justify-start xl:flex-nowrap">
+          <SegmentedTabs
+            layoutId="channel-board-mode"
+            value={channelBoardMode}
+            onChange={(v) => setChannelBoardMode(v as 'distributor' | 'detail')}
+            className="!flex-nowrap shrink-0 [&>button]:!px-2.5"
+            options={[
+              { value: 'distributor', label: '总代销售业绩' },
+              { value: 'detail', label: '渠道明细分析' },
+            ]}
+          />
+          {channelBoardMode === 'detail' && (
           <div className="-mx-1 flex min-w-0 flex-1 overflow-x-auto px-1 no-scrollbar md:mx-0 md:flex-none md:overflow-visible md:px-0">
             <SegmentedTabs
               layoutId="channel-ana-q"
@@ -484,8 +519,10 @@ export const ChannelAnalyticsPage: React.FC = () => {
               }))}
             />
           </div>
+          )}
 
-          {/* 手机端筛选切换 + 导出 */}
+          {/* 手机端筛选切换 + 导出（仅传统渠道大盘模式展示，避免总代 8 维大屏模式下出现无效按钮） */}
+          {channelBoardMode !== 'distributor' && (
           <div className="flex shrink-0 items-center gap-1.5 md:hidden">
             <button
               type="button"
@@ -513,7 +550,9 @@ export const ChannelAnalyticsPage: React.FC = () => {
               <span>导出</span>
             </button>
           </div>
+          )}
 
+          {channelBoardMode !== 'distributor' && (
           <div className="hidden items-center gap-2 md:flex">
             <Select
               value={region}
@@ -554,11 +593,12 @@ export const ChannelAnalyticsPage: React.FC = () => {
               </button>
             )}
           </div>
+          )}
         </div>
 
         {/* 手机端折叠筛选面板 */}
         <AnimatePresence initial={false}>
-          {mobileFilterOpen && (
+          {channelBoardMode !== 'distributor' && mobileFilterOpen && (
             <motion.div
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
@@ -633,17 +673,25 @@ export const ChannelAnalyticsPage: React.FC = () => {
             <Printer className="h-3.5 w-3.5" />
             打印
           </button>
-          <button
-            type="button"
-            onClick={handleExport}
-            className={`oa-btn-primary h-8 px-3.5 text-xs ${!canExport ? 'opacity-55' : ''}`}
-          >
-            <Download className="h-3.5 w-3.5" />
-            导出报表
-          </button>
+          {channelBoardMode !== 'distributor' && (
+            <button
+              type="button"
+              onClick={handleExport}
+              className={`oa-btn-primary h-8 px-3.5 text-xs ${!canExport ? 'opacity-55' : ''}`}
+            >
+              <Download className="h-3.5 w-3.5" />
+              导出报表
+            </button>
+          )}
         </div>
       </FilterToolbar>
 
+      {channelBoardMode === 'distributor' ? (
+        <div className="px-3 py-3 sm:px-4 lg:px-6">
+          <DistributorSalesScreenPanel darkMode={false} />
+        </div>
+      ) : (
+      <>
       {/* 核心指标带（手机紧凑 2 列，平板与桌面 4 列一行；四格同基准线齐平、绝不截断数字） */}
       <MetricBand
         cols={4}
@@ -701,8 +749,8 @@ export const ChannelAnalyticsPage: React.FC = () => {
                 centerValue={`${summary.attainmentRate.toFixed(1)}%`}
                 centerLabel="综合达成"
                 unit="万"
-                layout={isMobile || (width >= 1024 && width < 1280) ? 'stacked' : 'side'}
-                ringSize={isMobile ? 124 : width >= 1024 && width < 1280 ? 118 : 148}
+                layout="auto"
+                ringSize={isMobile ? 116 : 134}
                 activeName={region === '全部大区' ? '全部' : region}
                 onSelect={(name) => setRegion((prev) => (prev === name ? '全部大区' : name))}
                 className="w-full justify-center"
@@ -717,7 +765,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
             tone="brand"
             className="lg:col-span-7"
           >
-            <EChart option={brandDistOption} height={isMobile ? 204 : 192} />
+            <EChart option={brandDistOption} height={isMobile ? 204 : 192} dotGrid />
             {brandBreakdown.length > 0 && (
               <div className="mt-2.5 grid grid-cols-2 gap-1.5 border-t border-[#EDF2F7] pt-2.5 sm:flex sm:flex-wrap sm:items-center">
                 {brandBreakdown.map((b) => {
@@ -759,7 +807,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
             tone="brand"
             className="lg:col-span-7"
           >
-            <EChart option={partnerCompareOption} height={isMobile ? 228 : 240} />
+            <EChart option={partnerCompareOption} height={isMobile ? 228 : 240} dotGrid />
           </SurfaceCard>
 
           <SurfaceCard
@@ -770,7 +818,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
             tone="brand"
             className="lg:col-span-5"
           >
-            <EChart option={activityOption} height={isMobile ? 204 : 196} />
+            <EChart option={activityOption} height={isMobile ? 204 : 196} dotGrid />
             <div className="mt-2 grid grid-cols-2 gap-2 border-t border-[#EDF2F7] pt-2.5 text-center text-[11px] tabular-nums sm:grid-cols-4">
               {activityBreakdown.map((b) => (
                 <div key={b.key} className="min-w-0">
@@ -792,7 +840,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
             tone="brand"
             className="lg:col-span-7"
           >
-            <EChart option={dualTrackTrendOption} height={isMobile ? 216 : 228} />
+            <EChart option={dualTrackTrendOption} height={isMobile ? 216 : 228} dotGrid />
           </SurfaceCard>
 
           <SurfaceCard
@@ -1013,6 +1061,8 @@ export const ChannelAnalyticsPage: React.FC = () => {
           </div>
         </SurfaceCard>
       </div>
+      </>
+      )}
     </PageShell>
   );
 };

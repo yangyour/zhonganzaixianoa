@@ -18,14 +18,15 @@ import {
   TrendingUp,
   Wallet,
   Wrench,
-  XCircle,
 } from 'lucide-react';
-import { Drawer, DrawerSection } from '@/components/common/Drawer';
-import { Modal } from '@/components/common/Modal';
 import { CotermMergeModal } from '@/components/operation/CotermMergeModal';
+import { ServiceMarketingTableView } from '@/components/operation/ServiceMarketingTableView';
+import {
+  RenewalDetailLifecycleDrawer,
+  type RenewalDrawerTab,
+} from '@/components/operation/RenewalDetailLifecycleDrawer';
 import {
   downloadAnnualServiceReportPdf,
-  markRenewalLost,
   type CotermMergeConfirmResult,
 } from '@/services/api/portalRenewUpgrade.api';
 import { StatusBadge } from '@/components/common/StatusBadge';
@@ -44,11 +45,14 @@ import {
   PageShell,
   ProgressBar,
   SearchPillInput,
+  SegmentedTabs,
 } from '@/components/ui/StripeKit';
 import { useViewport } from '@/hooks/useViewport';
 import { RENEWAL_CHECK_LABELS } from '@/mock/hubSeedData';
 import {
+  advanceRenewalSubStep,
   buildRenewalBoardSnapshot,
+  buildServiceMarketingSnapshot,
   confirmRenewalWinApi,
   createEmptyRenewalBoardData,
   listRenewalBoard,
@@ -60,6 +64,7 @@ import {
   type RenewalPoolKey,
   type UpdateRenewalPayload,
 } from '@/services/api/operation.api';
+import { IS_DMP } from '@/config/productLine';
 import { API_MODE } from '@/services/http';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
 
@@ -107,14 +112,6 @@ const RENEW_STAGE_PRESETS = [
   { label: '预算锁定', progress: 85 },
 ] as const;
 
-const LOST_REASON_PRESETS = [
-  '预算削减',
-  '客户更换品牌',
-  '设备下线停用',
-  '竞品低价中标',
-  '客户主体变更',
-] as const;
-
 export const RenewProjectBoardPage: React.FC = () => {
   const { isMobile } = useViewport();
   const {
@@ -134,6 +131,9 @@ export const RenewProjectBoardPage: React.FC = () => {
   const renewRows = useMemo(() => getVisibleHubRows('renewProject'), [getVisibleHubRows]);
   const salesContracts = useMemo(() => getVisibleHubRows('salesContracts'), [getVisibleHubRows]);
 
+  const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
+  const [d07Version, setD07Version] = useState(0);
+  const [activeInitialTab, setActiveInitialTab] = useState<RenewalDrawerTab>('info');
   const [expiryFilter, setExpiryFilter] = useState<RenewalExpiryFilter>('全部');
   const [brandFilter, setBrandFilter] = useState<string>('全部');
   const [expandedCol, setExpandedCol] = useState<RenewalPoolKey>('必签');
@@ -153,12 +153,6 @@ export const RenewProjectBoardPage: React.FC = () => {
   const [cachedActiveItem, setCachedActiveItem] = useState<RenewalItemView | null>(null);
   const [cotermTargets, setCotermTargets] = useState<RenewalItemView[]>([]);
   const [cotermOpen, setCotermOpen] = useState(false);
-  const [lostTarget, setLostTarget] = useState<RenewalItemView | null>(null);
-  const [lostReason, setLostReason] = useState<string>(LOST_REASON_PRESETS[0]);
-  const [lostCompetitor, setLostCompetitor] = useState('');
-  const [lostRemark, setLostRemark] = useState('');
-  const [submittingLost, setSubmittingLost] = useState(false);
-  const [lostIds, setLostIds] = useState<Record<string, string>>({});
   const [downloadingReportId, setDownloadingReportId] = useState<string | null>(null);
 
   const emptyBoard = useMemo(() => createEmptyRenewalBoardData(), []);
@@ -177,7 +171,12 @@ export const RenewProjectBoardPage: React.FC = () => {
           salesContracts,
         }
       ),
-    [expiryFilter, brandFilter, keyword, renewRows, visibleAssets, salesContracts]
+    [expiryFilter, brandFilter, keyword, renewRows, visibleAssets, salesContracts, d07Version]
+  );
+
+  const serviceMarketingAll = useMemo(
+    () => buildServiceMarketingSnapshot({}, { renewRows, assets: visibleAssets, salesContracts }),
+    [renewRows, visibleAssets, salesContracts, d07Version]
   );
 
   const fallbackCtxRef = useRef({
@@ -233,23 +232,27 @@ export const RenewProjectBoardPage: React.FC = () => {
   const board = API_MODE === 'remote' ? (remoteBoard ?? emptyBoard) : localBoard;
   const amountMasked = Boolean(board.metrics.amountMasked);
 
-  // 清除筛选后不可见的勾选项
+  // 清除筛选后不可见的勾选项（同时兼容三栏看板与服务营销台账）
   useEffect(() => {
-    const visibleIdSet = new Set(board.items.map((i) => i.id));
+    const visibleIdSet = new Set([
+      ...board.items.map((i) => i.id),
+      ...serviceMarketingAll.items.map((i) => i.id),
+    ]);
     setSelectedIds((prev) => {
       const next = prev.filter((id) => visibleIdSet.has(id));
       return next.length === prev.length ? prev : next;
     });
-  }, [board.items]);
+  }, [board.items, serviceMarketingAll.items]);
 
   const boardItemMap = useMemo(() => {
     const map = new Map<string, RenewalItemView>();
+    serviceMarketingAll.items.forEach((item) => map.set(item.id, item));
     if (API_MODE !== 'remote') {
       localBoard.items.forEach((item) => map.set(item.id, item));
     }
     board.items.forEach((item) => map.set(item.id, item));
     return map;
-  }, [board.items, localBoard.items]);
+  }, [board.items, localBoard.items, serviceMarketingAll.items]);
 
   const activeItem = activeId
     ? boardItemMap.get(activeId) || (API_MODE !== 'remote' && cachedActiveItem?.id === activeId ? cachedActiveItem : null)
@@ -447,9 +450,16 @@ export const RenewProjectBoardPage: React.FC = () => {
       pushToast('请先填写大于零的续费金额', 'warning');
       return;
     }
-    if (!item.renewalChecks.every(Boolean)) {
+    const isReadyToWin =
+      item.renewalChecks.every(Boolean) ||
+      item.stagePct >= 50 ||
+      Boolean(item.subSteps.priceConfirmed) ||
+      Boolean(item.subSteps.quotePushed) ||
+      Boolean(item.subSteps.vendorOrdered) ||
+      Boolean(item.subSteps.contractSigned);
+    if (!isReadyToWin) {
       const missing = RENEWAL_CHECK_LABELS.filter((_, i) => !item.renewalChecks[i]);
-      pushToast(`请先核实「${missing[0]}」，再确认续签`, 'warning');
+      pushToast(`请先在「项目报价」完成确认价格/报价推送，或核实「${missing[0] || '续费清单'}」`, 'warning');
       return;
     }
 
@@ -457,18 +467,26 @@ export const RenewProjectBoardPage: React.FC = () => {
       setConfirmingWin(true);
       try {
         const res = await confirmRenewalWinApi(item.id, {
-          renewalChecks: item.renewalChecks,
+          renewalChecks: [true, true],
         });
         if (res.source === 'remote') {
+          await advanceRenewalSubStep(item, {
+            stepKey: 'contractSigned',
+            checked: true,
+            operator: user?.name || item.owner,
+          }).catch(() => {});
           patchRemoteItem(item.id, (cur) => ({
             ...cur,
             pool: '必签',
             progress: 100,
             isWon: true,
+            autoStage: '合同签约',
+            stagePct: 100,
             renewalContractCode: res.data.contractCode,
             renewalChecks: [true, true],
             checksDone: 2,
           }));
+          setD07Version((v) => v + 1);
           setRefreshNonce((n) => n + 1);
           pushToast(
             res.data.contractCode
@@ -485,19 +503,30 @@ export const RenewProjectBoardPage: React.FC = () => {
       return;
     }
 
+    updateHubRow('renewProject', item.id, { renewalChecks: [true, true] });
     const ok = confirmRenewalWin(item.id);
+    await advanceRenewalSubStep(item, {
+      stepKey: 'contractSigned',
+      checked: true,
+      operator: user?.name || item.owner,
+    });
+    setD07Version((v) => v + 1);
     if (ok) {
       await confirmRenewalWinApi(item.id, {
-        renewalChecks: item.renewalChecks,
+        renewalChecks: [true, true],
         amount: item.amount,
       });
+    } else {
+      pushToast(`已确认「${item.customer}」续约赢单（合同签约 100%）`, 'success');
     }
   };
 
-  const selectedItems = useMemo(
-    () => board.items.filter((i) => selectedIds.includes(i.id)),
-    [board.items, selectedIds]
-  );
+  const selectedItems = useMemo(() => {
+    const merged = new Map<string, RenewalItemView>();
+    serviceMarketingAll.items.forEach((i) => merged.set(i.id, i));
+    board.items.forEach((i) => merged.set(i.id, i));
+    return selectedIds.map((id) => merged.get(id)).filter((i): i is RenewalItemView => Boolean(i));
+  }, [board.items, serviceMarketingAll.items, selectedIds]);
 
   const selectedCustomerCount = useMemo(
     () => new Set(selectedItems.map((i) => i.customer)).size,
@@ -542,37 +571,6 @@ export const RenewProjectBoardPage: React.FC = () => {
       `已拉齐合并 ${result.sourceRenewalIds.length} 项续费，生成续约合同 ${result.generatedContractCode}`,
       'success'
     );
-  };
-
-  const handleSubmitLost = async () => {
-    if (!lostTarget || !lostReason.trim() || submittingLost) return;
-    setSubmittingLost(true);
-    try {
-      const res = await markRenewalLost(lostTarget.id, {
-        lostReason: lostReason.trim(),
-        competitor: lostCompetitor.trim() || undefined,
-        remark: lostRemark.trim() || undefined,
-      });
-      setLostIds((prev) => ({ ...prev, [lostTarget.id]: res.data.lostReason }));
-      if (API_MODE !== 'remote') {
-        updateHubRow('renewProject', lostTarget.id, {
-          status: '参与',
-          progress: 0,
-          extra: `已弃续（${res.data.lostReason}）${lostRemark.trim() ? `：${lostRemark.trim()}` : ''}`,
-        });
-      } else {
-        setRefreshNonce((n) => n + 1);
-      }
-      pushToast(`已归档弃续原因：${res.data.lostReason}`, 'info');
-      setLostTarget(null);
-      setLostCompetitor('');
-      setLostRemark('');
-      setActiveId(null);
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : '弃续归档失败，请重试', 'warning');
-    } finally {
-      setSubmittingLost(false);
-    }
   };
 
   const handleDownloadAnnualReport = async (item: RenewalItemView) => {
@@ -883,19 +881,33 @@ export const RenewProjectBoardPage: React.FC = () => {
 
           <div className="relative flex items-center gap-1.5">
             <div className="-mx-1 flex-1 overflow-x-auto px-1 no-scrollbar">
-              <FilterPillGroup
-                layoutId="renew-expiry-pills-mobile"
-                value={expiryFilter}
-                onChange={(v) => setExpiryFilter(v as RenewalExpiryFilter)}
-                className="!flex-nowrap w-max [&>button]:!px-2 [&>button]:!text-[11.5px]"
-                options={[
-                  { value: '全部', label: '全部', count: board.expiryCounts.all },
-                  { value: '已过保', label: '过保', count: board.expiryCounts.expired },
-                  { value: '30天内', label: '30天', count: board.expiryCounts.within30 },
-                  { value: '60天内', label: '60天', count: board.expiryCounts.within60 },
-                  { value: '90天内', label: '90天', count: board.expiryCounts.within90 },
-                ]}
-              />
+              <div className="flex w-max items-center gap-1.5">
+                <SegmentedTabs
+                  layoutId="renew-view-mode-mobile"
+                  value={viewMode}
+                  onChange={(v) => setViewMode(v as 'board' | 'table')}
+                  className="!flex-nowrap [&>button]:!px-2.5 [&>button]:!py-1"
+                  options={[
+                    { value: 'board', label: '续费三栏看板' },
+                    { value: 'table', label: IS_DMP ? '服务营销台账' : '续费推进台账' },
+                  ]}
+                />
+                {viewMode === 'board' && (
+                  <FilterPillGroup
+                    layoutId="renew-expiry-pills-mobile"
+                    value={expiryFilter}
+                    onChange={(v) => setExpiryFilter(v as RenewalExpiryFilter)}
+                    className="!flex-nowrap w-max [&>button]:!px-2 [&>button]:!text-[11.5px]"
+                    options={[
+                      { value: '全部', label: '全部', count: board.expiryCounts.all },
+                      { value: '已过保', label: '过保', count: board.expiryCounts.expired },
+                      { value: '30天内', label: '30天', count: board.expiryCounts.within30 },
+                      { value: '60天内', label: '60天', count: board.expiryCounts.within60 },
+                      { value: '90天内', label: '90天', count: board.expiryCounts.within90 },
+                    ]}
+                  />
+                )}
+              </div>
             </div>
             {hasActiveFilter && (
               <button
@@ -950,18 +962,30 @@ export const RenewProjectBoardPage: React.FC = () => {
         {/* 平板与桌面单行工具条 */}
         <div className="hidden flex-wrap items-center justify-between gap-2 md:flex">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <FilterPillGroup
-              layoutId="renew-expiry-pills"
-              value={expiryFilter}
-              onChange={(v) => setExpiryFilter(v as RenewalExpiryFilter)}
+            <SegmentedTabs
+              layoutId="renew-view-mode"
+              value={viewMode}
+              onChange={(v) => setViewMode(v as 'board' | 'table')}
+              className="!flex-nowrap [&>button]:!px-2.5"
               options={[
-                { value: '全部', label: '全部', count: board.expiryCounts.all },
-                { value: '已过保', label: '已过保', count: board.expiryCounts.expired },
-                { value: '30天内', label: '30天内', count: board.expiryCounts.within30 },
-                { value: '60天内', label: '60天内', count: board.expiryCounts.within60 },
-                { value: '90天内', label: '90天内', count: board.expiryCounts.within90 },
+                { value: 'board', label: '续费三栏看板' },
+                { value: 'table', label: IS_DMP ? '服务营销台账' : '续费推进台账' },
               ]}
             />
+            {viewMode === 'board' && (
+              <FilterPillGroup
+                layoutId="renew-expiry-pills"
+                value={expiryFilter}
+                onChange={(v) => setExpiryFilter(v as RenewalExpiryFilter)}
+                options={[
+                  { value: '全部', label: '全部', count: board.expiryCounts.all },
+                  { value: '已过保', label: '已过保', count: board.expiryCounts.expired },
+                  { value: '30天内', label: '30天内', count: board.expiryCounts.within30 },
+                  { value: '60天内', label: '60天内', count: board.expiryCounts.within60 },
+                  { value: '90天内', label: '90天内', count: board.expiryCounts.within90 },
+                ]}
+              />
+            )}
             {board.brands.length > 1 && (
               <select
                 aria-label="按原厂品牌筛选"
@@ -1082,6 +1106,27 @@ export const RenewProjectBoardPage: React.FC = () => {
             description={forbiddenReason}
           />
         </DataTableCard>
+      ) : viewMode === 'table' ? (
+        <ServiceMarketingTableView
+          renewRows={renewRows}
+          assets={visibleAssets}
+          salesContracts={salesContracts}
+          brandFilter={brandFilter}
+          keyword={keyword}
+          amountMasked={amountMasked}
+          selectedIds={selectedIds}
+          refreshVersion={d07Version}
+          onToggleSelect={toggleSelect}
+          onOpenDetail={(item, tab = 'info') => {
+            setActiveInitialTab(tab);
+            setActiveId(item.id);
+          }}
+          onOpenMerge={openCotermMerge}
+          onDataChanged={() => {
+            setD07Version((v) => v + 1);
+            setRefreshNonce((n) => n + 1);
+          }}
+        />
       ) : (
         <>
           {/* 手机端（<768px）：三档带条数与待续费总额的 SegmentedTabs + 单栏聚焦流 */}
@@ -1723,462 +1768,31 @@ export const RenewProjectBoardPage: React.FC = () => {
         </>
       )}
 
-      {/* 续费详情、设备 SN 与原合同追溯抽屉 */}
-      <Drawer
+      {/* D07 续费 4 阶段自动推进、原合同溯源与客户服务次数详情抽屉 */}
+      <RenewalDetailLifecycleDrawer
         open={Boolean(activeItem)}
-        onClose={() => setActiveId(null)}
-        title={activeItem?.title || ''}
-        subtitle={activeItem ? `${activeItem.code} · ${activeItem.customer}` : ''}
-        badge={
-          activeItem ? (
-            <div className="flex items-center gap-1.5">
-              <VendorLogo brand={activeItem.brand} size="xs" variant="pill" />
-              <StatusBadge value={activeItem.pool} />
-            </div>
-          ) : undefined
-        }
-        tone={
-          activeItem?.isWon
-            ? 'emerald'
-            : (activeItem?.daysToExpiry ?? 45) < 0
-            ? 'rose'
-            : (activeItem?.daysToExpiry ?? 45) <= 30
-            ? 'amber'
-            : 'brand'
-        }
-        widthClass="max-w-2xl"
-        bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
-        footer={
-          activeItem ? (
-            <div className="flex w-full items-center justify-between gap-2">
-              <div className="hidden items-center gap-1 sm:flex">
-                {(['必签', '可控', '参与'] as const).map((tier) => (
-                  <button
-                    key={tier}
-                    type="button"
-                    disabled={activeItem.isWon}
-                    onClick={() => handleMovePool(activeItem, tier)}
-                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-45 ${
-                      activeItem.pool === tier
-                        ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
-                        : 'border-[#E2E8F0] bg-white text-slate-600 hover:bg-[#F7F9FC]'
-                    }`}
-                  >
-                    {tier}
-                  </button>
-                ))}
-              </div>
+        item={activeItem}
+        initialTab={activeInitialTab}
+        amountMasked={amountMasked}
+        downloadingReport={Boolean(activeItem && downloadingReportId === activeItem.id)}
+        onClose={() => {
+          setActiveId(null);
+          setActiveInitialTab('info');
+        }}
+        onMovePool={handleMovePool}
+        onConvertToOpportunity={openRenewOpportunityWorkflow}
+        onDispatchTicket={handleQuickDispatchTicket}
+        onDownloadReport={(item) => void handleDownloadAnnualReport(item)}
+        onConfirmWin={(item) => void handleConfirmWin(item)}
+        onMutated={() => {
+          setD07Version((v) => v + 1);
+          setRefreshNonce((n) => n + 1);
+        }}
+      />
 
-              <div className="flex w-full items-center gap-1.5 sm:w-auto sm:flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => openRenewChangeWorkflow(activeItem)}
-                  className="oa-btn-ghost h-9 shrink-0 px-2.5 text-xs active:scale-[0.98] sm:h-8"
-                >
-                  <FileEdit className="h-3.5 w-3.5" />
-                  变更
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const peers = board.items.filter((p) => !p.isWon && (activeItem.customerId
-                      ? p.customerId === activeItem.customerId
-                      : p.customer === activeItem.customer));
-                    openCotermMerge(peers.length > 1 ? peers : [activeItem]);
-                  }}
-                  className="oa-btn-ghost h-9 shrink-0 px-2.5 text-xs active:scale-[0.98] sm:h-8"
-                >
-                  <GitMerge className="h-3.5 w-3.5" />
-                  拉齐合并
-                </button>
-                <button
-                  type="button"
-                  disabled={downloadingReportId === activeItem.id}
-                  onClick={() => void handleDownloadAnnualReport(activeItem)}
-                  className="oa-btn-ghost hidden h-8 shrink-0 px-2.5 text-xs active:scale-[0.98] sm:inline-flex"
-                >
-                  {downloadingReportId === activeItem.id ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2356D8]" />
-                  ) : (
-                    <FileDown className="h-3.5 w-3.5 text-[#2356D8]" />
-                  )}
-                  {downloadingReportId === activeItem.id ? '生成中...' : '年度报告'}
-                </button>
-                {!activeItem.isWon && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLostReason(LOST_REASON_PRESETS[0]);
-                      setLostCompetitor('');
-                      setLostRemark('');
-                      setLostTarget(activeItem);
-                    }}
-                    className="oa-btn-ghost h-9 shrink-0 px-2 text-xs text-[#DC2626] hover:bg-rose-50 sm:h-8"
-                  >
-                    <XCircle className="h-3.5 w-3.5" />
-                    弃续
-                  </button>
-                )}
-                {isFeatureEnabled('sales.priceApproval') && <button
-                  type="button"
-                  onClick={() => openPriceApprovalWorkflow(activeItem)}
-                  className="oa-btn-ghost hidden h-8 px-2.5 text-xs sm:inline-flex"
-                >
-                  价格审批
-                </button>}
-                {!activeItem.isWon ? (
-                  <button
-                    type="button"
-                    disabled={confirmingWin}
-                    onClick={() => handleConfirmWin(activeItem)}
-                    className={`inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] bg-[#2356D8] px-3.5 text-xs font-semibold text-white transition hover:bg-[#1B44B0] disabled:opacity-50 sm:h-8 ${isMobile ? 'min-w-0 flex-1' : ''}`}
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    {confirmingWin ? '确认中...' : '确认续签'}
-                  </button>
-                ) : (
-                  <span className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-[#0F8A5F]">
-                    <CheckCircle2 className="h-4 w-4" />
-                    {activeItem.renewalContractCode ? '已转续约合同' : '已续签'}
-                  </span>
-                )}
-              </div>
-            </div>
-          ) : null
-        }
-      >
-        {activeItem && (
-          <div className="space-y-4 text-xs">
-            {/* 续费金额、续费池切换（手机内置于顶区防底栏拥挤）与推进进度 */}
-            <DrawerSection>
-              <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-3.5">
-                  <RingGauge
-                    value={activeItem.progress}
-                    size={64}
-                    strokeWidth={6}
-                    color={activeItem.isWon ? '#0F8A5F' : '#2356D8'}
-                    subLabel="进度"
-                  />
-                  <div className="min-w-0">
-                    {API_MODE === 'remote' && !activeItem.isWon && !activeItem.amountMasked ? (
-                      <div>
-                        <label htmlFor="renewal-amount" className="text-[11px] font-medium text-slate-500">续费金额（元）</label>
-                        <div className="mt-1 flex items-center gap-2">
-                          <input
-                            id="renewal-amount"
-                            inputMode="decimal"
-                            className="oa-input h-8 w-36 text-right font-semibold tabular-nums"
-                            value={amountDraft ?? (activeItem.amount ? String(activeItem.amount) : '')}
-                            placeholder="待定价"
-                            disabled={savingAmount || confirmingWin}
-                            onChange={(e) => setAmountDraft(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                void saveAmount(activeItem);
-                              } else if (e.key === 'Escape') {
-                                e.stopPropagation();
-                                setAmountDraft(null);
-                              }
-                            }}
-                          />
-                          {amountDraft !== null && (
-                            <button type="button" className="oa-btn-ghost h-8 px-2 text-xs"
-                              disabled={savingAmount} onClick={() => void saveAmount(activeItem)}>
-                              {savingAmount ? '保存中…' : '保存金额'}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="text-[11px] font-medium text-slate-500">续费金额</div>
-                        <div className="mt-0.5 text-lg font-bold tabular-nums text-[#2356D8]">
-                          {activeItem.amountMasked ? '—' : `¥${activeItem.amount.toLocaleString('zh-CN')}`}
-                        </div>
-                      </>
-                    )}
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums text-slate-500">
-                      <span>
-                        {activeItem.amountMasked
-                          ? '当前账号无金额查看权限'
-                          : activeItem.lastYearPremium ? `去年 ¥${activeItem.lastYearPremium.toLocaleString('zh-CN')}` : null}
-                      </span>
-                      {!activeItem.amountMasked && activeItem.retentionDeltaPct !== null && (
-                        <span
-                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                            activeItem.retentionDeltaPct >= 0
-                              ? 'bg-emerald-50 text-[#0F8A5F]'
-                              : 'bg-rose-50 text-[#DC2626]'
-                          }`}
-                        >
-                          {activeItem.retentionDeltaPct >= 0
-                            ? `+${activeItem.retentionDeltaPct}%`
-                            : `${activeItem.retentionDeltaPct}%`}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {!activeItem.isWon && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {RENEW_STAGE_PRESETS.map((st) => {
-                      const active = activeItem.progress === st.progress;
-                      return (
-                        <button
-                          key={st.label}
-                          type="button"
-                          onClick={() => handleStageProgress(activeItem, st.progress, st.label)}
-                          className={`rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium tabular-nums transition ${
-                            active
-                              ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#93B4FD]'
-                              : 'bg-[#F8FAFC] text-slate-600 ring-1 ring-inset ring-[#E2E8F0] hover:bg-[#F1F5F9]'
-                          }`}
-                        >
-                          {st.label} · {st.progress}%
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* 手机端续费池内联切换 */}
-              <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-3 sm:hidden">
-                <span className="shrink-0 text-[11px] font-medium text-slate-500">所属续费池</span>
-                <div className="grid flex-1 max-w-[220px] grid-cols-3 gap-1 rounded-lg bg-[#F1F5F9] p-0.5">
-                  {(['必签', '可控', '参与'] as const).map((tier) => (
-                    <button
-                      key={tier}
-                      type="button"
-                      disabled={activeItem.isWon}
-                      onClick={() => handleMovePool(activeItem, tier)}
-                      className={`h-7 rounded-md text-[11.5px] font-semibold transition disabled:opacity-45 ${
-                        activeItem.pool === tier
-                          ? 'bg-white text-[#1D46B8] shadow-sm'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      {tier}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {lostIds[activeItem.id] && (
-                <div className="mt-3 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-[#DC2626]">
-                  <XCircle className="h-3.5 w-3.5 shrink-0" />
-                  <span>已归档弃续原因：{lostIds[activeItem.id]}</span>
-                </div>
-              )}
-            </DrawerSection>
-
-            {/* 设备 SN 与原合同追溯（单层白卡极细分割线布局，零卡片套卡片、零 375px 溢出） */}
-            <DrawerSection
-              title="设备 SN 与原合同追溯"
-              icon={<Cpu className="h-3.5 w-3.5" />}
-              tone="brand"
-            >
-              <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                {activeItem.renewalContractCode && (
-                  <div className="col-span-2 min-w-0 border-b border-[#EDF2F7] pb-2.5">
-                    <div className="text-[11px] text-slate-400">续约合同号</div>
-                    <button
-                      type="button"
-                      onClick={(e) => copyInlineCode(e, activeItem.renewalContractCode!, '续约合同号')}
-                      className="mt-0.5 break-all text-left font-mono text-xs font-semibold text-[#0F8A5F] hover:underline"
-                    >
-                      {activeItem.renewalContractCode}
-                    </button>
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <div className="text-[11px] text-slate-400">续费单号</div>
-                  <button
-                    type="button"
-                    onClick={(e) => copyInlineCode(e, activeItem.code, '续费单号')}
-                    className="mt-0.5 max-w-full truncate font-mono text-xs font-semibold text-slate-900 hover:text-[#2356D8]"
-                  >
-                    {activeItem.code}
-                  </button>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[11px] text-slate-400">原销售合同号</div>
-                  {activeItem.originalContractCode ? (
-                    <button
-                      type="button"
-                      onClick={(e) => copyInlineCode(e, activeItem.originalContractCode, '原合同号')}
-                      className="mt-0.5 max-w-full truncate font-mono text-xs font-semibold text-slate-900 hover:text-[#2356D8]"
-                    >
-                      {activeItem.originalContractCode}
-                    </button>
-                  ) : (
-                    <div className="mt-0.5 text-slate-400">待关联合同</div>
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[11px] text-slate-400">在保设备 SN</div>
-                  {activeItem.snCode ? (
-                    <button
-                      type="button"
-                      onClick={(e) => copyInlineCode(e, activeItem.snCode, '设备 SN')}
-                      className="mt-0.5 max-w-full truncate font-mono text-xs font-semibold text-slate-900 hover:text-[#2356D8]"
-                    >
-                      {activeItem.snCode}
-                    </button>
-                  ) : (
-                    <div className="mt-0.5 text-slate-400">待关联 SN</div>
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[11px] text-slate-400">维保到期日</div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-semibold tabular-nums text-slate-900">
-                    <span>{activeItem.expiryDate}</span>
-                    {renderExpiryChip(activeItem.daysToExpiry, true)}
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-3 divide-y divide-[#EDF2F7] border-t border-[#EDF2F7] pt-2.5">
-                <div className="flex items-start justify-between gap-3 py-2 first:pt-0">
-                  <span className="shrink-0 text-[11px] text-slate-400">原合同名称</span>
-                  <span className="min-w-0 text-right font-medium text-slate-800">
-                    {activeItem.originalContractName || '历史存量维保合同'}
-                  </span>
-                </div>
-                <div className="flex items-start justify-between gap-3 py-2">
-                  <span className="shrink-0 text-[11px] text-slate-400">设备规格</span>
-                  <span className="min-w-0 text-right font-medium tabular-nums text-slate-800">
-                    {activeItem.matchedAsset
-                      ? `${activeItem.matchedAsset.productName}（${activeItem.matchedAsset.spec} ×${activeItem.matchedAsset.qty}）`
-                      : `${activeItem.brand} 在保维保包`}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-3 py-2">
-                  <span className="shrink-0 text-[11px] text-slate-400">原维保周期</span>
-                  <span className="min-w-0 text-right tabular-nums text-slate-600">
-                    {activeItem.matchedAsset
-                      ? `${activeItem.matchedAsset.serviceStart} 至 ${activeItem.matchedAsset.serviceEnd}`
-                      : `到期日 ${activeItem.expiryDate}`}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-3 pt-2">
-                  <span className="shrink-0 text-[11px] text-slate-400">负责人 / 轮次</span>
-                  <span className="inline-flex items-center gap-2">
-                    <AvatarChip name={activeItem.owner} showName size="sm" />
-                    <span className="tabular-nums text-slate-400">第 {activeItem.renewCount} 次</span>
-                  </span>
-                </div>
-              </div>
-            </DrawerSection>
-
-            {/* 续签前核验（单层细分割线清单） */}
-            <DrawerSection
-              title="续签前核验"
-              icon={<ShieldCheck className="h-3.5 w-3.5" />}
-              tone="amber"
-              noPadding
-              badge={
-                <span
-                  className={`rounded-full px-2 py-0.5 font-mono text-[10.5px] font-bold ${
-                    activeItem.checksDone === 2
-                      ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
-                      : 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
-                  }`}
-                >
-                  {activeItem.checksDone}/2
-                </span>
-              }
-            >
-              <div className="divide-y divide-[#EDF2F7]">
-                {RENEWAL_CHECK_LABELS.map((label, idx) => {
-                  const checked = Boolean(activeItem.renewalChecks[idx]);
-                  return (
-                    <label
-                      key={label}
-                      className={`flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition-colors ${
-                        checked ? 'bg-emerald-50/35 text-slate-900' : 'bg-white hover:bg-[#F8FAFC]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <input
-                          type="checkbox"
-                          disabled={activeItem.isWon}
-                          checked={checked}
-                          onChange={() => handleToggleCheck(activeItem, idx)}
-                          className="h-4 w-4 accent-[#0F8A5F] disabled:opacity-50"
-                        />
-                        <span className="font-medium text-slate-800">{label}</span>
-                      </span>
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
-                          checked
-                            ? 'bg-emerald-50 text-[#0F8A5F]'
-                            : 'bg-amber-50 text-[#B45309]'
-                        }`}
-                      >
-                        {checked ? '已核验' : '待核验'}
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            </DrawerSection>
-
-            {/* 续费跟进策略与备注 */}
-            <DrawerSection
-              title="续费跟进备注"
-              icon={<FileText className="h-3.5 w-3.5" />}
-              tone="brand"
-              extra={
-                noteDirty ? (
-                  <button
-                    type="button"
-                    disabled={savingNote}
-                    onClick={handleSaveNote}
-                    className="oa-btn-brand h-7 px-2.5 text-[11px]"
-                  >
-                    保存备注
-                  </button>
-                ) : undefined
-              }
-            >
-              <textarea
-                rows={3}
-                disabled={savingNote}
-                value={noteDraft}
-                onChange={(e) => {
-                  setNoteDraft(e.target.value);
-                  setNoteDirty(true);
-                }}
-                placeholder="记录客户续约预算进度、价格诉求或设备增减说明..."
-                className="oa-input w-full resize-none text-xs leading-relaxed"
-              />
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5 sm:hidden">
-                <button
-                  type="button"
-                  disabled={downloadingReportId === activeItem.id}
-                  onClick={() => void handleDownloadAnnualReport(activeItem)}
-                  className="oa-btn-ghost h-8 px-2.5 text-xs"
-                >
-                  <FileDown className="h-3.5 w-3.5 text-[#2356D8]" />
-                  {downloadingReportId === activeItem.id ? '生成中...' : '下载年度服务报告 PDF'}
-                </button>
-                {lostIds[activeItem.id] && (
-                  <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-[#DC2626]">
-                    已弃续 · {lostIds[activeItem.id]}
-                  </span>
-                )}
-              </div>
-            </DrawerSection>
-          </div>
-        )}
-      </Drawer>
-
-      {/* 勾选多张续费单时的底部浮动拉齐合并条 */}
+      {/* 勾选多张续费单时的底部浮动拉齐合并条（仅看板模式显示，表格模式已有行内批量条） */}
       <AnimatePresence>
-        {selectedItems.length >= 2 && (
+        {viewMode === 'board' && selectedItems.length >= 2 && (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
@@ -2225,77 +1839,6 @@ export const RenewProjectBoardPage: React.FC = () => {
         onClose={() => setCotermOpen(false)}
         onMerged={handleCotermMerged}
       />
-
-      {/* 弃续原因归档弹窗 */}
-      <Modal
-        open={Boolean(lostTarget)}
-        onClose={() => setLostTarget(null)}
-        title="弃续原因归档"
-        subtitle={lostTarget ? `${lostTarget.code} · ${lostTarget.customer}` : ''}
-        icon={<XCircle className="h-4 w-4" />}
-        tone="rose"
-        maxWidthClass="max-w-md"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setLostTarget(null)}
-              className="oa-btn-ghost text-xs"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              disabled={submittingLost || !lostReason.trim()}
-              onClick={handleSubmitLost}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#DC2626] px-3 text-xs font-semibold text-white transition hover:bg-[#B91C1C] disabled:opacity-50"
-            >
-              {submittingLost ? '归档中...' : '确认弃续归档'}
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-3.5 text-xs">
-          <div>
-            <div className="mb-1.5 font-medium text-slate-700">主要弃续原因 *</div>
-            <div className="flex flex-wrap gap-1.5">
-              {LOST_REASON_PRESETS.map((reason) => (
-                <button
-                  key={reason}
-                  type="button"
-                  onClick={() => setLostReason(reason)}
-                  className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                    lostReason === reason
-                      ? 'bg-rose-50 font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-300'
-                      : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#E7ECF4]'
-                  }`}
-                >
-                  {reason}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <label className="mb-1 block font-medium text-slate-600">替代厂商 / 竞品（选填）</label>
-            <input
-              value={lostCompetitor}
-              onChange={(e) => setLostCompetitor(e.target.value)}
-              placeholder="如：更换其他品牌防火墙或自研替代"
-              className="oa-input w-full text-xs"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block font-medium text-slate-600">复盘备注（选填）</label>
-            <textarea
-              rows={2}
-              value={lostRemark}
-              onChange={(e) => setLostRemark(e.target.value)}
-              placeholder="补充客户反馈、价格差距或后续二次激活时机"
-              className="oa-input w-full resize-none text-xs"
-            />
-          </div>
-        </div>
-      </Modal>
     </PageShell>
   );
 };

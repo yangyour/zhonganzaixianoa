@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Drawer } from '@/components/common/Drawer';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { SegmentedTabs } from '@/components/ui/StripeKit';
 import {
   acknowledgeContractRedline,
   getLatestContractRedline,
@@ -43,7 +44,7 @@ export interface ContractAiRedlineDrawerProps {
   onToast: (msg: string, type?: 'success' | 'info' | 'warning' | 'error') => void;
 }
 
-const sevLabel = (s: RedlineSeverity) => (s === 'high' ? '高危' : s === 'medium' ? '中风险' : '待处理');
+const sevLabel = (s: RedlineSeverity) => (s === 'high' ? '高危' : s === 'medium' ? '中风险' : '低关注');
 const overallLabel = (s: RedlineSeverity) => (s === 'high' ? '高风险' : s === 'medium' ? '中风险' : '无风险');
 
 export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = ({
@@ -195,15 +196,17 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
     >
       <div className="space-y-4">
         {!readOnly && (
-          <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1 rounded-lg bg-[#F3F6FA] p-1">
-                {([['file', '上传合同初稿'], ['text', '粘贴核心条款']] as const).map(([k, label]) => (
-                  <button key={k} type="button" onClick={() => setInputMode(k)} className={`rounded-md px-3 py-1 text-xs transition ${inputMode === k ? 'bg-white font-semibold text-[#1D46B8] shadow-xs ring-1 ring-[#C7D8FE]' : 'font-medium text-slate-600 hover:text-slate-900'}`}>
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedTabs
+                layoutId="contract-redline-mode-tabs"
+                value={inputMode}
+                onChange={(v) => setInputMode(v as 'file' | 'text')}
+                options={[
+                  { value: 'file', label: '上传合同初稿' },
+                  { value: 'text', label: '粘贴核心条款' },
+                ]}
+              />
               {inputMode === 'text' && (
                 <button type="button" onClick={() => setRawText(SAMPLE_CLAUSES)} className="text-xs font-medium text-[#2356D8] hover:text-[#1B44B0] hover:underline">
                   填入典型条款试审
@@ -242,7 +245,7 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
                 </motion.div>
               ) : (
                 <motion.div key="text" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16, ease: EASE_OUT }} className="space-y-2.5">
-                  <textarea rows={4} value={rawText} onChange={(e) => setRawText(e.target.value)} placeholder="粘贴甲方合同中的付款条件、验收条款、违约赔偿、知识产权或争议管辖段落..." className="w-full rounded-lg border border-[#D2DCE9] bg-white px-3 py-2 text-xs leading-relaxed text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-[#2356D8] focus:ring-2 focus:ring-[#2356D8]/12" />
+                  <textarea rows={4} value={rawText} onChange={(e) => setRawText(e.target.value)} placeholder="粘贴甲方合同中的付款条件、验收条款、违约赔偿、知识产权或争议管辖段落..." className="oa-input text-xs leading-relaxed" />
                   <div className="flex justify-end">
                     <button type="button" disabled={scanning || rawText.trim().length < 10} onClick={handleScanText} className="oa-btn-brand h-8 px-3.5 text-xs active:scale-[0.98]">
                       {scanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSearch2 className="h-3.5 w-3.5" />}
@@ -256,9 +259,10 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
         )}
 
         {loadingLatest ? (
-          <div className="flex items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-white py-10 text-xs text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin text-[#2356D8]" />
-            <span>正在读取最新审阅记录...</span>
+          <div className="space-y-3 rounded-xl border border-[#E2E8F0] bg-white p-4" aria-busy="true">
+            <span className="oa-skeleton block h-6 w-52 rounded-lg" />
+            <span className="oa-skeleton block h-20 w-full rounded-lg" />
+            <span className="oa-skeleton block h-20 w-full rounded-lg" />
           </div>
         ) : !review ? (
           <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-4 py-10 text-center">
@@ -312,7 +316,15 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
                         </span>
                       </div>
                       {item.matchedExcerpt && (
-                        <div className="rounded-r-lg border-l-2 border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-xs leading-relaxed text-slate-700">
+                        <div
+                          className={`rounded-r-lg border-l-2 bg-[#F8FAFC] px-3 py-2 text-xs leading-relaxed text-slate-700 ${
+                            item.severity === 'high'
+                              ? 'border-rose-400'
+                              : item.severity === 'medium'
+                              ? 'border-amber-400'
+                              : 'border-[#93B4FD]'
+                          }`}
+                        >
                           {item.matchedExcerpt}
                         </div>
                       )}
@@ -361,7 +373,7 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
                   value={ackNote}
                   onChange={(e) => setAckNote(e.target.value)}
                   placeholder="填写与甲方的条款协商结果，或风险特批说明..."
-                  className="w-full rounded-lg border border-[#D2DCE9] bg-white px-3 py-2 text-xs leading-relaxed text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-[#2356D8] focus:ring-2 focus:ring-[#2356D8]/12"
+                  className="oa-input text-xs leading-relaxed"
                 />
               )}
             </div>

@@ -1607,8 +1607,8 @@ const CustomerArchiveContent: React.FC = () => {
                         · {deptDisplay.replace(/（.*?）/, '')}
                       </span>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {canViewDetail && (isMine || !canApproveOrHandoverAll) && (
+                    <div className="flex shrink-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                      {canViewDetail && (
                         <button
                           type="button"
                           onClick={() => setActiveCustomerId(c.id)}

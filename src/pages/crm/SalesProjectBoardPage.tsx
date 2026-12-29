@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Select } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
 import {
@@ -29,6 +30,7 @@ import { DuoCloudCheckIcon, DuoPlusStarIcon, DuoSlidersIcon } from '@/components
 import { Modal } from '@/components/common/Modal';
 import { ProjectFormDrawer } from '@/components/forms/ProjectFormDrawer';
 import { ProjectLifecycleDrawer } from '@/components/crm/ProjectLifecycleDrawer';
+import { ProjectReportOverviewPanel } from '@/components/crm/ProjectReportOverviewPanel';
 import { WeeklyPipelineDeltaView } from '@/components/crm/WeeklyPipelineDeltaView';
 import { DealTruthRiskBadges } from '@/components/crm/DealTruthCoachPanel';
 import { Customer360Drawer } from '@/components/crm/Customer360Drawer';
@@ -54,6 +56,7 @@ import {
 } from '@/services/api/methodology.api';
 import {
   classifyEscalationLevel,
+  CHANNEL_PARTNER_OPTIONS,
   computeProjectsBoardSnapshot,
   getProjectStageStayDays,
   normalizeStageKey,
@@ -147,8 +150,12 @@ export const SalesProjectBoardPage: React.FC = () => {
   }, [storedConfig, pushToast]);
 
   const loanEnabled = isFeatureEnabled('commerce.loan');
+  const channelEnabled = isFeatureEnabled('basics.channel');
 
   const [methodOpen, setMethodOpen] = useState(false);
+  const [boardViewMode, setBoardViewMode] = useState<'board' | 'report'>('board');
+  const [channelFilter, setChannelFilter] = useState<string>('全部');
+  const [channelMetaVersion, setChannelMetaVersion] = useState(0);
   const [keyword, setKeyword] = useState(searchParams.get('q') || '');
   const [statusTab, setStatusTab] = useState<ProjectStatusTab>('跟单中');
   const [onlyKeyProject, setOnlyKeyProject] = useState(false);
@@ -222,6 +229,15 @@ export const SalesProjectBoardPage: React.FC = () => {
       setStageFilter(st === '全部' ? '全部' : normalizeStageKey(st));
       setStatusTab('全部');
       setAdvancedOpen(true);
+    }
+    const ch = searchParams.get('channel');
+    if (ch) {
+      if (ch === '全部' || ch === '__direct__') {
+        setChannelFilter(ch);
+      } else {
+        const matchedCh = CHANNEL_PARTNER_OPTIONS.find((c) => c.id === ch || c.name === ch);
+        setChannelFilter(matchedCh ? matchedCh.id : '全部');
+      }
     }
     const openId = searchParams.get('open');
     if (openId) setActiveProjectId(openId);
@@ -365,6 +381,7 @@ export const SalesProjectBoardPage: React.FC = () => {
     () => ({
       statusTab,
       keyword,
+      channelId: channelFilter,
       dept: deptFilter,
       owner: ownerFilter,
       customer: customerFilter,
@@ -388,6 +405,8 @@ export const SalesProjectBoardPage: React.FC = () => {
     [
       statusTab,
       keyword,
+      channelFilter,
+      channelMetaVersion,
       deptFilter,
       ownerFilter,
       customerFilter,
@@ -456,6 +475,7 @@ export const SalesProjectBoardPage: React.FC = () => {
     setRemoteProjects((prev) =>
       prev ? prev.map((p) => (p.id === id ? { ...p, ...patch } : p)) : prev
     );
+    setChannelMetaVersion((v) => v + 1);
   }, []);
 
   const activeProjectRecord = useMemo(
@@ -506,6 +526,7 @@ export const SalesProjectBoardPage: React.FC = () => {
 
   const hasAnyFilter =
     activeFilterCount > 0 ||
+    channelFilter !== '全部' ||
     Boolean(keyword.trim()) ||
     onlyKeyProject ||
     onlyStagnantEscalation ||
@@ -516,6 +537,7 @@ export const SalesProjectBoardPage: React.FC = () => {
     () => ({
       statusTab,
       keyword,
+      channelFilter,
       deptFilter,
       ownerFilter,
       customerFilter,
@@ -537,6 +559,7 @@ export const SalesProjectBoardPage: React.FC = () => {
     [
       statusTab,
       keyword,
+      channelFilter,
       deptFilter,
       ownerFilter,
       customerFilter,
@@ -560,6 +583,7 @@ export const SalesProjectBoardPage: React.FC = () => {
   const handleApplySavedView = useCallback((filters: Partial<typeof savedViewFilters>) => {
     setStatusTab((filters.statusTab as ProjectStatusTab) || '跟单中');
     setKeyword(typeof filters.keyword === 'string' ? filters.keyword : '');
+    setChannelFilter(typeof filters.channelFilter === 'string' ? filters.channelFilter : '全部');
     setDeptFilter(typeof filters.deptFilter === 'string' ? filters.deptFilter : '全部');
     setOwnerFilter(typeof filters.ownerFilter === 'string' ? filters.ownerFilter : '全部');
     setCustomerFilter(typeof filters.customerFilter === 'string' ? filters.customerFilter : '全部');
@@ -581,6 +605,7 @@ export const SalesProjectBoardPage: React.FC = () => {
 
   const resetFilters = () => {
     setKeyword('');
+    setChannelFilter('全部');
     setDeptFilter('全部');
     setOwnerFilter('全部');
     setCustomerFilter('全部');
@@ -959,46 +984,47 @@ export const SalesProjectBoardPage: React.FC = () => {
 
                 {/* 底行快捷操作（阶段推进 / 风险 / 策略编辑） */}
                 <div className="mt-2.5 flex items-center gap-2 border-t border-[#EDF2F7] pt-2.5">
-                  <select
-                    aria-label="推进阶段"
-                    value={p.stage}
-                    disabled={p.stageSwitchOpen === false}
-                    onChange={(e) =>
-                      void handleInlineStageChange(
-                        p as NormalizedProjectRecord,
-                        e.target.value as ProjectRecord['stage']
-                      )
-                    }
-                    className="oa-input h-9 min-w-0 flex-1 py-0 text-xs font-medium"
-                  >
-                    {[...ACTIVE_PROJECT_STAGES, '丢单/取消'].map((st) => (
-                      <option key={st} value={st}>
-                        {getStageLabel(st)}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="风险类型"
-                    value={p.riskType}
-                    onChange={(e) =>
-                      handleInlineRiskChange(p, e.target.value as ProjectRecord['riskType'])
-                    }
-                    className={`oa-input h-9 w-[96px] shrink-0 py-0 text-xs font-medium ${
-                      p.riskType === '无风险'
-                        ? ''
-                        : 'border-amber-200 bg-amber-50/60 text-[#B45309]'
-                    }`}
-                  >
-                    {riskOptions.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="min-w-0 flex-1">
+                    <Select
+                      aria-label="推进阶段"
+                      size="small"
+                      disabled={p.stageSwitchOpen === false}
+                      value={p.stage}
+                      onChange={(next) =>
+                        void handleInlineStageChange(
+                          p as NormalizedProjectRecord,
+                          next as ProjectRecord['stage']
+                        )
+                      }
+                      popupMatchSelectWidth={false}
+                      className="oa-antd-select-xs w-full"
+                      styles={{ popup: { root: { minWidth: 196 } } }}
+                      options={[...ACTIVE_PROJECT_STAGES, '丢单/取消'].map((st) => ({
+                        value: st,
+                        label: getStageLabel(st),
+                      }))}
+                    />
+                  </div>
+                  <div className="w-[104px] shrink-0">
+                    <Select
+                      aria-label="风险类型"
+                      size="small"
+                      value={p.riskType}
+                      onChange={(next) =>
+                        handleInlineRiskChange(p, next as ProjectRecord['riskType'])
+                      }
+                      popupMatchSelectWidth={false}
+                      className={`oa-antd-select-xs w-full ${
+                        p.riskType === '无风险' ? '' : 'oa-antd-select-amber'
+                      }`}
+                      styles={{ popup: { root: { minWidth: 148 } } }}
+                      options={riskOptions.map((r) => ({ value: r, label: r }))}
+                    />
+                  </div>
                   <button
                     type="button"
                     onClick={() => startInlineEdit(p)}
-                    className={`inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition ${
+                    className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition ${
                       isEditing
                         ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
                         : 'border-[#DCE3EE] bg-white text-slate-600'
@@ -1201,49 +1227,54 @@ export const SalesProjectBoardPage: React.FC = () => {
                       )}
                     </td>
 
-                    <td className="whitespace-nowrap px-2 py-2.5">
-                      <select
+                    <td className="whitespace-nowrap px-2 py-2.5" onClick={(e) => e.stopPropagation()}>
+                      <Select
+                        aria-label="推进阶段"
+                        size="small"
                         value={p.stage}
                         disabled={p.stageSwitchOpen === false}
-                        onChange={(e) => void handleInlineStageChange(p as NormalizedProjectRecord, e.target.value as ProjectRecord['stage'])}
-                        className="h-7 min-w-[140px] max-w-[162px] truncate rounded-md border border-[#DCE3EE] bg-white pl-2 text-[11px] font-medium text-slate-700 outline-none focus:border-[#2356D8]"
-                      >
-                        {[...ACTIVE_PROJECT_STAGES, '丢单/取消'].map((st) => {
+                        onChange={(next) =>
+                          void handleInlineStageChange(
+                            p as NormalizedProjectRecord,
+                            next as ProjectRecord['stage']
+                          )
+                        }
+                        popupMatchSelectWidth={false}
+                        className="oa-antd-select-xs w-[152px]"
+                        styles={{ popup: { root: { minWidth: 196 } } }}
+                        options={[...ACTIVE_PROJECT_STAGES, '丢单/取消'].map((st) => {
                           const rawLbl = getStageLabel(st);
                           const shortLbl = rawLbl.replace('引导采购方式及标准', '引导采购标准');
-                          return (
-                            <option key={st} value={st}>
-                              {shortLbl}
-                            </option>
-                          );
+                          return { value: st, label: shortLbl };
                         })}
-                      </select>
+                      />
                     </td>
 
-                    <td className="hidden whitespace-nowrap px-2 py-2.5 lg:table-cell">
-                      <select
+                    <td className="hidden whitespace-nowrap px-2 py-2.5 lg:table-cell" onClick={(e) => e.stopPropagation()}>
+                      <Select
+                        aria-label="风险类型"
+                        size="small"
                         value={p.riskType}
-                        onChange={(e) => handleInlineRiskChange(p, e.target.value as ProjectRecord['riskType'])}
-                        className={`h-6 rounded-md border px-1.5 text-[11px] font-medium outline-none focus:border-[#2356D8] ${
-                          p.riskType === '无风险'
-                            ? 'border-[#DCE3EE] bg-white text-slate-600'
-                            : 'border-amber-200 bg-amber-50/60 text-[#B45309]'
+                        onChange={(next) =>
+                          handleInlineRiskChange(p, next as ProjectRecord['riskType'])
+                        }
+                        popupMatchSelectWidth={false}
+                        className={`oa-antd-select-xs w-[100px] ${
+                          p.riskType === '无风险' ? '' : 'oa-antd-select-amber'
                         }`}
-                      >
-                        {riskOptions.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </select>
+                        styles={{ popup: { root: { minWidth: 148 } } }}
+                        options={riskOptions.map((r) => ({ value: r, label: r }))}
+                      />
                     </td>
 
                     {isFullscreen && (
-                      <td className="whitespace-nowrap px-2 py-2.5">
-                        <select
+                      <td className="whitespace-nowrap px-2 py-2.5" onClick={(e) => e.stopPropagation()}>
+                        <Select
+                          aria-label="把握度池"
+                          size="small"
                           value={p.winStatus}
-                          onChange={async (e) => {
-                            const nextWin = e.target.value as PoolType;
+                          onChange={async (next) => {
+                            const nextWin = next as PoolType;
                             const result = await quickUpdateProjectStrategy(p.id, { winStatus: nextWin });
                             if (result.source === 'fallback') {
                               pushToast('项目分组未更新', 'warning');
@@ -1256,12 +1287,17 @@ export const SalesProjectBoardPage: React.FC = () => {
                               pushToast(`已移入${nextWin}池`, 'success');
                             }
                           }}
-                          className="h-6 rounded-md border border-[#DCE3EE] bg-white px-1.5 text-[11px] font-medium text-slate-700 outline-none focus:border-[#2356D8]"
-                        >
-                          <option value="必签">必签</option>
-                          <option value="可控">可控</option>
-                          <option value="参与">参与</option>
-                        </select>
+                          popupMatchSelectWidth={false}
+                          className={`oa-antd-select-xs w-[76px] ${
+                            p.winStatus === '必签' ? 'oa-antd-select-active' : ''
+                          }`}
+                          styles={{ popup: { root: { minWidth: 96 } } }}
+                          options={[
+                            { value: '必签', label: '必签' },
+                            { value: '可控', label: '可控' },
+                            { value: '参与', label: '参与' },
+                          ]}
+                        />
                       </td>
                     )}
 
@@ -1396,6 +1432,7 @@ export const SalesProjectBoardPage: React.FC = () => {
 
   const mobileFilterBadgeCount =
     activeFilterCount +
+    (channelFilter !== '全部' ? 1 : 0) +
     (onlyKeyProject ? 1 : 0) +
     (onlyStagnantEscalation ? 1 : 0) +
     (onlyTruthRisk ? 1 : 0);
@@ -1447,88 +1484,109 @@ export const SalesProjectBoardPage: React.FC = () => {
 
           <div className="oa-scroll-fade-r no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 pr-7">
             <SegmentedTabs
-              layoutId="sales-prj-status-mobile"
-              value={statusTab}
-              onChange={(v) => setStatusTab(v as ProjectStatusTab)}
+              layoutId="sales-prj-view-mobile"
+              value={boardViewMode}
+              onChange={(v) => {
+                const next = v as 'board' | 'report';
+                setBoardViewMode(next);
+                if (next === 'report') {
+                  setWeeklyReviewMode(false);
+                  setAdvancedOpen(false);
+                }
+              }}
               className="!flex-nowrap shrink-0 [&>button]:!px-2.5 [&>button]:!py-1.5"
               options={[
-                {
-                  value: '跟单中',
-                  label: '跟单中',
-                  count: sourceProjects.filter((p) => p.projectStatus === '跟单中' && p.stageSwitchOpen !== false).length,
-                },
-                ...(API_MODE === 'remote'
-                  ? [{
-                      value: '已暂停' as const,
-                      label: '已暂停',
-                      count: sourceProjects.filter((p) => p.projectStatus === '跟单中' && p.stageSwitchOpen === false).length,
-                    }]
-                  : []),
-                {
-                  value: '签约',
-                  label: '已签约',
-                  count: sourceProjects.filter((p) => p.projectStatus === '签约').length,
-                },
-                {
-                  value: '丢单',
-                  label: '丢单',
-                  count: sourceProjects.filter((p) => p.projectStatus === '丢单').length,
-                },
-                { value: '全部', label: '全部', count: sourceProjects.length },
+                { value: 'board', label: '打单看板' },
+                { value: 'report', label: '项目报告总览' },
               ]}
             />
-            <button
-              type="button"
-              onClick={() => setOnlyKeyProject((v) => !v)}
-              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition ${
-                onlyKeyProject
-                  ? 'bg-[#2356D8] text-white shadow-sm'
-                  : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE]'
-              }`}
-            >
-              <Sparkles className="h-3 w-3" />
-              重点
-            </button>
-            <button
-              type="button"
-              onClick={() => setOnlyStagnantEscalation((v) => !v)}
-              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition ${
-                onlyStagnantEscalation
-                  ? 'bg-[#DC2626] text-white shadow-sm'
-                  : escalationStats.totalEscalated > 0
-                  ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
-                  : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              <AlertTriangle className="h-3 w-3" />
-              滞留({escalationStats.totalEscalated})
-            </button>
-            <button
-              type="button"
-              onClick={() => setOnlyTruthRisk((v) => !v)}
-              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition ${
-                onlyTruthRisk
-                  ? 'bg-[#D97706] text-white shadow-sm'
-                  : truthRiskCount > 0
-                  ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
-                  : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              <ShieldAlert className="h-3 w-3" />
-              待核实重点单({truthRiskCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => setWeeklyReviewMode((v) => !v)}
-              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition ${
-                weeklyReviewMode
-                  ? 'bg-[#2356D8] text-white shadow-sm'
-                  : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE]'
-              }`}
-            >
-              <CalendarClock className="h-3 w-3" />
-              周例会复盘
-            </button>
+            {boardViewMode === 'board' && (
+              <>
+                <SegmentedTabs
+                  layoutId="sales-prj-status-mobile"
+                  value={statusTab}
+                  onChange={(v) => setStatusTab(v as ProjectStatusTab)}
+                  className="!flex-nowrap shrink-0 [&>button]:!px-2.5 [&>button]:!py-1.5"
+                  options={[
+                    {
+                      value: '跟单中',
+                      label: '跟单中',
+                      count: sourceProjects.filter((p) => p.projectStatus === '跟单中' && p.stageSwitchOpen !== false).length,
+                    },
+                    ...(API_MODE === 'remote'
+                      ? [{
+                          value: '已暂停' as const,
+                          label: '已暂停',
+                          count: sourceProjects.filter((p) => p.projectStatus === '跟单中' && p.stageSwitchOpen === false).length,
+                        }]
+                      : []),
+                    {
+                      value: '签约',
+                      label: '已签约',
+                      count: sourceProjects.filter((p) => p.projectStatus === '签约').length,
+                    },
+                    {
+                      value: '丢单',
+                      label: '丢单',
+                      count: sourceProjects.filter((p) => p.projectStatus === '丢单').length,
+                    },
+                    { value: '全部', label: '全部', count: sourceProjects.length },
+                  ]}
+                />
+                <button
+                  type="button"
+                  onClick={() => setOnlyKeyProject((v) => !v)}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition ${
+                    onlyKeyProject
+                      ? 'bg-[#2356D8] text-white shadow-sm'
+                      : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE]'
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3" />
+                  重点
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOnlyStagnantEscalation((v) => !v)}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition ${
+                    onlyStagnantEscalation
+                      ? 'bg-[#DC2626] text-white shadow-sm'
+                      : escalationStats.totalEscalated > 0
+                      ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  <AlertTriangle className="h-3 w-3" />
+                  滞留({escalationStats.totalEscalated})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOnlyTruthRisk((v) => !v)}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition ${
+                    onlyTruthRisk
+                      ? 'bg-[#D97706] text-white shadow-sm'
+                      : truthRiskCount > 0
+                      ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  <ShieldAlert className="h-3 w-3" />
+                  待核实重点单({truthRiskCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWeeklyReviewMode((v) => !v)}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition ${
+                    weeklyReviewMode
+                      ? 'bg-[#2356D8] text-white shadow-sm'
+                      : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE]'
+                  }`}
+                >
+                  <CalendarClock className="h-3 w-3" />
+                  周例会复盘
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setMonthlyReportOpen(true)}
@@ -1549,141 +1607,192 @@ export const SalesProjectBoardPage: React.FC = () => {
         </div>
 
         {/* 平板与桌面端（>=768px）：保持单行高密控制条，零退化 */}
-        <div className="hidden flex-wrap items-center justify-between gap-1.5 md:flex xl:flex-nowrap">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5 xl:flex-nowrap">
+        <div className="hidden flex-wrap items-center justify-between gap-1.5 md:flex 2xl:flex-nowrap">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 2xl:flex-nowrap">
             <SegmentedTabs
-              layoutId="sales-prj-status"
-              value={statusTab}
-              onChange={(v) => setStatusTab(v as ProjectStatusTab)}
-              className="!flex-nowrap [&>button]:!px-2"
-              options={[
-                {
-                  value: '跟单中',
-                  label: '跟单中',
-                  count: sourceProjects.filter((p) => p.projectStatus === '跟单中' && p.stageSwitchOpen !== false).length,
-                },
-                ...(API_MODE === 'remote' ? [{
-                  value: '已暂停' as const,
-                  label: '已暂停',
-                  count: sourceProjects.filter((p) => p.projectStatus === '跟单中' && p.stageSwitchOpen === false).length,
-                }] : []),
-                {
-                  value: '签约',
-                  label: '已签约',
-                  count: sourceProjects.filter((p) => p.projectStatus === '签约').length,
-                },
-                {
-                  value: '丢单',
-                  label: '丢单',
-                  count: sourceProjects.filter((p) => p.projectStatus === '丢单').length,
-                },
-                { value: '全部', label: '全部', count: sourceProjects.length },
-              ]}
-            />
-            <button
-              type="button"
-              onClick={() => setOnlyKeyProject((v) => !v)}
-              className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
-                onlyKeyProject
-                  ? 'bg-[#2356D8] text-white shadow-sm'
-                  : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#E0E9FF]'
-              }`}
-            >
-              <Sparkles className="h-3 w-3" />
-              重点
-            </button>
-            <button
-              type="button"
-              onClick={() => setOnlyStagnantEscalation((v) => !v)}
-              className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/30 ${
-                onlyStagnantEscalation
-                  ? 'bg-[#DC2626] text-white shadow-sm'
-                  : escalationStats.totalEscalated > 0
-                  ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200 hover:bg-rose-100'
-                  : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              <AlertTriangle className="h-3 w-3" />
-              滞留({escalationStats.totalEscalated})
-            </button>
-            <button
-              type="button"
-              onClick={() => setOnlyTruthRisk((v) => !v)}
-              className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706]/30 ${
-                onlyTruthRisk
-                  ? 'bg-[#D97706] text-white shadow-sm'
-                  : truthRiskCount > 0
-                  ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200 hover:bg-amber-100'
-                  : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              <ShieldAlert className="h-3 w-3" />
-              待核实重点单({truthRiskCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (isQuarterPresetActive) {
-                  setDateStart('');
-                  setDateEnd('');
-                } else {
-                  setDateStart(rhythmDates.quarterStart);
-                  setDateEnd(rhythmDates.quarterEnd);
+              layoutId="sales-prj-view-mode"
+              value={boardViewMode}
+              onChange={(v) => {
+                const next = v as 'board' | 'report';
+                setBoardViewMode(next);
+                if (next === 'report') {
+                  setWeeklyReviewMode(false);
+                  setAdvancedOpen(false);
                 }
               }}
-              className={`inline-flex h-8 items-center rounded-full px-2.5 text-[11px] font-medium transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F8A5F]/30 ${
-                isQuarterPresetActive
-                  ? 'bg-[#0F8A5F] text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              本季
-            </button>
-            <button
-              type="button"
-              onClick={() => setWeeklyReviewMode((v) => !v)}
-              className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
-                weeklyReviewMode
-                  ? 'bg-[#2356D8] text-white shadow-sm'
-                  : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#E0E9FF]'
-              }`}
-            >
-              <CalendarClock className="h-3 w-3" />
-              周例会复盘
-            </button>
+              className="!flex-nowrap [&>button]:!px-2.5"
+              options={[
+                { value: 'board', label: '打单看板' },
+                { value: 'report', label: '项目报告总览' },
+              ]}
+            />
+            {boardViewMode === 'board' && (
+              <>
+                <SegmentedTabs
+                  layoutId="sales-prj-status"
+                  value={statusTab}
+                  onChange={(v) => setStatusTab(v as ProjectStatusTab)}
+                  className="!flex-nowrap [&>button]:!px-2"
+                  options={[
+                    {
+                      value: '跟单中',
+                      label: '跟单中',
+                      count: sourceProjects.filter((p) => p.projectStatus === '跟单中' && p.stageSwitchOpen !== false).length,
+                    },
+                    ...(API_MODE === 'remote' ? [{
+                      value: '已暂停' as const,
+                      label: '已暂停',
+                      count: sourceProjects.filter((p) => p.projectStatus === '跟单中' && p.stageSwitchOpen === false).length,
+                    }] : []),
+                    {
+                      value: '签约',
+                      label: '已签约',
+                      count: sourceProjects.filter((p) => p.projectStatus === '签约').length,
+                    },
+                    {
+                      value: '丢单',
+                      label: '丢单',
+                      count: sourceProjects.filter((p) => p.projectStatus === '丢单').length,
+                    },
+                    { value: '全部', label: '全部', count: sourceProjects.length },
+                  ]}
+                />
+                <button
+                  type="button"
+                  onClick={() => setOnlyKeyProject((v) => !v)}
+                  className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
+                    onlyKeyProject
+                      ? 'bg-[#2356D8] text-white shadow-sm'
+                      : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#E0E9FF]'
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3" />
+                  重点
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOnlyStagnantEscalation((v) => !v)}
+                  className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/30 ${
+                    onlyStagnantEscalation
+                      ? 'bg-[#DC2626] text-white shadow-sm'
+                      : escalationStats.totalEscalated > 0
+                      ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200 hover:bg-rose-100'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  <AlertTriangle className="h-3 w-3" />
+                  滞留({escalationStats.totalEscalated})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOnlyTruthRisk((v) => !v)}
+                  className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706]/30 ${
+                    onlyTruthRisk
+                      ? 'bg-[#D97706] text-white shadow-sm'
+                      : truthRiskCount > 0
+                      ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200 hover:bg-amber-100'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  <ShieldAlert className="h-3 w-3" />
+                  待核实重点单({truthRiskCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isQuarterPresetActive) {
+                      setDateStart('');
+                      setDateEnd('');
+                    } else {
+                      setDateStart(rhythmDates.quarterStart);
+                      setDateEnd(rhythmDates.quarterEnd);
+                    }
+                  }}
+                  className={`inline-flex h-8 items-center rounded-full px-2.5 text-[11px] font-medium transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F8A5F]/30 ${
+                    isQuarterPresetActive
+                      ? 'bg-[#0F8A5F] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  本季
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWeeklyReviewMode((v) => !v)}
+                  className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
+                    weeklyReviewMode
+                      ? 'bg-[#2356D8] text-white shadow-sm'
+                      : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#E0E9FF]'
+                  }`}
+                >
+                  <CalendarClock className="h-3 w-3" />
+                  周例会复盘
+                </button>
+              </>
+            )}
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5 xl:flex-nowrap">
-            <select
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 2xl:flex-nowrap">
+            {channelEnabled && (
+              <Select
+                aria-label="按渠道伙伴筛选"
+                size="small"
+                showSearch
+                optionFilterProp="label"
+                popupMatchSelectWidth={false}
+                value={channelFilter}
+                onChange={(next) => setChannelFilter(next)}
+                className={`oa-antd-select-xs w-[124px] ${
+                  channelFilter !== '全部' ? 'oa-antd-select-active' : ''
+                }`}
+                styles={{ popup: { root: { minWidth: 220 } } }}
+                options={[
+                  { value: '全部', label: '全部渠道' },
+                  { value: '__direct__', label: '直客' },
+                  ...CHANNEL_PARTNER_OPTIONS.map((c) => ({
+                    value: c.id,
+                    label: `${c.name} · ${c.tier}`,
+                  })),
+                ]}
+              />
+            )}
+            <Select
               aria-label="按负责人快捷筛选"
+              size="small"
+              showSearch
+              optionFilterProp="label"
+              popupMatchSelectWidth={false}
               value={ownerFilter}
-              onChange={(e) => setOwnerFilter(e.target.value)}
-              className="oa-input h-8 w-auto py-1 pl-2.5 pr-8 text-xs"
-            >
-              {owners.map((o) => (
-                <option key={o} value={o}>
-                  {o === '全部' ? '全部负责人' : o}
-                </option>
-              ))}
-            </select>
+              onChange={(next) => setOwnerFilter(next)}
+              className={`oa-antd-select-xs w-[112px] ${
+                ownerFilter !== '全部' ? 'oa-antd-select-active' : ''
+              }`}
+              styles={{ popup: { root: { minWidth: 148 } } }}
+              options={owners.map((o) => ({
+                value: o,
+                label: o === '全部' ? '全部负责人' : o,
+              }))}
+            />
             <SearchPillInput
               value={keyword}
               onChange={setKeyword}
               placeholder="搜项目 / 客户 / 编号"
               widthClass="w-40 lg:w-48"
             />
-            <button
-              type="button"
-              onClick={() => setAdvancedOpen((v) => !v)}
-              className={`oa-btn-filter h-8 px-2.5 text-xs ${
-                advancedOpen || activeFilterCount > 0 ? 'is-on' : ''
-              }`}
-            >
-              <DuoSlidersIcon className="h-3.5 w-3.5" />
-              <span>12维</span>
-              {activeFilterCount > 0 && <span className="oa-filter-cnt">{activeFilterCount}</span>}
-            </button>
-            {activeFilterCount > 0 && (
+            {boardViewMode === 'board' && (
+              <button
+                type="button"
+                onClick={() => setAdvancedOpen((v) => !v)}
+                className={`oa-btn-filter h-8 px-2.5 text-xs ${
+                  advancedOpen || activeFilterCount > 0 ? 'is-on' : ''
+                }`}
+              >
+                <DuoSlidersIcon className="h-3.5 w-3.5" />
+                <span>12维</span>
+                {activeFilterCount > 0 && <span className="oa-filter-cnt">{activeFilterCount}</span>}
+              </button>
+            )}
+            {(activeFilterCount > 0 || channelFilter !== '全部') && (
               <button type="button" onClick={resetFilters} className="oa-btn-ghost h-8 px-2 text-xs" title="重置全部筛选">
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
@@ -1716,7 +1825,7 @@ export const SalesProjectBoardPage: React.FC = () => {
         </div>
 
         {/* 个人常用视图保存与一键切换条 */}
-        {!weeklyReviewMode && (
+        {!weeklyReviewMode && boardViewMode === 'board' && (
           <SavedViewBar
             pageCode="sales-projects"
             currentFilters={savedViewFilters}
@@ -1738,89 +1847,180 @@ export const SalesProjectBoardPage: React.FC = () => {
           >
             <div className="px-4 py-3 lg:px-6">
               <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3 lg:grid-cols-5">
-                <select
+                {channelEnabled && (
+                  <Select
+                    aria-label="渠道筛选"
+                    size="small"
+                    showSearch
+                    optionFilterProp="label"
+                    popupMatchSelectWidth={false}
+                    value={channelFilter}
+                    onChange={setChannelFilter}
+                    className={`oa-antd-select-xs w-full md:hidden ${channelFilter !== '全部' ? 'oa-antd-select-active' : ''}`}
+                    styles={{ popup: { root: { minWidth: 220, maxWidth: 'calc(100vw - 24px)' } } }}
+                    options={[
+                      { value: '全部', label: '渠道：全部' },
+                      { value: '__direct__', label: '渠道：直客' },
+                      ...CHANNEL_PARTNER_OPTIONS.map((c) => ({
+                        value: c.id,
+                        label: `${c.name} · ${c.tier}`,
+                      })),
+                    ]}
+                  />
+                )}
+                <Select
+                  aria-label="部门筛选"
+                  size="small"
+                  showSearch
+                  optionFilterProp="label"
                   value={deptFilter}
-                  onChange={(e) => {
-                    setDeptFilter(e.target.value);
+                  onChange={(val) => {
+                    setDeptFilter(val);
                     setOwnerFilter('全部');
                   }}
-                  className="oa-input h-8 py-1 text-xs"
-                >
-                  {depts.map((d) => (
-                    <option key={d} value={d}>
-                      部门：{d}
-                    </option>
-                  ))}
-                </select>
-                <select value={ownerFilter} onChange={(e) => setOwnerFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  {owners.map((o) => (
-                    <option key={o} value={o}>
-                      负责人：{o}
-                    </option>
-                  ))}
-                </select>
-                <select value={customerFilter} onChange={(e) => setCustomerFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  {customerNames.map((c) => (
-                    <option key={c} value={c}>
-                      客户：{c}
-                    </option>
-                  ))}
-                </select>
-                <select value={brandFilter} onChange={(e) => setBrandFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  {brands.map((b) => (
-                    <option key={b} value={b}>
-                      品牌：{b}
-                    </option>
-                  ))}
-                </select>
-                <select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  <option value="全部">阶段：全部</option>
-                  {[...ACTIVE_PROJECT_STAGES, '丢单/取消'].map((s) => (
-                    <option key={s} value={s}>
-                      {getStageLabel(s)}
-                    </option>
-                  ))}
-                </select>
-                <select value={riskFilter} onChange={(e) => setRiskFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  <option value="全部">风险：全部</option>
-                  {riskOptions.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-                <select value={followModeFilter} onChange={(e) => setFollowModeFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  <option value="全部">跟进方式：全部</option>
-                  <option value="主导项目">主导项目</option>
-                  <option value="选型报价">选型报价</option>
-                  <option value="配合跟进">配合跟进</option>
-                </select>
-                <select value={projectTypeFilter} onChange={(e) => setProjectTypeFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  <option value="全部">类型：全部</option>
-                  <option value="自产">自产</option>
-                  <option value="过单">过单</option>
-                </select>
-                <select value={driverFilter} onChange={(e) => setDriverFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  {drivers.map((d) => (
-                    <option key={d} value={d}>
-                      驱动力：{d}
-                    </option>
-                  ))}
-                </select>
-                <select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  {sources.map((s) => (
-                    <option key={s} value={s}>
-                      来源：{s}
-                    </option>
-                  ))}
-                </select>
+                  className={`oa-antd-select-xs w-full ${deptFilter !== '全部' ? 'oa-antd-select-active' : ''}`}
+                  options={depts.map((d) => ({ value: d, label: `部门：${d}` }))}
+                />
+                <Select
+                  aria-label="负责人筛选"
+                  size="small"
+                  showSearch
+                  optionFilterProp="label"
+                  value={ownerFilter}
+                  onChange={setOwnerFilter}
+                  className={`oa-antd-select-xs w-full ${ownerFilter !== '全部' ? 'oa-antd-select-active' : ''}`}
+                  options={owners.map((o) => ({ value: o, label: `负责人：${o}` }))}
+                />
+                <Select
+                  aria-label="客户筛选"
+                  size="small"
+                  showSearch
+                  optionFilterProp="label"
+                  popupMatchSelectWidth={false}
+                  value={customerFilter}
+                  onChange={setCustomerFilter}
+                  className={`oa-antd-select-xs w-full ${customerFilter !== '全部' ? 'oa-antd-select-active' : ''}`}
+                  styles={{ popup: { root: { minWidth: 240, maxWidth: 'calc(100vw - 24px)' } } }}
+                  options={customerNames.map((c) => ({ value: c, label: `客户：${c}` }))}
+                />
+                <Select
+                  aria-label="品牌筛选"
+                  size="small"
+                  showSearch
+                  optionFilterProp="label"
+                  popupMatchSelectWidth={false}
+                  value={brandFilter}
+                  onChange={setBrandFilter}
+                  className={`oa-antd-select-xs w-full ${brandFilter !== '全部' ? 'oa-antd-select-active' : ''}`}
+                  styles={{ popup: { root: { minWidth: 168 } } }}
+                  options={brands.map((b) => ({ value: b, label: b === '全部' ? '品牌：全部' : b }))}
+                  labelRender={(props) => {
+                    const b = String(props.value || '');
+                    if (!b || b === '全部') return <span>品牌：全部</span>;
+                    return (
+                      <span className="inline-flex min-w-0 items-center gap-1.5">
+                        {isKnownVendor(b) && <VendorLogo brand={b} size="xs" variant="glyph" />}
+                        <span className="truncate">{b}</span>
+                      </span>
+                    );
+                  }}
+                  optionRender={(oriOption) => {
+                    const b = String(oriOption.data.value || '');
+                    if (b === '全部') return <span className="text-slate-600">品牌：全部</span>;
+                    return (
+                      <div className="flex items-center gap-2 py-0.5">
+                        {isKnownVendor(b) && <VendorLogo brand={b} size="xs" variant="glyph" />}
+                        <span className="truncate font-medium text-slate-800">{b}</span>
+                      </div>
+                    );
+                  }}
+                />
+                <Select
+                  aria-label="阶段筛选"
+                  size="small"
+                  popupMatchSelectWidth={false}
+                  value={stageFilter}
+                  onChange={setStageFilter}
+                  className={`oa-antd-select-xs w-full ${stageFilter !== '全部' ? 'oa-antd-select-active' : ''}`}
+                  styles={{ popup: { root: { minWidth: 200 } } }}
+                  options={[
+                    { value: '全部', label: '阶段：全部' },
+                    ...[...ACTIVE_PROJECT_STAGES, '丢单/取消'].map((s) => ({
+                      value: s,
+                      label: getStageLabel(s),
+                    })),
+                  ]}
+                />
+                <Select
+                  aria-label="风险筛选"
+                  size="small"
+                  value={riskFilter}
+                  onChange={setRiskFilter}
+                  className={`oa-antd-select-xs w-full ${riskFilter !== '全部' ? 'oa-antd-select-amber' : ''}`}
+                  options={[
+                    { value: '全部', label: '风险：全部' },
+                    ...riskOptions.map((r) => ({ value: r, label: r })),
+                  ]}
+                />
+                <Select
+                  aria-label="跟进方式筛选"
+                  size="small"
+                  value={followModeFilter}
+                  onChange={setFollowModeFilter}
+                  className={`oa-antd-select-xs w-full ${followModeFilter !== '全部' ? 'oa-antd-select-active' : ''}`}
+                  options={[
+                    { value: '全部', label: '跟进方式：全部' },
+                    { value: '主导项目', label: '主导项目' },
+                    { value: '选型报价', label: '选型报价' },
+                    { value: '配合跟进', label: '配合跟进' },
+                  ]}
+                />
+                <Select
+                  aria-label="项目类型筛选"
+                  size="small"
+                  value={projectTypeFilter}
+                  onChange={setProjectTypeFilter}
+                  className={`oa-antd-select-xs w-full ${projectTypeFilter !== '全部' ? 'oa-antd-select-active' : ''}`}
+                  options={[
+                    { value: '全部', label: '类型：全部' },
+                    { value: '自产', label: '自产' },
+                    { value: '过单', label: '过单' },
+                  ]}
+                />
+                <Select
+                  aria-label="驱动力筛选"
+                  size="small"
+                  showSearch
+                  optionFilterProp="label"
+                  value={driverFilter}
+                  onChange={setDriverFilter}
+                  className={`oa-antd-select-xs w-full ${driverFilter !== '全部' ? 'oa-antd-select-active' : ''}`}
+                  options={drivers.map((d) => ({ value: d, label: `驱动力：${d}` }))}
+                />
+                <Select
+                  aria-label="来源筛选"
+                  size="small"
+                  showSearch
+                  optionFilterProp="label"
+                  value={sourceFilter}
+                  onChange={setSourceFilter}
+                  className={`oa-antd-select-xs w-full ${sourceFilter !== '全部' ? 'oa-antd-select-active' : ''}`}
+                  options={sources.map((s) => ({ value: s, label: `来源：${s}` }))}
+                />
                 {loanEnabled && (
-                  <select value={loanStatusFilter} onChange={(e) => setLoanStatusFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                    <option value="全部">借测：全部</option>
-                    <option value="无借测">无借测</option>
-                    <option value="借测中">借测中</option>
-                    <option value="已退库">已退库</option>
-                  </select>
+                  <Select
+                    aria-label="借测状态筛选"
+                    size="small"
+                    value={loanStatusFilter}
+                    onChange={setLoanStatusFilter}
+                    className={`oa-antd-select-xs w-full ${loanStatusFilter !== '全部' ? 'oa-antd-select-active' : ''}`}
+                    options={[
+                      { value: '全部', label: '借测：全部' },
+                      { value: '无借测', label: '无借测' },
+                      { value: '借测中', label: '借测中' },
+                      { value: '已退库', label: '已退库' },
+                    ]}
+                  />
                 )}
               </div>
               <div className="mt-2.5 flex flex-wrap items-center gap-2.5 border-t border-[#EDF2F7] pt-2.5 text-xs">
@@ -1905,6 +2105,24 @@ export const SalesProjectBoardPage: React.FC = () => {
               projects={sourceProjects}
               onOpenProject={(pid) => setActiveProjectId(pid)}
               onNotify={pushToast}
+            />
+          </motion.div>
+        ) : boardViewMode === 'report' ? (
+          <motion.div
+            key="sales-report-overview-view"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <ProjectReportOverviewPanel
+              projects={sourceProjects}
+              targets={visibleSalesTargets}
+              channelFilter={channelFilter}
+              ownerFilter={ownerFilter}
+              keyword={keyword}
+              onOpenProject={(pid) => setActiveProjectId(pid)}
+              onMetaChanged={() => setChannelMetaVersion((v) => v + 1)}
             />
           </motion.div>
         ) : (

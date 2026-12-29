@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ConfigProvider } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Lock, Maximize2, Minimize2, X } from 'lucide-react';
 import { registerOverlay } from '@/utils/overlayStack';
@@ -71,6 +72,7 @@ export const Drawer: React.FC<DrawerProps> = ({
   const [fullscreen, setFullscreen] = useState(false);
   const { isMobile } = useViewport();
   const overlayId = useId();
+  const popupHostRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
@@ -85,7 +87,8 @@ export const Drawer: React.FC<DrawerProps> = ({
   return createPortal(
     <AnimatePresence>
       {open && (
-        <div className={`fixed inset-0 ${zIndexClass} flex justify-end`}>
+        <div ref={popupHostRef} className={`fixed inset-0 ${zIndexClass} flex justify-end`}>
+          <ConfigProvider getPopupContainer={() => popupHostRef.current || document.body}>
           <motion.div
             data-overlay-backdrop="true"
             initial={{ opacity: 0 }}
@@ -160,6 +163,7 @@ export const Drawer: React.FC<DrawerProps> = ({
               </div>
             )}
           </motion.div>
+          </ConfigProvider>
         </div>
       )}
     </AnimatePresence>,

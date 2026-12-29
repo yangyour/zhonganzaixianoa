@@ -1,6 +1,9 @@
 import React from 'react';
+import { Select } from 'antd';
 import { Plus, RefreshCw } from 'lucide-react';
-import { AvatarChip } from '@/components/ui/StripeKit';
+import { ActionPill, AvatarChip } from '@/components/ui/StripeKit';
+import { VendorLogo } from '@/components/common/VendorLogo';
+import { DEFAULT_VENDOR_BRANDS, MoneyInput, VendorSelect } from '@/components/ui/OverlayFormKit';
 import { formatStageLabel, type SalesMethodologyConfig } from '@/config/salesMethodology';
 import type { ProjectFollowLog, ProjectProductLine, ProjectRecord } from '@/types/oa';
 
@@ -82,58 +85,71 @@ export const ProjectProductsSection: React.FC<ProjectProductsSectionProps> = ({
     </div>
 
     {addingProductLine && (
-      <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-[#C7D8FE] bg-[#F8FAFF] p-3 sm:grid-cols-2 lg:grid-cols-6">
-        <input
-          className="oa-input h-9 text-xs sm:h-8"
-          placeholder="产品品牌"
-          aria-label="产品品牌"
-          value={lineDraft.brand || ''}
-          onChange={(e) => onChangeLineDraft((p) => ({ ...p, brand: e.target.value }))}
-        />
-        <select
-          value={lineDraft.ownerGroup}
-          onChange={(e) => onChangeLineDraft((p) => ({ ...p, ownerGroup: e.target.value }))}
-          className="oa-input h-9 py-1 text-xs sm:h-8"
-        >
-          {methodologyConfig.options.productLineGroups.map((g) => (
-            <option key={g} value={g}>
-              {g}
-            </option>
-          ))}
-        </select>
-        <input
-          value={lineDraft.productLine}
-          onChange={(e) => onChangeLineDraft((p) => ({ ...p, productLine: e.target.value }))}
-          placeholder="产品线名称 *"
-          className="oa-input h-9 py-1 text-xs sm:h-8"
-        />
-        <input
-          type="number"
-          step="0.1"
-          min={0}
-          value={lineDraft.amountWan}
-          onChange={(e) => onChangeLineDraft((p) => ({ ...p, amountWan: Number(e.target.value) }))}
-          placeholder="预签金额(万)"
-          className="oa-input h-9 py-1 text-xs tabular-nums sm:h-8"
-        />
-        <select
-          value={lineDraft.salesScene}
-          onChange={(e) => onChangeLineDraft((p) => ({ ...p, salesScene: e.target.value }))}
-          className="oa-input h-9 py-1 text-xs sm:h-8"
-        >
-          {methodologyConfig.options.salesScenes.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-        <div className="flex items-center gap-1.5">
-          <button type="button" disabled={savingLines} onClick={onSaveProductLine} className="oa-btn-brand h-9 flex-1 text-xs sm:h-8">
-            保存
-          </button>
-          <button type="button" onClick={onCancelProductLine} className="oa-btn-ghost h-9 px-2.5 text-xs sm:h-8 sm:px-2">
-            取消
-          </button>
+      <div className="mb-3 rounded-xl border border-[#C7D8FE] bg-[#F8FAFF] p-3">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-12">
+          <div className="lg:col-span-2">
+            <label className="mb-1 block text-[10.5px] font-medium text-slate-500">产品品牌</label>
+            <VendorSelect
+              ariaLabel="产品品牌"
+              size="small"
+              value={lineDraft.brand || ''}
+              brands={DEFAULT_VENDOR_BRANDS}
+              onChange={(brandVal) => onChangeLineDraft((p) => ({ ...p, brand: brandVal }))}
+            />
+          </div>
+          <div className="lg:col-span-2">
+            <label className="mb-1 block text-[10.5px] font-medium text-slate-500">产品线归属</label>
+            <Select
+              aria-label="产品线归属"
+              size="small"
+              className="oa-antd-select-xs w-full"
+              value={lineDraft.ownerGroup}
+              onChange={(val) => onChangeLineDraft((p) => ({ ...p, ownerGroup: val }))}
+              options={methodologyConfig.options.productLineGroups.map((g) => ({ value: g, label: g }))}
+            />
+          </div>
+          <div className="lg:col-span-3">
+            <label className="mb-1 block text-[10.5px] font-medium text-slate-500">
+              产品线名称 <span className="text-[#DC2626]">*</span>
+            </label>
+            <input
+              value={lineDraft.productLine}
+              onChange={(e) => onChangeLineDraft((p) => ({ ...p, productLine: e.target.value }))}
+              placeholder="输入产品线名称"
+              className="oa-input h-[30px] py-0 text-xs"
+            />
+          </div>
+          <div className="lg:col-span-2">
+            <label className="mb-1 block text-[10.5px] font-medium text-slate-500">预签金额</label>
+            <MoneyInput
+              ariaLabel="预签金额"
+              suffix="万"
+              step="0.1"
+              className="!h-[30px]"
+              value={lineDraft.amountWan}
+              onChange={(raw) => onChangeLineDraft((p) => ({ ...p, amountWan: Number(raw) || 0 }))}
+            />
+          </div>
+          <div className="lg:col-span-2">
+            <label className="mb-1 block text-[10.5px] font-medium text-slate-500">销售场景</label>
+            <Select
+              aria-label="销售场景"
+              size="small"
+              className="oa-antd-select-xs w-full"
+              popupMatchSelectWidth={false}
+              value={lineDraft.salesScene}
+              onChange={(val) => onChangeLineDraft((p) => ({ ...p, salesScene: val }))}
+              options={methodologyConfig.options.salesScenes.map((s) => ({ value: s, label: s }))}
+            />
+          </div>
+          <div className="flex items-end gap-1.5 lg:col-span-1">
+            <button type="button" disabled={savingLines} onClick={onSaveProductLine} className="oa-btn-brand h-[30px] flex-1 px-2 text-xs">
+              保存
+            </button>
+            <button type="button" onClick={onCancelProductLine} className="oa-btn-ghost h-[30px] px-2 text-xs">
+              取消
+            </button>
+          </div>
         </div>
       </div>
     )}
@@ -142,10 +158,11 @@ export const ProjectProductsSection: React.FC<ProjectProductsSectionProps> = ({
       {productLines.map((line) => (
         <div key={line.id} className="space-y-1.5 px-3 py-2.5">
           <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {line.brand && <VendorLogo brand={line.brand} size="xs" variant="pill" />}
               <span className="font-semibold text-slate-900">{line.productLine}</span>
               {line.ownerGroup && (
-                <span className="ml-1.5 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] text-slate-500">
+                <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] text-slate-500">
                   {line.ownerGroup}
                 </span>
               )}
@@ -184,17 +201,22 @@ export const ProjectProductsSection: React.FC<ProjectProductsSectionProps> = ({
           {productLines.map((line) => (
             <tr key={line.id} className="oa-row">
               <td className="px-3 py-2.5 text-slate-600">{line.ownerGroup}</td>
-              <td className="px-3 py-2.5 font-semibold text-slate-900">{line.productLine}</td>
+              <td className="px-3 py-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {line.brand && <VendorLogo brand={line.brand} size="xs" variant="pill" />}
+                  <span className="font-semibold text-slate-900">{line.productLine}</span>
+                </div>
+              </td>
               <td className="px-3 py-2.5 text-right font-bold tabular-nums text-slate-900">{Number(line.amountWan).toFixed(2)}</td>
               <td className="px-3 py-2.5 text-slate-500">{line.salesScene || '—'}</td>
               <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                <div className="inline-flex items-center gap-2">
-                  <button type="button" disabled={isClosed} onClick={() => onStartEditLine(line)} className="text-[#2356D8] hover:underline disabled:opacity-40">
+                <div className="inline-flex items-center gap-1.5">
+                  <ActionPill variant="neutral" disabled={isClosed} onClick={() => onStartEditLine(line)}>
                     编辑
-                  </button>
-                  <button type="button" disabled={savingLines || isClosed || productLines.length <= 1} onClick={() => onDeleteProductLine(line.id)} className="text-[#DC2626] hover:underline disabled:opacity-30">
+                  </ActionPill>
+                  <ActionPill variant="danger" disabled={savingLines || isClosed || productLines.length <= 1} onClick={() => onDeleteProductLine(line.id)}>
                     删除
-                  </button>
+                  </ActionPill>
                 </div>
               </td>
             </tr>
@@ -251,17 +273,16 @@ export const ProjectTrackingSection: React.FC<ProjectTrackingSectionProps> = ({
         </span>
       </div>
       <div className="flex items-center gap-2">
-        <select
+        <Select
+          aria-label="筛选跟踪人"
+          size="small"
+          popupMatchSelectWidth={false}
           value={trackerFilter}
-          onChange={(e) => onChangeTrackerFilter(e.target.value)}
-          className="oa-input h-7 w-auto py-0.5 text-[11.5px]"
-        >
-          {trackers.map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </select>
+          onChange={onChangeTrackerFilter}
+          className={`oa-antd-select-xs w-[112px] ${trackerFilter !== '全部' ? 'oa-antd-select-active' : ''}`}
+          styles={{ popup: { root: { minWidth: 132 } } }}
+          options={trackers.map((t) => ({ value: t, label: t }))}
+        />
         <button type="button" disabled={isClosed} onClick={onOpenNewFollow} className="oa-btn-brand h-7 px-2.5 text-[11px] disabled:opacity-40">
           <Plus className="h-3 w-3" />
           新增跟踪

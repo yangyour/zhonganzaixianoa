@@ -13,21 +13,25 @@ import {
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import {
   ArrowRight,
+  ArrowUpCircle,
   Check,
+  Copy,
   ExternalLink,
   KeyRound,
+  Loader2,
   LogOut,
   ShieldCheck,
   Sliders,
 } from 'lucide-react';
 import {
+  ACTIVE_FEATURE_META_LIST,
   EDITION_LIST,
-  FEATURE_META_LIST,
   countEnabledFeatures,
   type EditionId,
   type FeatureKey,
   type FeatureMetaItem,
 } from '@/config/editions';
+import { BRAND_CONFIG } from '@/config/brand';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import {
   AvatarChip,
@@ -40,10 +44,29 @@ import { PermissionMatrixStudio } from '@/components/ui/PermissionMatrixStudio';
 import { MobilePaginationBar } from '@/components/admin/AdminMobilePrimitives';
 import { CodeChip } from '@/components/ui/TableKit';
 import { authApi, type OnlineSessionRecord } from '@/services/api/auth.api';
-import type { RbacMatrixSnapshot } from '@/services/api/edition.api';
+import { getEditionState, type RbacMatrixSnapshot } from '@/services/api/edition.api';
+import { normalizeEditionId } from '@/config/editions';
+import { copyTextToClipboard } from '@/utils/clipboard';
+import {
+  activateLicense,
+  getLicenseStageMeta,
+  getLicenseStatus,
+  getLocalUpdateStatus,
+} from '@/services/api/licenseUpgrade.api';
 import { API_MODE, request } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
-import type { DataScopeMode, PermissionCode, UserActionOverride, EditionStateConfig } from '@/types/oa';
+import type {
+  DataScopeMode,
+  EditionStateConfig,
+  LicenseStatus,
+  LocalUpdateStatus,
+  PermissionCode,
+  UserActionOverride,
+} from '@/types/oa';
+import {
+  LICENSE_STATUS_CHANGED_EVENT,
+  openLocalUpgradeModal,
+} from '@/utils/orgModeStore';
 
 function formatDeviceUA(ua?: string): string {
   const raw = (ua || '').trim();
@@ -137,7 +160,7 @@ interface PortalAppItem {
 }
 
 const INITIAL_PORTAL_APPS: PortalAppItem[] = [
-  { id: 'app1', name: '智企 OA 协同与审批中心', protocol: 'OIDC / OAuth 2.0', entryUrl: '/application/synergy/enterprisePortal', category: '核心办公', enabled: true, todayLogins: 186, tone: 'bg-[#EEF3FF] text-[#2356D8]' },
+  { id: 'app1', name: `${BRAND_CONFIG.shortName} 协同与审批中心`, protocol: 'OIDC / OAuth 2.0', entryUrl: '/application/synergy/enterprisePortal', category: '核心办公', enabled: true, todayLogins: 186, tone: 'bg-[#EEF3FF] text-[#2356D8]' },
   { id: 'app2', name: 'CRM 客户与项目管理子系统', protocol: 'OIDC / OAuth 2.0', entryUrl: '/application/sales/projectManage', category: '销售打单', enabled: true, todayLogins: 128, tone: 'bg-emerald-50 text-[#0F8A5F]' },
   { id: 'app3', name: '内部 ERP 与财务核销系统', protocol: 'SAML 2.0', entryUrl: '/application/commerce/contractsOverview', category: '业财一体', enabled: true, todayLogins: 68, tone: 'bg-amber-50 text-[#D97706]' },
   { id: 'app4', name: '外部 MSP 技服工单平台', protocol: 'OIDC / OAuth 2.0', entryUrl: '/application/consign/serviceManagementOverview', category: '技服协作', enabled: true, todayLogins: 52, tone: 'bg-cyan-50 text-[#0E7490]' },
@@ -176,6 +199,55 @@ export const UnifiedAuthCenterPage: React.FC = () => {
   const [sessionKeyword, setSessionKeyword] = useState('');
   const [sessionPage, setSessionPage] = useState(1);
   const [syncingKey, setSyncingKey] = useState<string | null>(null);
+  const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
+  const [localUpdate, setLocalUpdate] = useState<LocalUpdateStatus | null>(null);
+  const [quickLicenseInput, setQuickLicenseInput] = useState('');
+  const [quickActivating, setQuickActivating] = useState(false);
+  const [copiedFp, setCopiedFp] = useState(false);
+
+  const loadLicenseOverview = useCallback(async () => {
+    try {
+      const [lic, upd] = await Promise.all([
+        getLicenseStatus(),
+        getLocalUpdateStatus().catch(() => null),
+      ]);
+      setLicenseStatus(lic);
+      setLocalUpdate(upd);
+    } catch {
+      // 静默忽略
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadLicenseOverview();
+    const onChanged = () => void loadLicenseOverview();
+    window.addEventListener(LICENSE_STATUS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(LICENSE_STATUS_CHANGED_EVENT, onChanged);
+  }, [loadLicenseOverview]);
+
+  const handleQuickActivate = async () => {
+    if (!quickLicenseInput.trim() || quickActivating) return;
+    setQuickActivating(true);
+    try {
+      const res = await activateLicense(quickLicenseInput);
+      setLicenseStatus(res.status);
+      setQuickLicenseInput('');
+      if (API_MODE === 'remote') {
+        void getEditionState()
+          .then((ed) => syncEditionConfig(ed.data))
+          .catch(() => {});
+      } else {
+        switchEdition(normalizeEditionId(res.status.editionId));
+      }
+      pushToast(res.message, 'success');
+      await loadLicenseOverview();
+      if (res.upgradedPackageAvailable) openLocalUpgradeModal();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '授权码激活失败', 'error');
+    } finally {
+      setQuickActivating(false);
+    }
+  };
 
   // 合并批量菜单权限更新触发的重复提示，保留工作台单条明确保存反馈
   useEffect(() => {
@@ -225,7 +297,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
   const groupedFeatures = useMemo(() => {
     const kw = featureKeyword.trim().toLowerCase();
     const map = new Map<FeatureMetaItem['group'], FeatureMetaItem[]>();
-    for (const item of FEATURE_META_LIST) {
+    for (const item of ACTIVE_FEATURE_META_LIST) {
       if (
         kw &&
         !item.label.toLowerCase().includes(kw) &&
@@ -265,7 +337,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
   };
 
   const handleToggleFeature = async (key: FeatureKey) => {
-    if (syncingKey || (remote && (!matrix || key === 'basics.channel' || key === 'commerce.loan'))) return;
+    if (syncingKey || (remote && !matrix)) return;
     const nextEnabled = !editionConfig.features[key];
     setSyncingKey(`feat:${key}`);
     try {
@@ -561,6 +633,125 @@ export const UnifiedAuthCenterPage: React.FC = () => {
           transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
           className="space-y-4 p-3 pb-6 sm:px-4 sm:py-4 lg:px-6"
         >
+          {/* 授权与版本升级概览白卡 */}
+          {licenseStatus && (
+            <SurfaceCard
+              title="授权与版本升级"
+              badge={getLicenseStageMeta(licenseStatus.degradationStage).label}
+              icon={<KeyRound className="h-3.5 w-3.5" />}
+              tone={
+                licenseStatus.clockRollbackDetected || licenseStatus.degradationStage >= 3
+                  ? 'rose'
+                  : licenseStatus.degradationStage === 0
+                  ? 'brand'
+                  : 'amber'
+              }
+              noPadding
+              extra={
+                <div className="flex flex-wrap items-center gap-2">
+                  {localUpdate?.hasUpdate && licenseStatus.degradationStage <= 1 && (
+                    <button
+                      type="button"
+                      onClick={() => openLocalUpgradeModal()}
+                      className="oa-btn-brand h-7 whitespace-nowrap px-2.5 text-[11.5px]"
+                    >
+                      <ArrowUpCircle className="h-3.5 w-3.5" />
+                      <span>升级至 {localUpdate.latestVersion}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => navigate('/admin/system/license')}
+                    className="oa-btn-ghost h-7 whitespace-nowrap px-2.5 text-[11.5px]"
+                  >
+                    <span>完整授权与历史</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </button>
+                </div>
+              }
+            >
+              <div className="grid grid-cols-1 divide-y divide-[#EDF2F7] text-xs md:grid-cols-4 md:divide-x md:divide-y-0">
+                <div className="px-4 py-3">
+                  <div className="text-[11px] text-slate-400">授权企业与规格</div>
+                  <div className="mt-1 truncate font-semibold text-slate-900">
+                    {licenseStatus.customerName}
+                  </div>
+                  <div className="mt-0.5 tabular-nums text-[11px] text-[#1D46B8]">
+                    {licenseStatus.editionName} · {licenseStatus.maxSeats} 席位
+                  </div>
+                </div>
+                <div className="px-4 py-3">
+                  <div className="text-[11px] text-slate-400">本机实例识别码</div>
+                  <div className="mt-1 flex items-center gap-1.5">
+                    <span className="truncate font-mono text-[11.5px] font-semibold text-slate-800">
+                      {licenseStatus.instanceFingerprint}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await copyTextToClipboard(licenseStatus.instanceFingerprint);
+                        if (ok) {
+                          setCopiedFp(true);
+                          pushToast('本机实例识别码已复制', 'success');
+                          window.setTimeout(() => setCopiedFp(false), 1800);
+                        } else {
+                          pushToast('复制失败，请手动选中复制', 'warning');
+                        }
+                      }}
+                      className="shrink-0 rounded p-0.5 text-slate-400 transition hover:bg-[#EEF3FF] hover:text-[#2356D8]"
+                      title={copiedFp ? '已复制' : '复制本机实例识别码'}
+                      aria-label="复制本机实例识别码"
+                    >
+                      {copiedFp ? <Check className="h-3.5 w-3.5 text-[#0F8A5F]" /> : <Copy className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                  <div className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500">
+                    到期：{licenseStatus.expiresAt}
+                  </div>
+                </div>
+                <div className="px-4 py-3">
+                  <div className="text-[11px] text-slate-400">运行速率状态</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <StatusBadge value={getLicenseStageMeta(licenseStatus.degradationStage).badgeStatus} />
+                    {licenseStatus.clockRollbackDetected && <StatusBadge value="时钟异常" />}
+                  </div>
+                  <div
+                    className="mt-0.5 truncate text-[11px] text-slate-500"
+                    title={getLicenseStageMeta(licenseStatus.degradationStage).speedLabel}
+                  >
+                    {licenseStatus.clockRollbackDetected
+                      ? '检测到时钟异常回拨，已降速保护'
+                      : getLicenseStageMeta(licenseStatus.degradationStage).speedLabel}
+                  </div>
+                </div>
+                <div className="px-4 py-3">
+                  <div className="text-[11px] text-slate-400">快捷激活授权码</div>
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={quickLicenseInput}
+                      onChange={(e) => setQuickLicenseInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void handleQuickActivate();
+                      }}
+                      placeholder="粘贴授权码激活"
+                      className="oa-input h-7 min-w-0 flex-1 font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={quickActivating || !quickLicenseInput.trim()}
+                      onClick={() => void handleQuickActivate()}
+                      className="oa-btn-brand h-7 shrink-0 whitespace-nowrap px-2.5 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {quickActivating && <Loader2 className="h-3 w-3 animate-spin" />}
+                      <span>激活</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </SurfaceCard>
+          )}
+
           {/* 4 套商业版本一键切换 */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {EDITION_LIST.map((ed) => {
@@ -573,7 +764,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                   type="button"
                   disabled={!!syncingKey || (remote && !matrix)}
                   onClick={() => void handleSwitchEdition(ed.id)}
-                  className={`group flex flex-col justify-between rounded-xl border p-4 text-left transition-all duration-150 ${
+                  className={`group flex flex-col justify-between rounded-xl border p-4 text-left transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-60 ${
                     active
                       ? 'border-[#2356D8] bg-[#EEF3FF]/55 shadow-[0_4px_14px_rgba(35,86,216,0.08)] ring-1 ring-[#2356D8]'
                       : 'border-[#E2E8F0] bg-white hover:border-[#9BB8FD] hover:shadow-[0_4px_14px_rgba(35,86,216,0.06)]'
@@ -627,7 +818,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
           {/* 单层分组模块开关表 */}
           <SurfaceCard
             title="功能模块开关"
-            badge={`${enabledCount} / ${FEATURE_META_LIST.length}`}
+            badge={`${enabledCount} / ${ACTIVE_FEATURE_META_LIST.length}`}
             icon={<Sliders className="h-3.5 w-3.5" />}
             tone="brand"
             noPadding
@@ -670,8 +861,10 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                             return (
                               <div
                                 key={item.key}
-                                onClick={() => void handleToggleFeature(item.key)}
-                                className={`flex min-h-[56px] cursor-pointer items-center justify-between gap-3 border-b border-r border-[#EDF2F7] px-4 py-3 transition-colors sm:items-start sm:px-5 sm:py-3.5 ${
+                                onClick={() => !syncingKey && void handleToggleFeature(item.key)}
+                                className={`flex min-h-[56px] items-center justify-between gap-3 border-b border-r border-[#EDF2F7] px-4 py-3 transition-colors sm:items-start sm:px-5 sm:py-3.5 ${
+                                  syncingKey ? 'cursor-not-allowed opacity-65' : 'cursor-pointer'
+                                } ${
                                   on
                                     ? 'bg-white hover:bg-[#F8FAFF]'
                                     : 'bg-[#FCFDFE] hover:bg-[#F8FAFC]'
@@ -696,10 +889,10 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                                         className={`rounded px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset ${
                                           on
                                             ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
-                                            : 'bg-amber-50 text-[#B45309] ring-amber-200'
+                                            : 'bg-slate-100 text-slate-500 ring-slate-200'
                                         }`}
                                       >
-                                        {on ? '已开启' : '默认关闭'}
+                                        {on ? '总代已启用' : '按需启用'}
                                       </span>
                                     )}
                                   </div>
@@ -714,7 +907,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                                   <Switch
                                     size="small"
                                     checked={on}
-                                    disabled={!!syncingKey || (remote && (!matrix || isOptionalOffDefault))}
+                                    disabled={!!syncingKey || (remote && !matrix)}
                                     loading={loading}
                                     onChange={() => void handleToggleFeature(item.key)}
                                   />

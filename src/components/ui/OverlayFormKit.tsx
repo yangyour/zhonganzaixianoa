@@ -1,7 +1,25 @@
-import React from 'react';
+import React, { useId, useMemo } from 'react';
+import { Select } from 'antd';
 import { motion } from 'framer-motion';
 import { Check, Minus, Plus } from 'lucide-react';
 import { VendorLogo } from '@/components/common/VendorLogo';
+
+export const DEFAULT_VENDOR_BRANDS = [
+  '深信服',
+  '华为',
+  'IP-guard',
+  '长亭',
+  '安恒',
+  '天融信',
+  '腾讯云',
+  '阿里云',
+  '华三',
+  '思科',
+  '山石网科',
+  '青藤云',
+  '科士达',
+  '文亭',
+] as const;
 
 export type OverlayTone = 'brand' | 'emerald' | 'amber' | 'rose' | 'cyan' | 'indigo';
 
@@ -434,6 +452,264 @@ export const MetricSliderRow: React.FC<{
           style={{ left: `${pct}%` }}
         />
       </div>
+    </div>
+  );
+};
+
+/**
+ * 紧凑型弹性分段切换器（用于 2-4 项短枚举，如 自产/过单、把握度池、跟进方式，彻底替代生硬小下拉框）
+ */
+export interface SegmentedSwitchOption<T extends string = string> {
+  value: T;
+  label: string;
+  icon?: React.ReactNode;
+}
+
+export function SegmentedSwitch<T extends string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+  disabled = false,
+  size = 'md',
+  className = '',
+}: {
+  options: ReadonlyArray<SegmentedSwitchOption<T>>;
+  value: T;
+  onChange: (next: T) => void;
+  ariaLabel?: string;
+  disabled?: boolean;
+  size?: 'sm' | 'md';
+  className?: string;
+}) {
+  const layoutId = `oa-seg-${useId()}`;
+  const heightCls = size === 'sm' ? 'h-8 p-[2.5px]' : 'h-[34px] p-[3px]';
+  return (
+    <div
+      role="radiogroup"
+      aria-label={ariaLabel}
+      className={`grid rounded-[9px] border border-[#DCE4F0] bg-[#F1F5F9]/90 ${heightCls} ${
+        disabled ? 'opacity-60' : ''
+      } ${className}`}
+      style={{ gridTemplateColumns: `repeat(${Math.max(1, options.length)}, minmax(0, 1fr))` }}
+    >
+      {options.map((opt) => {
+        const active = value === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            disabled={disabled}
+            onClick={() => !disabled && onChange(opt.value)}
+            className={`relative flex min-w-0 items-center justify-center gap-1 rounded-[6.5px] px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
+              active
+                ? 'font-semibold text-[#1D46B8]'
+                : 'font-medium text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {active && (
+              <motion.span
+                layoutId={layoutId}
+                transition={{ type: 'spring', stiffness: 540, damping: 38 }}
+                className="absolute inset-0 rounded-[6.5px] border border-[#C7D8FE] bg-white shadow-[0_1px_2.5px_rgba(15,23,42,0.08)]"
+              />
+            )}
+            {opt.icon && <span className="relative z-10 shrink-0">{opt.icon}</span>}
+            <span className="relative z-10 truncate">{opt.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * 原厂品牌带官方 Logo 下拉选择器（基于 AntD Select，支持搜索 + 原厂矢量 Logo，兼容表格轻量模式）
+ */
+export const VendorSelect: React.FC<{
+  value: string;
+  onChange: (brand: string) => void;
+  brands?: readonly string[];
+  placeholder?: string;
+  ariaLabel?: string;
+  size?: 'small' | 'middle';
+  surface?: 'default' | 'ghost';
+  disabled?: boolean;
+  allowClear?: boolean;
+  className?: string;
+}> = ({
+  value,
+  onChange,
+  brands = DEFAULT_VENDOR_BRANDS,
+  placeholder = '选择品牌',
+  ariaLabel = '原厂品牌',
+  size = 'middle',
+  surface = 'default',
+  disabled = false,
+  allowClear = false,
+  className = '',
+}) => {
+  const options = useMemo(() => {
+    const unique = Array.from(new Set([value, ...brands].filter(Boolean)));
+    return unique.map((b) => ({ value: b, label: b }));
+  }, [value, brands]);
+
+  return (
+    <Select
+      aria-label={ariaLabel}
+      size={size}
+      showSearch
+      allowClear={allowClear}
+      disabled={disabled}
+      placeholder={placeholder}
+      popupMatchSelectWidth={false}
+      optionFilterProp="label"
+      value={value || undefined}
+      onChange={(next) => onChange(next ?? '')}
+      options={options}
+      className={`w-full ${size === 'small' ? 'oa-antd-select-xs' : ''} ${
+        surface === 'ghost' ? 'oa-antd-select-ghost' : ''
+      } ${className}`}
+      styles={{ popup: { root: { minWidth: 168, maxWidth: 'calc(100vw - 24px)' } } }}
+      labelRender={(props) => {
+        const brand = String(props.value || props.label || '');
+        if (!brand) return props.label;
+        return (
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <VendorLogo brand={brand} size="xs" variant="glyph" />
+            <span className="truncate font-medium text-slate-800">{brand}</span>
+          </span>
+        );
+      }}
+      optionRender={(oriOption) => {
+        const brand = String(oriOption.data.value || '');
+        return (
+          <div className="flex items-center gap-2 py-0.5">
+            <VendorLogo brand={brand} size="xs" variant="glyph" />
+            <span className="truncate font-medium text-slate-800">{brand}</span>
+          </div>
+        );
+      }}
+    />
+  );
+};
+
+/**
+ * 税率紧凑选择器（AntD Select，等宽对齐，避免原生 select 弹层违和）
+ */
+const TAX_RATE_OPTIONS = [
+  { value: 13, label: '13%' },
+  { value: 9, label: '9%' },
+  { value: 6, label: '6%' },
+  { value: 0, label: '0%' },
+];
+
+export const TaxRateSelect: React.FC<{
+  value: number;
+  onChange: (rate: number) => void;
+  ariaLabel?: string;
+  size?: 'small' | 'middle';
+  surface?: 'default' | 'ghost';
+  disabled?: boolean;
+  className?: string;
+}> = ({
+  value,
+  onChange,
+  ariaLabel = '税率',
+  size = 'small',
+  surface = 'ghost',
+  disabled = false,
+  className = '',
+}) => (
+  <Select
+    aria-label={ariaLabel}
+    size={size}
+    disabled={disabled}
+    popupMatchSelectWidth={false}
+    value={value}
+    onChange={(next) => onChange(Number(next))}
+    options={TAX_RATE_OPTIONS}
+    className={`w-full tabular-nums ${size === 'small' ? 'oa-antd-select-xs' : ''} ${
+      surface === 'ghost' ? 'oa-antd-select-ghost' : ''
+    } ${className}`}
+    styles={{ popup: { root: { minWidth: 84 } } }}
+  />
+);
+
+/**
+ * 财务金额 / 数值输入器（内置 ¥ 前缀或单位后缀、等宽对齐、无原生微调箭头，支持表单与无框表格双模式）
+ */
+export const MoneyInput: React.FC<{
+  value: string | number;
+  onChange: (raw: string) => void;
+  prefix?: string;
+  suffix?: string;
+  placeholder?: string;
+  ariaLabel?: string;
+  min?: number;
+  max?: number;
+  step?: string;
+  disabled?: boolean;
+  surface?: 'default' | 'cell';
+  status?: 'default' | 'warning' | 'error';
+  inputClassName?: string;
+  className?: string;
+}> = ({
+  value,
+  onChange,
+  prefix = '¥',
+  suffix,
+  placeholder = '0',
+  ariaLabel,
+  min = 0,
+  max,
+  step = '0.01',
+  disabled = false,
+  surface = 'default',
+  status = 'default',
+  inputClassName = '',
+  className = '',
+}) => {
+  const statusCls =
+    status === 'error'
+      ? 'border-[#DC2626] bg-[#FFFDFD] focus-within:border-[#DC2626] focus-within:ring-2 focus-within:ring-[#DC2626]/15'
+      : status === 'warning'
+      ? 'border-amber-300 bg-amber-50/45 focus-within:border-[#D97706] focus-within:bg-white focus-within:ring-2 focus-within:ring-amber-400/20'
+      : surface === 'cell'
+      ? 'border-transparent bg-transparent hover:border-[#CBD5E1] hover:bg-white focus-within:border-[#2356D8] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#2356D8]/12'
+      : 'border-[#D2DCE9] bg-gradient-to-b from-[#FAFBFD] to-white hover:border-[#A8B8CF] hover:bg-white focus-within:border-[#2356D8] focus-within:bg-white focus-within:ring-[3px] focus-within:ring-[#2356D8]/13';
+
+  return (
+    <div
+      className={`flex items-center gap-1 transition-all duration-150 ${
+        surface === 'cell' ? 'h-7 rounded-[7px] px-1.5' : 'h-[34px] rounded-[9px] px-2.5'
+      } border ${disabled ? 'cursor-not-allowed border-[#E2E8F0] bg-[#F8FAFC] opacity-70' : statusCls} ${className}`}
+    >
+      {prefix && (
+        <span className="pointer-events-none shrink-0 select-none text-[11px] font-medium text-slate-400">
+          {prefix}
+        </span>
+      )}
+      <input
+        type="number"
+        inputMode="decimal"
+        min={min}
+        max={max}
+        step={step}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`oa-num-bare w-full min-w-0 bg-transparent text-right text-xs font-medium tabular-nums text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-400 disabled:cursor-not-allowed disabled:text-slate-400 ${inputClassName}`}
+      />
+      {suffix && (
+        <span className="pointer-events-none shrink-0 select-none text-[11px] font-medium text-slate-400">
+          {suffix}
+        </span>
+      )}
     </div>
   );
 };

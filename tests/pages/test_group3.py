@@ -492,8 +492,9 @@ def test_m09_quote(page, login, base_url):
         page.goto(base_url + PRICE)
     assert project_id in str(data(projects.value))
     button(page, "发起审批").click()
-    picker = page.locator("select").filter(has=page.locator(f'option[value="{project_id}"]'))
-    picker.select_option(value=project_id)
+    picker = page.locator(".ant-select").filter(has=page.get_by_label("关联销售项目")).first
+    picker.click()
+    page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter(has_text=project["name"]).first.click()
     cost = page.locator("tr").get_by_label("含税采购单价").first
     expect(cost).to_have_value("")
     button(page, "提交价格审批").click()
@@ -504,8 +505,9 @@ def test_m09_quote(page, login, base_url):
     terms = {"title": title, "businessType": "过单", "serviceType": "原厂服务",
              "applyReason": reason, "salesPaymentCycle": "验收后45天"}
     page.get_by_label("报价标题").fill(title)
-    page.get_by_label("业务类型").select_option(label="过单")
-    page.get_by_label("服务类型").select_option(label="原厂服务")
+    page.get_by_role("radiogroup", name="业务类型").get_by_role("radio", name="过单").click()
+    page.locator(".ant-select").filter(has=page.get_by_label("服务类型")).first.click()
+    page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter(has_text="原厂服务").first.click()
     page.get_by_label("对客收款账期").fill(terms["salesPaymentCycle"])
     page.get_by_placeholder("填写特价背景、竞争态势或付款条款说明（选填）").fill(reason)
     button(page, "新增明细行").click()
@@ -587,8 +589,9 @@ def test_m09_project_quote(page, login, base_url):
     expect(cost).to_have_value("")
     expect(page.get_by_text("请填写每项含税采购单价以核算毛利").first).to_be_visible()
     cost.fill("70000")
-    page.get_by_label("业务类型").select_option(label="过单")
-    page.get_by_label("服务类型").select_option(label="无服务")
+    page.get_by_role("radiogroup", name="业务类型").get_by_role("radio", name="过单").click()
+    page.locator(".ant-select").filter(has=page.get_by_label("服务类型")).first.click()
+    page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter(has_text="无服务").first.click()
     page.get_by_label("对客收款账期").fill("月结60天")
     page.get_by_placeholder("填写特价背景或商务条款说明（选填）").fill("项目首次报价")
     with page.expect_response(api(path, "POST")) as saved:
@@ -1005,12 +1008,14 @@ def test_m07_direct_project_and_strategy(page, login, base_url):
     customer = create_customer(page, base_url, name)
     page.goto(base_url + BOARD)
     button(page, "新建项目").click()
-    page.locator("select").filter(has=page.locator(f'option[value="{name}"]')).select_option(value=name)
+    page.locator(".ant-select").filter(has=page.get_by_label("客户名称")).first.click()
+    page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter(has_text=name).first.click()
     title = "联合组网" + tag
     page.get_by_placeholder("选客户后自动生成标准命名").fill(title)
     button(page, "提交立项").click()
     expect(page.get_by_text("请选择项目风险类型", exact=True).first).to_be_visible()
-    page.locator("select").filter(has=page.locator("option", has_text="请选择风险类型")).select_option(index=1)
+    page.locator(".ant-select").filter(has=page.get_by_label("风险类型")).first.click()
+    page.locator(".ant-select-dropdown:visible .ant-select-item-option").first.click()
     button(page, "新增设备行").click()
     for i, (qty, price) in enumerate([("3", "12000.01"), ("2", "380.35")]):
         row = page.locator("tr").filter(has=page.get_by_placeholder("输入产品名称")).nth(i)

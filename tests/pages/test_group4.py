@@ -42,6 +42,14 @@ def choose(select):
     select.select_option(value=option.get_attribute("value"))
 
 
+def choose_antd(page, container, label):
+    trigger = container.locator(".ant-select").filter(has=container.get_by_label(label)).first
+    trigger.click()
+    opt = page.locator(".ant-select-dropdown:visible .ant-select-item-option").first
+    expect(opt).to_be_visible()
+    opt.click()
+
+
 def submit_once(page, dialog, label, path):
     writes = []
     page.on("request", lambda r: writes.append(r.url) if r.url.endswith(path) and r.method == "POST" else None)
@@ -66,7 +74,7 @@ def test_group4_sales_contract(page, login, base_url):
     expect(dialog).to_be_hidden()
     button(page, "新增销售合同").click()
     expect(field).to_have_value("")
-    choose(dialog.get_by_label("合同客户"))
+    choose_antd(page, dialog, "合同客户")
     field.fill(title)
     total = dialog.get_by_label("合同金额")
     for invalid in ("0", "-1", "10.001", "1e15"):
@@ -116,11 +124,10 @@ def test_group4_purchase_contract(page, login, base_url):
     button(page, "新增采购合同").click()
     expect(field).to_have_value("")
     field.fill(title)
-    supplier = dialog.locator("select").filter(has_text="请选择供应商")
-    choose(supplier)
+    choose_antd(page, dialog, "上游供应商")
     dialog.get_by_label("采购合同金额").fill("8.09")
     expect(button(dialog, "提交审批")).to_be_disabled()
-    choose(dialog.get_by_label("关联销售合同"))
+    choose_antd(page, dialog, "关联销售合同")
     # Seeded contracts all belong to sales staff. Admin cannot sign on their behalf.
     with page.expect_response(lambda r: r.url.endswith(api) and r.request.method == "POST") as response:
         button(dialog, "提交审批").dblclick()

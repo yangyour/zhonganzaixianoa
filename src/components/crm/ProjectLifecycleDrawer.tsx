@@ -1,17 +1,20 @@
 import { DealTruthCoachPanel } from '@/components/crm/DealTruthCoachPanel';
 import { initialQuoteTerms } from '@/components/crm/QuoteTerms';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowRight,
   Bot,
+  Building2,
   CalendarCheck2,
   Check,
   CheckCircle2,
   ChevronDown,
   Circle,
   FileCheck2,
+  GitCompareArrows,
   Lock,
   Plus,
   Power,
@@ -31,6 +34,11 @@ import { RingGauge } from '@/components/ui/DataVizKit';
 import { AvatarChip, FormattedMetricValue, SegmentedTabs } from '@/components/ui/StripeKit';
 import { AmountCell, CodeChip } from '@/components/ui/TableKit';
 import { ProjectAnalysisView } from '@/components/crm/ProjectAnalysisView';
+import { ChannelChangeModal } from '@/components/crm/ChannelChangeModal';
+import {
+  getProjectChannelMeta,
+  listProjectChannelChanges,
+} from '@/services/api/salesProject.api';
 import {
   getProjectExpenseBudgetSummary,
   ingestWinCase,
@@ -240,6 +248,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   }, [baseProject?.id, baseProject?.expectedAmount, baseProject?.name, baseProject?.customerName]);
 
   const [topTab, setTopTab] = useState<TopDetailTab>('info');
+  const [channelModalOpen, setChannelModalOpen] = useState(false);
+  const [channelMetaVersion, setChannelMetaVersion] = useState(0);
   const [linkageSubTab, setLinkageSubTab] = useState<LinkageSubTab>('contract');
   const [inspectStage, setInspectStage] = useState<Exclude<ProjectStageName, '丢单/取消'> | null>(null);
   const [stageWorkTab, setStageWorkTab] = useState<'checklist' | 'iron'>('checklist');
@@ -1153,6 +1163,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             return {
               ...it,
               id: it.id || `prj-pa-${Date.now()}-${idx}`,
+              model: it.model && it.model !== it.productName ? it.model : '',
               qty: Math.max(1, Math.round(Number(it.qty) || 1)),
               listPrice: list,
               unitPrice: unit,
@@ -1166,7 +1177,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               brand: pl.brand || project.brand || '深信服',
               productName: pl.productLine || `${project.brand || '安全'}方案`,
               invoiceName: pl.productLine || '信息安全设备',
-              model: pl.productLine || '标准配置',
+              model: '',
               spec: pl.salesScene || '标准配置',
               unit: '套',
               qty: 1,
@@ -1351,6 +1362,15 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     nextStage
   );
 
+  const channelMeta = useMemo(
+    () => getProjectChannelMeta(project),
+    [project, channelMetaVersion]
+  );
+  const pendingChannelChange = useMemo(
+    () => listProjectChannelChanges(project.id).find((c) => c.status === 'PENDING'),
+    [project.id, channelMetaVersion]
+  );
+
   return (
     <>
       <Drawer
@@ -1454,7 +1474,15 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             <button
               type="button"
               onClick={() => {
-                setForecastMonthDraft(project.forecastMonth || '2026-12');
+                setForecastMonthDraft(
+                  project.forecastMonth || project.expectedSignDate?.slice(0, 7) || new Date().toISOString().slice(0, 7)
+                );
+                setForecastBucketDraft(project.forecastBucket || '本月冲刺');
+                setForecastAmtDraft(
+                  project.forecastAmountWan != null
+                    ? String(project.forecastAmountWan)
+                    : String(Number((project.expectedAmount / 10000).toFixed(1)))
+                );
                 setForecastOpen(true);
               }}
               className="oa-btn-ghost h-7 px-2.5 text-[11px]"
@@ -1496,6 +1524,61 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
         }
       >
         <div className="space-y-4 text-xs">
+          {/* 渠道 → 终端客户 → 项目 三层穿透链路条 */}
+          {isFeatureEnabled('basics.channel') && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+              <span className="inline-flex max-w-[240px] items-center gap-1.5 rounded-md bg-[#EEF3FF] px-2 py-0.5 font-semibold text-[#1D46B8]">
+                <Building2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{channelMeta.channelName || '直客'}</span>
+                {channelMeta.channelLevel && (
+                  <span className="shrink-0 whitespace-nowrap rounded bg-white/80 px-1 text-[10px] font-medium text-[#2356D8]">
+                    {channelMeta.channelLevel}
+                  </span>
+                )}
+              </span>
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              {onOpenCustomer ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenCustomer(project.customerName)}
+                  className="max-w-[220px] truncate font-semibold text-slate-800 hover:text-[#2356D8] hover:underline"
+                >
+                  {project.customerName}
+                </button>
+              ) : (
+                <span className="max-w-[220px] truncate font-semibold text-slate-800">
+                  {project.customerName}
+                </span>
+              )}
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              <span className="max-w-[260px] truncate font-medium text-slate-600">{project.name}</span>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              <span className="whitespace-nowrap rounded bg-[#F3F6FA] px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                {channelMeta.bizMode} · {channelMeta.sourceMode}
+              </span>
+              <span className="hidden rounded bg-[#F3F6FA] px-2 py-0.5 text-[11px] text-slate-600 sm:inline-block">
+                {channelMeta.demandScenario}
+              </span>
+              <button
+                type="button"
+                disabled={isClosed || project.stage === '合同签约'}
+                title={isClosed || project.stage === '合同签约' ? '已结案项目不可变更渠道' : undefined}
+                onClick={() => setChannelModalOpen(true)}
+                className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                  pendingChannelChange
+                    ? 'border-amber-200 bg-amber-50 text-[#B45309] hover:bg-amber-100'
+                    : 'border-[#C7D8FE] bg-white text-[#2356D8] hover:bg-[#EEF3FF]'
+                }`}
+              >
+                <GitCompareArrows className="h-3 w-3" />
+                {pendingChannelChange ? '渠道变更待审' : '变更渠道'}
+              </button>
+            </div>
+          </div>
+          )}
+
           {/* 手机端快捷动作条（替代抽屉顶栏多按钮，避免 375px 标题被挤碎） */}
           <div className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5 md:hidden">
             <button
@@ -1509,7 +1592,15 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             <button
               type="button"
               onClick={() => {
-                setForecastMonthDraft(project.forecastMonth || '2026-12');
+                setForecastMonthDraft(
+                  project.forecastMonth || project.expectedSignDate?.slice(0, 7) || new Date().toISOString().slice(0, 7)
+                );
+                setForecastBucketDraft(project.forecastBucket || '本月冲刺');
+                setForecastAmtDraft(
+                  project.forecastAmountWan != null
+                    ? String(project.forecastAmountWan)
+                    : String(Number((project.expectedAmount / 10000).toFixed(1)))
+                );
                 setForecastOpen(true);
               }}
               className="oa-btn-ghost h-8 shrink-0 px-2.5 text-[11px]"
@@ -1691,51 +1782,37 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         </span>
                       )}
                     </div>
-                    <select
+                    <Select
+                      aria-label="风险类型"
+                      size="small"
                       disabled={isClosed}
                       value={project.riskType}
-                      onChange={(e) =>
-                        void persistFields({ riskType: e.target.value as ProjectRecord['riskType'] })
-
+                      onChange={(next) =>
+                        void persistFields({ riskType: next as ProjectRecord['riskType'] })
                       }
-                      className={`oa-input mt-0.5 h-7 py-0.5 text-xs ${
+                      popupMatchSelectWidth={false}
+                      className={`oa-antd-select-xs mt-1 w-full ${
                         riskClass.category === 'high_risk'
-                          ? 'border-rose-300 bg-rose-50/40 font-semibold text-[#DC2626]'
+                          ? 'oa-antd-select-rose'
                           : riskClass.category === 'sprint'
-                          ? 'border-[#9BB8FD] bg-[#EEF3FF]/50 font-semibold text-[#1D46B8]'
+                          ? 'oa-antd-select-active'
                           : project.riskType !== '无风险'
-                          ? 'border-amber-300 bg-amber-50/40 font-semibold text-[#B45309]'
+                          ? 'oa-antd-select-amber'
                           : ''
                       }`}
-                    >
-                      {otherRiskOpts.length > 0 && (
-                        <optgroup label="常规与无风险">
-                          {otherRiskOpts.map((r) => (
-                            <option key={r} value={r}>
-                              {r}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {highRiskOpts.length > 0 && (
-                        <optgroup label="高风险（资金 / 流程 / 技术）">
-                          {highRiskOpts.map((r) => (
-                            <option key={r} value={r}>
-                              {r}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {sprintRiskOpts.length > 0 && (
-                        <optgroup label="冲刺关注（时间 / 竞争）">
-                          {sprintRiskOpts.map((r) => (
-                            <option key={r} value={r}>
-                              {r}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </select>
+                      styles={{ popup: { root: { minWidth: 210 } } }}
+                      options={[
+                        ...(otherRiskOpts.length > 0
+                          ? [{ label: '常规与无风险', options: otherRiskOpts.map((r) => ({ value: r, label: r })) }]
+                          : []),
+                        ...(highRiskOpts.length > 0
+                          ? [{ label: '高风险（资金 / 流程 / 技术）', options: highRiskOpts.map((r) => ({ value: r, label: r })) }]
+                          : []),
+                        ...(sprintRiskOpts.length > 0
+                          ? [{ label: '冲刺关注（时间 / 竞争）', options: sprintRiskOpts.map((r) => ({ value: r, label: r })) }]
+                          : []),
+                      ]}
+                    />
                   </div>
                   <div>
                     <label className="block text-[11px] text-slate-400">项目驱动力</label>
@@ -3221,6 +3298,24 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
         onChangePriceReason={setPriceReasonDraft}
         onClose={() => setPriceModalOpen(false)}
         onSubmit={() => void handleSubmitProjectPriceApproval()}
+      />
+
+      {/* 渠道变更申请与审批弹窗 */}
+      <ChannelChangeModal
+        open={channelModalOpen}
+        target={{
+          projectId: project.id,
+          projectName: project.name,
+          customerName: project.customerName,
+          fromChannelId: channelMeta.channelId,
+          fromChannelName: channelMeta.channelName,
+          fromChannelLevel: channelMeta.channelLevel,
+        }}
+        onClose={() => setChannelModalOpen(false)}
+        onChanged={() => {
+          setChannelMetaVersion((v) => v + 1);
+          onProjectPatched?.(project.id, {});
+        }}
       />
 
       {/* 就地打开方法论与阶段要点自定义抽屉 */}

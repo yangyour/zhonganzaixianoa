@@ -1,6 +1,7 @@
 import { BRAND_CONFIG } from '@/config/brand';
 import {
   EDITION_PACKAGES,
+  normalizeEditionId,
   type EditionId,
   type FeatureFlagsMap,
   type FeatureKey,
@@ -42,7 +43,11 @@ const DEFAULT_ROLE_DENIED_MENUS: Record<string, string[]> = {
   sales: ['consign', 'commerce'],
   sales_peer: ['consign', 'commerce'],
   presales: ['commerce', 'operation'],
+  delivery: ['sales', 'commerce', 'operation'],
+  aftersales: ['sales', 'commerce', 'operation', 'analysis'],
   finance: ['sales', 'consign'],
+  operation: ['sales', 'commerce', 'consign', 'hr'],
+  hr: ['basics', 'sales', 'commerce', 'consign', 'operation'],
 };
 
 function okResponse<T>(data: T, message = 'ok'): ApiResponse<T> {
@@ -114,7 +119,8 @@ export async function getEditionState(): Promise<ApiResponse<EditionStateConfig>
     const res = await request<Partial<EditionStateConfig>>('/admin/rbac/edition', {
       method: 'GET',
     });
-    const editionId = res.data?.editionId;
+    const rawEditionId = res.data?.editionId as string | undefined;
+    const editionId = rawEditionId ? normalizeEditionId(rawEditionId) : undefined;
     if (!editionId || !EDITION_PACKAGES[editionId] || !res.data.features) {
       throw new Error('套餐读取失败，请重试');
     }

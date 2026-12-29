@@ -73,6 +73,21 @@ body, input, select, textarea, button,
   display: none;
 }
 
+/* EvilCharts 2026 极细点阵画布（柔和冷灰微点 + 呼吸间距，大画布通透不抢戏） */
+.oa-chart-dot-grid {
+  background-color: transparent;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.30) 1px, transparent 1px);
+  background-size: 14px 14px;
+  background-position: 7px 7px;
+}
+
+.oa-chart-dot-grid-subtle {
+  background-color: transparent;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px);
+  background-size: 16px 16px;
+  background-position: 8px 8px;
+}
+
 /* =========================================================================
    多端视口高度、安全区与移动触控舒适度基础设施（零破坏桌面精雕样式）
    ========================================================================= */
@@ -212,7 +227,14 @@ body, input, select, textarea, button,
   background: rgba(35, 86, 216, 0.36);
 }
 
-/* 确保 AntD 悬浮下拉 / 气泡在任何层级均保持纯白不透底，并对齐商务蓝铂瓷感体系 */
+/* 确保 AntD 悬浮下拉 / 气泡在任何层级（含 Drawer / Modal）均保持纯白不透底且位于最顶层 */
+.ant-select-dropdown,
+.ant-picker-dropdown,
+.ant-popover,
+.ant-dropdown {
+  z-index: 1200 !important;
+}
+
 .ant-select-dropdown,
 .ant-popover .ant-popover-inner,
 .ant-dropdown .ant-dropdown-menu {
@@ -223,6 +245,7 @@ body, input, select, textarea, button,
   box-shadow: 0 14px 36px -8px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05) !important;
 }
 
+.ant-select.ant-select-outlined,
 .ant-select:not(.ant-select-borderless) .ant-select-selector,
 .ant-picker {
   border-radius: 9px !important;
@@ -232,17 +255,79 @@ body, input, select, textarea, button,
   transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease !important;
 }
 
+.ant-select.ant-select-outlined:not(.ant-select-disabled):hover,
 .ant-select:not(.ant-select-disabled):not(.ant-select-borderless):hover .ant-select-selector,
 .ant-picker:hover {
   border-color: #a8b8cf !important;
   background: #ffffff !important;
 }
 
+.ant-select.ant-select-outlined.ant-select-focused:not(.ant-select-disabled),
 .ant-select-focused:not(.ant-select-disabled):not(.ant-select-borderless) .ant-select-selector,
 .ant-picker-focused {
   border-color: #2356d8 !important;
   background: #ffffff !important;
   box-shadow: 0 0 0 3px rgba(35, 86, 216, 0.13) !important;
+}
+
+.ant-select.ant-select-outlined.ant-select-status-error {
+  border-color: #dc2626 !important;
+  background: #fffdfd !important;
+}
+
+.ant-select.ant-select-outlined.ant-select-status-warning {
+  border-color: #f59e0b !important;
+  background: #fffdf5 !important;
+}
+
+.ant-select.oa-antd-select-xs {
+  border-radius: 7px !important;
+  font-size: 12px !important;
+}
+
+.ant-select.oa-antd-select-ghost:not(.ant-select-focused):not(:hover) {
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.ant-select.oa-antd-select-ghost:not(.ant-select-disabled):hover {
+  border-color: #cbd5e1 !important;
+  background: #ffffff !important;
+  box-shadow: none !important;
+}
+
+.ant-select.oa-antd-select-active {
+  border-color: #9bb8fd !important;
+  background: #eef3ff !important;
+}
+
+.ant-select.oa-antd-select-active .ant-select-content-value,
+.ant-select.oa-antd-select-active .ant-select-selection-item {
+  color: #1d46b8 !important;
+  font-weight: 600 !important;
+}
+
+.ant-select.oa-antd-select-amber {
+  border-color: #fcd34d !important;
+  background: #fffbeb !important;
+}
+
+.ant-select.oa-antd-select-amber .ant-select-content-value,
+.ant-select.oa-antd-select-amber .ant-select-selection-item {
+  color: #b45309 !important;
+  font-weight: 600 !important;
+}
+
+.ant-select.oa-antd-select-rose {
+  border-color: #fda4af !important;
+  background: #fff1f2 !important;
+}
+
+.ant-select.oa-antd-select-rose .ant-select-content-value,
+.ant-select.oa-antd-select-rose .ant-select-selection-item {
+  color: #dc2626 !important;
+  font-weight: 600 !important;
 }
 
 .ant-select-dropdown .ant-select-item {
@@ -273,64 +358,122 @@ body, input, select, textarea, button,
   font-size: 11.5px !important;
 }
 
+/* 全站原生 <select> 统一纤细商务钴灰指示箭头（置于非 @layer 顶层，彻底根治平铺重影与双箭头 Bug） */
+select.oa-input {
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  background-color: #ffffff;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394A3B8' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, #fafbfd 0%, #ffffff 100%);
+  background-repeat: no-repeat, no-repeat !important;
+  background-position: right 0.55rem center, 0 0 !important;
+  background-size: 13px 13px, 100% 100% !important;
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-right: 1.75rem !important;
+}
+select.oa-input:hover:not(:focus):not(:disabled),
+select.oa-input:focus {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat !important;
+  background-position: right 0.55rem center !important;
+  background-size: 13px 13px !important;
+}
+select.oa-input:disabled {
+  background-color: #f8fafc;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23CBD5E1' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat !important;
+  background-position: right 0.55rem center !important;
+  background-size: 13px 13px !important;
+}
+select.oa-input.oa-input-error,
+select.oa-input.oa-input-error:focus {
+  background-color: #fffdfd !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23DC2626' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat !important;
+  background-position: right 0.55rem center !important;
+  background-size: 13px 13px !important;
+}
+select:not(.oa-input)[class*='border'] {
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394A3B8' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat !important;
+  background-position: right 0.45rem center !important;
+  background-size: 12.5px 12.5px !important;
+  padding-right: 1.6rem !important;
+}
+
 @layer components {
   .oa-input {
     @apply w-full rounded-[9px] border border-[#D2DCE9] px-3 py-2 text-[13px] text-slate-900 outline-none transition placeholder:text-slate-400;
-    background: linear-gradient(180deg, #FAFBFD 0%, #FFFFFF 100%);
+    background-color: #FFFFFF;
+    background-image: linear-gradient(180deg, #FAFBFD 0%, #FFFFFF 100%);
     box-shadow: inset 0 1.5px 2px rgba(15, 23, 42, 0.035), 0 1px 0 rgba(255, 255, 255, 0.85);
     transition-timing-function: var(--oa-ease);
     transition-duration: 150ms;
   }
   .oa-input:hover:not(:focus):not(:disabled) {
     border-color: #A8B8CF;
-    background: #FFFFFF;
+    background-color: #FFFFFF;
+    background-image: none;
   }
   .oa-input:focus {
     border-color: #2356D8;
-    background: #FFFFFF;
+    background-color: #FFFFFF;
+    background-image: none;
     box-shadow: 0 0 0 3px rgba(35, 86, 216, 0.13), inset 0 1px 1.5px rgba(15, 23, 42, 0.02);
   }
   .oa-input:disabled {
     @apply cursor-not-allowed text-slate-500;
-    background: #F8FAFC;
+    background-color: #F8FAFC;
+    background-image: none;
     border-color: #E2E8F0;
     box-shadow: none;
   }
   .oa-input-error {
     border-color: #DC2626 !important;
-    background: #FFFDFD !important;
+    background-color: #FFFDFD !important;
   }
   .oa-input-error:focus {
     border-color: #DC2626 !important;
     box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12), inset 0 1px 1.5px rgba(15, 23, 42, 0.02) !important;
   }
 
-  /* 全站原生 <select> 统一纤细商务钴灰指示箭头，消除系统粗黑三角并保证右侧安全间距 */
-  select.oa-input {
-    -webkit-appearance: none;
-    appearance: none;
-    background-image:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394A3B8' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"),
-      linear-gradient(180deg, #FAFBFD 0%, #FFFFFF 100%);
-    background-repeat: no-repeat, no-repeat;
-    background-position: right 0.55rem center, 0 0;
-    background-size: 13px 13px, 100% 100%;
-    padding-right: 1.75rem !important;
+  /* 统一移除数字框原生微调箭头，避免窄列遮挡数值 */
+  input[type='number'].oa-input,
+  .oa-num-bare {
+    -moz-appearance: textfield;
+    appearance: textfield;
   }
-  select.oa-input:hover:not(:focus):not(:disabled),
-  select.oa-input:focus {
-    background-image:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"),
-      linear-gradient(180deg, #FFFFFF 0%, #FFFFFF 100%);
-  }
-  select:not(.oa-input)[class*='border'] {
+  input[type='number'].oa-input::-webkit-inner-spin-button,
+  input[type='number'].oa-input::-webkit-outer-spin-button,
+  .oa-num-bare::-webkit-inner-spin-button,
+  .oa-num-bare::-webkit-outer-spin-button {
     -webkit-appearance: none;
-    appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394A3B8' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 0.45rem center;
-    background-size: 12.5px 12.5px;
-    padding-right: 1.6rem !important;
+    margin: 0;
+  }
+
+  /* 表格内嵌极简无框编辑输入（静止融入白卡，悬停/聚焦显现钴蓝边界，杜绝容器套容器） */
+  .oa-cell-input {
+    @apply w-full min-w-0 rounded-[7px] border border-transparent bg-transparent px-2 py-1 text-xs text-slate-900 outline-none transition placeholder:text-slate-400;
+    transition-duration: 130ms;
+  }
+  .oa-cell-input:hover:not(:focus):not(:disabled) {
+    border-color: #CBD5E1;
+    background-color: #FFFFFF;
+  }
+  .oa-cell-input:focus {
+    border-color: #2356D8;
+    background-color: #FFFFFF;
+    box-shadow: 0 0 0 2.5px rgba(35, 86, 216, 0.12);
+  }
+  .oa-cell-input:disabled {
+    @apply cursor-not-allowed text-slate-400;
   }
 
   /* 真正贴合右缘的横向滚动渐隐遮罩（替代易错位的绝对白雾层） */
@@ -1980,6 +2123,67 @@ body, input, select, textarea, button,
   opacity: 1;
 }
 
+@keyframes oa-pillar-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes oa-caret-blink {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.18;
+  }
+}
+
+@keyframes oa-toast-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.oa-pillar-progress {
+  transform-origin: left center;
+  animation: oa-pillar-progress 4.6s linear forwards;
+  will-change: transform;
+}
+
+.oa-pillar-progress-paused {
+  animation-play-state: paused;
+}
+
+.oa-otp-caret {
+  animation: oa-caret-blink 1.05s ease-in-out infinite;
+}
+
+.oa-toast-timer {
+  transform-origin: left center;
+  animation: oa-toast-drain 3.6s linear forwards;
+}
+
+.group:hover .oa-toast-timer {
+  animation-play-state: paused;
+}
+
+.oa-field-icon {
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 160ms ease;
+}
+
+.group:focus-within .oa-field-icon {
+  color: #2356d8;
+  transform: translateY(-50%) scale(1.06);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .oa-live-beacon::after,
   .oa-btn-urge:hover svg,
@@ -1995,6 +2199,9 @@ body, input, select, textarea, button,
   .oa-halo-breathe,
   .oa-pulse-ring,
   .oa-route-bar,
+  .oa-pillar-progress,
+  .oa-otp-caret,
+  .oa-toast-timer,
   .cockpit-aurora-a,
   .cockpit-aurora-b,
   .cockpit-spine-beam,

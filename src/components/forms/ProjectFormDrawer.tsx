@@ -1,6 +1,7 @@
 import { API_MODE } from '@/services/http';
 import { listScopedCustomers } from '@/services/api/customer.api';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -18,13 +19,30 @@ import {
   X,
 } from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
+import { DynamicCustomFieldsSection } from '@/components/common/DynamicCustomFieldsSection';
 import { VendorLogo, isKnownVendor } from '@/components/common/VendorLogo';
 import { IronTriangleGlyph } from '@/components/common/VisualBadges';
+import {
+  DEFAULT_VENDOR_BRANDS,
+  MoneyInput,
+  SegmentedSwitch,
+  VendorSelect,
+} from '@/components/ui/OverlayFormKit';
 import { formatDraftSavedAt, useFormDraft } from '@/hooks/useFormDraft';
 import { useOrgDirectory } from '@/hooks/useOrgDirectory';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
-import { calculateEquipmentTotal, createProject as createProjectApi } from '@/services/api/salesProject.api';
+import {
+  CHANNEL_PARTNER_OPTIONS,
+  DEMAND_SCENARIO_PRESETS,
+  PRODUCT_LINE_OPTIONS,
+  calculateEquipmentTotal,
+  createProject as createProjectApi,
+  inferProductLineFromBrand,
+  saveProjectChannelMeta,
+  type ProjectBizMode,
+  type ProjectSourceMode,
+} from '@/services/api/salesProject.api';
 import { getTodayStr } from '@/utils/date';
 import type { CustomerRecord, EquipmentLineItem, IronTriangleAdmissionType, ProjectRecord } from '@/types/oa';
 import { recommendIronTriangleTeam } from '@/utils/hrAiEngine';
@@ -39,6 +57,11 @@ interface ProjectFormDraftState {
   isKeyProject: boolean;
   promoteKaPool: boolean;
   projectType: '自产' | '过单';
+  bizMode?: ProjectBizMode;
+  sourceMode?: ProjectSourceMode;
+  channelId?: string;
+  demandScenario?: string;
+  productLine?: string;
   followMode: '主导项目' | '选型报价' | '配合跟进';
   winStatus: '必签' | '可控' | '参与';
   riskType: ProjectRecord['riskType'] | '';
@@ -93,6 +116,23 @@ interface ProjectFormDrawerProps {
 }
 
 const BRAND_CHOICES = ['深信服', '华为', 'IP-guard', '长亭', '安恒', '天融信', '青藤云', '腾讯云', '科士达', '文亭'];
+
+const WIN_STATUS_OPTIONS = [
+  { value: '必签', label: '必签' },
+  { value: '可控', label: '可控' },
+  { value: '参与', label: '参与' },
+] as const;
+
+const PROJECT_TYPE_OPTIONS = [
+  { value: '自产', label: '自产' },
+  { value: '过单', label: '过单' },
+] as const;
+
+const FOLLOW_MODE_OPTIONS = [
+  { value: '主导项目', label: '主导项目' },
+  { value: '选型报价', label: '选型报价' },
+  { value: '配合跟进', label: '配合跟进' },
+] as const;
 
 function buildStandardProjectName(customer: CustomerRecord | undefined, fallbackName: string, brand: string): string {
   const shortName = customer?.shortName || fallbackName.slice(0, 6);
@@ -302,6 +342,11 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
   const [promoteKaPool, setPromoteKaPool] = useState(true);
 
   const [projectType, setProjectType] = useState<'自产' | '过单'>('自产');
+  const [bizMode, setBizMode] = useState<ProjectBizMode>('自产');
+  const [sourceMode, setSourceMode] = useState<ProjectSourceMode>('选型');
+  const [channelId, setChannelId] = useState<string>('');
+  const [demandScenario, setDemandScenario] = useState<string>(DEMAND_SCENARIO_PRESETS[0]);
+  const [productLine, setProductLine] = useState<string>('边界安全');
   const [followMode, setFollowMode] = useState<'主导项目' | '选型报价' | '配合跟进'>('主导项目');
   const [winStatus, setWinStatus] = useState<'必签' | '可控' | '参与'>('可控');
   const [riskType, setRiskType] = useState<ProjectRecord['riskType'] | ''>('');
@@ -320,6 +365,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
     firstCustomer?.afterSalesOwner || (API_MODE === 'remote' ? '' : '何志伟')
   );
   const [proposalFileName, setProposalFileName] = useState('');
+  const [customFieldValues, setCustomFieldValues] = useState<Record<string, string | number | boolean>>({});
   const [keepAfterSubmit, setKeepAfterSubmit] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -351,6 +397,11 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
     isKeyProject,
     promoteKaPool,
     projectType,
+    bizMode,
+    sourceMode,
+    channelId,
+    demandScenario,
+    productLine,
     followMode,
     winStatus,
     riskType,
@@ -379,6 +430,11 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
       isKeyProject,
       promoteKaPool,
       projectType,
+      bizMode,
+      sourceMode,
+      channelId,
+      demandScenario,
+      productLine,
       followMode,
       winStatus,
       riskType,
@@ -401,6 +457,11 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
     isKeyProject,
     promoteKaPool,
     projectType,
+    bizMode,
+    sourceMode,
+    channelId,
+    demandScenario,
+    productLine,
     followMode,
     winStatus,
     riskType,
@@ -427,6 +488,11 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
     setIsKeyProject(Boolean(draft.isKeyProject));
     setPromoteKaPool(draft.promoteKaPool !== false);
     setProjectType(draft.projectType === '过单' ? '过单' : '自产');
+    setBizMode(draft.bizMode || (draft.projectType === '过单' ? '过单' : '自产'));
+    setSourceMode(draft.sourceMode || '选型');
+    setChannelId(draft.channelId || '');
+    setDemandScenario(draft.demandScenario || DEMAND_SCENARIO_PRESETS[0]);
+    setProductLine(draft.productLine || inferProductLineFromBrand(draft.brand));
     setFollowMode(draft.followMode || '主导项目');
     setWinStatus(draft.winStatus || '可控');
     setRiskType(draft.riskType || '');
@@ -601,6 +667,16 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
     }
     setSalesOwnerError('');
 
+    if (!expectedSignDate) {
+      pushToast('请选择预计签约日期', 'warning');
+      return;
+    }
+
+    if (items.length === 0 || items.some((it) => !it.productName.trim() || it.qty <= 0 || it.unitPrice <= 0)) {
+      pushToast('请至少填写一条完整的产品设备明细（名称、数量与单价均需有效）', 'warning');
+      return;
+    }
+
     if (operationMode === 'ironTriangle' && (!preSalesOwner.trim() || !afterSalesOwner.trim())) {
       setTeamError('重点项目须配齐售前与交付负责人');
       pushToast('重点项目须配齐销售、售前与交付负责人', 'warning');
@@ -618,6 +694,17 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
         ? `ZD-${today.slice(0, 4)}-${String(Math.floor(Math.random() * 800 + 110))}`
         : undefined;
 
+    const selectedChannel = CHANNEL_PARTNER_OPTIONS.find((c) => c.id === channelId);
+    const channelExt = {
+      channelId: selectedChannel?.id || '',
+      channelName: selectedChannel?.name || '',
+      channelLevel: selectedChannel?.tier || '',
+      demandScenario: demandScenario.trim() || driver.trim() || '常规安全建设',
+      bizMode,
+      sourceMode,
+      productLine: productLine || inferProductLineFromBrand(brand),
+    };
+
     const payload: Omit<ProjectRecord, 'id' | 'code'> = {
       name: autoName,
       customerName,
@@ -625,9 +712,9 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
       winStatus,
       projectStatus: '跟单中',
       riskType,
-      projectType,
+      projectType: bizMode === '过单' ? '过单' : projectType,
       followMode,
-      driver: driver.trim() || '常规建设需求',
+      driver: driver.trim() || demandScenario.trim() || '常规建设需求',
       expectedSignDate,
       expectedAmount: totalAmount,
       salesOwner: salesOwner.trim(),
@@ -683,13 +770,17 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
 
     setSubmitting(true);
     try {
-      const result = await createProjectApi(payload);
+      const result = await createProjectApi({ ...payload, ...channelExt });
       if (result.source === 'fallback') {
         pushToast('项目未保存，请核对客户及产品明细', 'warning');
         return;
       }
-      if (result.source === 'remote') pushToast('项目已创建', 'success');
-      else addProject(payload);
+      if (result.source === 'remote') {
+        pushToast('项目已创建', 'success');
+      } else {
+        const createdId = addProject(payload);
+        saveProjectChannelMeta(createdId || result.data.id, channelExt);
+      }
 
       if (result.source === 'mock' && operationMode === 'ironTriangle' && promoteKaPool && matchedCus && !matchedCus.isIronTriangle) {
         updateCustomer(matchedCus.id, {
@@ -706,6 +797,11 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
 
       if (!continueCreate) {
         setRiskType('');
+        setChannelId('');
+        setBizMode('自产');
+        setSourceMode('选型');
+        setDemandScenario('');
+        setProposalFileName('');
         setIsCustomProjectName(false);
         if (API_MODE === 'remote') {
           setItems(createInitialEquipmentItems(brand));
@@ -713,6 +809,9 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
         onClose();
       } else if (!keepAfterSubmit) {
         setRiskType('');
+        setChannelId('');
+        setDemandScenario('');
+        setProposalFileName('');
         setIsCustomProjectName(false);
         setProjectName(buildStandardProjectName(matchedCus, customerName, brand));
         if (API_MODE === 'remote') {
@@ -727,7 +826,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
   return (
     <Drawer
       open={open}
-      onClose={onClose}
+      onClose={() => !submitting && onClose()}
       title="新建项目"
       badge={
         <span
@@ -758,8 +857,9 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
           <div className="grid grid-cols-3 gap-2 sm:flex sm:items-center">
             <button
               type="button"
+              disabled={submitting}
               onClick={() => void submit(false, true)}
-              className="oa-btn-ghost min-h-[38px] px-2 text-xs sm:min-h-[32px] sm:px-3"
+              className="oa-btn-ghost min-h-[38px] px-2 text-xs disabled:opacity-50 sm:min-h-[32px] sm:px-3"
             >
               暂存草稿
             </button>
@@ -904,30 +1004,49 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
         <DrawerSection title="基本信息" icon={<Briefcase className="h-3.5 w-3.5" />} tone="brand">
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
             <div className="sm:col-span-2 lg:col-span-1">
-              <label className="mb-1 block font-medium text-slate-600">客户名称 *</label>
-              <select
-                value={customerName}
+              <label className="mb-1.5 block font-medium text-slate-600">
+                客户名称 <span className="text-[#DC2626]">*</span>
+              </label>
+              <Select
+                aria-label="客户名称"
+                showSearch
+                loading={loadingCustomers}
                 disabled={loadingCustomers}
-                onChange={(e) => handleCustomerChange(e.target.value)}
-                className="oa-input disabled:opacity-60"
-              >
-                {loadingCustomers ? (
-                  <option value="">正在读取客户列表…</option>
-                ) : customers.length === 0 ? (
-                  <option value="">暂无可选客户</option>
-                ) : (
-                  customers.map((c) => (
-                    <option key={c.id} value={c.name}>
-                      {c.name}
-                    </option>
-                  ))
-                )}
-              </select>
+                className="w-full"
+                placeholder={loadingCustomers ? '正在读取客户列表…' : '搜索并选择客户'}
+                value={customerName || undefined}
+                onChange={(val) => handleCustomerChange(val || '')}
+                optionFilterProp="searchText"
+                options={customers.map((c) => ({
+                  value: c.name,
+                  label: c.name,
+                  searchText: `${c.name} ${c.shortName || ''} ${c.industry1 || ''} ${c.tier || ''}`.toLowerCase(),
+                  customer: c,
+                }))}
+                optionRender={(oriOption) => {
+                  const c = (oriOption.data as { customer: CustomerRecord }).customer;
+                  return (
+                    <div className="flex items-center justify-between gap-2 py-0.5">
+                      <span className="truncate font-medium text-slate-800">{c.name}</span>
+                      {c.tier && (
+                        <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
+                          {c.tier}
+                        </span>
+                      )}
+                    </div>
+                  );
+                }}
+                notFoundContent={
+                  <div className="py-3 text-center text-xs text-slate-400">暂无可选客户</div>
+                }
+              />
             </div>
 
             <div className="sm:col-span-2">
-              <div className="mb-1 flex items-center justify-between">
-                <label className="font-medium text-slate-600">项目名称 *</label>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="font-medium text-slate-600">
+                  项目名称 <span className="text-[#DC2626]">*</span>
+                </label>
                 {isCustomProjectName && (
                   <button
                     type="button"
@@ -946,31 +1065,26 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                   setIsCustomProjectName(Boolean(e.target.value.trim()));
                 }}
                 placeholder="选客户后自动生成标准命名"
-                className="oa-input"
+                className="oa-input h-[34px] py-0"
               />
             </div>
 
             <div>
-              <label className="mb-1 block font-medium text-slate-600">
+              <label className="mb-1.5 block font-medium text-slate-600">
                 风险类型 <span className="text-[#DC2626]">*</span>
               </label>
-              <select
-                value={riskType}
-                onChange={(e) => {
-                  setRiskType(e.target.value as ProjectRecord['riskType'] | '');
-                  if (e.target.value) setRiskError('');
+              <Select
+                aria-label="风险类型"
+                className="w-full"
+                status={riskError ? 'error' : undefined}
+                placeholder="请选择风险类型"
+                value={riskType || undefined}
+                onChange={(val) => {
+                  setRiskType((val as ProjectRecord['riskType']) || '');
+                  if (val) setRiskError('');
                 }}
-                className={`oa-input ${
-                  riskError ? 'border-[#DC2626] ring-1 ring-[#DC2626]/30 focus:border-[#DC2626]' : ''
-                }`}
-              >
-                <option value="">请选择风险类型</option>
-                {riskOptions.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
+                options={riskOptions.map((r) => ({ value: r, label: r }))}
+              />
               {riskError && (
                 <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-[#DC2626]">
                   <AlertCircle className="h-3 w-3 shrink-0" />
@@ -980,64 +1094,133 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
             </div>
 
             <div>
-              <label className="mb-1 block font-medium text-slate-600">把握度池</label>
-              <select
+              <label className="mb-1.5 block font-medium text-slate-600">把握度池</label>
+              <SegmentedSwitch
+                ariaLabel="把握度池"
                 value={winStatus}
-                onChange={(e) => setWinStatus(e.target.value as typeof winStatus)}
-                className="oa-input"
-              >
-                <option value="必签">必签项目</option>
-                <option value="可控">可控项目</option>
-                <option value="参与">参与项目</option>
-              </select>
+                onChange={setWinStatus}
+                options={WIN_STATUS_OPTIONS}
+              />
             </div>
 
             <div>
-              <label className="mb-1 block font-medium text-slate-600">主品牌 / 产品线</label>
-              <div className="flex items-center gap-2">
-                <select value={brand} onChange={(e) => handleBrandChange(e.target.value)} className="oa-input flex-1">
-                  {BRAND_CHOICES.map((b) => (
-                    <option key={b} value={b}>
-                      {b}
-                    </option>
-                  ))}
-                </select>
-                {isKnownVendor(brand) && <VendorLogo brand={brand} size="sm" variant="tile" />}
+              <label className="mb-1.5 block font-medium text-slate-600">主品牌</label>
+              <VendorSelect
+                ariaLabel="主品牌"
+                value={brand}
+                brands={BRAND_CHOICES}
+                onChange={(nextBrand) => {
+                  handleBrandChange(nextBrand);
+                  setProductLine(inferProductLineFromBrand(nextBrand));
+                }}
+              />
+            </div>
+
+            {isFeatureEnabled('basics.channel') && (
+              <div>
+                <label className="mb-1.5 block font-medium text-slate-600">关联渠道</label>
+                <Select
+                  aria-label="关联渠道"
+                  showSearch
+                  allowClear
+                  optionFilterProp="label"
+                  placeholder="直客"
+                  value={channelId || undefined}
+                  onChange={(val) => {
+                    formDirtyRef.current = true;
+                    setChannelId(val || '');
+                  }}
+                  className="w-full"
+                  options={CHANNEL_PARTNER_OPTIONS.map((c) => ({
+                    value: c.id,
+                    label: `${c.name} · ${c.tier}`,
+                  }))}
+                />
               </div>
+            )}
+
+            <div>
+              <label className="mb-1.5 block font-medium text-slate-600">主产品线</label>
+              <Select
+                aria-label="主产品线"
+                showSearch
+                value={productLine}
+                onChange={(val) => {
+                  formDirtyRef.current = true;
+                  setProductLine(val);
+                }}
+                className="w-full"
+                options={PRODUCT_LINE_OPTIONS.map((line) => ({ value: line, label: line }))}
+              />
             </div>
 
             <div>
-              <label className="mb-1 block font-medium text-slate-600">项目类型</label>
-              <select
-                value={projectType}
-                onChange={(e) => setProjectType(e.target.value as '自产' | '过单')}
-                className="oa-input"
-              >
-                <option value="自产">自产</option>
-                <option value="过单">过单</option>
-              </select>
+              <label className="mb-1.5 block font-medium text-slate-600">业务类型</label>
+              <SegmentedSwitch
+                ariaLabel="业务类型"
+                value={bizMode}
+                onChange={(v) => {
+                  formDirtyRef.current = true;
+                  setBizMode(v);
+                  setProjectType(v === '过单' ? '过单' : '自产');
+                }}
+                options={[
+                  { value: '自产', label: '自产' },
+                  { value: '支撑', label: '支撑' },
+                  { value: '过单', label: '过单' },
+                ]}
+              />
             </div>
 
             <div>
-              <label className="mb-1 block font-medium text-slate-600">跟进方式</label>
-              <select
+              <label className="mb-1.5 block font-medium text-slate-600">来源方式</label>
+              <SegmentedSwitch
+                ariaLabel="来源方式"
+                value={sourceMode}
+                onChange={setSourceMode}
+                options={[
+                  { value: '选型', label: '选型' },
+                  { value: '替换', label: '替换' },
+                  { value: '协同', label: '协同' },
+                ]}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block font-medium text-slate-600">需求场景</label>
+              <input
+                list="oa-demand-scenario-presets"
+                value={demandScenario}
+                onChange={(e) => setDemandScenario(e.target.value)}
+                placeholder="例如：等保 2.0 三级合规建设"
+                className="oa-input h-[34px] py-0"
+              />
+              <datalist id="oa-demand-scenario-presets">
+                {DEMAND_SCENARIO_PRESETS.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block font-medium text-slate-600">跟进方式</label>
+              <SegmentedSwitch
+                ariaLabel="跟进方式"
                 value={followMode}
-                onChange={(e) => setFollowMode(e.target.value as typeof followMode)}
-                className="oa-input"
-              >
-                <option value="主导项目">主导项目</option>
-                <option value="选型报价">选型报价</option>
-                <option value="配合跟进">配合跟进</option>
-              </select>
+                onChange={setFollowMode}
+                options={FOLLOW_MODE_OPTIONS}
+              />
             </div>
 
             <div>
-              <label className="mb-1 block font-medium text-slate-600">预签日期 *</label>
+              <label className="mb-1.5 block font-medium text-slate-600">
+                预签日期 <span className="text-[#DC2626]">*</span>
+              </label>
               <input
                 type="date"
                 value={expectedSignDate}
                 onChange={(e) => setExpectedSignDate(e.target.value)}
-                className="oa-input tabular-nums"
+                className="oa-input h-[34px] py-0 tabular-nums"
               />
             </div>
 
@@ -1333,12 +1516,15 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                       <div className="grid grid-cols-2 gap-2.5">
                         <div>
                           <label className="mb-1 block text-[11px] font-medium text-slate-500">品牌</label>
-                          <input
+                          <VendorSelect
+                            size="small"
                             value={it.brand}
-                            onChange={(e) =>
-                              setItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, brand: e.target.value } : x)))
+                            brands={DEFAULT_VENDOR_BRANDS}
+                            onChange={(brandVal) =>
+                              setItems((prev) =>
+                                prev.map((x) => (x.id === it.id ? { ...x, brand: brandVal } : x))
+                              )
                             }
-                            className="oa-input h-9 px-2.5 py-1 text-xs"
                           />
                         </div>
                         <div>
@@ -1349,7 +1535,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                               setItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, model: e.target.value } : x)))
                             }
                             placeholder="型号"
-                            className="oa-input h-9 px-2.5 py-1 text-xs"
+                            className="oa-input h-8 px-2.5 py-0 font-mono text-xs"
                           />
                         </div>
                         <div className="col-span-2">
@@ -1362,42 +1548,38 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                               )
                             }
                             placeholder="输入产品名称"
-                            className="oa-input h-9 px-2.5 py-1 text-xs"
+                            className="oa-input h-8 px-2.5 py-0 text-xs"
                           />
                         </div>
                         <div>
                           <label className="mb-1 block text-[11px] font-medium text-slate-500">数量</label>
-                          <input
-                            type="number"
+                          <MoneyInput
+                            prefix=""
+                            step="1"
                             min={1}
                             value={it.qty}
-                            onChange={(e) =>
+                            onChange={(raw) =>
                               setItems((prev) =>
                                 prev.map((x) =>
-                                  x.id === it.id ? { ...x, qty: Math.max(1, Number(e.target.value) || 1) } : x
+                                  x.id === it.id ? { ...x, qty: Math.max(1, Number(raw) || 1) } : x
                                 )
                               )
                             }
-                            className="oa-input h-9 px-2.5 py-1 text-right text-xs tabular-nums"
                           />
                         </div>
                         <div>
                           <label className="mb-1 block text-[11px] font-medium text-slate-500">含税单价 (元)</label>
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.01"
+                          <MoneyInput
                             value={it.unitPrice}
-                            onChange={(e) =>
+                            onChange={(raw) =>
                               setItems((prev) =>
                                 prev.map((x) =>
                                   x.id === it.id
-                                    ? { ...x, unitPrice: Math.max(0, Number(e.target.value) || 0) }
+                                    ? { ...x, unitPrice: Math.max(0, Number(raw) || 0) }
                                     : x
                                 )
                               )
                             }
-                            className="oa-input h-9 px-2.5 py-1 text-right text-xs tabular-nums"
                           />
                         </div>
                       </div>
@@ -1420,16 +1602,16 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
           </div>
 
           <div className="hidden overflow-x-auto md:block">
-            <table className="oa-table min-w-[640px] text-xs">
+            <table className="oa-table min-w-[660px] text-xs">
               <thead>
                 <tr>
-                  <th className="px-2.5 py-2">品牌</th>
-                  <th className="px-2 py-2">产品名称</th>
-                  <th className="px-2 py-2">规格型号</th>
-                  <th className="w-20 px-2 py-2 text-right">数量</th>
-                  <th className="w-28 px-2 py-2 text-right">含税单价(元)</th>
-                  <th className="w-28 px-2 py-2 text-right">小计(元)</th>
-                  <th className="w-10 px-2 py-2" />
+                  <th className="w-[126px] py-2 pl-3 pr-1.5">原厂品牌</th>
+                  <th className="px-1.5 py-2">产品名称</th>
+                  <th className="w-[140px] px-1.5 py-2">规格型号</th>
+                  <th className="w-20 px-1.5 py-2 text-right">数量</th>
+                  <th className="w-32 px-1.5 py-2 text-right">含税单价</th>
+                  <th className="w-28 px-2 py-2 text-right">小计</th>
+                  <th className="w-9 py-2 pr-2" />
                 </tr>
               </thead>
               <tbody>
@@ -1443,17 +1625,21 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                   items.map((it) => {
                     const rowSubtotal = calculateEquipmentTotal([it]);
                     return (
-                      <tr key={it.id} className="oa-row">
-                        <td className="px-2.5 py-1.5">
-                          <input
+                      <tr key={it.id} className="group/row transition-colors hover:bg-[#F8FAFF]/75">
+                        <td className="py-1.5 pl-3 pr-1.5">
+                          <VendorSelect
+                            size="small"
+                            surface="ghost"
                             value={it.brand}
-                            onChange={(e) =>
-                              setItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, brand: e.target.value } : x)))
+                            brands={DEFAULT_VENDOR_BRANDS}
+                            onChange={(brandVal) =>
+                              setItems((prev) =>
+                                prev.map((x) => (x.id === it.id ? { ...x, brand: brandVal } : x))
+                              )
                             }
-                            className="oa-input h-7 px-2 py-0 text-xs"
                           />
                         </td>
-                        <td className="px-2 py-1.5">
+                        <td className="px-1.5 py-1.5">
                           <input
                             value={it.productName}
                             onChange={(e) =>
@@ -1462,63 +1648,62 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                               )
                             }
                             placeholder="输入产品名称"
-                            className="oa-input h-7 px-2 py-0 text-xs"
+                            className="oa-cell-input h-7 font-medium text-slate-900"
                           />
                         </td>
-                        <td className="px-2 py-1.5">
+                        <td className="px-1.5 py-1.5">
                           <input
                             value={it.model}
                             onChange={(e) =>
                               setItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, model: e.target.value } : x)))
                             }
                             placeholder="型号"
-                            className="oa-input h-7 px-2 py-0 text-xs"
+                            className="oa-cell-input h-7 font-mono text-[11.5px] text-slate-600"
                           />
                         </td>
-                        <td className="px-2 py-1.5">
-                          <input
-                            type="number"
+                        <td className="border-r border-[#F1F5F9] px-2 py-1.5">
+                          <MoneyInput
+                            surface="cell"
+                            prefix=""
+                            step="1"
                             min={1}
                             value={it.qty}
-                            onChange={(e) =>
+                            onChange={(raw) =>
                               setItems((prev) =>
                                 prev.map((x) =>
-                                  x.id === it.id ? { ...x, qty: Math.max(1, Number(e.target.value) || 1) } : x
+                                  x.id === it.id ? { ...x, qty: Math.max(1, Number(raw) || 1) } : x
                                 )
                               )
                             }
-                            className="oa-input h-7 px-2 py-0 text-right text-xs tabular-nums"
                           />
                         </td>
-                        <td className="px-2 py-1.5">
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.01"
+                        <td className="py-1.5 pl-2.5 pr-1.5">
+                          <MoneyInput
+                            surface="cell"
                             value={it.unitPrice}
-                            onChange={(e) =>
+                            onChange={(raw) =>
                               setItems((prev) =>
                                 prev.map((x) =>
                                   x.id === it.id
-                                    ? { ...x, unitPrice: Math.max(0, Number(e.target.value) || 0) }
+                                    ? { ...x, unitPrice: Math.max(0, Number(raw) || 0) }
                                     : x
                                 )
                               )
                             }
-                            className="oa-input h-7 px-2 py-0 text-right text-xs tabular-nums"
+                            inputClassName="font-semibold"
                           />
                         </td>
                         <td className="px-2 py-1.5 text-right font-semibold tabular-nums text-slate-900">
-                          {rowSubtotal.toLocaleString('zh-CN', {
+                          ¥{rowSubtotal.toLocaleString('zh-CN', {
                             minimumFractionDigits: rowSubtotal % 1 === 0 ? 0 : 2,
                             maximumFractionDigits: 2,
                           })}
                         </td>
-                        <td className="px-2 py-1.5 text-center">
+                        <td className="py-1.5 pr-2 text-center">
                           <button
                             type="button"
                             onClick={() => setItems((prev) => prev.filter((x) => x.id !== it.id))}
-                            className="text-slate-400 transition hover:text-[#DC2626]"
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 opacity-65 transition hover:bg-rose-50 hover:text-[#DC2626] group-hover/row:opacity-100"
                             title="删除该行"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -1600,6 +1785,14 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
               </div>
             </div>
           </div>
+          <DynamicCustomFieldsSection
+            entity="project"
+            values={customFieldValues}
+            onChange={(next) => {
+              formDirtyRef.current = true;
+              setCustomFieldValues(next);
+            }}
+          />
         </DrawerSection>
       </div>
     </Drawer>

@@ -9,6 +9,7 @@ import {
   INITIAL_SALARY_HONOR_LOGS,
   calcAvgCompetency,
 } from '@/mock/hrSeedData';
+import { stripRouterBase } from '@/config/productLine';
 import { isRemoteApiMode } from '@/services/api/auth.api';
 import { getAuthToken, request } from '@/services/http';
 import {
@@ -60,7 +61,7 @@ function hasValidRemoteAuthToken(): boolean {
 
 function isLoginRoute(): boolean {
   if (typeof window === 'undefined') return false;
-  const pathname = window.location.pathname || '';
+  const pathname = stripRouterBase(window.location.pathname || '');
   return pathname === '/login' || pathname.startsWith('/login/');
 }
 

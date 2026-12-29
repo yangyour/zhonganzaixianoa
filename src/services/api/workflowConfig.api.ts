@@ -1,3 +1,4 @@
+import { isFeatureAllowedByProductLine } from '@/config/productLine';
 import { INITIAL_WORKFLOW_TASKS, WORKFLOW_TEMPLATES } from '@/mock/workflows';
 import { API_MODE, request } from '@/services/http';
 import { listStaffOptions, type StaffOptionItem } from '@/services/api/staffDirectory.api';
@@ -15,7 +16,7 @@ export type WorkflowAssigneeType =
 export type WorkflowTimeoutAction = 'none' | 'remind' | 'auto_escalate';
 
 export interface WorkflowNodeCondition {
-  field: 'amount' | 'marginBelowRedline' | 'urgent';
+  field: 'amount' | 'marginBelowRedline' | 'discountBelowPct' | 'isAbnormal' | 'urgent';
   operator: '>=' | '>' | '<=' | '<' | '==';
   value: number | boolean | string;
 }
@@ -109,6 +110,8 @@ export interface PreviewWorkflowRoutePayload {
   initiatorId: string;
   amount?: number;
   marginBelowRedline?: boolean;
+  discountBelowPct?: number;
+  isAbnormal?: boolean;
   urgent?: boolean;
 }
 
@@ -157,6 +160,17 @@ function defaultNodesForTemplate(tpl: WorkflowTemplate): WorkflowNodeConfig[] {
         slaHours: 12,
       },
       {
+        id: 'n-abnormal',
+        label: '特价/异常合同风控复核',
+        role: '风控总监',
+        type: 'APPROVE',
+        assigneeType: 'ROLE',
+        roleIds: ['ROLE_COMMERCE_MGR'],
+        signMode: 'AND',
+        condition: { field: 'isAbnormal', operator: '==', value: true },
+        slaHours: 12,
+      },
+      {
         id: 'n-director',
         label: '大额合同总监终审',
         role: '管理层',
@@ -179,6 +193,27 @@ function defaultNodesForTemplate(tpl: WorkflowTemplate): WorkflowNodeConfig[] {
         ],
       },
       { id: 'n-end', label: '归档结束', role: '系统归档', type: 'END' },
+    ];
+  }
+
+  if (tpl.code === 'wf_project_loan') {
+    return [
+      { id: 'n-start', label: '开始', role: '系统触发', type: 'START' },
+      { id: 'n-submit', label: '提交借测申请', role: '发起人', type: 'SUBMIT' },
+      { id: 'n-lead', label: '部门主管审批', role: '部门主管', type: 'APPROVE', assigneeType: 'DEPT_LEAD', signMode: 'OR', slaHours: 8 },
+      { id: 'n-presales', label: '售前方案确认', role: '售前经理', type: 'APPROVE', assigneeType: 'ROLE', roleIds: ['ROLE_PRESALES_MGR'], signMode: 'OR', slaHours: 12 },
+      { id: 'n-finance', label: '财务押金核销确认', role: '财务专员', type: 'APPROVE', assigneeType: 'ROLE', roleIds: ['ROLE_FINANCE_STAFF'], signMode: 'OR', slaHours: 12 },
+      { id: 'n-end', label: '准予出库备货', role: '系统归档', type: 'END' },
+    ];
+  }
+
+  if (tpl.code === 'wf_channel_change') {
+    return [
+      { id: 'n-start', label: '开始', role: '系统触发', type: 'START' },
+      { id: 'n-submit', label: '发起渠道变更', role: '发起人', type: 'SUBMIT' },
+      { id: 'n-lead', label: '区域主管审核', role: '部门主管', type: 'APPROVE', assigneeType: 'DEPT_LEAD', signMode: 'OR', slaHours: 8 },
+      { id: 'n-biz', label: '渠道管理部复核', role: '商务经理', type: 'APPROVE', assigneeType: 'ROLE', roleIds: ['ROLE_COMMERCE_MGR'], signMode: 'AND', slaHours: 12 },
+      { id: 'n-end', label: '回写项目渠道', role: '系统归档', type: 'END' },
     ];
   }
 
@@ -374,11 +409,24 @@ function validateNodes(nodes: WorkflowNodeConfig[]) {
 
 export async function listAdminWorkflowTemplates(): Promise<WorkflowTemplateAdminDTO[]> {
   if (API_MODE === 'remote') {
-    const res = await request<WorkflowTemplateAdminDTO[]>(WORKFLOW_CONFIG_ENDPOINTS.templates);
-    const list = Array.isArray(res.data) ? res.data : [];
-    return list.map(normalizeTemplateDTO);
+    try {
+      const res = await request<WorkflowTemplateAdminDTO[]>(WORKFLOW_CONFIG_ENDPOINTS.templates);
+      const list = Array.isArray(res.data) ? res.data : [];
+      const normalized = list.map(normalizeTemplateDTO);
+      const existing = new Set(normalized.map((t) => t.code));
+      const supplemental = listMockWorkflowTemplatesSync().filter(
+        (t) => ['wf_project_loan', 'wf_channel_change'].includes(t.code) && !existing.has(t.code)
+      );
+      return [...normalized, ...supplemental]
+        .filter((t) => !t.featureKey || isFeatureAllowedByProductLine(t.featureKey))
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+    } catch {
+      // fallback to local templates if remote is unreachable
+    }
   }
-  return listMockWorkflowTemplatesSync().sort((a, b) => a.sortOrder - b.sortOrder);
+  return listMockWorkflowTemplatesSync()
+    .filter((t) => !t.featureKey || isFeatureAllowedByProductLine(t.featureKey))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
 export async function createAdminWorkflowTemplate(
@@ -571,6 +619,38 @@ export function evaluateCondition(
       ? { matched: true }
       : { matched: false, reason: target ? '当前未低于毛利红线' : '当前低于毛利红线' };
   }
+  if (cond.field === 'discountBelowPct') {
+    const actual = Number(payload.discountBelowPct ?? 100);
+    const target = Number(cond.value ?? 80);
+    let ok = true;
+    switch (cond.operator) {
+      case '<=':
+        ok = actual <= target;
+        break;
+      case '<':
+        ok = actual < target;
+        break;
+      case '>=':
+        ok = actual >= target;
+        break;
+      case '>':
+        ok = actual > target;
+        break;
+      case '==':
+        ok = actual === target;
+        break;
+    }
+    return ok
+      ? { matched: true }
+      : { matched: false, reason: `综合折扣 ${actual}% 不满足 ${cond.operator} ${target}%` };
+  }
+  if (cond.field === 'isAbnormal') {
+    const actual = Boolean(payload.isAbnormal);
+    const target = cond.value === true || cond.value === 1 || cond.value === 'true' || cond.value === '1';
+    return actual === target
+      ? { matched: true }
+      : { matched: false, reason: target ? '当前非异常合同' : '当前为异常合同' };
+  }
   if (cond.field === 'urgent') {
     const actual = Boolean(payload.urgent);
     const target = cond.value === true || cond.value === 1 || cond.value === 'true' || cond.value === '1';
@@ -643,6 +723,8 @@ export async function previewWorkflowRoute(
         initiatorId: payload.initiatorId,
         amount: payload.amount ?? 0,
         marginBelowRedline: Boolean(payload.marginBelowRedline),
+        discountBelowPct: payload.discountBelowPct ?? 100,
+        isAbnormal: Boolean(payload.isAbnormal),
         urgent: Boolean(payload.urgent),
       }),
     });

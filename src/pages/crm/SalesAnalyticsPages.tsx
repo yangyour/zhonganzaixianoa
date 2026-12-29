@@ -14,8 +14,8 @@ import {
   DonutBreakdown,
   EChart,
   OA_CHART_COLORS,
-  areaFade,
   createRichAxisTooltip,
+  glowLineStyle,
   vGradient,
 } from '@/components/common/EChart';
 import { KpiCard } from '@/components/common/KpiCard';
@@ -37,6 +37,7 @@ import { API_MODE } from '@/services/http';
 import {
   computeStageStagnationAlerts,
   computeUnifiedFunnelStages,
+  getProjectChannelMeta,
   getStageStagnationAlerts,
   getStageWinRate,
   getUnifiedSalesFunnel,
@@ -274,29 +275,35 @@ export const ProjectTargetStepPage: React.FC = () => {
           barMaxWidth: 20,
           barGap: '20%',
           data: targets,
-          itemStyle: { color: '#D4E0F7', borderRadius: [5, 5, 0, 0] },
+          itemStyle: { color: '#DCE6F9', borderRadius: [7, 7, 2, 2] },
           emphasis: { focus: 'series' },
+          blur: { itemStyle: { opacity: 0.25 } },
         },
         {
           name: '实际签约',
           type: 'bar',
           barMaxWidth: 20,
           data: actuals,
-          itemStyle: { color: vGradient('#2356D8', '#5280F5'), borderRadius: [5, 5, 0, 0] },
-          emphasis: { focus: 'series' },
+          itemStyle: { color: vGradient('#2356D8', '#5280F5'), borderRadius: [7, 7, 2, 2] },
+          emphasis: {
+            focus: 'series',
+            itemStyle: { shadowBlur: 14, shadowColor: 'rgba(35,86,216,0.28)' },
+          },
+          blur: { itemStyle: { opacity: 0.25 } },
         },
         {
           name: '活跃加权',
           type: 'line',
+          z: 10,
           smooth: 0.35,
           showSymbol: true,
           symbol: 'circle',
-          symbolSize: 7,
+          symbolSize: 7.5,
           data: weighted,
-          lineStyle: { color: OA_CHART_COLORS.emerald, width: 2.3 },
-          itemStyle: { color: OA_CHART_COLORS.emerald, borderColor: '#FFFFFF', borderWidth: 2 },
-          areaStyle: { color: areaFade('15, 138, 95', 0.14, 0.01) },
-          emphasis: { focus: 'series' },
+          lineStyle: glowLineStyle(OA_CHART_COLORS.emerald, 2.5),
+          itemStyle: { color: OA_CHART_COLORS.emerald, borderColor: '#FFFFFF', borderWidth: 2, shadowBlur: 7, shadowColor: 'rgba(15,138,95,0.45)' },
+          emphasis: { focus: 'series', scale: 1.2 },
+          blur: { lineStyle: { opacity: 0.25 } },
         },
       ],
     };
@@ -349,7 +356,7 @@ export const ProjectTargetStepPage: React.FC = () => {
           tone="brand"
           className="lg:col-span-6"
         >
-          <EChart option={rankOption} height={isMobile ? 228 : isTablet ? 256 : 276} />
+          <EChart option={rankOption} height={isMobile ? 228 : isTablet ? 256 : 276} dotGrid />
         </SurfaceCard>
         <SurfaceCard
           title="七步阶段转化漏斗"
@@ -442,7 +449,8 @@ export const ProjectTargetStepPage: React.FC = () => {
 export const ProjectFeatureItemPage: React.FC = () => {
   const navigate = useNavigate();
   const { isMobile, isTablet } = useViewport();
-  const { visibleProjects, visibleSalesTargets, customers, methodologyConfig } = useOAStore();
+  const { visibleProjects, visibleSalesTargets, customers, methodologyConfig, isFeatureEnabled } = useOAStore();
+  const channelEnabled = isFeatureEnabled('basics.channel');
   const [scope, setScope] = useState<'active' | 'all'>('active');
   const [remoteProjects, setRemoteProjects] = useState<NormalizedProjectRecord[] | null>(null);
 
@@ -585,6 +593,30 @@ export const ProjectFeatureItemPage: React.FC = () => {
     [industryRows]
   );
 
+  const channelBreakdown = useMemo(() => {
+    const map = new Map<string, { name: string; tier: string; count: number; amtWan: number; bizSelf: number; bizSupport: number; bizPass: number }>();
+    scopedProjects.forEach((p) => {
+      const meta = getProjectChannelMeta(p);
+      const key = meta.channelId || '__direct__';
+      const prev = map.get(key) || {
+        name: meta.channelName || '直客（无渠道）',
+        tier: meta.channelLevel || '直客',
+        count: 0,
+        amtWan: 0,
+        bizSelf: 0,
+        bizSupport: 0,
+        bizPass: 0,
+      };
+      prev.count += 1;
+      prev.amtWan = Number((prev.amtWan + safeNum(p.expectedAmount, 0) / 10000).toFixed(1));
+      if (meta.bizMode === '支撑') prev.bizSupport += 1;
+      else if (meta.bizMode === '过单') prev.bizPass += 1;
+      else prev.bizSelf += 1;
+      map.set(key, prev);
+    });
+    return Array.from(map.values()).sort((a, b) => b.amtWan - a.amtWan);
+  }, [scopedProjects]);
+
   return (
     <PageShell>
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
@@ -637,8 +669,8 @@ export const ProjectFeatureItemPage: React.FC = () => {
                 centerValue={scopedProjects.length}
                 centerLabel={scope === 'active' ? '活跃项目' : '全部项目'}
                 unit="个"
-                layout={isMobile || isTablet ? 'stacked' : 'side'}
-                ringSize={isMobile ? 138 : isTablet ? 140 : 164}
+                layout="auto"
+                ringSize={isMobile ? 120 : isTablet ? 126 : 140}
                 className="w-full justify-center"
               />
             </div>
@@ -650,8 +682,8 @@ export const ProjectFeatureItemPage: React.FC = () => {
                 centerValue={scopedProjects.length}
                 centerLabel="商机总数"
                 unit="个"
-                layout={isMobile || isTablet ? 'stacked' : 'side'}
-                ringSize={isMobile ? 138 : isTablet ? 140 : 164}
+                layout="auto"
+                ringSize={isMobile ? 120 : isTablet ? 126 : 140}
                 className="w-full justify-center"
               />
             </div>
@@ -793,6 +825,49 @@ export const ProjectFeatureItemPage: React.FC = () => {
             </table>
           </div>
         </SurfaceCard>
+
+        {channelEnabled && (
+        <SurfaceCard title="渠道伙伴与业务类型分布（自产 / 支撑 / 过单）" icon={<Layers className="h-3.5 w-3.5" />} tone="brand" noPadding>
+          <div className="overflow-x-auto">
+            <table className="oa-table w-full min-w-[640px] text-xs">
+              <thead>
+                <tr>
+                  <th className="px-5 py-2.5">渠道伙伴</th>
+                  <th className="px-3 py-2.5">等级</th>
+                  <th className="px-3 py-2.5 text-right">项目数</th>
+                  <th className="px-3 py-2.5 text-right">自产</th>
+                  <th className="px-3 py-2.5 text-right">支撑</th>
+                  <th className="px-3 py-2.5 text-right">过单</th>
+                  <th className="px-5 py-2.5 text-right">商机金额</th>
+                </tr>
+              </thead>
+              <tbody>
+                {channelBreakdown.map((row) => (
+                  <tr
+                    key={row.name}
+                    onClick={() => navigate(`/application/sales/projectManage?channel=${encodeURIComponent(row.name)}`)}
+                    className="oa-row cursor-pointer"
+                  >
+                    <td className="px-5 py-2.5 font-semibold text-slate-900">{row.name}</td>
+                    <td className="px-3 py-2.5">
+                      <span className="rounded bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
+                        {row.tier}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">{row.count}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">{row.bizSelf}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-[#2356D8]">{row.bizSupport}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{row.bizPass}</td>
+                    <td className="px-5 py-2.5 text-right">
+                      <AmountCell value={row.amtWan} unit="万" decimals={1} tone="brand" />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </SurfaceCard>
+        )}
       </div>
     </PageShell>
   );
@@ -999,32 +1074,42 @@ export const ProductDistributionWarnPage: React.FC = () => {
           type: 'bar',
           barMaxWidth: 20,
           data: getSeries('active'),
-          itemStyle: { color: '#D4E0F7', borderRadius: [5, 5, 0, 0] },
+          itemStyle: { color: '#DCE6F9', borderRadius: [7, 7, 2, 2] },
           emphasis: { focus: 'series' },
+          blur: { itemStyle: { opacity: 0.25 } },
         },
         {
           name: '跟单中',
           type: 'bar',
           barMaxWidth: 20,
           data: getSeries('following'),
-          itemStyle: { color: vGradient('#2356D8', '#5280F5'), borderRadius: [5, 5, 0, 0] },
-          emphasis: { focus: 'series' },
+          itemStyle: { color: vGradient('#2356D8', '#5280F5'), borderRadius: [7, 7, 2, 2] },
+          emphasis: {
+            focus: 'series',
+            itemStyle: { shadowBlur: 12, shadowColor: 'rgba(35,86,216,0.28)' },
+          },
+          blur: { itemStyle: { opacity: 0.25 } },
         },
         {
           name: '已签约',
           type: 'bar',
           barMaxWidth: 20,
           data: getSeries('signed'),
-          itemStyle: { color: vGradient('#0F8A5F', '#2DB887'), borderRadius: [5, 5, 0, 0] },
-          emphasis: { focus: 'series' },
+          itemStyle: { color: vGradient('#0F8A5F', '#2DB887'), borderRadius: [7, 7, 2, 2] },
+          emphasis: {
+            focus: 'series',
+            itemStyle: { shadowBlur: 12, shadowColor: 'rgba(15,138,95,0.28)' },
+          },
+          blur: { itemStyle: { opacity: 0.25 } },
         },
         {
           name: '丢单',
           type: 'bar',
           barMaxWidth: 20,
           data: getSeries('lost'),
-          itemStyle: { color: '#FDA4AF', borderRadius: [5, 5, 0, 0] },
+          itemStyle: { color: vGradient('#FB7185', '#FDA4AF'), borderRadius: [7, 7, 2, 2] },
           emphasis: { focus: 'series' },
+          blur: { itemStyle: { opacity: 0.25 } },
         },
       ],
     };
@@ -1110,7 +1195,7 @@ export const ProductDistributionWarnPage: React.FC = () => {
       <div className="space-y-4 p-4 pt-1 lg:p-6 lg:pt-1">
         <SurfaceCard title="产品系列分布" icon={<Layers className="h-3.5 w-3.5" />} tone="brand" noPadding>
           <div className="border-b border-[#EDF2F7] px-3.5 py-3.5 sm:px-5 sm:py-4">
-            <EChart option={brandDistOption} height={isMobile ? 216 : isTablet ? 236 : 220} />
+            <EChart option={brandDistOption} height={isMobile ? 216 : isTablet ? 236 : 220} dotGrid />
           </div>
 
           {/* 手机端无套盒细分割线 2 列原厂分布格（彻底消灭三层卡片嵌套） */}

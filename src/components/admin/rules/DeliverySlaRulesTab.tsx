@@ -11,11 +11,14 @@ import {
   RotateCcw,
   Save,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   Users,
   X,
 } from 'lucide-react';
+import { IS_DMP } from '@/config/productLine';
 import { SpringSwitch } from '@/components/admin/AdminCraftKit';
+import { DeliveryStageTemplateModal } from '@/components/consign/DeliveryStageTemplateModal';
 import {
   MetricBand,
   MetricTile,
@@ -179,8 +182,9 @@ const PRIORITY_TONE_CLASS: Record<'紧急' | '高优' | '常规', string> = {
 };
 
 export const DeliverySlaRulesTab: React.FC = () => {
-  const { pushToast } = useOAStore();
+  const { user, pushToast } = useOAStore();
   const { staff, loading: staffLoading } = useStaffDirectory(true);
+  const [stageModalOpen, setStageModalOpen] = useState(false);
 
   const [section, setSection] = useState<SectionScope>('all');
   const [checklistTab, setChecklistTab] = useState<'delivery' | 'test'>('delivery');
@@ -453,7 +457,7 @@ export const DeliverySlaRulesTab: React.FC = () => {
           label="线索回收周期"
           value={crmRules.leadRecycleDays}
           unit="天"
-          subLabel={`沉默 ${crmRules.customerSilenceDays}天 · 渠道 ${crmRules.channelInactiveWarnDays}天`}
+          subLabel={IS_DMP ? `沉默 ${crmRules.customerSilenceDays}天 · 渠道 ${crmRules.channelInactiveWarnDays}天` : `沉默客户预警 ${crmRules.customerSilenceDays}天`}
           icon={<Users className="h-3.5 w-3.5" />}
           tone="emerald"
           active={section === 'crm'}
@@ -571,25 +575,35 @@ export const DeliverySlaRulesTab: React.FC = () => {
                   badge={dirtyMap.delivery ? '未保存' : `交付 ${deliveryRequiredCount}/14 · 测试 ${testRequiredCount}/10`}
                   badgeTone={dirtyMap.delivery ? 'amber' : 'brand'}
                   extra={
-                    <button
-                      type="button"
-                      disabled={Boolean(savingKey)}
-                      onClick={() => void handleSaveOne('delivery')}
-                      className={`h-7 px-2.5 text-[11.5px] active:scale-[0.98] ${
-                        savedFlashKey === 'delivery'
-                          ? 'inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 font-semibold text-[#0F8A5F]'
-                          : 'oa-btn-brand disabled:opacity-50'
-                      }`}
-                    >
-                      {savingKey === 'delivery' ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : savedFlashKey === 'delivery' ? (
-                        <Check className="h-3 w-3" />
-                      ) : (
-                        <Save className="h-3 w-3" />
-                      )}
-                      <span>{savedFlashKey === 'delivery' ? '已保存' : '保存交付规则'}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setStageModalOpen(true)}
+                        className="oa-btn-ghost h-7 px-2.5 text-[11.5px] text-[#2356D8]"
+                      >
+                        <SlidersHorizontal className="h-3 w-3" />
+                        <span>配置交付阶段模板</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(savingKey)}
+                        onClick={() => void handleSaveOne('delivery')}
+                        className={`h-7 px-2.5 text-[11.5px] active:scale-[0.98] ${
+                          savedFlashKey === 'delivery'
+                            ? 'inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 font-semibold text-[#0F8A5F]'
+                            : 'oa-btn-brand disabled:opacity-50'
+                        }`}
+                      >
+                        {savingKey === 'delivery' ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : savedFlashKey === 'delivery' ? (
+                          <Check className="h-3 w-3" />
+                        ) : (
+                          <Save className="h-3 w-3" />
+                        )}
+                        <span>{savedFlashKey === 'delivery' ? '已保存' : '保存交付规则'}</span>
+                      </button>
+                    </div>
                   }
                 >
                   <div className="divide-y divide-[#EDF2F7] text-xs">
@@ -1181,10 +1195,10 @@ export const DeliverySlaRulesTab: React.FC = () => {
                 transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               >
                 <SurfaceCard
-                  title="客户 / 线索与渠道规则"
+                  title={IS_DMP ? '客户 / 线索与渠道规则' : '客户与线索规则'}
                   icon={<Users className="h-3.5 w-3.5" />}
                   tone="emerald"
-                  badge={dirtyMap.crm ? '未保存' : `${crmRules.channelRebateRates.length} 级返点政策`}
+                  badge={dirtyMap.crm ? '未保存' : IS_DMP ? `${crmRules.channelRebateRates.length} 级返点政策` : `回收 ${crmRules.leadRecycleDays} 天`}
                   badgeTone={dirtyMap.crm ? 'amber' : 'emerald'}
                   extra={
                     <button
@@ -1204,7 +1218,7 @@ export const DeliverySlaRulesTab: React.FC = () => {
                       ) : (
                         <Save className="h-3 w-3" />
                       )}
-                      <span>{savedFlashKey === 'crm' ? '已保存' : '保存渠道规则'}</span>
+                      <span>{savedFlashKey === 'crm' ? '已保存' : IS_DMP ? '保存渠道规则' : '保存客户规则'}</span>
                     </button>
                   }
                 >
@@ -1257,6 +1271,7 @@ export const DeliverySlaRulesTab: React.FC = () => {
                         </div>
                       </div>
 
+                      {IS_DMP && (
                       <div>
                         <label className="mb-1.5 block font-semibold text-slate-800">
                           渠道未回访预警天数
@@ -1279,9 +1294,11 @@ export const DeliverySlaRulesTab: React.FC = () => {
                           </span>
                         </div>
                       </div>
+                      )}
                     </div>
 
                     {/* 3 级渠道返点与授信配置 */}
+                    {IS_DMP && (
                     <div className="pt-4">
                       <div className="mb-2.5 font-semibold text-slate-800">
                         渠道等级返点、目标额与授信账期
@@ -1378,6 +1395,7 @@ export const DeliverySlaRulesTab: React.FC = () => {
                         </table>
                       </div>
                     </div>
+                    )}
                   </div>
                 </SurfaceCard>
               </motion.div>
@@ -1386,6 +1404,13 @@ export const DeliverySlaRulesTab: React.FC = () => {
         </div>
         )}
       </div>
+
+      <DeliveryStageTemplateModal
+        open={stageModalOpen}
+        onClose={() => setStageModalOpen(false)}
+        operatorName={user?.name || '管理员'}
+        onNotify={(msg, type) => pushToast(msg, type)}
+      />
     </div>
   );
 };

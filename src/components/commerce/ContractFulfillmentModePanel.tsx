@@ -1,4 +1,5 @@
 import React, { useId, useMemo, useState } from 'react';
+import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -12,8 +13,12 @@ import {
   Truck,
   Wrench,
 } from 'lucide-react';
-import { VendorLogo } from '@/components/common/VendorLogo';
 import { SnBarcodeScannerInput } from '@/components/commerce/SnBarcodeScannerInput';
+import {
+  DEFAULT_VENDOR_BRANDS,
+  MoneyInput,
+  VendorSelect,
+} from '@/components/ui/OverlayFormKit';
 import {
   computeWarrantyEndDate,
   createOutboundWithSn,
@@ -34,18 +39,6 @@ import { getTodayStr } from '@/utils/date';
 
 const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 const WARRANTY_YEARS = [1, 2, 3, 5] as const;
-const BRAND_OPTIONS = [
-  '深信服',
-  '华为',
-  'IP-guard',
-  '长亭',
-  '安恒',
-  '天融信',
-  '阿里云',
-  '腾讯云',
-  '华三',
-  '文亭',
-] as const;
 const ALL_MODES: FulfillmentMode[] = [
   'warehouse',
   'direct_ship',
@@ -328,21 +321,19 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
                   <label className="mb-1 block text-[11px] font-medium text-slate-500">
                     关联采购订单
                   </label>
-                  <select
+                  <Select
                     aria-label="关联采购订单"
-                    className="oa-input h-9 text-xs"
-                    value={selectedOrder?.id ?? ''}
-                    onChange={(e) => onSelectOrderId(e.target.value)}
-                  >
-                    <option value="" disabled>
-                      选择待出库采购订单
-                    </option>
-                    {eligibleOrders.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.code} · {o.customer}
-                      </option>
-                    ))}
-                  </select>
+                    showSearch
+                    optionFilterProp="label"
+                    className="w-full"
+                    placeholder="选择待出库采购订单"
+                    value={selectedOrder?.id || undefined}
+                    onChange={(val) => onSelectOrderId(val || '')}
+                    options={eligibleOrders.map((o) => ({
+                      value: o.id,
+                      label: `${o.code} · ${o.customer}`,
+                    }))}
+                  />
                 </div>
               )}
 
@@ -357,30 +348,28 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
 
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                 <div className="sm:col-span-3">
-                  <select
+                  <Select
                     aria-label="维保年限"
+                    className="w-full tabular-nums"
                     value={warrantyYears}
-                    onChange={(e) => setWarrantyYears(Number(e.target.value))}
-                    className="oa-input h-9 text-xs tabular-nums"
-                  >
-                    {WARRANTY_YEARS.map((yr) => (
-                      <option key={yr} value={yr}>
-                        维保 {yr} 年
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(yr) => setWarrantyYears(Number(yr))}
+                    options={WARRANTY_YEARS.map((yr) => ({
+                      value: yr,
+                      label: `维保 ${yr} 年`,
+                    }))}
+                  />
                 </div>
                 <input
                   value={logisticsNo}
                   onChange={(e) => setLogisticsNo(e.target.value)}
                   placeholder="物流单号（选填）"
-                  className="oa-input h-9 font-mono text-xs sm:col-span-4"
+                  className="oa-input h-[34px] py-0 font-mono text-xs sm:col-span-4"
                 />
                 <input
                   value={warehouseRemark}
                   onChange={(e) => setWarehouseRemark(e.target.value)}
                   placeholder="收货人或现场备注"
-                  className="oa-input h-9 text-xs sm:col-span-3"
+                  className="oa-input h-[34px] py-0 text-xs sm:col-span-3"
                 />
                 <button
                   type="button"
@@ -392,7 +381,7 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
                     (API_MODE === 'remote' && eligibleOrders.length > 0 && !selectedOrder)
                   }
                   onClick={handleWarehouseOutbound}
-                  className="oa-btn-brand h-9 justify-center text-xs active:scale-[0.98] sm:col-span-2"
+                  className="oa-btn-brand h-[34px] justify-center text-xs active:scale-[0.98] sm:col-span-2"
                 >
                   {busy ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -412,19 +401,19 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
                   <label className="mb-1 block text-[11px] font-medium text-slate-500">
                     直发采购单
                   </label>
-                  <select
+                  <Select
                     aria-label="直发采购单"
-                    value={selectedOrder?.id || ''}
-                    className="oa-input h-9 text-xs"
-                    onChange={(e) => onSelectOrderId(e.target.value)}
-                  >
-                    <option value="">选择直发采购单</option>
-                    {eligibleOrders.map((order) => (
-                      <option key={order.id} value={order.id}>
-                        {order.code} · {order.customer}
-                      </option>
-                    ))}
-                  </select>
+                    showSearch
+                    optionFilterProp="label"
+                    className="w-full"
+                    placeholder="选择直发采购单"
+                    value={selectedOrder?.id || undefined}
+                    onChange={(val) => onSelectOrderId(val || '')}
+                    options={eligibleOrders.map((order) => ({
+                      value: order.id,
+                      label: `${order.code} · ${order.customer}`,
+                    }))}
+                  />
                 </div>
               )}
 
@@ -433,27 +422,25 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
                   value={vendorDeliveryNo}
                   onChange={(e) => setVendorDeliveryNo(e.target.value)}
                   placeholder="原厂 / 总代送货单号 *"
-                  className="oa-input h-9 font-mono text-xs sm:col-span-5"
+                  className="oa-input h-[34px] py-0 font-mono text-xs sm:col-span-5"
                 />
                 <div className="sm:col-span-3">
-                  <select
+                  <Select
                     aria-label="原厂维保年限"
+                    className="w-full tabular-nums"
                     value={directWarrantyYears}
-                    onChange={(e) => setDirectWarrantyYears(Number(e.target.value))}
-                    className="oa-input h-9 text-xs tabular-nums"
-                  >
-                    {WARRANTY_YEARS.map((yr) => (
-                      <option key={yr} value={yr}>
-                        原厂维保 {yr} 年
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(yr) => setDirectWarrantyYears(Number(yr))}
+                    options={WARRANTY_YEARS.map((yr) => ({
+                      value: yr,
+                      label: `原厂维保 ${yr} 年`,
+                    }))}
+                  />
                 </div>
                 <input
                   value={directRemark}
                   onChange={(e) => setDirectRemark(e.target.value)}
                   placeholder="签收人 / 签收备注"
-                  className="oa-input h-9 text-xs sm:col-span-4"
+                  className="oa-input h-[34px] py-0 text-xs sm:col-span-4"
                 />
               </div>
 
@@ -493,79 +480,74 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
           {mode === 'software_license' && (
             <div className="space-y-3">
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-                <div className="flex items-center gap-2 sm:col-span-4">
-                  <VendorLogo brand={licBrand} size="sm" variant="tile" />
-                  <select
-                    aria-label="软件品牌"
+                <div className="sm:col-span-4">
+                  <VendorSelect
+                    ariaLabel="软件品牌"
                     value={licBrand}
-                    onChange={(e) => setLicBrand(e.target.value)}
-                    className="oa-input h-9 flex-1 text-xs"
-                  >
-                    {Array.from(new Set([licBrand, ...BRAND_OPTIONS].filter(Boolean))).map((b) => (
-                      <option key={b} value={b}>
-                        {b}
-                      </option>
-                    ))}
-                  </select>
+                    brands={DEFAULT_VENDOR_BRANDS}
+                    onChange={setLicBrand}
+                  />
                 </div>
                 <input
                   value={licProduct}
                   onChange={(e) => setLicProduct(e.target.value)}
                   placeholder="软件或订阅产品名称 *"
-                  className="oa-input h-9 text-xs sm:col-span-8"
+                  className="oa-input h-[34px] py-0 text-xs sm:col-span-8"
                 />
                 <input
                   value={licenseKey}
                   onChange={(e) => setLicenseKey(e.target.value)}
                   placeholder="授权码 / License Key *"
-                  className="oa-input h-9 font-mono text-xs sm:col-span-5"
+                  className="oa-input h-[34px] py-0 font-mono text-xs sm:col-span-5"
                 />
                 <input
                   value={dongleNo}
                   onChange={(e) => setDongleNo(e.target.value)}
                   placeholder="加密狗号（选填）"
-                  className="oa-input h-9 font-mono text-xs sm:col-span-3"
-                />
-                <input
-                  type="number"
-                  min={1}
-                  value={seatCount}
-                  onChange={(e) => setSeatCount(e.target.value)}
-                  placeholder="终端点数"
-                  className="oa-input h-9 text-right text-xs tabular-nums sm:col-span-2"
+                  className="oa-input h-[34px] py-0 font-mono text-xs sm:col-span-3"
                 />
                 <div className="sm:col-span-2">
-                  <select
+                  <MoneyInput
+                    ariaLabel="终端点数"
+                    prefix=""
+                    suffix="点"
+                    step="1"
+                    min={1}
+                    value={seatCount}
+                    onChange={setSeatCount}
+                    placeholder="点数"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <Select
                     aria-label="服务年限"
+                    className="w-full tabular-nums"
                     value={licYears}
-                    onChange={(e) => setLicYears(Number(e.target.value))}
-                    className="oa-input h-9 text-xs tabular-nums"
-                  >
-                    {WARRANTY_YEARS.map((yr) => (
-                      <option key={yr} value={yr}>
-                        {yr} 年期
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(yr) => setLicYears(Number(yr))}
+                    options={WARRANTY_YEARS.map((yr) => ({
+                      value: yr,
+                      label: `${yr} 年期`,
+                    }))}
+                  />
                 </div>
                 <input
                   type="date"
                   aria-label="授权生效日期"
                   value={serviceStart}
                   onChange={(e) => setServiceStart(e.target.value)}
-                  className="oa-input h-9 text-xs tabular-nums sm:col-span-4"
+                  className="oa-input h-[34px] py-0 text-xs tabular-nums sm:col-span-4"
                 />
                 <input
                   value={licRemark}
                   onChange={(e) => setLicRemark(e.target.value)}
                   placeholder="激活账号、交付邮箱或备注"
-                  className="oa-input h-9 text-xs sm:col-span-5"
+                  className="oa-input h-[34px] py-0 text-xs sm:col-span-5"
                 />
                 <button
                   type="button"
                   disabled={!approved || busy || !licenseKey.trim()}
                   onClick={handleDeliverLicense}
-                  className="oa-btn-brand h-9 justify-center text-xs active:scale-[0.98] sm:col-span-3"
+                  className="oa-btn-brand h-[34px] justify-center text-xs active:scale-[0.98] sm:col-span-3"
                 >
                   {busy ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

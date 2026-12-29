@@ -843,20 +843,32 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
         xAxis: {
           type: 'category',
           data: [year - 2, year - 1, year].map(y => y + '年'),
+          axisLine: { show: false },
+          axisTick: { show: false },
+          axisLabel: { color: OA_CHART_COLORS.ink, fontSize: isMobile ? 10.5 : 11.5, fontWeight: 600 },
         },
         yAxis: {
           type: 'value',
           splitNumber: 3,
           axisLabel: {
             fontSize: isMobile ? 10 : 11,
+            color: OA_CHART_COLORS.muted,
             formatter: (v: number) => (canUnmaskAmount ? `${v}` : '***'),
           },
+          splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
         },
         series: [
           {
             name: '年度产值',
             type: 'bar',
             barMaxWidth: isMobile ? 30 : 38,
+            showBackground: true,
+            backgroundStyle: { color: '#F1F5F9', borderRadius: [6, 6, 0, 0] },
+            emphasis: {
+              focus: 'self',
+              itemStyle: { shadowBlur: 12, shadowColor: 'rgba(35,86,216,0.28)' },
+            },
+            blur: { itemStyle: { opacity: 0.35 } },
             data: outputs.map((val, idx) => ({
               value: val,
               itemStyle: {
@@ -1952,7 +1964,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                               {yoy === null ? '暂无同比' : `同比 ${yoy >= 0 ? '+' : ''}${yoy}%`}
                             </span>
                           </div>
-                          <EChart option={revenueChartOption} height={isMobile ? 168 : 156} />
+                          <EChart option={revenueChartOption} height={isMobile ? 168 : 156} dotGrid />
                         </div>
                       )}
                     </div>
@@ -3832,6 +3844,15 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                     <Copy className="h-3 w-3" />
                     一键复制发送文案
                   </button>
+                  <a
+                    href={spaceLatestGrant.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="oa-btn-ghost h-7 px-2.5 text-[11px] text-[#2356D8]"
+                  >
+                    <span>预览空间</span>
+                    <ArrowUpRight className="h-3 w-3" />
+                  </a>
                 </div>
               </div>
             </div>
@@ -3845,7 +3866,11 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               </span>
             </div>
             {spaceLoading ? (
-              <div className="py-6 text-center text-slate-400">加载中...</div>
+              <div className="space-y-2 rounded-xl border border-[#E2E8F0] p-3" aria-busy="true">
+                {[1, 2].map((i) => (
+                  <span key={i} className="oa-skeleton block h-9 w-full rounded-lg" />
+                ))}
+              </div>
             ) : spaceGrants.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#DCE3EE] py-6 text-center text-slate-400">
                 暂未签发客户服务空间访问码

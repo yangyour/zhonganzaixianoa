@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Popconfirm } from 'antd';
 import {
   AlertCircle,
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   Building2,
   Check,
@@ -20,6 +22,13 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { IS_DMP } from '@/config/productLine';
+import {
+  createDictionaryItem,
+  deleteDictionaryItem,
+  listDictionaries,
+  type DictEntryItem,
+} from '@/services/api/adminSystem.api';
 import { SpringSwitch } from '@/components/admin/AdminCraftKit';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { StatusBadge } from '@/components/common/StatusBadge';
@@ -90,11 +99,16 @@ function createBlankTemplateDraft(): UpsertContractTemplatePayload {
 
 export const ContractCommerceRulesTab: React.FC = () => {
   const { pushToast } = useOAStore();
+  const navigate = useNavigate();
 
   const [templates, setTemplates] = useState<ContractTemplateItem[]>([]);
   const [commerceRule, setCommerceRule] = useState<CommerceRuleSet>(DEFAULT_COMMERCE_RULE_SET);
   const [savedCommerceSnapshot, setSavedCommerceSnapshot] =
     useState<CommerceRuleSet>(DEFAULT_COMMERCE_RULE_SET);
+  const [rejectReasons, setRejectReasons] = useState<DictEntryItem[]>([]);
+  const [newRejectReason, setNewRejectReason] = useState('');
+  const [newAbnormalType, setNewAbnormalType] = useState('');
+  const [rejectBusy, setRejectBusy] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [savingCommerce, setSavingCommerce] = useState(false);
@@ -118,19 +132,56 @@ export const ContractCommerceRulesTab: React.FC = () => {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [tplList, ruleData] = await Promise.all([
+      const [tplList, ruleData, dicts] = await Promise.all([
         listContractTemplates(),
         getRuleSet<CommerceRuleSet>('commerce', DEFAULT_COMMERCE_RULE_SET),
+        listDictionaries({ keyword: 'com_reject_reason' }).catch(() => []),
       ]);
       setTemplates(tplList);
       setCommerceRule(ruleData);
       setSavedCommerceSnapshot(ruleData);
+      const rejectDict = dicts.find((d) => d.code === 'com_reject_reason');
+      if (rejectDict) setRejectReasons(rejectDict.entries);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '加载合同与财务规则失败', 'error');
     } finally {
       setLoading(false);
     }
   }, [pushToast]);
+
+  const handleAddRejectReason = async () => {
+    const label = newRejectReason.trim();
+    if (!label || rejectBusy) return;
+    setRejectBusy(true);
+    try {
+      const updated = await createDictionaryItem('com_reject_reason', {
+        code: label,
+        label,
+        sort: rejectReasons.length + 1,
+      });
+      setRejectReasons(updated.entries);
+      setNewRejectReason('');
+      pushToast(`已新增合同驳回细项「${label}」`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '添加失败', 'error');
+    } finally {
+      setRejectBusy(false);
+    }
+  };
+
+  const handleRemoveRejectReason = async (item: DictEntryItem) => {
+    if (rejectBusy || rejectReasons.length <= 1) return;
+    setRejectBusy(true);
+    try {
+      const updated = await deleteDictionaryItem('com_reject_reason', item.id);
+      setRejectReasons(updated.entries);
+      pushToast(`已移除驳回细项「${item.label}」`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '移除失败', 'error');
+    } finally {
+      setRejectBusy(false);
+    }
+  };
 
   useEffect(() => {
     void loadAll();
@@ -730,6 +781,14 @@ export const ContractCommerceRulesTab: React.FC = () => {
             <>
               <button
                 type="button"
+                onClick={() => navigate('/admin/system/workflow-studio?code=wf_sales_contract')}
+                className="oa-btn-ghost h-8 px-2.5 text-xs text-[#2356D8]"
+              >
+                配置合同审批流
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
                 disabled={!isCommerceDirty || savingCommerce}
                 onClick={() => setCommerceRule(savedCommerceSnapshot)}
                 className="oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98] disabled:opacity-45"
@@ -989,6 +1048,148 @@ export const ContractCommerceRulesTab: React.FC = () => {
                     type="button"
                     onClick={handleAddWarrantyYear}
                     className="inline-flex h-7 items-center gap-0.5 rounded-md border border-[#D8E1EE] bg-white px-2 text-xs font-medium text-slate-600 transition hover:border-[#2356D8] hover:text-[#2356D8]"
+                  >
+                    <Plus className="h-3 w-3" />
+                    添加
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* 综合折扣预警与异常合同类型 */}
+            <div className="grid grid-cols-1 gap-2 py-3.5 sm:grid-cols-[136px_1fr] sm:items-start sm:gap-4">
+              <div className="pt-1.5 text-xs font-medium text-slate-600">异常合同与折扣线</div>
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-slate-600">综合折扣低于</span>
+                  <div className="relative inline-flex items-center">
+                    <input
+                      type="number"
+                      min={10}
+                      max={100}
+                      value={commerceRule.discountAlertThresholdPct ?? 75}
+                      onChange={(e) =>
+                        setCommerceRule((prev) => ({
+                          ...prev,
+                          discountAlertThresholdPct: Math.max(10, Math.min(100, Number(e.target.value) || 75)),
+                        }))
+                      }
+                      className="oa-input h-8 w-20 py-0 pl-2.5 pr-6 text-right text-xs font-semibold tabular-nums"
+                    />
+                    <span className="pointer-events-none absolute right-2 text-[11px] font-medium text-slate-400">
+                      %
+                    </span>
+                  </div>
+                  <span className="text-slate-500">自动标记特价异常审批</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(commerceRule.abnormalContractTypes || DEFAULT_COMMERCE_RULE_SET.abnormalContractTypes || [])
+                    .filter((t) => IS_DMP || !t.includes('渠道'))
+                    .map((abType) => (
+                      <span
+                        key={abType}
+                        className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[#DCE4F0] bg-[#FAFBFD] px-2.5 text-xs font-medium text-slate-700 transition hover:border-[#BFD5FE] hover:bg-[#F5F8FF]"
+                      >
+                        <span>{abType}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCommerceRule((prev) => ({
+                              ...prev,
+                              abnormalContractTypes: (
+                                prev.abnormalContractTypes || DEFAULT_COMMERCE_RULE_SET.abnormalContractTypes || []
+                              ).filter((x) => x !== abType),
+                            }))
+                          }
+                          className="rounded text-slate-400 transition hover:text-rose-600"
+                          aria-label={`移除 ${abType}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  <div className="inline-flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={newAbnormalType}
+                      onChange={(e) => setNewAbnormalType(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && newAbnormalType.trim()) {
+                          e.preventDefault();
+                          const next = newAbnormalType.trim();
+                          setCommerceRule((prev) => {
+                            const list = prev.abnormalContractTypes || DEFAULT_COMMERCE_RULE_SET.abnormalContractTypes || [];
+                            return list.includes(next) ? prev : { ...prev, abnormalContractTypes: [...list, next] };
+                          });
+                          setNewAbnormalType('');
+                        }
+                      }}
+                      placeholder="新增异常类型"
+                      className="h-7 w-28 rounded-lg border border-dashed border-[#CBD5E1] bg-white px-2.5 text-xs text-slate-800 outline-none transition placeholder:text-slate-400 focus:w-36 focus:border-[#2356D8] focus:ring-2 focus:ring-[#2356D8]/12"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = newAbnormalType.trim();
+                        if (!next) return;
+                        setCommerceRule((prev) => {
+                          const list = prev.abnormalContractTypes || DEFAULT_COMMERCE_RULE_SET.abnormalContractTypes || [];
+                          return list.includes(next) ? prev : { ...prev, abnormalContractTypes: [...list, next] };
+                        });
+                        setNewAbnormalType('');
+                      }}
+                      className="oa-btn-ghost h-7 px-2 text-xs active:scale-[0.98]"
+                    >
+                      <Plus className="h-3 w-3" />
+                      添加
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 合同审批驳回原因字典 */}
+            <div className="grid grid-cols-1 gap-2 py-3.5 sm:grid-cols-[136px_1fr] sm:items-start sm:gap-4">
+              <div className="pt-1.5 text-xs font-medium text-slate-600">审批驳回细项</div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {rejectReasons
+                  .filter((r) => IS_DMP || !r.label.includes('渠道'))
+                  .map((item) => (
+                    <span
+                      key={item.id}
+                      className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[#DCE4F0] bg-[#FAFBFD] px-2.5 text-xs font-medium text-slate-700 transition hover:border-[#BFD5FE] hover:bg-[#F5F8FF]"
+                    >
+                      <span>{item.label}</span>
+                      <button
+                        type="button"
+                        disabled={rejectBusy || rejectReasons.length <= 1}
+                        onClick={() => void handleRemoveRejectReason(item)}
+                        className="rounded text-slate-400 transition hover:text-rose-600 disabled:opacity-30"
+                        aria-label={`移除 ${item.label}`}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                <div className="inline-flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={newRejectReason}
+                    onChange={(e) => setNewRejectReason(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleAddRejectReason();
+                      }
+                    }}
+                    placeholder="新增驳回细项"
+                    className="h-7 w-28 rounded-lg border border-dashed border-[#CBD5E1] bg-white px-2.5 text-xs text-slate-800 outline-none transition placeholder:text-slate-400 focus:w-36 focus:border-[#2356D8] focus:ring-2 focus:ring-[#2356D8]/12"
+                  />
+                  <button
+                    type="button"
+                    disabled={rejectBusy || !newRejectReason.trim()}
+                    onClick={() => void handleAddRejectReason()}
+                    className="oa-btn-ghost h-7 px-2 text-xs active:scale-[0.98] disabled:opacity-45"
                   >
                     <Plus className="h-3 w-3" />
                     添加

@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Award, Building2, Flame, Loader2, Lock, Plus, Settings2, Ticket } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { AlertTriangle, Award, Building2, Flame, Lock, Plus, Settings2, Ticket } from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
-import { ProgressBar, SegmentedTabs } from '@/components/ui/StripeKit';
+import { EmptyState, ProgressBar, SegmentedTabs } from '@/components/ui/StripeKit';
 import {
   VENDOR_CODE_MAP,
   createVendorRebateVoucher,
@@ -36,7 +37,7 @@ const BRAND_CHOICES = Object.keys(VENDOR_CODE_MAP);
 const VOUCHER_STATUS_LABEL: Record<VendorRebateVoucher['status'], string> = {
   available: '生效中',
   exhausted: '已用完',
-  expired: '已过保',
+  expired: '已到期',
 };
 
 export const VendorRebateAndCreditDrawer: React.FC<VendorRebateAndCreditDrawerProps> = ({
@@ -210,8 +211,10 @@ export const VendorRebateAndCreditDrawer: React.FC<VendorRebateAndCreditDrawerPr
         </div>
 
         {loading && overview.length === 0 && (
-          <div className="flex items-center justify-center gap-2 py-12 text-slate-400">
-            <Loader2 className="h-4 w-4 animate-spin text-[#2356D8]" />正在加载原厂返点与授信数据...
+          <div className="space-y-3 rounded-xl border border-[#E2E8F0] bg-white p-4" aria-busy="true">
+            {[1, 2, 3, 4].map((i) => (
+              <span key={i} className="oa-skeleton block h-14 w-full rounded-lg" />
+            ))}
           </div>
         )}
 
@@ -236,26 +239,55 @@ export const VendorRebateAndCreditDrawer: React.FC<VendorRebateAndCreditDrawerPr
               </div>
             }
           >
-            {editingBrand && (
-              <div className="mb-3 rounded-lg border border-[#C7D8FE] bg-[#F8FAFF] p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-800">配置 {editingBrand} 返点阶梯（{period}）</span>
-                  <button type="button" onClick={() => setEditingBrand(null)} className="text-[11px] text-slate-400 hover:text-slate-600">取消</button>
-                </div>
-                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
-                  <input value={tierForm.t1Wan} onChange={(e) => setTierForm({ ...tierForm, t1Wan: e.target.value })} type="number" min={1} placeholder="一档门槛(万)" className="oa-input h-8 text-xs tabular-nums" />
-                  <input value={tierForm.t1Pct} onChange={(e) => setTierForm({ ...tierForm, t1Pct: e.target.value })} type="number" step="0.5" min={0} placeholder="一档比例(%)" className="oa-input h-8 text-xs tabular-nums" />
-                  <input value={tierForm.t2Wan} onChange={(e) => setTierForm({ ...tierForm, t2Wan: e.target.value })} type="number" min={1} placeholder="二档门槛(万)" className="oa-input h-8 text-xs tabular-nums" />
-                  <input value={tierForm.t2Pct} onChange={(e) => setTierForm({ ...tierForm, t2Pct: e.target.value })} type="number" step="0.5" min={0} placeholder="二档比例(%)" className="oa-input h-8 text-xs tabular-nums" />
-                  <input value={tierForm.bonus} onChange={(e) => setTierForm({ ...tierForm, bonus: e.target.value })} type="number" step="0.5" min={0} placeholder="新品加点(%)" className="oa-input h-8 text-xs tabular-nums" />
-                </div>
-                <div className="mt-2 flex justify-end">
-                  <button type="button" disabled={savingPolicy} onClick={() => void handleSavePolicy()} className="oa-btn-brand h-7 px-3 text-xs">
-                    {savingPolicy ? '保存中...' : '保存阶梯策略'}
-                  </button>
-                </div>
-              </div>
-            )}
+            <AnimatePresence initial={false}>
+              {editingBrand && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  className="overflow-hidden"
+                >
+                  <div className="mb-3 rounded-xl border border-[#C7D8FE] bg-[#F8FAFF] p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 font-semibold text-slate-800">
+                        <VendorLogo brand={editingBrand} size="xs" variant="pill" />
+                        <span>返点阶梯配置（{period === '2026-Annual' ? '2026 全年' : '2026 Q4'}）</span>
+                      </span>
+                      <button type="button" onClick={() => setEditingBrand(null)} className="text-[11px] font-medium text-slate-400 hover:text-slate-700">收起</button>
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                      <div>
+                        <label className="mb-1 block text-[10.5px] font-medium text-slate-500">一档门槛 (万)</label>
+                        <input value={tierForm.t1Wan} onChange={(e) => setTierForm({ ...tierForm, t1Wan: e.target.value })} type="number" min={1} placeholder="500" className="oa-input h-8 text-xs tabular-nums" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10.5px] font-medium text-slate-500">一档比例 (%)</label>
+                        <input value={tierForm.t1Pct} onChange={(e) => setTierForm({ ...tierForm, t1Pct: e.target.value })} type="number" step="0.5" min={0} placeholder="5" className="oa-input h-8 text-xs tabular-nums" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10.5px] font-medium text-slate-500">二档门槛 (万)</label>
+                        <input value={tierForm.t2Wan} onChange={(e) => setTierForm({ ...tierForm, t2Wan: e.target.value })} type="number" min={1} placeholder="800" className="oa-input h-8 text-xs tabular-nums" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10.5px] font-medium text-slate-500">二档比例 (%)</label>
+                        <input value={tierForm.t2Pct} onChange={(e) => setTierForm({ ...tierForm, t2Pct: e.target.value })} type="number" step="0.5" min={0} placeholder="8" className="oa-input h-8 text-xs tabular-nums" />
+                      </div>
+                      <div className="col-span-2 sm:col-span-1">
+                        <label className="mb-1 block text-[10.5px] font-medium text-slate-500">战略加点 (%)</label>
+                        <input value={tierForm.bonus} onChange={(e) => setTierForm({ ...tierForm, bonus: e.target.value })} type="number" step="0.5" min={0} placeholder="1" className="oa-input h-8 text-xs tabular-nums" />
+                      </div>
+                    </div>
+                    <div className="mt-2.5 flex justify-end gap-2">
+                      <button type="button" onClick={() => setEditingBrand(null)} className="oa-btn-ghost h-7 px-2.5 text-xs">取消</button>
+                      <button type="button" disabled={savingPolicy} onClick={() => void handleSavePolicy()} className="oa-btn-brand h-7 px-3 text-xs">
+                        {savingPolicy ? '保存中...' : '保存阶梯策略'}
+                      </button>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             <div className="divide-y divide-[#EDF2F7]">
               {sortedOverview.map((item) => {
@@ -320,30 +352,58 @@ export const VendorRebateAndCreditDrawer: React.FC<VendorRebateAndCreditDrawerPr
               ) : null
             }
           >
-            {voucherFormOpen && canUnmaskAmount && (
-              <div className="mb-3 rounded-lg border border-[#C7D8FE] bg-[#F8FAFF] p-3">
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <select value={vForm.brand} onChange={(e) => setVForm({ ...vForm, brand: e.target.value })} className="oa-input h-8 text-xs">
-                    {BRAND_CHOICES.map((b) => <option key={b} value={b}>{b}</option>)}
-                  </select>
-                  <input value={vForm.no} onChange={(e) => setVForm({ ...vForm, no: e.target.value })} placeholder="原厂返点单号" className="oa-input h-8 font-mono text-xs" />
-                  <input value={vForm.amount} onChange={(e) => setVForm({ ...vForm, amount: e.target.value })} type="number" min={1} placeholder="核发金额（元）" className="oa-input h-8 text-xs tabular-nums" />
-                  <input value={vForm.period} onChange={(e) => setVForm({ ...vForm, period: e.target.value })} placeholder="周期（如 2026-Q4）" className="oa-input h-8 text-xs" />
-                  <input value={vForm.expire} onChange={(e) => setVForm({ ...vForm, expire: e.target.value })} type="date" className="oa-input h-8 text-xs tabular-nums" />
-                  <input value={vForm.remark} onChange={(e) => setVForm({ ...vForm, remark: e.target.value })} placeholder="备注说明" className="oa-input h-8 text-xs" />
-                </div>
-                <div className="mt-2 flex justify-end gap-2">
-                  <button type="button" onClick={() => setVoucherFormOpen(false)} className="oa-btn-ghost h-7 px-2.5 text-xs">取消</button>
-                  <button type="button" disabled={submittingVoucher} onClick={() => void handleCreateVoucher()} className="oa-btn-brand h-7 px-3 text-xs">
-                    {submittingVoucher ? '提交中...' : '确认入池'}
-                  </button>
-                </div>
-              </div>
-            )}
+            <AnimatePresence initial={false}>
+              {voucherFormOpen && canUnmaskAmount && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  className="overflow-hidden"
+                >
+                  <div className="mb-3 rounded-xl border border-[#C7D8FE] bg-[#F8FAFF] p-3.5">
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <div>
+                        <label className="mb-1 block text-[10.5px] font-medium text-slate-500">原厂品牌</label>
+                        <select value={vForm.brand} onChange={(e) => setVForm({ ...vForm, brand: e.target.value })} className="oa-input h-8 text-xs">
+                          {BRAND_CHOICES.map((b) => <option key={b} value={b}>{b}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10.5px] font-medium text-slate-500">原厂返点单号</label>
+                        <input value={vForm.no} onChange={(e) => setVForm({ ...vForm, no: e.target.value })} placeholder="原厂返点单号" className="oa-input h-8 font-mono text-xs" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10.5px] font-medium text-slate-500">核发金额（元）</label>
+                        <input value={vForm.amount} onChange={(e) => setVForm({ ...vForm, amount: e.target.value })} type="number" min={1} placeholder="核发金额（元）" className="oa-input h-8 text-xs tabular-nums" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10.5px] font-medium text-slate-500">归属周期</label>
+                        <input value={vForm.period} onChange={(e) => setVForm({ ...vForm, period: e.target.value })} placeholder="如 2026-Q4" className="oa-input h-8 text-xs" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10.5px] font-medium text-slate-500">有效期至</label>
+                        <input value={vForm.expire} onChange={(e) => setVForm({ ...vForm, expire: e.target.value })} type="date" className="oa-input h-8 text-xs tabular-nums" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10.5px] font-medium text-slate-500">备注说明</label>
+                        <input value={vForm.remark} onChange={(e) => setVForm({ ...vForm, remark: e.target.value })} placeholder="选填" className="oa-input h-8 text-xs" />
+                      </div>
+                    </div>
+                    <div className="mt-2.5 flex justify-end gap-2">
+                      <button type="button" onClick={() => setVoucherFormOpen(false)} className="oa-btn-ghost h-7 px-2.5 text-xs">取消</button>
+                      <button type="button" disabled={submittingVoucher} onClick={() => void handleCreateVoucher()} className="oa-btn-brand h-7 px-3 text-xs">
+                        {submittingVoucher ? '提交中...' : '确认入池'}
+                      </button>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             <div className="divide-y divide-[#EDF2F7]">
               {vouchers.length === 0 ? (
-                <div className="py-8 text-center text-slate-400">暂无已登记的原厂返点券</div>
+                <EmptyState icon={<Ticket className="h-5 w-5 text-[#0F8A5F]" />} title="暂无已登记的原厂返点券" />
               ) : (
                 vouchers.map((v) => (
                   <div key={v.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">

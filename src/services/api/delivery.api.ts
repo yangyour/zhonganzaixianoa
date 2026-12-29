@@ -94,6 +94,8 @@ export const DELIVERY_API_ENDPOINTS = {
   workflowInstances: '/workflows/instances',
   publicRules: '/rules/public/delivery',
   analytics: '/delivery/analytics',
+  portalOverview: '/delivery/portal-overview',
+  stageTemplates: '/delivery/stage-templates',
 } as const;
 
 export type PmpRiskLevel = PmpRiskLog['level'] | '阻塞风险';
@@ -471,7 +473,11 @@ export interface SubmitCustomerReviewResult {
 }
 
 export type AnalyticsTimeRange = '6m' | 'quarter' | '12m';
-export type AnalyticsServiceScope = '全部' | '我司服务' | '原厂服务' | '第三方服务';
+export type AnalyticsServiceScope =
+  | '全部'
+  | DistributorServiceType
+  | '我司服务'
+  | '第三方服务';
 
 export interface DeliveryServiceAnalyticsParams {
   range?: AnalyticsTimeRange;
@@ -1683,8 +1689,12 @@ const BASE_12M_SERIES = {
 
 const SERVICE_SCOPE_RATIO: Record<AnalyticsServiceScope, number> = {
   全部: 1,
+  总代服务: 0.44,
+  服务中心: 0.2,
+  渠道服务: 0.17,
+  原厂服务: 0.11,
+  无服务: 0.08,
   我司服务: 0.62,
-  原厂服务: 0.24,
   第三方服务: 0.14,
 };
 
@@ -2088,4 +2098,377 @@ export async function updateDeliveryManDays(
     overrunWarning: budgetManDays > 0 && actualManDays > budgetManDays,
     source: 'mock',
   };
+}
+
+/* ============================================================================
+ * D09 · 总代交付门户分析与可配置交付阶段模板（mock | remote 双模）
+ * ========================================================================== */
+
+export const DISTRIBUTOR_SERVICE_TYPES = [
+  '总代服务',
+  '服务中心',
+  '渠道服务',
+  '原厂服务',
+  '无服务',
+] as const;
+export type DistributorServiceType = (typeof DISTRIBUTOR_SERVICE_TYPES)[number];
+
+export interface DeliveryPortalServiceTypeItem {
+  name: DistributorServiceType;
+  count: number;
+  pct: number;
+  color: string;
+}
+
+export interface DeliveryPortalOverdueBucket {
+  bucket: '正常' | '超期3天' | '超期7天' | '超期15天' | '超期30天+';
+  count: number;
+  color: string;
+  severity: 'normal' | 'warn' | 'high' | 'critical';
+}
+
+export interface DeliveryPortalEngineerRank {
+  name: string;
+  totalCount: number;
+  completedCount: number;
+  onTimeRate: number;
+  manDays: number;
+}
+
+export interface DeliveryPortalDetailRow {
+  id: string;
+  code: string;
+  projectName: string;
+  customer: string;
+  channelName: string;
+  region: string;
+  brand: string;
+  serviceType: DistributorServiceType;
+  stage: string;
+  engineer: string;
+  manDays: number;
+  dueDate: string;
+  overdueDays: number;
+  escalatedToVendor: boolean;
+}
+
+export interface DeliveryPortalOverview {
+  byServiceType: DeliveryPortalServiceTypeItem[];
+  unfinishedDistributorCount: number;
+  distributorTotalCount: number;
+  byStage: { stage: string; count: number }[];
+  byProjectCategory: { name: string; count: number }[];
+  escalatedVendorCount: number;
+  escalatedVendorPct: number;
+  byProductLine: { brand: string; count: number; unfinishedCount: number }[];
+  overdueRiskBuckets: DeliveryPortalOverdueBucket[];
+  top5Engineers: DeliveryPortalEngineerRank[];
+  detailSummaryRows: DeliveryPortalDetailRow[];
+  regions: string[];
+  owners: string[];
+  source: DataSourceMode;
+}
+
+export interface DeliveryStageDef {
+  code: string;
+  label: string;
+  checks: string[];
+}
+
+export interface DeliveryStageTemplate {
+  id: string;
+  serviceType: DistributorServiceType;
+  stages: DeliveryStageDef[];
+  updatedBy: string;
+  updatedAt: string;
+}
+
+const STAGE_TEMPLATES_STORAGE_KEY = 'zhonganoa_delivery_stage_templates_v1';
+
+const DEFAULT_DELIVERY_STAGE_TEMPLATES: DeliveryStageTemplate[] = [
+  {
+    id: 'dst:distributor',
+    serviceType: '总代服务',
+    stages: [
+      { code: '启动', label: '项目启动', checks: ['启动会召开', '干系人通知与建群', '现网拓扑核对'] },
+      { code: '规划', label: '方案规划', checks: ['实施方案评审', '设备到货与 SN 核验'] },
+      { code: '执行', label: '实施割接', checks: ['机房上架加电', '安全基线配置', '核心业务割接验证'] },
+      { code: '收尾', label: '培训收尾', checks: ['客户操作培训', '竣工报告与资产清册提交'] },
+      { code: '复核', label: '质量复核', checks: ['内部技术复核', '400 维保通道移交'] },
+      { code: '评价', label: '客户评价', checks: ['五维满意度回访'] },
+      { code: '完成', label: '终验闭环', checks: ['客户终验单签署归档'] },
+    ],
+    updatedBy: '赵建国',
+    updatedAt: '2026-12-20 14:30',
+  },
+  {
+    id: 'dst:service_center',
+    serviceType: '服务中心',
+    stages: [
+      { code: '启动', label: '派单受理', checks: ['区域服务中心接单确认', '工程师排期'] },
+      { code: '执行', label: '现场实施', checks: ['到货开箱核验', '基础安装调试', '功能连通验证'] },
+      { code: '收尾', label: '报告提交', checks: ['实施记录与现场照片归档'] },
+      { code: '完成', label: '验收闭环', checks: ['渠道与终端签字确认'] },
+    ],
+    updatedBy: '赵建国',
+    updatedAt: '2026-12-18 10:15',
+  },
+  {
+    id: 'dst:channel',
+    serviceType: '渠道服务',
+    stages: [
+      { code: '启动', label: '渠道交底', checks: ['发货清单核对', '技术交底资料发送'] },
+      { code: '执行', label: '协同支持', checks: ['远程策略答疑', '关键节点巡查'] },
+      { code: '完成', label: '交付确认', checks: ['渠道上线反馈确认'] },
+    ],
+    updatedBy: '何志伟',
+    updatedAt: '2026-12-15 16:00',
+  },
+  {
+    id: 'dst:vendor',
+    serviceType: '原厂服务',
+    stages: [
+      { code: '启动', label: '原厂派单', checks: ['原厂服务工单备案', '接口人拉群对接'] },
+      { code: '执行', label: '进度跟进', checks: ['原厂实施里程碑同步', '风险升级协同'] },
+      { code: '完成', label: '终验归档', checks: ['原厂完工单与客户验收单归档'] },
+    ],
+    updatedBy: '陈小龙',
+    updatedAt: '2026-12-12 09:40',
+  },
+  {
+    id: 'dst:none',
+    serviceType: '无服务',
+    stages: [
+      { code: '启动', label: '纯供货发运', checks: ['物流单号与 SN 出库核对'] },
+      { code: '完成', label: '签收归档', checks: ['客户到货签收单回传'] },
+    ],
+    updatedBy: '周敏',
+    updatedAt: '2026-12-10 11:20',
+  },
+];
+
+function buildLocalDeliveryPortalOverview(params: {
+  range?: AnalyticsTimeRange;
+  serviceMode?: string;
+  region?: string;
+  owner?: string;
+} = {}): DeliveryPortalOverview {
+  const factor = params.range === 'quarter' ? 0.55 : params.range === '12m' ? 1.85 : 1;
+  const modeScale = params.serviceMode && params.serviceMode !== '全部' ? 0.45 : 1;
+  const regionScale = params.region && params.region !== '全部' ? 0.4 : 1;
+  const ownerScale = params.owner && params.owner !== '全部' ? 0.35 : 1;
+  const totalFactor = factor * modeScale * regionScale * ownerScale;
+  const scale = (n: number) => Math.max(1, Math.round(n * totalFactor));
+
+  const seedDetailRows: DeliveryPortalDetailRow[] = [
+    { id: 'dp-1', code: 'JF-202612-001', projectName: '迈瑞医疗全球研发网零信任割接', customer: '深圳迈瑞生物医疗电子股份有限公司', channelName: '神州数码（深圳）系统集成有限公司', region: '华南大区', brand: '深信服', serviceType: '总代服务', stage: '执行', engineer: '赵建国', manDays: 8.5, dueDate: '2026-12-18', overdueDays: 10, escalatedToVendor: false },
+    { id: 'dp-2', code: 'JF-202612-002', projectName: '华强智造核心交换双活部署', customer: '深圳华强智造集团有限公司', channelName: '上海华信智联网络科技有限公司', region: '华东大区', brand: '华为', serviceType: '总代服务', stage: '收尾', engineer: '何志伟', manDays: 6.0, dueDate: '2026-12-24', overdueDays: 4, escalatedToVendor: true },
+    { id: 'dp-3', code: 'JF-202612-003', projectName: '广发证券出口 WAF 集群扩容交付', customer: '广发证券股份有限公司', channelName: '北京中科安盾系统工程有限公司', region: '华北大区', brand: '长亭', serviceType: '服务中心', stage: '复核', engineer: '陈小龙', manDays: 5.5, dueDate: '2027-01-05', overdueDays: 0, escalatedToVendor: false },
+    { id: 'dp-4', code: 'JF-202612-004', projectName: '比亚迪精密研发终端防泄密实施', customer: '比亚迪精密制造有限公司', channelName: '广州云帆数科信息技术有限公司', region: '华南大区', brand: 'IP-guard', serviceType: '渠道服务', stage: '执行', engineer: '周文涛', manDays: 4.0, dueDate: '2026-12-05', overdueDays: 23, escalatedToVendor: true },
+    { id: 'dp-5', code: 'JF-202612-005', projectName: '粤海数智水务网闸安全隔离上线', customer: '广东粤海数智水务有限公司', channelName: '神州数码（深圳）系统集成有限公司', region: '华南大区', brand: '文亭', serviceType: '总代服务', stage: '完成', engineer: '林子轩', manDays: 3.5, dueDate: '2026-12-20', overdueDays: 0, escalatedToVendor: false },
+    { id: 'dp-6', code: 'JF-202612-006', projectName: '顺丰冷运分支 SD-WAN 统一纳管', customer: '顺丰冷运供应链有限公司', channelName: '上海华信智联网络科技有限公司', region: '华东大区', brand: '深信服', serviceType: '原厂服务', stage: '规划', engineer: '赵建国', manDays: 7.0, dueDate: '2026-11-22', overdueDays: 36, escalatedToVendor: true },
+    { id: 'dp-7', code: 'JF-202612-007', projectName: '成都高新数据中心纯硬件框采发运', customer: '成都高新数字产业发展有限公司', channelName: '成都锦程数安科技有限公司', region: '西南大区', brand: '华为', serviceType: '无服务', stage: '完成', engineer: '何志伟', manDays: 1.5, dueDate: '2026-12-19', overdueDays: 0, escalatedToVendor: false },
+    { id: 'dp-8', code: 'JF-202612-008', projectName: '招商局港口安全托管运营接入', customer: '招商局港口集团股份有限公司', channelName: '广州云帆数科信息技术有限公司', region: '华南大区', brand: '深信服', serviceType: '服务中心', stage: '评价', engineer: '陈小龙', manDays: 5.0, dueDate: '2027-01-10', overdueDays: 0, escalatedToVendor: false },
+  ];
+
+  const allRegions = ['华南大区', '华东大区', '华北大区', '西南大区'];
+  const allOwners = ['赵建国', '何志伟', '陈小龙', '周文涛', '林子轩'];
+
+  const detailSummaryRows = seedDetailRows.filter((r) => {
+    if (params.serviceMode && params.serviceMode !== '全部') {
+      const normalizedScope =
+        params.serviceMode === '我司服务'
+          ? '总代服务'
+          : params.serviceMode === '第三方服务'
+          ? '渠道服务'
+          : params.serviceMode;
+      if (r.serviceType !== normalizedScope) return false;
+    }
+    if (params.region && params.region !== '全部' && r.region !== params.region) return false;
+    if (params.owner && params.owner !== '全部' && r.engineer !== params.owner) return false;
+    return true;
+  });
+
+  const allTypes: { name: DistributorServiceType; count: number; color: string }[] = [
+    { name: '总代服务', count: scale(58), color: '#2356D8' },
+    { name: '服务中心', count: scale(26), color: '#0E7490' },
+    { name: '渠道服务', count: scale(22), color: '#0F8A5F' },
+    { name: '原厂服务', count: scale(15), color: '#4338CA' },
+    { name: '无服务', count: scale(11), color: '#94A3B8' },
+  ];
+  const rawTypes = allTypes.filter((t) => {
+    if (!params.serviceMode || params.serviceMode === '全部') return true;
+    const normalizedScope =
+      params.serviceMode === '我司服务'
+        ? '总代服务'
+        : params.serviceMode === '第三方服务'
+        ? '渠道服务'
+        : params.serviceMode;
+    return t.name === normalizedScope;
+  });
+  const total = rawTypes.reduce((s, x) => s + x.count, 0) || 1;
+  const byServiceType: DeliveryPortalServiceTypeItem[] = rawTypes.map((t) => ({
+    ...t,
+    pct: Number(((t.count / total) * 100).toFixed(1)),
+  }));
+
+  const distributorTotalCount = rawTypes.find((t) => t.name === '总代服务')?.count ?? total;
+  const byStage = [
+    { stage: '启动', count: scale(6) },
+    { stage: '规划', count: scale(5) },
+    { stage: '执行', count: scale(11) },
+    { stage: '收尾', count: scale(4) },
+    { stage: '复核', count: scale(3) },
+    { stage: '评价', count: scale(2) },
+    { stage: '完成', count: Math.max(1, distributorTotalCount - scale(25)) },
+  ];
+  const unfinishedDistributorCount = byStage
+    .filter((s) => s.stage !== '完成')
+    .reduce((sum, s) => sum + s.count, 0);
+
+  const escalatedVendorCount = scale(7);
+  const escalatedVendorPct = Number(((escalatedVendorCount / total) * 100).toFixed(1));
+
+  const top5Engineers = [
+    { name: '赵建国', totalCount: scale(28), completedCount: scale(25), onTimeRate: 96.4, manDays: Number((46 * totalFactor).toFixed(1)) },
+    { name: '何志伟', totalCount: scale(25), completedCount: scale(23), onTimeRate: 95.8, manDays: Number((41 * totalFactor).toFixed(1)) },
+    { name: '陈小龙', totalCount: scale(21), completedCount: scale(19), onTimeRate: 94.2, manDays: Number((35 * totalFactor).toFixed(1)) },
+    { name: '周文涛', totalCount: scale(17), completedCount: scale(15), onTimeRate: 92.5, manDays: Number((28 * totalFactor).toFixed(1)) },
+    { name: '林子轩', totalCount: scale(14), completedCount: scale(13), onTimeRate: 93.8, manDays: Number((22 * totalFactor).toFixed(1)) },
+  ].filter((e) => !params.owner || params.owner === '全部' || e.name === params.owner);
+
+  return {
+    byServiceType,
+    unfinishedDistributorCount,
+    distributorTotalCount,
+    byStage,
+    byProjectCategory: [
+      { name: '普通项目', count: scale(96) },
+      { name: '开箱交付', count: scale(36) },
+    ],
+    escalatedVendorCount,
+    escalatedVendorPct,
+    byProductLine: [
+      { brand: '深信服', count: scale(48), unfinishedCount: scale(11) },
+      { brand: '华为', count: scale(36), unfinishedCount: scale(8) },
+      { brand: 'IP-guard', count: scale(22), unfinishedCount: scale(5) },
+      { brand: '长亭', count: scale(15), unfinishedCount: scale(4) },
+      { brand: '文亭', count: scale(11), unfinishedCount: scale(3) },
+    ],
+    overdueRiskBuckets: [
+      { bucket: '正常', count: scale(88), color: '#0F8A5F', severity: 'normal' },
+      { bucket: '超期3天', count: scale(16), color: '#0E7490', severity: 'warn' },
+      { bucket: '超期7天', count: scale(12), color: '#D97706', severity: 'warn' },
+      { bucket: '超期15天', count: scale(9), color: '#EA580C', severity: 'high' },
+      { bucket: '超期30天+', count: scale(7), color: '#DC2626', severity: 'critical' },
+    ],
+    top5Engineers,
+    detailSummaryRows,
+    regions: allRegions,
+    owners: allOwners,
+    source: 'mock',
+  };
+}
+
+export async function getDeliveryPortalOverview(
+  params: { range?: AnalyticsTimeRange; serviceMode?: string; region?: string; owner?: string } = {},
+  signal?: AbortSignal
+): Promise<DeliveryPortalOverview> {
+  if (API_MODE !== 'remote') {
+    return buildLocalDeliveryPortalOverview(params);
+  }
+  const qs = buildQueryString({
+    range: params.range ?? '6m',
+    serviceMode: params.serviceMode && params.serviceMode !== '全部' ? params.serviceMode : undefined,
+    region: params.region && params.region !== '全部' ? params.region : undefined,
+    owner: params.owner && params.owner !== '全部' ? params.owner : undefined,
+  });
+  try {
+    const res = await request<DeliveryPortalOverview>(`${DELIVERY_API_ENDPOINTS.portalOverview}${qs}`, {
+      method: 'GET',
+      signal,
+    });
+    if (res.data?.byServiceType && res.data?.overdueRiskBuckets) {
+      const local = buildLocalDeliveryPortalOverview(params);
+      return {
+        ...local,
+        ...res.data,
+        detailSummaryRows: Array.isArray(res.data.detailSummaryRows) ? res.data.detailSummaryRows : [],
+        regions: Array.isArray(res.data.regions) && res.data.regions.length > 0 ? res.data.regions : local.regions,
+        owners: Array.isArray(res.data.owners) && res.data.owners.length > 0 ? res.data.owners : local.owners,
+        source: 'remote',
+      };
+    }
+    return { ...buildLocalDeliveryPortalOverview(params), source: 'fallback' };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return { ...buildLocalDeliveryPortalOverview(params), source: 'fallback' };
+  }
+}
+
+export async function getDeliveryStageTemplates(signal?: AbortSignal): Promise<DeliveryStageTemplate[]> {
+  if (API_MODE === 'remote') {
+    const res = await request<DeliveryStageTemplate[]>(DELIVERY_API_ENDPOINTS.stageTemplates, {
+      method: 'GET',
+      signal,
+    });
+    if (Array.isArray(res.data) && res.data.length > 0) return res.data;
+  }
+  try {
+    const raw = localStorage.getItem(STAGE_TEMPLATES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as DeliveryStageTemplate[];
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_DELIVERY_STAGE_TEMPLATES.map((t) => ({
+    ...t,
+    stages: t.stages.map((s) => ({ ...s, checks: [...s.checks] })),
+  }));
+}
+
+export async function saveDeliveryStageTemplate(payload: {
+  serviceType: DistributorServiceType;
+  stages: DeliveryStageDef[];
+  updatedBy?: string;
+}): Promise<DeliveryStageTemplate> {
+  const cleanedStages = payload.stages
+    .map((s, idx) => ({
+      code: s.code.trim() || `stage_${idx + 1}`,
+      label: s.label.trim() || `阶段 ${idx + 1}`,
+      checks: s.checks.map((c) => c.trim()).filter(Boolean),
+    }))
+    .filter((s) => s.label);
+  if (cleanedStages.length === 0) {
+    throw new Error('请至少保留 1 个交付阶段');
+  }
+
+  if (API_MODE === 'remote') {
+    const res = await request<DeliveryStageTemplate>(DELIVERY_API_ENDPOINTS.stageTemplates, {
+      method: 'PUT',
+      body: JSON.stringify({ serviceType: payload.serviceType, stages: cleanedStages }),
+    });
+    return res.data;
+  }
+
+  const all = await getDeliveryStageTemplates();
+  const nextItem: DeliveryStageTemplate = {
+    id: `dst:${payload.serviceType}`,
+    serviceType: payload.serviceType,
+    stages: cleanedStages,
+    updatedBy: payload.updatedBy || '当前管理员',
+    updatedAt: getNowMinuteStr(),
+  };
+  const exists = all.some((t) => t.serviceType === payload.serviceType);
+  const nextList = exists
+    ? all.map((t) => (t.serviceType === payload.serviceType ? nextItem : t))
+    : [...all, nextItem];
+  try {
+    localStorage.setItem(STAGE_TEMPLATES_STORAGE_KEY, JSON.stringify(nextList));
+  } catch {
+    // ignore
+  }
+  return nextItem;
 }

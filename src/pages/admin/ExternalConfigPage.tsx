@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Popconfirm, Select, Switch, Table, Tooltip, type TableColumnsType } from 'antd';
-import { Copy, Eye, EyeOff, KeyRound, Plus, RefreshCw, RotateCcw, Save, ShieldCheck } from 'lucide-react';
+import { Copy, Cloud, Eye, EyeOff, KeyRound, Plus, RefreshCw, RotateCcw, Save, ShieldCheck } from 'lucide-react';
+import {
+  getMopIntegrationConfig,
+  saveMopIntegrationConfig,
+  testMopConnectivity,
+  type MopIntegrationConfig,
+} from '@/services/api/serviceTicket.api';
 import {
   listExternalIntegrations,
   resetExternalIntegrationSecret,
@@ -19,9 +25,11 @@ import {
   FilterToolbar,
   PageShell,
   SearchPillInput,
+  SurfaceCard,
 } from '@/components/ui/StripeKit';
 import { CodeChip } from '@/components/ui/TableKit';
 import { API_MODE } from '@/services/http';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import { useViewport } from '@/hooks/useViewport';
 import { useOAStore } from '@/store/OAStoreContext';
 
@@ -73,6 +81,81 @@ export const ExternalConfigPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [updating, setUpdating] = useState(false);
 
+  // 众安在线 MOP 运维平台对接配置
+  const [mopConfig, setMopConfig] = useState<MopIntegrationConfig>(() => getMopIntegrationConfig());
+  const [mopSecretDraft, setMopSecretDraft] = useState('');
+  const [mopTesting, setMopTesting] = useState(false);
+  const [mopSaving, setMopSaving] = useState(false);
+
+  const handleSaveMopConfig = async (override?: Partial<MopIntegrationConfig>) => {
+    if (mopSaving) return;
+    const nextCfg = { ...mopConfig, ...override };
+    const endpoint = nextCfg.endpoint.trim();
+    if (!endpoint) {
+      pushToast('请填写众安在线 MOP 接口地址', 'warning');
+      return;
+    }
+    if (!/^https?:\/\/.+/i.test(endpoint)) {
+      pushToast('接口地址需以 http:// 或 https:// 开头', 'warning');
+      return;
+    }
+    setMopSaving(true);
+    try {
+      const saved = saveMopIntegrationConfig({
+        endpoint,
+        signingSecretPlain: mopSecretDraft.trim() || undefined,
+        autoBindChannelBySn: nextCfg.autoBindChannelBySn,
+        enabled: nextCfg.enabled,
+      });
+      if (API_MODE === 'remote') {
+        const existingMop = items.find((i) => i.code === 'mop_zhonganzaixian' || i.code === 'mop_online_service');
+        await saveExternalIntegration({
+          id: existingMop?.id,
+          code: 'mop_zhonganzaixian',
+          name: '众安在线 MOP 运维平台',
+          provider: '众安在线',
+          serviceType: 'MSP 派单',
+          authType: 'HMAC-SHA256',
+          endpoint: saved.endpoint,
+          ...(mopSecretDraft.trim() ? { apiSecretPlain: mopSecretDraft.trim() } : {}),
+          enabled: saved.enabled,
+          remark: saved.autoBindChannelBySn ? '自动按 SN / 合同归集渠道' : '手动维护渠道归属',
+        }).then((remoteItem) => {
+          setItems((prev) =>
+            prev.some((i) => i.id === remoteItem.id)
+              ? prev.map((i) => (i.id === remoteItem.id ? remoteItem : i))
+              : [remoteItem, ...prev]
+          );
+        });
+      }
+      setMopConfig(saved);
+      setMopSecretDraft('');
+      pushToast('众安在线 MOP 配置已保存', 'success');
+    } catch (e) {
+      pushToast(e instanceof Error ? e.message : '保存 MOP 配置失败', 'error');
+    } finally {
+      setMopSaving(false);
+    }
+  };
+
+  const handleTestMop = async () => {
+    if (mopTesting || mopSaving) return;
+    if (mopSecretDraft.trim()) {
+      pushToast('检测到未保存的新签名密钥，请先点击「保存」后再检测', 'warning');
+      return;
+    }
+    setMopTesting(true);
+    try {
+      const res = await testMopConnectivity();
+      setMopConfig(res.config);
+      pushToast(res.message, res.ok ? 'success' : 'warning');
+    } catch (e) {
+      pushToast(e instanceof Error ? e.message : '连通检测失败', 'error');
+    } finally {
+      setMopTesting(false);
+    }
+  };
+
   const closeEditor = () => {
     setDrawerOpen(false);
     setFormApiKeyPlain('');
@@ -92,6 +175,16 @@ export const ExternalConfigPage: React.FC = () => {
     try {
       const data = await listExternalIntegrations();
       setItems(data);
+      const remoteMop = data.find((i) => i.code === 'mop_zhonganzaixian' || i.code === 'mop_online_service');
+      if (remoteMop) {
+        setMopConfig((prev) => ({
+          ...prev,
+          endpoint: remoteMop.endpoint || prev.endpoint,
+          enabled: remoteMop.enabled,
+          connected: remoteMop.enabled && (remoteMop.latencyMs > 0 || Boolean(remoteMop.lastTestedAt)),
+          latencyMs: remoteMop.latencyMs ?? prev.latencyMs,
+        }));
+      }
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '加载外部对接配置失败', 'error');
     } finally {
@@ -442,6 +535,100 @@ export const ExternalConfigPage: React.FC = () => {
         </div>
       </FilterToolbar>
 
+      {/* 众安在线 MOP 运维平台对接专属配置白卡 */}
+      <div className="px-3 pt-3 md:px-6 md:pt-4">
+        <SurfaceCard
+          title="众安在线 MOP 运维平台对接"
+          icon={<Cloud className="h-3.5 w-3.5" />}
+          tone="teal"
+          extra={
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge
+                value={
+                  !mopConfig.enabled
+                    ? '已停用'
+                    : mopConfig.connected
+                    ? '已连接'
+                    : '连接异常'
+                }
+              />
+              {mopConfig.enabled && mopConfig.latencyMs > 0 && (
+                <span className="font-mono text-[11px] tabular-nums text-slate-500">
+                  {mopConfig.latencyMs} ms
+                </span>
+              )}
+              <button
+                type="button"
+                disabled={mopTesting || mopSaving || !mopConfig.enabled}
+                title={!mopConfig.enabled ? '请先启用对接后再检测' : undefined}
+                onClick={() => void handleTestMop()}
+                className="oa-btn-subtle h-7 whitespace-nowrap px-2.5 text-xs disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${mopTesting ? 'animate-spin' : ''}`} />
+                连通检测
+              </button>
+              <button
+                type="button"
+                disabled={mopSaving || mopTesting}
+                onClick={() => void handleSaveMopConfig()}
+                className="oa-btn-brand h-7 whitespace-nowrap px-2.5 text-xs disabled:opacity-50"
+              >
+                <Save className="h-3 w-3" />
+                {mopSaving ? '保存中...' : '保存'}
+              </button>
+            </div>
+          }
+        >
+          <div className="grid grid-cols-1 gap-3.5 text-xs md:grid-cols-12">
+            <div className="md:col-span-5">
+              <label className="mb-1 block font-medium text-slate-600">接口地址</label>
+              <input
+                value={mopConfig.endpoint}
+                onChange={(e) => setMopConfig((p) => ({ ...p, endpoint: e.target.value }))}
+                placeholder="https://mop.zhonganzaixian.cn/api/v1/health/live"
+                className="oa-input font-mono"
+              />
+            </div>
+            <div className="md:col-span-3">
+              <label className="mb-1 block font-medium text-slate-600">
+                签名密钥（{mopConfig.signingSecretMasked}）
+              </label>
+              <input
+                type="password"
+                value={mopSecretDraft}
+                onChange={(e) => setMopSecretDraft(e.target.value)}
+                placeholder="留空保持当前密钥"
+                autoComplete="new-password"
+                className="oa-input font-mono"
+              />
+            </div>
+            <div className="flex items-end justify-between border-t border-[#EDF2F7] pt-2 md:col-span-2 md:border-t-0 md:pt-0">
+              <div className="font-medium text-slate-700">按 SN / 合同归集渠道</div>
+              <Switch
+                size="small"
+                disabled={mopSaving}
+                checked={mopConfig.autoBindChannelBySn}
+                onChange={(checked) => void handleSaveMopConfig({ autoBindChannelBySn: checked })}
+              />
+            </div>
+            <div className="flex items-end justify-between border-t border-[#EDF2F7] pt-2 md:col-span-2 md:border-t-0 md:pt-0">
+              <div>
+                <div className="font-medium text-slate-700">启用对接</div>
+                <div className="mt-0.5 text-[11px] tabular-nums text-slate-400">
+                  已同步 {mopConfig.syncedCount} 单 · {mopConfig.lastSyncAt}
+                </div>
+              </div>
+              <Switch
+                size="small"
+                disabled={mopSaving}
+                checked={mopConfig.enabled}
+                onChange={(checked) => void handleSaveMopConfig({ enabled: checked })}
+              />
+            </div>
+          </div>
+        </SurfaceCard>
+      </div>
+
       {/* 手机端外部服务卡片流 (<768px) */}
       <div className="space-y-2.5 p-3 pb-5 md:hidden">
         {mobilePagedItems.length === 0 && !loading ? (
@@ -783,12 +970,8 @@ export const ExternalConfigPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(oneTimeSecretModal.secret);
-                      pushToast('已复制新密钥', 'info');
-                    } catch {
-                      pushToast('复制失败，请检查剪贴板权限', 'error');
-                    }
+                    const ok = await copyTextToClipboard(oneTimeSecretModal.secret);
+                    pushToast(ok ? '已复制新密钥' : '复制失败，请检查剪贴板权限', ok ? 'success' : 'error');
                   }}
                   className="inline-flex items-center gap-1 font-medium text-[#2356D8] hover:underline"
                 >

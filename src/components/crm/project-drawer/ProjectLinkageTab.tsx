@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { SegmentedTabs, TableSkeletonRows } from '@/components/ui/StripeKit';
 import { AmountCell, CodeChip } from '@/components/ui/TableKit';
@@ -40,40 +41,62 @@ export const ProjectLinkageTab: React.FC<ProjectLinkageTabProps> = ({
   onRefreshContracts,
   onOpenStartContract,
 }) => (
-  <div className="space-y-3 rounded-xl border border-[#E2E8F0] bg-white p-4">
+  <div className="space-y-3 rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
     {API_MODE === 'remote' ? (
-      <div className="flex flex-wrap items-center gap-2">
-        <Link className="oa-btn-ghost h-8 text-xs" to="/application/commerce/contractsOverview">
-          合同台账
-        </Link>
-        {isFeatureEnabled('consign.pmpDelivery') && (
-          <>
-            <Link className="oa-btn-ghost h-8 text-xs" to="/application/consign/projectTestOverview">
-              项目测试
-            </Link>
-            <Link className="oa-btn-ghost h-8 text-xs" to="/application/consign/projectDeliveryOverview">
-              项目交付
-            </Link>
-          </>
-        )}
-        {isFeatureEnabled('synergy.expense') && (
-          <Link className="oa-btn-ghost h-8 text-xs" to="/application/synergy/application-list/lx_expense_account">
-            费用报销
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
+            <span className="text-[13px] font-bold text-slate-900">关联销售合同</span>
+            {contractState === 'ready' && (
+              <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#1D46B8]">
+                {relatedContracts.length} 份
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="oa-btn-ghost h-8 px-2.5 text-xs" onClick={onRefreshContracts}>
+              <RefreshCw className={`h-3.5 w-3.5 ${contractState === 'loading' ? 'animate-spin' : ''}`} />
+              刷新
+            </button>
+            {project.stage === '项目中标' && !isClosed && contractState === 'ready' && !relatedContracts.length && (
+              <button type="button" className="oa-btn-brand h-8 px-3 text-xs" onClick={onOpenStartContract}>
+                发起合同审批
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-[#EDF2F7] pt-2.5">
+          <span className="mr-1 text-[11px] font-medium text-slate-400">关联台账直达</span>
+          <Link className="oa-btn-ghost h-7 px-2.5 text-[11px]" to="/application/commerce/contractsOverview">
+            合同台账
+            <ArrowUpRight className="h-3 w-3 text-slate-400" />
           </Link>
-        )}
-        {isFeatureEnabled('consign.ticket400') && (
-          <Link className="oa-btn-ghost h-8 text-xs" to="/application/consign/serviceManagementOverview">
-            服务工单
-          </Link>
-        )}
-        <button type="button" className="oa-btn-ghost ml-auto h-8 text-xs" onClick={onRefreshContracts}>
-          刷新
-        </button>
-        {project.stage === '项目中标' && !isClosed && contractState === 'ready' && !relatedContracts.length && (
-          <button type="button" className="oa-btn-brand h-8 text-xs" onClick={onOpenStartContract}>
-            发起合同审批
-          </button>
-        )}
+          {isFeatureEnabled('consign.pmpDelivery') && (
+            <>
+              <Link className="oa-btn-ghost h-7 px-2.5 text-[11px]" to="/application/consign/projectTestOverview">
+                项目测试
+                <ArrowUpRight className="h-3 w-3 text-slate-400" />
+              </Link>
+              <Link className="oa-btn-ghost h-7 px-2.5 text-[11px]" to="/application/consign/projectDeliveryOverview">
+                项目交付
+                <ArrowUpRight className="h-3 w-3 text-slate-400" />
+              </Link>
+            </>
+          )}
+          {isFeatureEnabled('synergy.expense') && (
+            <Link className="oa-btn-ghost h-7 px-2.5 text-[11px]" to="/application/synergy/application-list/lx_expense_account">
+              费用报销
+              <ArrowUpRight className="h-3 w-3 text-slate-400" />
+            </Link>
+          )}
+          {isFeatureEnabled('consign.ticket400') && (
+            <Link className="oa-btn-ghost h-7 px-2.5 text-[11px]" to="/application/consign/serviceManagementOverview">
+              服务工单
+              <ArrowUpRight className="h-3 w-3 text-slate-400" />
+            </Link>
+          )}
+        </div>
       </div>
     ) : (
       <div className="no-scrollbar -mx-1 overflow-x-auto px-1">

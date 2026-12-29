@@ -19,24 +19,28 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
-import { BRAND_CONFIG } from '@/config/brand';
+import { BRAND_CONFIG, PERSONA_DIMENSION_ORDER } from '@/config/brand';
 import { getLeafChipStyle, getNavIcon } from '@/config/navIcons';
 import { useViewport } from '@/hooks/useViewport';
+import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
+import { BrandCrestSvg, BrandLogoLockup } from '@/components/common/BrandCrest';
 import { CommandPalette } from '@/components/common/CommandPalette';
 import { ErrorBoundary, RouteFallback } from '@/components/common/ErrorBoundary';
-import { ToastViewport } from '@/components/common/ToastViewport';
 import { Watermark } from '@/components/common/Watermark';
 import { DuoCockpitIcon } from '@/components/common/ArtisanIcons';
+import { LicenseAndUpdateBanner } from '@/components/layout/LicenseAndUpdateBanner';
 import { AdminLayoutProvider, useAdminLayout } from '@/components/layout/adminLayoutContext';
 
 const ADMIN_TOP_NAV = [
   { id: 'org', label: '组织岗位', match: '/admin/organization', path: '/admin/organization/orguser', icon: Users },
   { id: 'menu', label: '菜单管理', match: '/admin/system/menu-manage', path: '/admin/system/menu-manage', icon: FolderTree },
   { id: 'auth', label: '权限套餐', match: '/admin/system/portal-auth', path: '/admin/system/portal-auth', icon: KeyRound },
+  { id: 'business-rules', label: '业务规则', match: '/admin/system/business-rules', path: '/admin/system/business-rules', icon: ShieldCheck },
   { id: 'workflow-studio', label: '流程配置', match: '/admin/system/workflow-studio', path: '/admin/system/workflow-studio', icon: GitBranch },
   { id: 'dict', label: '数据字典', match: '/admin/system/dataDictionary', path: '/admin/system/dataDictionary', icon: BookOpen },
   { id: 'methodology', label: '方法论', match: '/admin/system/sales-methodology', path: '/admin/system/sales-methodology', icon: Compass },
@@ -58,6 +62,7 @@ function isAdminTopNavActive(item: (typeof ADMIN_TOP_NAV)[number], pathname: str
       pathname.startsWith('/admin/system') &&
       !pathname.startsWith('/admin/system/menu-manage') &&
       !pathname.startsWith('/admin/system/portal-auth') &&
+      !pathname.startsWith('/admin/system/business-rules') &&
       !pathname.startsWith('/admin/system/workflow-studio') &&
       !pathname.startsWith('/admin/system/dataDictionary') &&
       !pathname.startsWith('/admin/system/sales-methodology') &&
@@ -73,7 +78,7 @@ function isAdminTopNavActive(item: (typeof ADMIN_TOP_NAV)[number], pathname: str
 const AdminShellInner: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, logout, watermarkEnabled, setCommandOpen } = useOAStore();
+  const { user, logout, switchPersona, watermarkEnabled, setCommandOpen } = useOAStore();
   const { isMobile } = useViewport();
   const adminLayout = useAdminLayout();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -101,10 +106,10 @@ const AdminShellInner: React.FC = () => {
   }, []);
 
   const visibleTopNav = useMemo(() => {
-    const itemWidth = 92;
+    const itemWidth = 84;
     const neededAll = ADMIN_TOP_NAV.length * itemWidth + 12;
     if (navSlotWidth >= neededAll) return ADMIN_TOP_NAV;
-    const moreReserve = 112;
+    const moreReserve = 104;
     const avail = Math.max(0, navSlotWidth - moreReserve);
     const maxFit = Math.max(2, Math.floor(avail / itemWidth));
     return ADMIN_TOP_NAV.slice(0, Math.min(ADMIN_TOP_NAV.length, maxFit));
@@ -177,9 +182,7 @@ const AdminShellInner: React.FC = () => {
             onClick={() => setMobileDrawerOpen(true)}
             className="flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition active:bg-white/80"
           >
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] bg-[#2356D8] text-white shadow-xs">
-              <ShieldCheck className="h-3.5 w-3.5" strokeWidth={2} />
-            </span>
+            <BrandCrestSvg className="h-6 w-6 shrink-0 drop-shadow-[0_2px_4px_rgba(30,64,175,0.24)]" />
             <span className="min-w-0">
               <span className="flex items-center gap-1">
                 <span className="truncate text-[13px] font-bold leading-tight text-slate-900">
@@ -196,13 +199,15 @@ const AdminShellInner: React.FC = () => {
 
         {/* 平板与桌面端 (>=768px)：经典后台横排一级导航 */}
         <div className="hidden h-full min-w-0 flex-1 items-center gap-1.5 overflow-hidden md:flex lg:gap-2">
-          <Link to="/admin/organization/orguser" className="group flex shrink-0 items-center gap-1.5 transition hover:opacity-95">
-            <div className="flex h-7 w-7 items-center justify-center rounded-[8px] border border-[#1D4ED8] bg-gradient-to-br from-[#0EA5E9] via-[#2563EB] to-[#4F46E5] text-white shadow-[0_3px_9px_-2px_rgba(37,99,235,0.42),inset_0_1px_0_rgba(255,255,255,0.34)] transition-transform duration-200 group-hover:scale-[1.05]">
-              <ShieldCheck className="h-4 w-4" strokeWidth={2} />
-            </div>
-            <span className="text-[13.5px] font-bold tracking-tight text-slate-900">
-              {BRAND_CONFIG.shortName}
-            </span>
+          <Link
+            to="/admin/organization/orguser"
+            className="group flex shrink-0 items-center gap-2 transition hover:opacity-95"
+            aria-label={`${BRAND_CONFIG.shortName} 管理后台`}
+          >
+            <BrandLogoLockup
+              size="md"
+              className="transition-transform duration-200 group-hover:scale-[1.02]"
+            />
             <span className="hidden rounded-[6px] border border-[#B6CEFE] bg-gradient-to-br from-[#F0F7FF] to-[#E1ECFF] px-2 py-0.5 text-[10px] font-semibold text-[#1D46B8] shadow-[inset_0_1px_0_#FFFFFF] 2xl:inline">
               管理后台
             </span>
@@ -336,6 +341,7 @@ const AdminShellInner: React.FC = () => {
         </div>
 
         <div className="flex shrink-0 items-center gap-1 md:gap-1.5">
+          <LicenseAndUpdateBanner slot="header" />
           <button
             type="button"
             onClick={() => setCommandOpen(true)}
@@ -412,7 +418,9 @@ const AdminShellInner: React.FC = () => {
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 4, scale: 0.98 }}
                     transition={{ duration: 0.14 }}
-                    className="fixed left-3 right-3 top-[54px] z-50 overflow-hidden rounded-[12px] border border-[#DCE3EE] bg-white py-1.5 shadow-ax-high sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-48"
+                    className={`fixed left-3 right-3 top-[54px] z-50 max-h-[calc(100dvh-120px)] overflow-y-auto rounded-[12px] border border-[#DCE3EE] bg-white py-1.5 shadow-ax-high sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 ${
+                      API_MODE !== 'remote' ? 'sm:w-72' : 'sm:w-48'
+                    }`}
                   >
                     <div className="border-b border-[#EEF2F7] px-3.5 py-2">
                       <div className="text-xs font-semibold text-slate-900">{user?.name || '演示人员'}</div>
@@ -420,6 +428,73 @@ const AdminShellInner: React.FC = () => {
                         {user?.phone || '13800138000'}
                       </div>
                     </div>
+                    {API_MODE !== 'remote' && (
+                      <div className="border-b border-[#EEF2F7] bg-[#FAFBFD] px-2.5 py-2">
+                        <div className="mb-1.5 flex items-center justify-between px-1 text-[10.5px] font-semibold text-slate-400">
+                          <span className="flex items-center gap-1">
+                            <UserCheck className="h-3 w-3 text-[#2356D8]" />
+                            切换角色视角
+                          </span>
+                          <span className="text-[10px] font-medium text-[#1D46B8]">
+                            {BRAND_CONFIG.demoPersonas.length} 种权限维度
+                          </span>
+                        </div>
+                        <div className="sidebar-scroll max-h-52 space-y-2 overflow-y-auto pr-0.5">
+                          {PERSONA_DIMENSION_ORDER.map((group) => {
+                            const groupItems = BRAND_CONFIG.demoPersonas.filter(
+                              (item) => item.dimensionGroup === group
+                            );
+                            if (!groupItems.length) return null;
+                            return (
+                              <div key={group}>
+                                <div className="mb-1 px-1 text-[10px] font-semibold text-slate-400">
+                                  {group}
+                                </div>
+                                <div className="space-y-1">
+                                  {groupItems.map((p) => {
+                                    const active = user?.personaId === p.id;
+                                    return (
+                                      <button
+                                        key={p.id}
+                                        type="button"
+                                        onClick={() => {
+                                          switchPersona(p.id);
+                                          setUserMenuOpen(false);
+                                          if (!p.isAdmin) {
+                                            navigate('/application/synergy/enterprisePortal', {
+                                              replace: true,
+                                            });
+                                          }
+                                        }}
+                                        title={p.summary}
+                                        className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] transition active:scale-[0.99] ${
+                                          active
+                                            ? 'bg-[#2356D8] text-white shadow-xs'
+                                            : 'bg-white text-slate-700 ring-1 ring-[#E2E8F0] hover:text-[#2356D8] hover:ring-[#93B4FD]'
+                                        }`}
+                                      >
+                                        <span className="min-w-0 flex-1 truncate font-medium">
+                                          {p.name} · {p.role}
+                                        </span>
+                                        <span
+                                          className={`shrink-0 rounded px-1.5 py-[1px] text-[9.5px] font-semibold ${
+                                            active
+                                              ? 'bg-white/20 text-white'
+                                              : 'bg-[#F3F6FA] text-slate-500'
+                                          }`}
+                                        >
+                                          {p.scopeTag}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                     <div className="space-y-0.5 p-1 text-xs">
                       <button
                         type="button"
@@ -601,6 +676,7 @@ const AdminShellInner: React.FC = () => {
       </AnimatePresence>
 
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F7F9FC]">
+        <LicenseAndUpdateBanner slot="banner" />
         <motion.div
           key={`admin-gleam-${location.pathname}`}
           aria-hidden="true"
@@ -625,7 +701,6 @@ const AdminShellInner: React.FC = () => {
       </div>
 
       <CommandPalette />
-      <ToastViewport />
     </div>
   );
 };

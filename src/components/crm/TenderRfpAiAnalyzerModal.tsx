@@ -2,17 +2,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle, Award, CheckCircle2, Download, FileSpreadsheet, FileText,
-  Loader2, RefreshCw, Save, ShieldAlert, ShieldCheck, Upload,
+  Loader2, RefreshCw, Save, ShieldAlert, ShieldCheck, Upload, X,
 } from 'lucide-react';
 import { Modal } from '@/components/common/Modal';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { StatusBadge } from '@/components/common/StatusBadge';
-import { SegmentedTabs } from '@/components/ui/StripeKit';
+import { ProgressBar, SegmentedTabs } from '@/components/ui/StripeKit';
 import { useOAStore } from '@/store/OAStoreContext';
 import {
   analyzeProjectRfp, exportRfpDeviationTable, getLatestRfpReview, saveRfpReview,
   type RfpDeviationRow, type RfpDeviationType, type RfpReviewRecord, type RfpRiskStatus,
 } from '@/services/api/salesUpgrade.api';
+import { API_MODE } from '@/services/http';
 
 export interface TenderRfpAiAnalyzerModalProps {
   open: boolean;
@@ -57,6 +58,7 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [rawText, setRawText] = useState('');
   const [inputError, setInputError] = useState('');
+  const [devFilter, setDevFilter] = useState<'all' | RfpDeviationType>('all');
 
   useEffect(() => {
     if (!open) return;
@@ -214,14 +216,24 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
                   onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
                   onDragLeave={() => setDragging(false)}
                   onDrop={(e) => { e.preventDefault(); setDragging(false); pickFile(e.dataTransfer.files?.[0]); }}
-                  className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-4 py-5 text-center transition md:col-span-5 ${
-                    dragging ? 'border-[#2356D8] bg-[#EEF3FF]/70' : 'border-[#CBD5E1] bg-[#F7F9FC] hover:border-[#2356D8] hover:bg-[#F3F7FF]'
+                  className={`relative flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-4 py-5 text-center transition md:col-span-5 ${
+                    dragging ? 'border-[#2356D8] bg-[#EEF3FF]/70' : selectedFile ? 'border-[#93B4FD] bg-[#F5F8FF]' : 'border-[#CBD5E1] bg-[#F7F9FC] hover:border-[#2356D8] hover:bg-[#F3F7FF]'
                   }`}
                 >
                   <input ref={fileInputRef} type="file" accept=".docx,.pdf,.txt,.md" className="hidden"
                     onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} />
+                  {selectedFile && (
+                    <button
+                      type="button"
+                      aria-label="清除已选文件"
+                      onClick={(e) => { e.stopPropagation(); setSelectedFile(null); }}
+                      className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-slate-700"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   <Upload className="h-5 w-5 text-[#2356D8]" />
-                  <div className="mt-2 font-semibold text-slate-800">{selectedFile ? selectedFile.name : '拖拽或选择招标文件'}</div>
+                  <div className="mt-2 max-w-full truncate px-2 font-semibold text-slate-800">{selectedFile ? selectedFile.name : '拖拽或选择招标文件'}</div>
                   <div className="mt-1 text-[11px] text-slate-400">
                     {selectedFile ? `${(selectedFile.size / 1024).toFixed(1)} KB · 点击更换` : '支持 .docx / .pdf / .txt，25 MB 以内'}
                   </div>
@@ -230,7 +242,25 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
                   <textarea rows={4} value={rawText} onChange={(e) => { setRawText(e.target.value); if (inputError) setInputError(''); }}
                     placeholder="也可直接粘贴招标文件中的资格要求、实质性条款或技术规格正文..." className="oa-input min-h-[100px] flex-1 resize-none py-2 text-xs leading-relaxed" />
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] text-[#DC2626]" role="alert">{inputError}</span>
+                    <div className="flex items-center gap-2">
+                      {API_MODE !== 'remote' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInputError('');
+                            setRawText(
+                              `第一章 资格审查：须提供所投 ${brand || '深信服'} 核心设备针对本项目的原厂唯一授权函及 3 年原厂售后服务承诺函。\n` +
+                              '第三章 团队资质：拟派项目经理须持有有效 PMP 与 CISP 认证，核心实施专家须具备 CCIE 或同等级厂商高级认证。\n' +
+                              '第四章 技术规格：核心边界防火墙吞吐量 >= 20Gbps，支持双机热备及与终端安全联动一键隔离失陷主机。'
+                            );
+                          }}
+                          className="oa-btn-ghost h-7 px-2 text-[11px] text-[#2356D8]"
+                        >
+                          填入示例标书条款
+                        </button>
+                      )}
+                      {inputError && <span className="text-[11px] text-[#DC2626]" role="alert">{inputError}</span>}
+                    </div>
                     <div className="flex items-center gap-2">
                       {review && <button type="button" onClick={() => setShowInputBox(false)} className="oa-btn-ghost h-8 px-2.5 text-xs">收起</button>}
                       <button type="button" disabled={busy !== 'idle'} onClick={() => void handleAnalyze()} className="oa-btn-brand h-8 px-3.5 text-xs active:scale-[0.98]">
@@ -284,6 +314,16 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
                     </>
                   )}
                 </div>
+                {hrCoreEnabled && (
+                  <div className="mt-1.5">
+                    <ProgressBar
+                      value={metrics.certPct}
+                      showLabel={false}
+                      widthClass="w-full"
+                      tone={metrics.certPct >= 80 ? 'emerald' : metrics.certPct >= 50 ? 'amber' : 'rose'}
+                    />
+                  </div>
+                )}
               </div>
               <div className="px-4 py-3">
                 <div className="text-[11px] font-medium text-slate-500">参数倾向品牌</div>
@@ -312,6 +352,28 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
                     {busy === 'syncing' ? <Loader2 className="h-3 w-3 animate-spin text-[#2356D8]" /> : <ShieldCheck className="h-3 w-3 text-[#2356D8]" />}
                     一键补齐原厂授权函
                   </button>
+                )}
+                {activeTab === 'deviations' && deviationRows.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(['all', '负偏离', '正偏离', '无偏离'] as const).map((k) => {
+                      const cnt = k === 'all' ? deviationRows.length : deviationRows.filter((r) => r.deviation === k).length;
+                      const active = devFilter === k;
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => setDevFilter(k)}
+                          className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums transition ${
+                            active
+                              ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
+                              : 'bg-white text-slate-500 ring-1 ring-inset ring-[#E2E8F0] hover:text-slate-800'
+                          }`}
+                        >
+                          {k === 'all' ? '全部' : k} {cnt}
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
 
@@ -385,49 +447,87 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
                 )}
 
                 {activeTab === 'deviations' && (
-                  <motion.div key="deviations" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16, ease: EASE_OUT }} className="overflow-x-auto">
-                    <table className="oa-table min-w-[740px] w-full text-xs">
-                      <thead>
-                        <tr>
-                          <th className="w-10 px-3 py-2 text-center">#</th>
-                          <th className="w-[240px] px-3 py-2">招标章节与规格要求</th>
-                          <th className="w-[170px] px-2.5 py-2">我司应标型号</th>
-                          <th className="w-[104px] px-2.5 py-2">偏离类型</th>
-                          <th className="px-3 py-2">应答说明</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {deviationRows.length === 0 ? (
-                          <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">暂无点对点偏离条目</td></tr>
-                        ) : deviationRows.map((row, idx) => (
-                          <tr key={`${row.seq}-${idx}`} className="oa-row align-top">
-                            <td className="px-3 py-2.5 text-center font-mono text-slate-400">{idx + 1}</td>
-                            <td className="px-3 py-2.5">
-                              <div className="font-semibold text-slate-800">{row.section}</div>
-                              <div className="mt-0.5 text-[11px] leading-relaxed text-slate-500">{cleanClauseNo(row.tenderSpec)}</div>
-                            </td>
-                            <td className="px-2.5 py-2">
-                              <input value={row.ourModel} onChange={(e) => updateRow(idx, { ourModel: e.target.value })} placeholder="应标型号" className="oa-input h-8 text-xs font-medium" />
-                            </td>
-                            <td className="px-2.5 py-2">
-                              <select
-                                value={row.deviation}
-                                onChange={(e) => updateRow(idx, { deviation: e.target.value as RfpDeviationType })}
-                                className={`h-8 w-full rounded-lg border px-2 text-xs font-semibold outline-none focus:border-[#2356D8] ${DEV_SELECT_CLS[row.deviation] || DEV_SELECT_CLS['无偏离']}`}
-                              >
-                                <option value="无偏离">无偏离</option>
-                                <option value="正偏离">正偏离</option>
-                                <option value="负偏离">负偏离</option>
-                              </select>
-                            </td>
-                            <td className="px-3 py-2">
-                              <input value={row.remark} onChange={(e) => updateRow(idx, { remark: e.target.value })} placeholder="填写应答说明" className="oa-input h-8 text-xs" />
-                              {row.ourSpec && <div className="mt-1 text-[10.5px] text-slate-400">{row.ourSpec}</div>}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                  <motion.div key="deviations" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16, ease: EASE_OUT }}>
+                    {(() => {
+                      const indexedRows = deviationRows
+                        .map((row, idx) => ({ row, idx }))
+                        .filter(({ row }) => devFilter === 'all' || row.deviation === devFilter);
+                      if (indexedRows.length === 0) {
+                        return <div className="px-4 py-8 text-center text-slate-400">暂无匹配的点对点偏离条目</div>;
+                      }
+                      return (
+                        <>
+                          <div className="divide-y divide-[#EDF2F7] md:hidden">
+                            {indexedRows.map(({ row, idx }) => (
+                              <div key={`m-${row.seq}-${idx}`} className="space-y-2 p-3.5">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <span className="mr-1.5 font-mono text-[11px] text-slate-400">#{idx + 1}</span>
+                                    <span className="font-semibold text-slate-900">{row.section}</span>
+                                  </div>
+                                  <select
+                                    value={row.deviation}
+                                    onChange={(e) => updateRow(idx, { deviation: e.target.value as RfpDeviationType })}
+                                    className={`h-7 shrink-0 rounded-lg border px-2 text-[11px] font-semibold outline-none focus:border-[#2356D8] ${DEV_SELECT_CLS[row.deviation] || DEV_SELECT_CLS['无偏离']}`}
+                                  >
+                                    <option value="无偏离">无偏离</option>
+                                    <option value="正偏离">正偏离</option>
+                                    <option value="负偏离">负偏离</option>
+                                  </select>
+                                </div>
+                                <div className="text-[11px] leading-relaxed text-slate-500">{cleanClauseNo(row.tenderSpec)}</div>
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                  <input value={row.ourModel} onChange={(e) => updateRow(idx, { ourModel: e.target.value })} placeholder="应标型号" className="oa-input h-8 text-xs font-medium" />
+                                  <input value={row.remark} onChange={(e) => updateRow(idx, { remark: e.target.value })} placeholder="填写应答说明" className="oa-input h-8 text-xs" />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="hidden overflow-x-auto md:block">
+                            <table className="oa-table min-w-[740px] w-full text-xs">
+                              <thead>
+                                <tr>
+                                  <th className="w-10 px-3 py-2 text-center">#</th>
+                                  <th className="w-[240px] px-3 py-2">招标章节与规格要求</th>
+                                  <th className="w-[170px] px-2.5 py-2">我司应标型号</th>
+                                  <th className="w-[104px] px-2.5 py-2">偏离类型</th>
+                                  <th className="px-3 py-2">应答说明</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {indexedRows.map(({ row, idx }) => (
+                                  <tr key={`${row.seq}-${idx}`} className="oa-row align-top">
+                                    <td className="px-3 py-2.5 text-center font-mono text-slate-400">{idx + 1}</td>
+                                    <td className="px-3 py-2.5">
+                                      <div className="font-semibold text-slate-800">{row.section}</div>
+                                      <div className="mt-0.5 text-[11px] leading-relaxed text-slate-500">{cleanClauseNo(row.tenderSpec)}</div>
+                                    </td>
+                                    <td className="px-2.5 py-2">
+                                      <input value={row.ourModel} onChange={(e) => updateRow(idx, { ourModel: e.target.value })} placeholder="应标型号" className="oa-input h-8 text-xs font-medium" />
+                                    </td>
+                                    <td className="px-2.5 py-2">
+                                      <select
+                                        value={row.deviation}
+                                        onChange={(e) => updateRow(idx, { deviation: e.target.value as RfpDeviationType })}
+                                        className={`h-8 w-full rounded-lg border px-2 text-xs font-semibold outline-none focus:border-[#2356D8] ${DEV_SELECT_CLS[row.deviation] || DEV_SELECT_CLS['无偏离']}`}
+                                      >
+                                        <option value="无偏离">无偏离</option>
+                                        <option value="正偏离">正偏离</option>
+                                        <option value="负偏离">负偏离</option>
+                                      </select>
+                                    </td>
+                                    <td className="px-3 py-2">
+                                      <input value={row.remark} onChange={(e) => updateRow(idx, { remark: e.target.value })} placeholder="填写应答说明" className="oa-input h-8 text-xs" />
+                                      {row.ourSpec && <div className="mt-1 text-[10.5px] text-slate-400">{row.ourSpec}</div>}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </>
+                      );
+                    })()}
                   </motion.div>
                 )}
               </AnimatePresence>

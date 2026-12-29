@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -13,6 +14,8 @@ import {
 } from 'lucide-react';
 import { Modal } from '@/components/common/Modal';
 import { VendorLogo } from '@/components/common/VendorLogo';
+import { MoneyInput } from '@/components/ui/OverlayFormKit';
+import { useMediaQuery } from '@/hooks/useViewport';
 import { listSuppliers, type SupplierMasterRecord } from '@/services/api/assetChannel.api';
 import { generateIdempotencyKey } from '@/services/api/commerce.api';
 import {
@@ -58,6 +61,7 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
   const [groupExpiry, setGroupExpiry] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const isMobileTable = useMediaQuery('(max-width: 767px)');
 
   const lineItems: SalesContractLineItem[] = useMemo(
     () => (contract ? deriveContractLineItems(contract, remoteItems) : []),
@@ -101,6 +105,16 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
   }, [open, contract, lineItems, suppliers]);
 
   const supplierMap = useMemo(() => new Map(suppliers.map((s) => [s.id, s])), [suppliers]);
+  const supplierSelectOptions = useMemo(
+    () =>
+      suppliers.map((s) => ({
+        value: s.id,
+        label: s.name,
+        searchText: `${s.name} ${s.tier} ${s.paymentTerm} ${s.bank}`.toLowerCase(),
+        supplier: s,
+      })),
+    [suppliers]
+  );
 
   const allocationSummary = useMemo(() => {
     let totalRemaining = 0;
@@ -349,17 +363,18 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
           )}
         </div>
 
-        {/* 商品行分配区：桌面/平板表格视图 */}
-        <div className="hidden overflow-x-auto md:block">
-          <table className="w-full min-w-[720px] border-collapse text-left">
+        {/* 商品行分配区：桌面/平板表格视图 vs 手机端单层分割视图 */}
+        {!isMobileTable ? (
+        <div className="overflow-x-auto rounded-xl border border-[#DCE4F0] bg-white">
+          <table className="oa-table w-full min-w-[740px] text-left text-xs">
             <thead>
-              <tr className="border-b border-[#E2E8F0] text-[11px] font-semibold text-slate-500">
-                <th className="py-2 pr-3">品牌与明细</th>
-                <th className="px-2 py-2 text-right">总数 / 已采 / 待采</th>
-                <th className="px-2 py-2">指定供应商</th>
-                <th className="w-24 px-2 py-2 text-right">本次采购</th>
-                <th className="w-28 px-2 py-2 text-right">采购单价（元）</th>
-                <th className="w-28 py-2 pl-2 text-right">行小计</th>
+              <tr>
+                <th className="py-2.5 pl-3 pr-2">品牌与明细</th>
+                <th className="px-2 py-2.5 text-right">总数 / 已采 / 待采</th>
+                <th className="w-[240px] px-2 py-2.5">指定供应商</th>
+                <th className="w-24 px-2 py-2.5 text-right">本次采购</th>
+                <th className="w-32 px-2 py-2.5 text-right">采购单价</th>
+                <th className="w-28 py-2.5 pl-2 pr-3 text-right">行小计</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EDF2F7]">
@@ -372,8 +387,8 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
                 const needCost = remain > 0 && alloc.qty > 0 && alloc.unitCost <= 0;
 
                 return (
-                  <tr key={item.id} className="align-top">
-                    <td className="py-2.5 pr-3">
+                  <tr key={item.id} className="align-top transition-colors hover:bg-[#F8FAFF]/75">
+                    <td className="py-2.5 pl-3 pr-2">
                       <div className="flex items-start gap-2">
                         <VendorLogo brand={item.brand} size="xs" variant="tile" className="mt-0.5 shrink-0" />
                         <div className="min-w-0">
@@ -398,34 +413,51 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
                         {item.unit || '台'}
                       </span>
                     </td>
-                    <td className="px-2 py-2.5">
+                    <td className="px-2 py-2">
                       {remain === 0 ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F8A5F]">
+                        <span className="inline-flex items-center gap-1 pt-0.5 text-[11px] font-medium text-[#0F8A5F]">
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           已全部采购
                         </span>
                       ) : loadingSuppliers ? (
-                        <span className="oa-skeleton block h-8 w-full rounded-lg" />
+                        <span className="oa-skeleton block h-7 w-full rounded-lg" />
                       ) : (
                         <div className="space-y-1">
-                          <select
+                          <Select
                             aria-label={`${item.productName} 供应商`}
+                            size="small"
+                            showSearch
                             disabled={busy}
-                            value={alloc.supplierId}
-                            onChange={(e) => updateRow(item.id, { supplierId: e.target.value })}
-                            className={`oa-input h-8 text-xs ${
-                              needSupplier ? 'border-[#D97706] ring-1 ring-amber-200' : ''
-                            }`}
-                          >
-                            <option value="">选择供应商</option>
-                            {suppliers.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name}（{s.tier}）
-                              </option>
-                            ))}
-                          </select>
+                            popupMatchSelectWidth={false}
+                            status={needSupplier ? 'warning' : undefined}
+                            placeholder="选择供应商"
+                            value={alloc.supplierId || undefined}
+                            onChange={(val) => updateRow(item.id, { supplierId: val || '' })}
+                            optionFilterProp="searchText"
+                            options={supplierSelectOptions}
+                            className="oa-antd-select-xs w-full"
+                            styles={{ popup: { root: { minWidth: 260, maxWidth: 'calc(100vw - 24px)' } } }}
+                            optionRender={(oriOption) => {
+                              const s = (oriOption.data as (typeof supplierSelectOptions)[number]).supplier;
+                              return (
+                                <div className="flex items-center justify-between gap-2 py-0.5">
+                                  <div className="min-w-0">
+                                    <div className="truncate text-xs font-semibold text-slate-900">
+                                      {s.name}
+                                    </div>
+                                    <div className="truncate text-[10.5px] text-slate-400">
+                                      {s.paymentTerm} · {s.bank}
+                                    </div>
+                                  </div>
+                                  <span className="shrink-0 rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
+                                    {s.tier}
+                                  </span>
+                                </div>
+                              );
+                            }}
+                          />
                           {sup && (
-                            <div className="flex items-center gap-1.5 text-[10.5px] text-slate-500">
+                            <div className="flex items-center gap-1.5 pl-0.5 text-[10.5px] text-slate-500">
                               <CreditCard className="h-3 w-3 shrink-0 text-slate-400" />
                               <span className="truncate">
                                 {sup.bank} ·{' '}
@@ -436,39 +468,36 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
                         </div>
                       )}
                     </td>
-                    <td className="px-2 py-2.5 text-right">
-                      <input
-                        type="number"
+                    <td className="px-2 py-2 text-right">
+                      <MoneyInput
+                        surface="cell"
+                        prefix=""
+                        step="1"
                         min={0}
                         max={remain}
                         disabled={remain === 0 || busy}
                         value={alloc.qty}
-                        onChange={(e) =>
+                        onChange={(raw) =>
                           updateRow(item.id, {
-                            qty: Math.min(remain, Math.max(0, Math.round(Number(e.target.value) || 0))),
+                            qty: Math.min(remain, Math.max(0, Math.round(Number(raw) || 0))),
                           })
                         }
-                        className="oa-input h-8 w-20 text-right text-xs tabular-nums"
                       />
                     </td>
-                    <td className="px-2 py-2.5 text-right">
-                      <input
-                        type="number"
-                        min={0}
-                        step="0.01"
+                    <td className="px-2 py-2 text-right">
+                      <MoneyInput
+                        surface="cell"
                         disabled={remain === 0 || busy}
+                        status={needCost ? 'error' : 'default'}
                         value={alloc.unitCost}
-                        onChange={(e) =>
+                        onChange={(raw) =>
                           updateRow(item.id, {
-                            unitCost: Math.max(0, Number(e.target.value) || 0),
+                            unitCost: Math.max(0, Number(raw) || 0),
                           })
                         }
-                        className={`oa-input h-8 w-28 text-right text-xs tabular-nums ${
-                          needCost ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-[#DC2626]/15' : ''
-                        }`}
                       />
                     </td>
-                    <td className="whitespace-nowrap py-2.5 pl-2 text-right font-semibold tabular-nums text-slate-900">
+                    <td className="whitespace-nowrap py-2.5 pl-2 pr-3 text-right font-semibold tabular-nums text-slate-900">
                       {alloc.qty > 0 ? fmtMoney(rowSubtotal) : <span className="text-slate-300">—</span>}
                     </td>
                   </tr>
@@ -477,9 +506,8 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
             </tbody>
           </table>
         </div>
-
-        {/* 商品行分配区：手机端单层分割视图（零横向溢出） */}
-        <div className="divide-y divide-[#EDF2F7] md:hidden">
+        ) : (
+        <div className="divide-y divide-[#EDF2F7]">
           {lineItems.map((item) => {
             const remain = Math.max(0, item.qty - item.purchasedQty);
             const alloc = allocMap[item.id] || { supplierId: '', qty: 0, unitCost: 0 };
@@ -515,55 +543,47 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    <select
+                    <Select
                       aria-label={`${item.productName} 供应商`}
+                      showSearch
                       disabled={loadingSuppliers || busy}
-                      value={alloc.supplierId}
-                      onChange={(e) => updateRow(item.id, { supplierId: e.target.value })}
-                      className="oa-input h-9 text-xs"
-                    >
-                      <option value="">选择供应商</option>
-                      {suppliers.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}（{s.tier}）
-                        </option>
-                      ))}
-                    </select>
+                      placeholder="选择供应商"
+                      value={alloc.supplierId || undefined}
+                      onChange={(val) => updateRow(item.id, { supplierId: val || '' })}
+                      optionFilterProp="searchText"
+                      options={supplierSelectOptions}
+                      className="w-full"
+                    />
                     <div className="grid grid-cols-2 gap-2">
-                      <label className="block">
-                        <span className="text-[11px] text-slate-500">本次采购数</span>
-                        <input
-                          type="number"
+                      <div>
+                        <span className="mb-1 block text-[11px] text-slate-500">本次采购数</span>
+                        <MoneyInput
+                          prefix=""
+                          step="1"
                           min={0}
                           max={remain}
                           disabled={busy}
                           value={alloc.qty}
-                          onChange={(e) =>
+                          onChange={(raw) =>
                             updateRow(item.id, {
-                              qty: Math.min(remain, Math.max(0, Math.round(Number(e.target.value) || 0))),
+                              qty: Math.min(remain, Math.max(0, Math.round(Number(raw) || 0))),
                             })
                           }
-                          className="oa-input mt-1 h-9 text-right text-xs tabular-nums"
                         />
-                      </label>
-                      <label className="block">
-                        <span className="text-[11px] text-slate-500">采购单价（元）</span>
-                        <input
-                          type="number"
-                          min={0}
-                          step="0.01"
+                      </div>
+                      <div>
+                        <span className="mb-1 block text-[11px] text-slate-500">采购单价（元）</span>
+                        <MoneyInput
                           disabled={busy}
+                          status={needCost ? 'error' : 'default'}
                           value={alloc.unitCost}
-                          onChange={(e) =>
+                          onChange={(raw) =>
                             updateRow(item.id, {
-                              unitCost: Math.max(0, Number(e.target.value) || 0),
+                              unitCost: Math.max(0, Number(raw) || 0),
                             })
                           }
-                          className={`oa-input mt-1 h-9 text-right text-xs tabular-nums ${
-                            needCost ? 'border-[#DC2626]' : ''
-                          }`}
                         />
-                      </label>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -571,6 +591,7 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
             );
           })}
         </div>
+        )}
 
         {/* 按供应商自动合并的采购单预览 */}
         <AnimatePresence initial={false}>

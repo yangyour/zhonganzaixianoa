@@ -1,9 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Building2, CalendarClock, HardDrive, Pencil, Plus, RefreshCw, Sparkles, Users } from 'lucide-react';
+import { Building2, CalendarClock, HardDrive, Plus, RefreshCw, Sparkles, Users } from 'lucide-react';
 import type { EditionId } from '@/config/editions';
-import { Drawer } from '@/components/common/Drawer';
+import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { StatusBadge } from '@/components/common/StatusBadge';
-import { FilterToolbar, PageSkeleton, ProgressBar, SurfaceCard, type StripeTone } from '@/components/ui/StripeKit';
+import {
+  ActionPill,
+  DataTableCard,
+  EmptyState,
+  FilterPillGroup,
+  FilterToolbar,
+  MetricBand,
+  MetricTile,
+  PageSkeleton,
+  ProgressBar,
+  SearchPillInput,
+  type StripeTone,
+} from '@/components/ui/StripeKit';
+import { CodeChip } from '@/components/ui/TableKit';
 import {
   TENANT_EDITION_LABELS,
   TENANT_STATUS_LABELS,
@@ -56,6 +69,8 @@ export const TenantQuotaPanel: React.FC = () => {
   const [editing, setEditing] = useState<TenantSummary | null>(null);
   const [form, setForm] = useState<TenantFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [keyword, setKeyword] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | TenantStatus>('all');
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -134,30 +149,46 @@ export const TenantQuotaPanel: React.FC = () => {
     }
   };
 
-  const quotaRows = useMemo(() => {
-    if (!usage) return [];
-    const seatPct = calcPct(usage.activeSeats, usage.maxSeats);
-    const aiPct = calcPct(usage.todayAiTokensUsed, usage.dailyAiTokenLimit);
-    const storagePct = calcPct(usage.storageUsedMb, usage.storageQuotaMb);
-    return [
-      { key: 'seats', label: '在职账号席位', icon: <Users className="h-4 w-4 text-[#2356D8]" />, used: `${usage.activeSeats.toLocaleString('zh-CN')} 人`, limit: `上限 ${usage.maxSeats.toLocaleString('zh-CN')} 人`, pct: seatPct, tone: barTone(seatPct) },
-      { key: 'ai', label: '今日智能体额度', icon: <Sparkles className="h-4 w-4 text-[#0E7490]" />, used: fmtQuota(usage.todayAiTokensUsed), limit: `日上限 ${fmtQuota(usage.dailyAiTokenLimit)}`, pct: aiPct, tone: barTone(aiPct) },
-      { key: 'storage', label: '附件存储空间', icon: <HardDrive className="h-4 w-4 text-[#0F8A5F]" />, used: fmtStorage(usage.storageUsedMb), limit: `配额 ${fmtStorage(usage.storageQuotaMb)}`, pct: storagePct, tone: barTone(storagePct) },
-    ];
-  }, [usage]);
+  const filteredTenants = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    return tenants.filter((item) => {
+      if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+      if (!kw) return true;
+      return (
+        item.name.toLowerCase().includes(kw) ||
+        item.code.toLowerCase().includes(kw) ||
+        TENANT_EDITION_LABELS[item.editionId].toLowerCase().includes(kw)
+      );
+    });
+  }, [tenants, keyword, statusFilter]);
 
-  if (loading && !usage) return <PageSkeleton variant="cards" />;
+  const tenantCounts = useMemo(
+    () => ({
+      all: tenants.length,
+      active: tenants.filter((t) => t.status === 'active').length,
+      inactive: tenants.filter((t) => t.status !== 'active').length,
+    }),
+    [tenants]
+  );
+
+  const seatPct = usage ? calcPct(usage.activeSeats, usage.maxSeats) : 0;
+  const aiPct = usage ? calcPct(usage.todayAiTokensUsed, usage.dailyAiTokenLimit) : 0;
+  const storagePct = usage ? calcPct(usage.storageUsedMb, usage.storageQuotaMb) : 0;
+
+  if (loading && !usage) return <PageSkeleton variant="dashboard" />;
 
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 pb-6">
       <FilterToolbar className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           {usage && (
             <>
               <span className="truncate text-xs font-semibold text-slate-900">{usage.name}</span>
-              <span className="hidden sm:inline rounded-md bg-[#EEF3FF] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#1D46B8]">{usage.code}</span>
+              <CodeChip value={usage.code} copyable={false} className="hidden sm:inline-flex" />
               <StatusBadge value={TENANT_STATUS_LABELS[usage.status]} />
-              <span className="hidden sm:inline rounded-full bg-[#F3F6FA] px-2 py-0.5 text-[11px] font-medium text-slate-600">{TENANT_EDITION_LABELS[usage.editionId]}</span>
+              <span className="hidden rounded-full border border-[#C7D8FE] bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] sm:inline">
+                {TENANT_EDITION_LABELS[usage.editionId]}
+              </span>
             </>
           )}
         </div>
@@ -175,47 +206,146 @@ export const TenantQuotaPanel: React.FC = () => {
         </div>
       </FilterToolbar>
 
-      <div className="space-y-4 px-3 pb-6 pt-4 sm:px-4 lg:px-6">
-        {usage && (
-          <SurfaceCard title="本企业资源配额与套餐" icon={<Building2 className="h-3.5 w-3.5" />} tone="brand" badge={TENANT_EDITION_LABELS[usage.editionId]} noPadding>
-            <div className="grid grid-cols-1 divide-y divide-[#EDF2F7] md:grid-cols-2 md:divide-x md:divide-y-0 lg:grid-cols-4">
-              {quotaRows.map((row) => (
-                <div key={row.key} className="space-y-2.5 px-4 py-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">{row.icon}{row.label}</span>
-                    <span className="text-[11px] tabular-nums text-slate-400">{row.limit}</span>
-                  </div>
-                  <div className="text-[18px] font-bold tracking-tight text-slate-900 tabular-nums">{row.used}</div>
-                  <ProgressBar value={row.pct} widthClass="w-full max-w-[160px]" tone={row.tone} />
-                </div>
-              ))}
-              <div className="space-y-2.5 border-t border-[#EDF2F7] px-4 py-4 lg:border-t-0">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                    <CalendarClock className="h-4 w-4 text-[#D97706]" />
-                    套餐有效期
-                  </span>
-                  <StatusBadge value={TENANT_STATUS_LABELS[usage.status]} />
-                </div>
-                <div className="text-[18px] font-bold tracking-tight text-slate-900 tabular-nums">{usage.expireDate || '长期有效'}</div>
-                <div className="text-[11.5px] text-slate-500">当前版本：{TENANT_EDITION_LABELS[usage.editionId]}</div>
-              </div>
-            </div>
-          </SurfaceCard>
-        )}
+      {usage && (
+        <MetricBand cols={4}>
+          <MetricTile
+            label="在职账号席位"
+            value={usage.activeSeats.toLocaleString('zh-CN')}
+            unit="人"
+            subLabel={`上限 ${usage.maxSeats.toLocaleString('zh-CN')} 人`}
+            icon={<Users className="h-3.5 w-3.5" />}
+            tone={barTone(seatPct)}
+            progress={seatPct}
+          />
+          <MetricTile
+            label="今日智能体额度"
+            value={fmtQuota(usage.todayAiTokensUsed)}
+            subLabel={`日上限 ${fmtQuota(usage.dailyAiTokenLimit)}`}
+            icon={<Sparkles className="h-3.5 w-3.5" />}
+            tone={barTone(aiPct)}
+            progress={aiPct}
+          />
+          <MetricTile
+            label="附件存储空间"
+            value={fmtStorage(usage.storageUsedMb)}
+            subLabel={`总配额 ${fmtStorage(usage.storageQuotaMb)}`}
+            icon={<HardDrive className="h-3.5 w-3.5" />}
+            tone={barTone(storagePct)}
+            progress={storagePct}
+          />
+          <MetricTile
+            label="套餐有效期"
+            value={usage.expireDate || '长期有效'}
+            subLabel={TENANT_EDITION_LABELS[usage.editionId]}
+            badge={TENANT_STATUS_LABELS[usage.status]}
+            badgeTone={usage.status === 'active' ? 'emerald' : 'amber'}
+            icon={<CalendarClock className="h-3.5 w-3.5" />}
+            tone={usage.status === 'active' ? 'emerald' : 'amber'}
+          />
+        </MetricBand>
+      )}
 
-        {isPlatformAdmin && (
-          <SurfaceCard title="企业租户空间清单" icon={<Building2 className="h-3.5 w-3.5" />} tone="emerald" badge={`${tenants.length} 家`} noPadding>
-            <div className="divide-y divide-[#EDF2F7]">
-              {tenants.map((item) => {
-                const seatPct = calcPct(item.activeSeats, item.maxSeats);
-                return (
-                  <div key={item.id} className="flex flex-col gap-3 px-4 py-3.5 transition hover:bg-[#FAFBFD] md:flex-row md:items-center md:justify-between">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="truncate text-[13px] font-bold text-slate-900">{item.name}</span>
-                        <span className="rounded bg-[#F3F6FA] px-1.5 py-0.5 font-mono text-[11px] text-slate-600">{item.code}</span>
-                        <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">{TENANT_EDITION_LABELS[item.editionId]}</span>
+      {isPlatformAdmin && (
+        <DataTableCard>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5 sm:px-5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <FilterPillGroup
+                layoutId="tenant-quota-status-pills"
+                value={statusFilter}
+                onChange={(v) => setStatusFilter(v as 'all' | TenantStatus)}
+                options={[
+                  { value: 'all', label: '全部企业', count: tenantCounts.all },
+                  { value: 'active', label: '生效中', count: tenantCounts.active },
+                  { value: 'suspended', label: '已停用', count: tenants.filter((t) => t.status === 'suspended').length },
+                ]}
+              />
+            </div>
+            <SearchPillInput
+              value={keyword}
+              onChange={setKeyword}
+              placeholder="搜企业名称或编码..."
+              widthClass="w-full sm:w-52"
+            />
+          </div>
+
+          {filteredTenants.length === 0 ? (
+            <EmptyState
+              icon={<Building2 className="h-5 w-5 text-[#2356D8]" />}
+              title={keyword || statusFilter !== 'all' ? '未找到匹配的企业空间' : '暂无已开通的企业租户'}
+            />
+          ) : (
+            <>
+              <div className="hidden overflow-x-auto md:block">
+                <table className="oa-table w-full text-xs">
+                  <thead>
+                    <tr>
+                      <th className="py-2.5 pl-5 pr-3">企业名称与空间编码</th>
+                      <th className="px-3 py-2.5">套餐版本</th>
+                      <th className="px-3 py-2.5">席位水位</th>
+                      <th className="px-3 py-2.5">今日智能体额度</th>
+                      <th className="px-3 py-2.5">存储与到期日</th>
+                      <th className="px-3 py-2.5">状态</th>
+                      <th className="py-2.5 pl-3 pr-5 text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredTenants.map((item) => {
+                      const itemSeatPct = calcPct(item.activeSeats, item.maxSeats);
+                      return (
+                        <tr key={item.id} className="oa-row">
+                          <td className="py-3 pl-5 pr-3">
+                            <div className="font-semibold text-slate-900">{item.name}</div>
+                            <div className="mt-0.5">
+                              <CodeChip value={item.code} copyable={false} />
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3">
+                            <span className="rounded-full border border-[#C7D8FE] bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
+                              {TENANT_EDITION_LABELS[item.editionId]}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3 tabular-nums">
+                            <div className="mb-1 text-[11.5px] font-medium text-slate-700">
+                              {item.activeSeats} <span className="text-slate-400">/ {item.maxSeats} 人</span>
+                            </div>
+                            <ProgressBar value={itemSeatPct} widthClass="w-20" tone={barTone(itemSeatPct)} />
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3 tabular-nums text-slate-600">
+                            <span className="font-semibold text-slate-900">{fmtQuota(item.todayAiTokensUsed)}</span>
+                            <span className="text-slate-400"> / {fmtQuota(item.dailyAiTokenLimit)}</span>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3 tabular-nums text-slate-500">
+                            <div>{fmtStorage(item.storageUsedMb)} / {fmtStorage(item.storageQuotaMb)}</div>
+                            <div className="mt-0.5 text-[11px] text-slate-400">到期 {item.expireDate || '长期有效'}</div>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3">
+                            <StatusBadge value={TENANT_STATUS_LABELS[item.status]} />
+                          </td>
+                          <td className="whitespace-nowrap py-3 pl-3 pr-5 text-right">
+                            <ActionPill variant="neutral" onClick={() => openEdit(item)}>
+                              调整配额
+                            </ActionPill>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="divide-y divide-[#EDF2F7] md:hidden">
+                {filteredTenants.map((item) => {
+                  const itemSeatPct = calcPct(item.activeSeats, item.maxSeats);
+                  return (
+                    <div key={item.id} className="space-y-2.5 p-3.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <span className="truncate font-bold text-slate-900">{item.name}</span>
+                          <CodeChip value={item.code} copyable={false} />
+                          <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
+                            {TENANT_EDITION_LABELS[item.editionId]}
+                          </span>
+                        </div>
                         <StatusBadge value={TENANT_STATUS_LABELS[item.status]} />
                       </div>
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-slate-500 tabular-nums">
@@ -224,26 +354,26 @@ export const TenantQuotaPanel: React.FC = () => {
                         <span>存储 {fmtStorage(item.storageUsedMb)} / {fmtStorage(item.storageQuotaMb)}</span>
                         <span>到期 {item.expireDate || '长期'}</span>
                       </div>
+                      <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-2">
+                        <ProgressBar value={itemSeatPct} widthClass="w-24" tone={barTone(itemSeatPct)} />
+                        <ActionPill variant="neutral" onClick={() => openEdit(item)}>
+                          调整配额
+                        </ActionPill>
+                      </div>
                     </div>
-                    <div className="flex shrink-0 items-center justify-between gap-3 md:justify-end">
-                      <ProgressBar value={seatPct} widthClass="w-20" tone={barTone(seatPct)} />
-                      <button type="button" onClick={() => openEdit(item)} className="oa-btn-ghost h-7 px-2.5 text-[11.5px]">
-                        <Pencil className="h-3 w-3" />
-                        调整配额
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </SurfaceCard>
-        )}
-      </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </DataTableCard>
+      )}
 
       <Drawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         title={editing ? `调整配额 · ${editing.name}` : '新增企业租户'}
+        subtitle={editing ? `空间编码 ${editing.code}` : undefined}
         widthClass="max-w-lg"
         footer={
           <div className="flex w-full items-center justify-end gap-2">
@@ -255,7 +385,7 @@ export const TenantQuotaPanel: React.FC = () => {
         }
       >
         <form id="tenant-quota-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-          <SurfaceCard title="企业空间与套餐" tone="brand">
+          <DrawerSection title="企业空间与套餐" icon={<Building2 className="h-3.5 w-3.5" />} tone="brand">
             <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
               <div className="sm:col-span-2">
                 <label className="mb-1 block font-medium text-slate-600">企业名称</label>
@@ -279,7 +409,10 @@ export const TenantQuotaPanel: React.FC = () => {
                 <input type="number" min={1} required value={form.maxSeats} onChange={(e) => setForm((p) => ({ ...p, maxSeats: Number(e.target.value) }))} className="oa-input h-9 tabular-nums" />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-600">智能体每日上限</label>
+                <div className="mb-1 flex items-center justify-between gap-1">
+                  <label className="font-medium text-slate-600">智能体每日上限</label>
+                  <span className="text-[11px] font-medium tabular-nums text-[#2356D8]">{fmtQuota(Number(form.dailyAiTokenLimit) || 0)}</span>
+                </div>
                 <input type="number" min={0} step={1} required value={form.dailyAiTokenLimit} onChange={(e) => setForm((p) => ({ ...p, dailyAiTokenLimit: Number(e.target.value) }))} className="oa-input h-9 tabular-nums" />
               </div>
               <div>
@@ -301,9 +434,9 @@ export const TenantQuotaPanel: React.FC = () => {
                 </div>
               )}
             </div>
-          </SurfaceCard>
+          </DrawerSection>
           {!editing && (
-            <SurfaceCard title="初始管理员账号" tone="emerald">
+            <DrawerSection title="初始管理员账号" icon={<Users className="h-3.5 w-3.5" />} tone="emerald">
               <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">管理员姓名</label>
@@ -318,7 +451,7 @@ export const TenantQuotaPanel: React.FC = () => {
                   <input type="password" required minLength={6} autoComplete="new-password" value={form.adminPassword} onChange={(e) => setForm((p) => ({ ...p, adminPassword: e.target.value }))} placeholder="至少 6 位字符" className="oa-input h-9" />
                 </div>
               </div>
-            </SurfaceCard>
+            </DrawerSection>
           )}
         </form>
       </Drawer>

@@ -7,7 +7,12 @@
  * 3. 原「目标管理 + 经营分析 + KPI 管理」三域收拢为统一高管决策工作台「目标分析」，让全部 8 个一级模块在标准桌面屏一行直达；
  * 4. 全程受单底座多版本特性开关（基础版/精英版/专业版/旗舰完整版）动态裁剪，关模块不断链。
  */
-import type { FeatureFlagsMap, FeatureKey } from '@/config/editions';
+import {
+  getEffectiveFeaturesForOrgMode,
+  type EditionId,
+  type FeatureFlagsMap,
+  type FeatureKey,
+} from '@/config/editions';
 
 export interface NavLeafItem {
   key: string;
@@ -172,6 +177,8 @@ export const APP_MODULES: AppModuleConfig[] = [
           { key: 'projectManage', label: '项目管理', path: '/application/sales/projectManage', icon: 'FolderKanban', featureKey: 'sales.projects' },
           { key: 'projectClueManage', label: '线索管理', path: '/application/sales/projectClueManage', icon: 'Flame', featureKey: 'sales.leads' },
           { key: 'priceApprovalAnalysis', label: '价格审批', path: '/application/sales/priceApprovalAnalysis', icon: 'BadgePercent', featureKey: 'sales.priceApproval' },
+          { key: 'salesLoanShortcut', label: '项目借测', path: '/application/commerce/loanContractsOverview', icon: 'ArrowLeftRight', featureKey: 'commerce.loan' },
+          { key: 'salesTestShortcut', label: '技术测试工单', path: '/application/consign/projectTestOverview', icon: 'FlaskConical', featureKey: 'consign.pmpDelivery' },
         ],
       },
       {
@@ -346,26 +353,31 @@ export interface FlatRouteEntry {
 
 export function filterModulesByFeatures(
   features?: FeatureFlagsMap,
-  disabledMenuKeys?: string[]
+  disabledMenuKeys?: string[],
+  orgMode?: 'distributor' | 'reseller',
+  editionId?: EditionId
 ): AppModuleConfig[] {
+  const effectiveFeatures = features
+    ? getEffectiveFeaturesForOrgMode(features, orgMode, editionId)
+    : undefined;
   const result: AppModuleConfig[] = [];
   const deniedSet = disabledMenuKeys && disabledMenuKeys.length ? new Set(disabledMenuKeys) : null;
 
   for (const mod of APP_MODULES) {
-    if (features && mod.featureKey && !features[mod.featureKey]) continue;
+    if (effectiveFeatures && mod.featureKey && !effectiveFeatures[mod.featureKey]) continue;
     if (deniedSet && deniedSet.has(mod.id)) continue;
 
     // 当客户运营管理已开启时，自动隐藏重复的「客户台账」兜底入口；基础版关闭 customerOp 时才自动显示「客户台账」不断链！
-    const hideClientFallback = !features || Boolean(features['basics.customerOp']);
+    const hideClientFallback = !effectiveFeatures || Boolean(effectiveFeatures['basics.customerOp']);
 
     const filteredSidebar: SidebarNode[] = [];
     for (const node of mod.sidebar) {
-      if (features && node.featureKey && !features[node.featureKey]) continue;
+      if (effectiveFeatures && node.featureKey && !effectiveFeatures[node.featureKey]) continue;
       if (deniedSet && deniedSet.has(node.key)) continue;
       if (isNavGroup(node)) {
         const children = node.children.filter((c) => {
           if (c.key === 'lx_client_info_fallback' && hideClientFallback) return false;
-          if (features && c.featureKey && !features[c.featureKey]) return false;
+          if (effectiveFeatures && c.featureKey && !effectiveFeatures[c.featureKey]) return false;
           if (deniedSet && deniedSet.has(c.key)) return false;
           return true;
         });
@@ -435,10 +447,13 @@ export function getAllFlatRoutes(
       { appId: 'admin', appName: '管理后台', label: '岗位管理', path: '/admin/organization/post', key: 'admin-post' },
       { appId: 'admin', appName: '管理后台', label: '菜单管理', path: '/admin/system/menu-manage', key: 'admin-menu' },
       { appId: 'admin', appName: '管理后台', label: '套餐开关与统一鉴权', path: '/admin/system/portal-auth', key: 'admin-auth' },
+      { appId: 'admin', appName: '管理后台', label: '业务规则配置中心', path: '/admin/system/business-rules', key: 'admin-business-rules' },
+      { appId: 'admin', appName: '管理后台', label: '流程配置中心', path: '/admin/system/workflow-studio', key: 'admin-workflow-studio' },
       { appId: 'admin', appName: '管理后台', label: '销售方法论与流程配置', path: '/admin/system/sales-methodology', key: 'admin-methodology' },
       { appId: 'admin', appName: '管理后台', label: 'AI 智能体与知识库配置', path: '/admin/system/ai-agents', key: 'admin-ai-agents' },
       { appId: 'admin', appName: '管理后台', label: '数据字典管理', path: '/admin/system/dataDictionary', key: 'admin-dict' },
       { appId: 'admin', appName: '管理后台', label: '通知与开放接口', path: '/admin/system/integration-setting', key: 'admin-connect' },
+      { appId: 'admin', appName: '管理后台', label: '授权与版本升级', path: '/admin/system/license', key: 'admin-license' },
       { appId: 'admin', appName: '管理后台', label: '系统设置与审计日志', path: '/admin/system/common-setting', key: 'admin-sys' },
       { appId: 'admin', appName: '管理后台', label: '参数配置', path: '/admin/system/param-config', key: 'admin-param-config' }
     );

@@ -863,6 +863,7 @@ export const ProductBrandOperationPage: React.FC = () => {
               <EChart
                 option={vendorChartOption}
                 height={isMobile ? 235 : 220}
+                dotGrid
                 onEvents={vendorChartEvents}
               />
             </div>

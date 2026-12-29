@@ -11,6 +11,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { BrandGemPlaque } from '@/components/common/BrandCrest';
+import { withRouterBase } from '@/config/productLine';
 import { isChunkLoadError } from '@/utils/lazyRetry';
 
 const STATUS_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -197,8 +199,8 @@ export const RouteFallback: React.FC = () => (
   <motion.div
     initial={{ opacity: 0 }}
     animate={{ opacity: 1 }}
-    transition={{ duration: 0.18 }}
-    className="relative flex min-h-[380px] w-full flex-col items-center justify-center overflow-hidden bg-[#F7F9FC] p-8"
+    transition={{ duration: 0.16 }}
+    className="relative flex min-h-[calc(100dvh-56px)] w-full flex-col items-center justify-center overflow-hidden bg-[#F7F9FC] p-8"
     aria-busy="true"
   >
     {/* 顶部纤细钴蓝加载光带 */}
@@ -210,12 +212,12 @@ export const RouteFallback: React.FC = () => (
     </div>
 
     <div className="relative flex flex-col items-center gap-4">
-      <div className="inline-flex items-center gap-3 rounded-full border border-[#D4DFEE] bg-white/95 px-5 py-2.5 text-xs font-medium text-slate-700 shadow-[0_8px_24px_-8px_rgba(35,86,216,0.16),inset_0_1px_0_#FFFFFF] backdrop-blur-sm">
-        <span className="relative flex h-4 w-4 items-center justify-center">
-          <span className="absolute inset-0 animate-spin rounded-full border-2 border-[#DCE5F4] border-t-[#2356D8]" />
-          <span className="h-1.5 w-1.5 rounded-full bg-[#0EA5E9]" />
-        </span>
+      <div className="inline-flex items-center gap-3 rounded-full border border-[#D4DFEE] bg-white/95 py-2 pl-2.5 pr-4 text-xs font-medium text-slate-700 shadow-[0_8px_24px_-8px_rgba(35,86,216,0.16),inset_0_1px_0_#FFFFFF] backdrop-blur-sm">
+        <BrandGemPlaque size="xs" />
         <span>正在加载页面...</span>
+        <span className="relative flex h-3.5 w-3.5 items-center justify-center">
+          <span className="absolute inset-0 animate-spin rounded-full border-[1.75px] border-[#DCE5F4] border-t-[#2356D8]" />
+        </span>
       </div>
 
       <div className="flex items-center gap-2 opacity-70">
@@ -347,7 +349,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             <button
               type="button"
               onClick={() => {
-                window.location.href = '/application/synergy/enterprisePortal';
+                window.location.href = withRouterBase('/application/synergy/enterprisePortal');
               }}
               className="oa-btn-ghost text-xs"
             >

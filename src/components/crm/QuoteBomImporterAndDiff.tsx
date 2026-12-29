@@ -1,5 +1,6 @@
 import { API_MODE } from '@/services/http';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -14,6 +15,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { VendorLogo } from '@/components/common/VendorLogo';
+import { MoneyInput } from '@/components/ui/OverlayFormKit';
 import {
   diffQuoteVersions,
   listQuoteVersions,
@@ -494,31 +496,33 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
                     <div className="flex flex-wrap items-center gap-1.5">
                       {versions.length > 0 ? (
                         <>
-                          <select
+                          <Select
                             aria-label="选择基线版本"
+                            size="small"
+                            popupMatchSelectWidth={false}
                             value={baseVersionId}
-                            onChange={(e) => setBaseVersionId(e.target.value)}
-                            className="oa-input h-8 w-auto max-w-[200px] py-0 text-xs"
-                          >
-                            {versions.map((v) => (
-                              <option key={v.id} value={v.id}>
-                                基线：V{v.versionNo} · {v.versionLabel}
-                              </option>
-                            ))}
-                          </select>
+                            onChange={setBaseVersionId}
+                            className="oa-antd-select-xs w-[176px]"
+                            styles={{ popup: { root: { minWidth: 210 } } }}
+                            options={versions.map((v) => ({
+                              value: v.id,
+                              label: `基线：V${v.versionNo} · ${v.versionLabel}`,
+                            }))}
+                          />
                           <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <select
+                          <Select
                             aria-label="选择目标版本"
+                            size="small"
+                            popupMatchSelectWidth={false}
                             value={targetVersionId}
-                            onChange={(e) => setTargetVersionId(e.target.value)}
-                            className="oa-input h-8 w-auto max-w-[200px] py-0 text-xs"
-                          >
-                            {versions.map((v) => (
-                              <option key={v.id} value={v.id}>
-                                目标：V{v.versionNo} · {v.versionLabel}
-                              </option>
-                            ))}
-                          </select>
+                            onChange={setTargetVersionId}
+                            className="oa-antd-select-xs w-[176px]"
+                            styles={{ popup: { root: { minWidth: 210 } } }}
+                            options={versions.map((v) => ({
+                              value: v.id,
+                              label: `目标：V${v.versionNo} · ${v.versionLabel}`,
+                            }))}
+                          />
                         </>
                       ) : loadingVersions ? (
                         <span className="oa-skeleton h-8 w-48 rounded-lg" />
@@ -570,17 +574,17 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
                               {item.productName || '未命名产品'} ·{' '}
                               <span className="font-mono text-slate-400">{item.model || '—'}</span>
                             </span>
-                            <input
-                              type="number"
-                              min={0}
-                              step="0.01"
-                              placeholder="采购单价"
-                              className="oa-input h-8 w-32 shrink-0 text-right tabular-nums"
-                              value={costs[item.id] ?? item.costPrice ?? ''}
-                              onChange={(e) =>
-                                setCosts((prev) => ({ ...prev, [item.id]: e.target.value }))
-                              }
-                            />
+                            <div className="w-36 shrink-0">
+                              <MoneyInput
+                                ariaLabel="采购单价"
+                                placeholder="采购单价"
+                                className="!h-8"
+                                value={costs[item.id] ?? item.costPrice ?? ''}
+                                onChange={(raw) =>
+                                  setCosts((prev) => ({ ...prev, [item.id]: raw }))
+                                }
+                              />
+                            </div>
                           </label>
                         ))}
                       </div>

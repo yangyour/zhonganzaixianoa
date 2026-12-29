@@ -105,12 +105,23 @@ export const OfflineSyncPill: React.FC<OfflineSyncPillProps> = ({
   const visible = !isOnline || pendingCount > 0 || syncing || recentSyncedCount > 0;
   const isSyncedSuccess = isOnline && !syncing && pendingCount === 0 && recentSyncedCount > 0;
 
+  const statusText = isSyncedSuccess
+    ? `已同步 ${recentSyncedCount} 条外勤记录`
+    : syncing
+    ? `正在同步 ${pendingCount} 项...`
+    : !isOnline
+    ? pendingCount > 0
+      ? `离线暂存 ${pendingCount} 项 · 联网同步`
+      : '离线模式 · 暂存本机'
+    : `待同步 ${pendingCount} 项 · 点击同步`;
+
   return (
     <AnimatePresence>
       {visible && (
         <motion.button
           key={isSyncedSuccess ? 'synced' : 'pending'}
           type="button"
+          aria-label={statusText}
           initial={{ opacity: 0, y: -4, scale: 0.96 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: -4, scale: 0.96 }}
@@ -128,10 +139,12 @@ export const OfflineSyncPill: React.FC<OfflineSyncPillProps> = ({
               ? '点击立即同步离线暂存记录'
               : '离线外勤记录已全部同步'
           }
-          className={`inline-flex h-7 w-7 justify-center items-center gap-1.5 rounded-full border xl:w-auto xl:max-w-[190px] xl:px-2.5 text-[11px] font-medium tabular-nums transition ${
+          className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-full border text-[11px] font-semibold tabular-nums shadow-[inset_0_1px_0_#FFFFFF,0_1px_2px_rgba(15,23,42,0.04)] transition ${
+            pendingCount > 0 ? 'w-auto px-2 xl:max-w-[196px] xl:px-2.5' : 'w-7 xl:w-auto xl:max-w-[196px] xl:px-2.5'
+          } ${
             isSyncedSuccess
-              ? 'border-emerald-200 bg-emerald-50 text-[#0F8A5F]'
-              : 'border-amber-200 bg-amber-50 text-[#B45309] hover:border-amber-300 hover:bg-amber-100/70'
+              ? 'border-[#96E0C3] bg-gradient-to-b from-[#F0FDF9] to-[#DCFCE7] text-[#0F8A5F]'
+              : 'border-[#FBC882] bg-gradient-to-b from-[#FFFDF5] to-[#FEF3C7] text-[#B45309] hover:border-[#F59E0B]'
           } disabled:cursor-default ${className}`}
         >
           {isSyncedSuccess ? (
@@ -141,17 +154,10 @@ export const OfflineSyncPill: React.FC<OfflineSyncPillProps> = ({
           ) : (
             <CloudOff className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
           )}
-          <span className="sr-only xl:not-sr-only xl:truncate">
-            {isSyncedSuccess
-              ? `已同步 ${recentSyncedCount} 条外勤记录`
-              : syncing
-              ? `正在同步 ${pendingCount} 项...`
-              : !isOnline
-              ? pendingCount > 0
-                ? `离线暂存 ${pendingCount} 项 · 联网同步`
-                : '离线模式 · 暂存本机'
-              : `待同步 ${pendingCount} 项 · 点击同步`}
-          </span>
+          {pendingCount > 0 && !isSyncedSuccess && (
+            <span className="text-[10.5px] leading-none xl:hidden">{pendingCount}</span>
+          )}
+          <span className="sr-only xl:not-sr-only xl:truncate">{statusText}</span>
         </motion.button>
       )}
     </AnimatePresence>

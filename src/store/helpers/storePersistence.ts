@@ -1,5 +1,10 @@
 import { BRAND_CONFIG } from '@/config/brand';
-import { EDITION_PACKAGES, type FeatureKey } from '@/config/editions';
+import {
+  EDITION_PACKAGES,
+  applyProductLineFeatureLocks,
+  type FeatureKey,
+} from '@/config/editions';
+import { IS_ECP } from '@/config/productLine';
 import { ACTIVE_PROJECT_STAGES } from '@/config/salesSevenSteps';
 import { C631S_PRESET_CONFIG, cloneMethodologyConfig } from '@/config/salesMethodology';
 import {
@@ -41,7 +46,9 @@ import type {
 } from '@/types/oa';
 import type { PersistedState } from './storeTypes';
 
-export const STORAGE_KEY = 'zhonganoa_refined_state_v13';
+export const STORAGE_KEY = IS_ECP
+  ? 'zhonganoa_ecp_refined_state_v13'
+  : 'zhonganoa_refined_state_v13';
 export const SCHEMA_VERSION = 13;
 export const EMPTY_HUB_ROWS: HubRow[] = [];
 
@@ -115,7 +122,11 @@ export const DEFAULT_ROLE_DENIED_MENUS: Record<string, string[]> = {
   sales: ['consign', 'commerce'],
   sales_peer: ['consign', 'commerce'],
   presales: ['commerce', 'operation'],
+  delivery: ['sales', 'commerce', 'operation'],
+  aftersales: ['sales', 'commerce', 'operation', 'analysis'],
   finance: ['sales', 'consign'],
+  operation: ['sales', 'commerce', 'consign', 'hr'],
+  hr: ['basics', 'sales', 'commerce', 'consign', 'operation'],
 };
 
 export const DEFAULT_PERSONA = BRAND_CONFIG.demoPersonas[0];
@@ -242,14 +253,22 @@ export function loadState(): PersistedState {
       editionConfig: parsed.editionConfig
         ? {
             editionId: parsed.editionConfig.editionId,
-            features: {
+            features: applyProductLineFeatureLocks({
               ...(EDITION_PACKAGES[parsed.editionConfig.editionId]?.features ||
                 defaults.editionConfig.features),
               ...(parsed.editionConfig.features || {}),
-            },
+            }),
           }
         : defaults.editionConfig,
       userActionOverrides: parsed.userActionOverrides || defaults.userActionOverrides,
+      roleDataScopes: {
+        ...DEFAULT_ROLE_DATA_SCOPES,
+        ...(parsed.roleDataScopes || {}),
+      },
+      roleDeniedMenus: {
+        ...DEFAULT_ROLE_DENIED_MENUS,
+        ...(parsed.roleDeniedMenus || {}),
+      },
       channels: parsed.channels && parsed.channels.length ? parsed.channels : defaults.channels,
       leads: parsed.leads && parsed.leads.length ? parsed.leads : defaults.leads,
       mspTickets: parsed.mspTickets && parsed.mspTickets.length ? parsed.mspTickets : defaults.mspTickets,

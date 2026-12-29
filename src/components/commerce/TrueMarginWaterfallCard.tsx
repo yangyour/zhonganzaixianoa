@@ -89,12 +89,12 @@ export const TrueMarginWaterfallCard: React.FC<TrueMarginWaterfallCardProps> = (
 
   if (loading && !report) {
     return (
-      <div className={`rounded-xl border border-[#E2E8F0] bg-white px-4 py-3.5 ${className}`}>
-        <div className="h-3.5 w-32 animate-pulse rounded bg-slate-100" />
-        <div className="mt-3 grid grid-cols-3 gap-3">
-          <div className="h-11 animate-pulse rounded-lg bg-slate-100/80" />
-          <div className="h-11 animate-pulse rounded-lg bg-slate-100/80" />
-          <div className="h-11 animate-pulse rounded-lg bg-slate-100/80" />
+      <div className={`rounded-xl border border-[#E2E8F0] bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${className}`} aria-busy="true">
+        <span className="oa-skeleton block h-4 w-36 rounded" />
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <span className="oa-skeleton block h-14 rounded-lg" />
+          <span className="oa-skeleton block h-14 rounded-lg" />
+          <span className="oa-skeleton block h-14 rounded-lg" />
         </div>
       </div>
     );
@@ -155,7 +155,7 @@ export const TrueMarginWaterfallCard: React.FC<TrueMarginWaterfallCardProps> = (
       initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2, ease: EASE_OUT }}
-      className={`overflow-hidden rounded-xl border bg-white ${
+      className={`overflow-hidden rounded-xl border bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${
         isBelowRedline ? 'border-rose-200/90' : 'border-[#E2E8F0]'
       } ${className}`}
     >
@@ -191,22 +191,44 @@ export const TrueMarginWaterfallCard: React.FC<TrueMarginWaterfallCardProps> = (
       ) : (
         <>
           <div className="grid grid-cols-1 divide-y divide-[#EDF2F7] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-            {stages.map((st) => {
+            {stages.map((st, idx) => {
               const barPct = Math.max(4, Math.min(100, Math.round((Math.max(0, st.profit) / baseMax) * 100)));
               const warn = st.key === 'trueProfit' && isBelowRedline;
               return (
-                <div key={st.key} className={`min-w-0 ${compact ? 'px-3 py-2.5' : 'px-4 py-3'} ${warn ? 'bg-rose-50/40' : ''}`}>
+                <div key={st.key} className={`min-w-0 ${compact ? 'px-3.5 py-2.5' : 'px-4 py-3'} ${warn ? 'bg-rose-50/35' : ''}`}>
                   <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                    <span className="font-medium">{st.label}</span>
-                    <span className={`font-semibold tabular-nums ${warn ? 'text-[#DC2626]' : st.key === 'trueProfit' ? 'text-[#0F8A5F]' : 'text-slate-700'}`}>
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[#F1F5F9] font-mono text-[10px] font-bold text-slate-500">
+                        {idx + 1}
+                      </span>
+                      <span>{st.label}</span>
+                    </span>
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums ${
+                        warn
+                          ? 'bg-rose-50 text-[#DC2626]'
+                          : st.key === 'trueProfit'
+                          ? 'bg-emerald-50 text-[#0F8A5F]'
+                          : 'bg-[#EEF3FF] text-[#1D46B8]'
+                      }`}
+                    >
                       {st.marginPct.toFixed(1)}%
                     </span>
                   </div>
-                  <div className={`mt-1 text-[15px] font-bold tracking-tight tabular-nums ${st.valueColor}`}>
+                  <div className={`mt-1.5 text-[16px] font-bold tracking-tight tabular-nums ${st.valueColor}`}>
                     {formatMoney(st.profit)}
                   </div>
                   <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#EDF2F7]">
-                    <div className="h-full rounded-full transition-all duration-300" style={{ width: `${barPct}%`, backgroundColor: st.barColor }} />
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${barPct}%` }}
+                      transition={{ duration: 0.52, delay: idx * 0.06, ease: EASE_OUT }}
+                      className="h-full rounded-full"
+                      style={{
+                        background: `linear-gradient(90deg, ${st.barColor}C4 0%, ${st.barColor} 100%)`,
+                        boxShadow: `0 0 8px ${st.barColor}38`,
+                      }}
+                    />
                   </div>
                   <div className="mt-1.5 truncate text-[11px] tabular-nums text-slate-500">{st.deductText}</div>
                 </div>

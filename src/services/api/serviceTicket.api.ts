@@ -17,8 +17,19 @@ import { getNowMinuteStr, getTodayStr } from '@/utils/date';
  * 与 Go 后端 server/internal/modules/serviceticket/routes.go 契约 100% 对齐
  * ========================================================================== */
 
+export type MspServiceMode = '远程' | '上门' | '驻场';
+
 export type MspSyncedTicket = Omit<StoredMspTicket, 'status'> & {
   status: StoredMspTicket['status'] | '待派发';
+  channelId?: string;
+  channelName?: string;
+  contractNo?: string;
+  assetSn?: string;
+  productLine?: string;
+  serviceMode?: MspServiceMode;
+  plannedManDays?: number;
+  actualManDays?: number;
+  sourcePlatform?: string;
 };
 export type ApiDataSource = 'remote' | 'mock' | 'fallback';
 
@@ -367,6 +378,15 @@ interface BackendMspTicketDto {
   customerId?: string;
   customerCode?: string;
   customerName: string;
+  channelId?: string;
+  channelName?: string;
+  contractNo?: string;
+  assetSn?: string;
+  productLine?: string;
+  serviceMode?: MspServiceMode;
+  plannedManDays?: number;
+  actualManDays?: number;
+  sourcePlatform?: string;
   title: string;
   eventType?: string;
   category?: MspSyncedTicket['category'];
@@ -546,6 +566,8 @@ export interface ListMspTicketsParams {
   status?: MspSyncedTicket['status'] | '全部';
   severity?: MspSyncedTicket['severity'] | '全部';
   category?: MspSyncedTicket['category'] | '全部';
+  serviceMode?: MspServiceMode | '全部';
+  channelId?: string;
   customerName?: string;
   page?: number;
   pageSize?: number;
@@ -569,6 +591,14 @@ export interface DispatchMspTicketPayload {
   customerName: string;
   customerId?: string;
   customerCode: string;
+  channelId?: string;
+  channelName?: string;
+  contractNo?: string;
+  assetSn?: string;
+  productLine?: string;
+  serviceMode?: MspServiceMode;
+  plannedManDays?: number;
+  actualManDays?: number;
   title: string;
   category: MspSyncedTicket['category'];
   severity: MspSyncedTicket['severity'];
@@ -870,17 +900,34 @@ function mapBackendMspTicket(dto: BackendMspTicketDto): MspSyncedTicket {
       ? '待响应'
       : '处理中';
 
+  const workHours = Number(dto.workHours || 0);
+  const actualManDays =
+    dto.actualManDays !== undefined && Number.isFinite(Number(dto.actualManDays))
+      ? Number(dto.actualManDays)
+      : Number((workHours / 8).toFixed(2));
+  const serviceMode: MspServiceMode =
+    dto.serviceMode === '上门' || dto.serviceMode === '驻场' ? dto.serviceMode : '远程';
+
   return {
     id: dto.id,
     mspTicketNo: dto.mspTicketNo || dto.externalTicketId || '',
     customerName: dto.customerName,
     customerCode: dto.customerCode || dto.customerId || 'MSP',
+    channelId: dto.channelId || undefined,
+    channelName: dto.channelName || undefined,
+    contractNo: dto.contractNo || undefined,
+    assetSn: dto.assetSn || undefined,
+    productLine: dto.productLine || undefined,
+    serviceMode,
+    plannedManDays: Number(dto.plannedManDays ?? Math.max(0.5, actualManDays)),
+    actualManDays,
+    sourcePlatform: dto.sourcePlatform || 'zhonganzaixian_mop',
     title: dto.title,
     category,
     severity,
     status,
     engineer: dto.engineerName || dto.engineer || '未分配',
-    workHours: Number(dto.workHours || 0),
+    workHours,
     createdAt:
       dto.createdAt ||
       (dto.syncedAt ? dto.syncedAt.replace('T', ' ').slice(0, 16) : getNowMinuteStr()),
@@ -2193,12 +2240,49 @@ export interface ConvertEntitlementUpsellResult {
   leadNo: string;
 }
 
-const LOCAL_ENTITLEMENTS_KEY = 'zhonganoa_n08_entitlements_v1';
+const LOCAL_ENTITLEMENTS_KEY = 'zhonganoa_n08_entitlements_v2';
 
 const DEFAULT_MOCK_ENTITLEMENTS: ServiceEntitlement[] = [
   {
+    id: 'ent-hq-05',
+    customerId: 'cus-01',
+    customerName: '深圳华强智造集团有限公司',
+    contractNo: 'XSHT-202612-0194',
+    packageName: '2026 年度园区核心网重保与季度巡检包',
+    itemType: 'inspection_visits',
+    unitLabel: '次',
+    totalQuota: 6,
+    usedQuota: 5,
+    serviceStart: '2026-01-01',
+    serviceEnd: '2026-12-31',
+    upsellLeadId: '',
+    status: 'low_balance',
+    usages: [
+      {
+        id: 'eu-501',
+        entitlementId: 'ent-hq-05',
+        sourceType: 'inspection',
+        sourceBizId: 'XJ-202604-008',
+        deductQty: 2,
+        operatorName: '赵建国',
+        remark: '总部核心双活交换机与边界防火墙季度巡检',
+        createdAt: '2026-04-16 14:30',
+      },
+      {
+        id: 'eu-502',
+        entitlementId: 'ent-hq-05',
+        sourceType: 'msp_ticket',
+        sourceBizId: 'MSP-202612-8745',
+        deductQty: 3,
+        operatorName: '赵建国',
+        remark: '年终产线重保值守与态势感知联调巡查',
+        createdAt: '2026-12-22 18:10',
+      },
+    ],
+  },
+  {
     id: 'ent-sile-01',
-    customerId: 'c1',
+    customerId: 'cus-03',
     customerName: '深圳市思乐数据技术有限公司',
     contractNo: 'XSHT-2026-0082',
     packageName: '2026 年度核心网 7×24 安全托管与巡检包',
@@ -2255,7 +2339,7 @@ const DEFAULT_MOCK_ENTITLEMENTS: ServiceEntitlement[] = [
   },
   {
     id: 'ent-mindray-02',
-    customerId: 'c2',
+    customerId: 'cus-02',
     customerName: '深圳迈瑞生物医疗电子股份有限公司',
     contractNo: 'XSHT-2026-0105',
     packageName: '零信任网关应急驻场服务包',
@@ -2292,7 +2376,7 @@ const DEFAULT_MOCK_ENTITLEMENTS: ServiceEntitlement[] = [
   },
   {
     id: 'ent-byd-03',
-    customerId: 'c3',
+    customerId: 'cus-05',
     customerName: '比亚迪精密制造有限公司',
     contractNo: 'XSHT-2026-0148',
     packageName: '研发终端防泄密年度技术支持包',
@@ -2329,7 +2413,7 @@ const DEFAULT_MOCK_ENTITLEMENTS: ServiceEntitlement[] = [
   },
   {
     id: 'ent-gf-04',
-    customerId: 'c4',
+    customerId: 'cus-07',
     customerName: '广发证券股份有限公司',
     contractNo: 'XSHT-2026-0163',
     packageName: '金融终端托管席位与重保包',
@@ -2852,4 +2936,316 @@ export function updateMockAlertTicketStatus(ticketId: string, nextStatus: string
         : t
     )
   );
+}
+
+/* ============================================================================
+ * 8. D09 · 众安在线 MOP 运维平台对接、连通检测与渠道技术支持工单派发（mock | remote）
+ * ========================================================================== */
+
+const MOP_TICKETS_STORAGE_KEY = 'zhonganoa_mop_support_tickets_v1';
+const MOP_CONFIG_STORAGE_KEY = 'zhonganoa_mop_integration_config_v1';
+
+export interface MopIntegrationConfig {
+  endpoint: string;
+  signingSecretMasked: string;
+  signingSecretPlain?: string;
+  autoBindChannelBySn: boolean;
+  enabled: boolean;
+  lastTestedAt: string;
+  lastSyncAt: string;
+  latencyMs: number;
+  connected: boolean;
+  syncedCount: number;
+}
+
+export interface MopConnectivityTestResult {
+  ok: boolean;
+  latencyMs: number;
+  checkedAt: string;
+  platformName: string;
+  syncedCount: number;
+  message: string;
+  config: MopIntegrationConfig;
+}
+
+const DEFAULT_MOP_CONFIG: MopIntegrationConfig = {
+  endpoint: 'https://mop.zhonganzaixian.cn/api/v1/health/live',
+  signingSecretMasked: 'mop_hmac_••••••••8f2a',
+  autoBindChannelBySn: true,
+  enabled: true,
+  lastTestedAt: '2026-12-27 17:40',
+  lastSyncAt: '2026-12-28 09:15',
+  latencyMs: 34,
+  connected: true,
+  syncedCount: 18,
+};
+
+const SEED_MOP_META_BY_ID: Record<
+  string,
+  Pick<
+    MspSyncedTicket,
+    'channelId' | 'channelName' | 'contractNo' | 'assetSn' | 'productLine' | 'serviceMode' | 'plannedManDays' | 'actualManDays' | 'sourcePlatform'
+  >
+> = {
+  'msp-1': {
+    channelId: 'ch1',
+    channelName: '神州数码（深圳）系统集成有限公司',
+    contractNo: 'XSHT-2026-0108',
+    assetSn: '210235A1H1X17B000167',
+    productLine: '深信服 AF',
+    serviceMode: '远程',
+    plannedManDays: 0.5,
+    actualManDays: 0.3,
+    sourcePlatform: 'zhonganzaixian_mop',
+  },
+  'msp-2': {
+    channelId: 'ch1',
+    channelName: '神州数码（深圳）系统集成有限公司',
+    contractNo: 'XSHT-2026-0108',
+    assetSn: '210235A1H1X17B000188',
+    productLine: '深信服 EDR',
+    serviceMode: '远程',
+    plannedManDays: 0.5,
+    actualManDays: 0.2,
+    sourcePlatform: 'zhonganzaixian_mop',
+  },
+  'msp-3': {
+    channelId: 'ch1',
+    channelName: '神州数码（深圳）系统集成有限公司',
+    contractNo: 'XSHT-2026-0115',
+    assetSn: '20221109A0000743',
+    productLine: '深信服 aTrust',
+    serviceMode: '上门',
+    plannedManDays: 1.0,
+    actualManDays: 0.5,
+    sourcePlatform: 'zhonganzaixian_mop',
+  },
+  'msp-4': {
+    channelId: 'ch3',
+    channelName: '上海华信智联网络科技有限公司',
+    contractNo: 'XSHT-2026-0092',
+    assetSn: 'HW-CE6881-20260411',
+    productLine: '华为数通',
+    serviceMode: '驻场',
+    plannedManDays: 1.5,
+    actualManDays: 1.0,
+    sourcePlatform: 'zhonganzaixian_mop',
+  },
+  'msp-5': {
+    channelId: 'ch2',
+    channelName: '广州云帆数科信息技术有限公司',
+    contractNo: 'XSHT-2026-0124',
+    assetSn: 'DAS-2026038810',
+    productLine: '深信服 DAS',
+    serviceMode: '上门',
+    plannedManDays: 0.5,
+    actualManDays: 0.4,
+    sourcePlatform: 'zhonganzaixian_mop',
+  },
+};
+
+export function enrichMspTicketWithMopMeta(ticket: MspSyncedTicket): MspSyncedTicket {
+  const preset = SEED_MOP_META_BY_ID[ticket.id];
+  const actualManDays =
+    ticket.actualManDays !== undefined
+      ? ticket.actualManDays
+      : preset?.actualManDays ?? Number((Math.max(0.5, ticket.workHours) / 8).toFixed(2));
+  return {
+    ...ticket,
+    channelId: ticket.channelId || preset?.channelId || 'ch1',
+    channelName: ticket.channelName || preset?.channelName || '神州数码（深圳）系统集成有限公司',
+    contractNo: ticket.contractNo || preset?.contractNo || 'XSHT-2026-0108',
+    assetSn: ticket.assetSn || preset?.assetSn || 'SN-2026-009128',
+    productLine: ticket.productLine || preset?.productLine || '深信服安全网关',
+    serviceMode: ticket.serviceMode || preset?.serviceMode || '远程',
+    plannedManDays: ticket.plannedManDays ?? preset?.plannedManDays ?? Math.max(0.5, actualManDays),
+    actualManDays,
+    sourcePlatform: ticket.sourcePlatform || 'zhonganzaixian_mop',
+  };
+}
+
+export function getLocalMopSupportTickets(): MspSyncedTicket[] {
+  try {
+    const raw = localStorage.getItem(MOP_TICKETS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as MspSyncedTicket[]).map(enrichMspTicketWithMopMeta) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalMopSupportTickets(items: MspSyncedTicket[]): void {
+  try {
+    localStorage.setItem(MOP_TICKETS_STORAGE_KEY, JSON.stringify(items.slice(0, 80)));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function getMopIntegrationConfig(): MopIntegrationConfig {
+  try {
+    const raw = localStorage.getItem(MOP_CONFIG_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<MopIntegrationConfig>;
+      return { ...DEFAULT_MOP_CONFIG, ...parsed };
+    }
+  } catch {
+    // ignore parse errors
+  }
+  return { ...DEFAULT_MOP_CONFIG };
+}
+
+export function saveMopIntegrationConfig(patch: Partial<MopIntegrationConfig>): MopIntegrationConfig {
+  const prev = getMopIntegrationConfig();
+  const nextSecretMasked =
+    patch.signingSecretPlain && patch.signingSecretPlain.trim().length >= 4
+      ? `${patch.signingSecretPlain.trim().slice(0, 4)}••••${patch.signingSecretPlain.trim().slice(-4)}`
+      : prev.signingSecretMasked;
+  const next: MopIntegrationConfig = {
+    ...prev,
+    ...patch,
+    signingSecretMasked: nextSecretMasked,
+    signingSecretPlain: undefined,
+  };
+  try {
+    localStorage.setItem(MOP_CONFIG_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+export async function dispatchMspSupportTicket(
+  payload: DispatchMspTicketPayload
+): Promise<ApiCallResult<MspSyncedTicket>> {
+  const customerName = payload.customerName.trim();
+  const title = payload.title.trim();
+  if (!customerName || !title) {
+    throw new Error('请选择客户并填写技术支持工单标题');
+  }
+  const plannedManDays = Math.max(0.25, Number(payload.plannedManDays ?? 0.5) || 0.5);
+  const actualManDays = Math.max(0, Number(payload.actualManDays ?? 0) || 0);
+  const serviceMode: MspServiceMode = payload.serviceMode || '远程';
+
+  if (API_MODE === 'remote') {
+    const res = await request<BackendMspTicketDto>(SERVICE_TICKET_ENDPOINTS.mspDispatch, {
+      method: 'POST',
+      body: JSON.stringify({
+        customerId: payload.customerId,
+        customerName,
+        channelId: payload.channelId,
+        channelName: payload.channelName,
+        contractNo: payload.contractNo,
+        assetSn: payload.assetSn,
+        productLine: payload.productLine,
+        serviceMode,
+        plannedManDays,
+        actualManDays,
+        title,
+        eventType: payload.category,
+        severity: payload.severity,
+        engineerName: payload.engineer?.trim() || undefined,
+        sourcePlatform: 'zhonganzaixian_mop',
+        direction: 'outbound',
+      }),
+    });
+    return { data: mapBackendMspTicket(res.data), source: 'remote' };
+  }
+
+  const matchedAsset = payload.assetSn ? matchAssetBySnLocal(payload.assetSn).asset : null;
+  const now = getNowMinuteStr();
+  const ticket: MspSyncedTicket = enrichMspTicketWithMopMeta({
+    id: `mop-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    mspTicketNo: `MOP-${now.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 8000 + 1000)}`,
+    customerName: customerName || matchedAsset?.customerName || '深圳市思乐数据技术有限公司',
+    customerCode: payload.customerCode || 'KH-2026-002082',
+    channelId: payload.channelId || 'ch1',
+    channelName: payload.channelName?.trim() || '神州数码（深圳）系统集成有限公司',
+    contractNo: payload.contractNo?.trim() || matchedAsset?.contractCode || 'XSHT-2026-0108',
+    assetSn: payload.assetSn?.trim() || matchedAsset?.snCode || '',
+    productLine: payload.productLine?.trim() || matchedAsset?.brand || '深信服',
+    serviceMode,
+    plannedManDays,
+    actualManDays,
+    sourcePlatform: 'zhonganzaixian_mop',
+    title,
+    category: payload.category,
+    severity: payload.severity,
+    status: '处理中',
+    engineer: payload.engineer?.trim() || '何志伟',
+    workHours: Number((actualManDays > 0 ? actualManDays * 8 : plannedManDays * 4).toFixed(1)),
+    createdAt: now,
+  });
+  const stored = getLocalMopSupportTickets();
+  saveLocalMopSupportTickets([ticket, ...stored]);
+  const cfg = getMopIntegrationConfig();
+  saveMopIntegrationConfig({
+    lastSyncAt: now,
+    syncedCount: cfg.syncedCount + 1,
+  });
+  return { data: ticket, source: 'mock' };
+}
+
+export async function testMopConnectivity(
+  override?: Partial<MopIntegrationConfig>
+): Promise<MopConnectivityTestResult> {
+  const cfg = override ? saveMopIntegrationConfig(override) : getMopIntegrationConfig();
+  const checkedAt = getNowMinuteStr();
+
+  if (API_MODE === 'remote') {
+    const start = performance.now();
+    try {
+      const res = await request<{ ok?: boolean; latencyMs?: number; message?: string }>(
+        '/admin/system/external-configs/mop_zhonganzaixian/test',
+        { method: 'POST', body: JSON.stringify({ endpoint: cfg.endpoint }) }
+      );
+      const latencyMs = Number(res.data?.latencyMs || Math.max(12, Math.round(performance.now() - start)));
+      const ok = res.data?.ok !== false;
+      const saved = saveMopIntegrationConfig({ connected: ok, latencyMs, lastTestedAt: checkedAt });
+      return {
+        ok,
+        latencyMs,
+        checkedAt,
+        platformName: '众安在线 MOP 运维平台',
+        syncedCount: saved.syncedCount,
+        message: res.data?.message || (ok ? '接口连通正常，签名验权通过' : '连接异常，请核对地址与密钥'),
+        config: saved,
+      };
+    } catch (err) {
+      const saved = saveMopIntegrationConfig({ connected: false, latencyMs: 0, lastTestedAt: checkedAt });
+      return {
+        ok: false,
+        latencyMs: 0,
+        checkedAt,
+        platformName: '众安在线 MOP 运维平台',
+        syncedCount: saved.syncedCount,
+        message: err instanceof Error ? err.message : '连接检测失败，请核对地址与签名密钥',
+        config: saved,
+      };
+    }
+  }
+
+  const validUrl = /^https?:\/\/.+/.test(cfg.endpoint.trim());
+  const latencyMs = validUrl ? Math.floor(24 + Math.random() * 28) : 0;
+  const ok = validUrl && cfg.enabled;
+  const saved = saveMopIntegrationConfig({
+    connected: ok,
+    latencyMs,
+    lastTestedAt: checkedAt,
+    lastSyncAt: ok ? checkedAt : cfg.lastSyncAt,
+  });
+  return {
+    ok,
+    latencyMs,
+    checkedAt,
+    platformName: '众安在线 MOP 运维平台',
+    syncedCount: saved.syncedCount,
+    message: !cfg.enabled
+      ? '对接通道已停用，请先开启后再检测'
+      : ok
+      ? `连通正常（${latencyMs} ms），工单与人天通道就绪`
+      : '请填写有效的 HTTP/HTTPS 接口地址',
+    config: saved,
+  };
 }

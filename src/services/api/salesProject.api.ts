@@ -1,6 +1,8 @@
+import { getSalesRenewalOpsRulesSync } from '@/services/api/businessRules.api';
 import { API_MODE, request } from '@/services/http';
 import { INITIAL_LEADS } from '@/mock/hubSeedData';
 import { INITIAL_PROJECTS, ORG_EMPLOYEES } from '@/mock/businessData';
+import { INITIAL_CHANNELS } from '@/mock/channelData';
 import {
   ACTIVE_PROJECT_STAGES,
   STAGE_STAY_THRESHOLDS,
@@ -31,6 +33,10 @@ export const SALES_PROJECT_ENDPOINTS = {
   projects: '/sales/projects',
   projectById: (id: string) => `/sales/projects/${encodeURIComponent(id)}`,
   projectsBoard: '/sales/projects/board',
+  projectReportOverview: '/sales/project-report-overview',
+  projectUrge: (id: string) => `/sales/projects/${encodeURIComponent(id)}/urge`,
+  projectChannelChange: (id: string) => `/sales/projects/${encodeURIComponent(id)}/channel-change`,
+  reviewChannelChange: (changeId: string) => `/sales/channel-changes/${encodeURIComponent(changeId)}/review`,
   funnel: '/sales/funnel',
   warnings: '/sales/warnings',
 } as const;
@@ -63,7 +69,25 @@ export interface NormalizedLeadItem extends LeadItem {
   isMine?: boolean;
 }
 
-export interface NormalizedProjectRecord extends ProjectRecord {
+export type ProjectBizMode = '自产' | '支撑' | '过单';
+export type ProjectSourceMode = '选型' | '替换' | '协同';
+export type ProjectReportTab = '全部' | '自产' | '支撑' | '过单' | '成功' | '失败' | '成交转化';
+
+export interface ProjectChannelExtension {
+  channelId?: string;
+  channelName?: string;
+  channelLevel?: string;
+  demandScenario?: string;
+  bizMode?: ProjectBizMode;
+  sourceMode?: ProjectSourceMode;
+  productLine?: string;
+  urgeCount?: number;
+  lastUrgedAt?: string;
+  warnCount?: number;
+  testStatus?: string;
+}
+
+export interface NormalizedProjectRecord extends ProjectRecord, ProjectChannelExtension {
   customerId?: string;
   ownerId?: string;
   deptId?: string;
@@ -149,6 +173,7 @@ export interface ProjectsBoardQueryParams {
   statusTab?: ProjectStatusTab;
   includePaused?: boolean;
   keyword?: string;
+  channelId?: string;
   dept?: string;
   owner?: string;
   customer?: string;
@@ -228,7 +253,7 @@ export interface ProjectsBoardResponse {
   backendTargetWan?: number;
 }
 
-export type CreateProjectPayload = Omit<ProjectRecord, 'id' | 'code'>;
+export type CreateProjectPayload = Omit<ProjectRecord, 'id' | 'code'> & ProjectChannelExtension;
 
 export interface QuickUpdateProjectPayload {
   strategyPlan?: string;
@@ -766,6 +791,25 @@ export function normalizeProjectDto(raw: unknown): NormalizedProjectRecord {
       obj.closingSummary && typeof obj.closingSummary === 'object'
         ? (obj.closingSummary as ProjectRecord['closingSummary'])
         : undefined,
+    channelId: String(obj.channelId ?? ''),
+    channelName: String(obj.channelName ?? ''),
+    channelLevel: String(obj.channelLevel ?? ''),
+    demandScenario: String(obj.demandScenario ?? ''),
+    bizMode:
+      obj.bizMode === '支撑' || obj.bizMode === '过单' || obj.bizMode === '自产'
+        ? obj.bizMode
+        : obj.projectType === '过单'
+        ? '过单'
+        : '自产',
+    sourceMode:
+      obj.sourceMode === '替换' || obj.sourceMode === '协同' || obj.sourceMode === '选型'
+        ? obj.sourceMode
+        : '选型',
+    productLine: String(obj.productLine ?? ''),
+    urgeCount: toNonNegInt(obj.urgeCount, 0),
+    lastUrgedAt: formatIsoDateOnly(obj.lastUrgedAt) || undefined,
+    warnCount: toNonNegInt(obj.warnCount, 0),
+    testStatus: String(obj.testStatus ?? '未借测'),
   };
 }
 
@@ -1377,6 +1421,14 @@ export function filterProjectsForBoard(
     ) {
       return false;
     }
+    if (params.channelId && params.channelId !== '全部') {
+      const meta = getProjectChannelMeta(p);
+      if (params.channelId === '__direct__') {
+        if (meta.channelId) return false;
+      } else if (meta.channelId !== params.channelId) {
+        return false;
+      }
+    }
     if (params.dept && params.dept !== '全部' && deptMap.get(p.salesOwner) !== params.dept) {
       return false;
     }
@@ -1796,6 +1848,18 @@ export async function createProject(
   };
 
   if (API_MODE !== 'remote') {
+    saveProjectChannelMeta(localProject.id, {
+      channelId: payload.channelId ?? '',
+      channelName: payload.channelName ?? '',
+      channelLevel: payload.channelLevel ?? '',
+      demandScenario: payload.demandScenario || payload.driver || '常规安全建设',
+      bizMode: payload.bizMode || (payload.projectType === '过单' ? '过单' : '自产'),
+      sourceMode: payload.sourceMode || '选型',
+      productLine: payload.productLine || inferProductLineFromBrand(payload.brand),
+      urgeCount: 0,
+      warnCount: 0,
+      testStatus: payload.testStatus || '未借测',
+    });
     return { data: localProject, source: 'mock' };
   }
 
@@ -1833,6 +1897,14 @@ export async function createProject(
         nextPlan: payload.nextPlan || '',
         isKeyProject: Boolean(payload.isKeyProject),
         isIronTriangle: payload.operationMode === 'ironTriangle',
+        channelId: payload.channelId || '',
+        channelName: payload.channelName || '',
+        channelLevel: payload.channelLevel || '',
+        demandScenario: payload.demandScenario || '',
+        bizMode: payload.bizMode || (payload.projectType === '过单' ? '过单' : '自产'),
+        sourceMode: payload.sourceMode || '选型',
+        productLine: payload.productLine || '',
+        testStatus: payload.testStatus || '未借测',
         products,
       }),
     });
@@ -2348,6 +2420,780 @@ export async function getProjectAnalysis(
   }
 }
 
+/* ============================================================================
+ * D05 · 销售项目渠道三层穿透、渠道变更申请、项目报告总览与催办预警（双模）
+ * ========================================================================== */
+
+const D05_PROJECT_META_STORAGE_KEY = 'zhonganoa_d05_project_ext_v1';
+const D05_CHANNEL_CHANGES_STORAGE_KEY = 'zhonganoa_d05_channel_changes_v1';
+
+export interface ChannelPartnerOption {
+  id: string;
+  code: string;
+  name: string;
+  tier: string;
+  region: string;
+  owner: string;
+  contactName: string;
+  contactPhone: string;
+}
+
+export const CHANNEL_PARTNER_OPTIONS: ChannelPartnerOption[] = INITIAL_CHANNELS.map((c) => ({
+  id: c.id,
+  code: c.code,
+  name: c.name,
+  tier: c.tier,
+  region: c.region,
+  owner: c.owner,
+  contactName: c.contactName,
+  contactPhone: c.contactPhone,
+}));
+
+export const DEMAND_SCENARIO_PRESETS = [
+  '等保 2.0 三级合规建设',
+  '边界防火墙与网关扩容',
+  '零信任远程办公接入',
+  '全网终端文档加密防泄密',
+  '云数据中心超融合升级',
+  '安全态势感知与托管运营',
+  '核心网络国产化替代',
+] as const;
+
+export const PRODUCT_LINE_OPTIONS = [
+  '边界安全',
+  '终端安全',
+  '零信任接入',
+  '态势感知',
+  '超融合云平台',
+  '数据防泄密',
+  '核心网络',
+] as const;
+
+export interface ProjectChannelChangeRecord {
+  id: string;
+  projectId: string;
+  projectName: string;
+  fromChannelId: string;
+  fromChannelName: string;
+  toChannelId: string;
+  toChannelName: string;
+  toChannelLevel: string;
+  reason: string;
+  applicantName: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  reviewedBy?: string;
+  reviewedAt?: string;
+  createdAt: string;
+}
+
+export interface ProjectReportOverviewParams {
+  quarter?: string;
+  tab?: ProjectReportTab;
+  bizMode?: ProjectBizMode | '全部';
+  channelId?: string;
+  productLine?: string;
+  region?: string;
+  ownerId?: string;
+  keyword?: string;
+}
+
+export interface ProductLineDistItem {
+  line: string;
+  brand: string;
+  amountWan: number;
+  count: number;
+  sharePct: number;
+}
+
+export interface WeightedHoldingPoolRow {
+  pool: '必签' | '可控' | '参与' | '线索';
+  count: number;
+  amountWan: number;
+  amountSharePct: number;
+  weightedAmountWan: number;
+  weightPct: number;
+}
+
+export interface SourceModeBreakdownItem {
+  mode: ProjectSourceMode;
+  amountWan: number;
+  count: number;
+  sharePct: number;
+}
+
+export interface ProjectReportFunnelStage {
+  stage: string;
+  count: number;
+  amountWan: number;
+  conversionPct: number;
+}
+
+export interface ProjectReportRowItem {
+  project: ProjectRecord;
+  channelId: string;
+  channelName: string;
+  channelLevel: string;
+  demandScenario: string;
+  bizMode: ProjectBizMode;
+  sourceMode: ProjectSourceMode;
+  productLine: string;
+  urgeCount: number;
+  lastUrgedAt?: string;
+  warnCount: number;
+  isOverdueWarn: boolean;
+  overdueDays: number;
+  testStatus: string;
+  pendingChange?: ProjectChannelChangeRecord;
+}
+
+export interface ProjectReportOverviewData {
+  tabCounts: Record<Exclude<ProjectReportTab, '成交转化'>, number>;
+  productLineDistribution: ProductLineDistItem[];
+  weightedHoldings: {
+    totalAmountWan: number;
+    totalWeightedWan: number;
+    rows: WeightedHoldingPoolRow[];
+    bySourceMode: SourceModeBreakdownItem[];
+  };
+  weightedForecast: {
+    quarterTargetWan: number;
+    completedAmountWan: number;
+    completionPct: number;
+    estimatedTotalWan: number;
+    estimatedPct: number;
+    gapAmountWan: number;
+  };
+  stageFunnel: ProjectReportFunnelStage[];
+  rows: ProjectReportRowItem[];
+}
+
+export interface UrgeProjectResult {
+  projectId: string;
+  urgeCount: number;
+  lastUrgedAt: string;
+}
+
+export interface RequestChannelChangePayload {
+  projectName?: string;
+  fromChannelId?: string;
+  fromChannelName?: string;
+  toChannelId: string;
+  toChannelName: string;
+  toChannelLevel?: string;
+  reason: string;
+  applicantName?: string;
+}
+
+function safeReadStorage<T>(key: string, fallback: T): T {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return fallback;
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeWriteStorage(key: string, value: unknown): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // 忽略浏览器存储配额异常
+  }
+}
+
+function hashStringToIndex(str: string): number {
+  let h = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    h = (h * 31 + str.charCodeAt(i)) >>> 0;
+  }
+  return h;
+}
+
+export function inferProductLineFromBrand(brand?: string): string {
+  const b = normalizeVendorName(brand || '') || (brand || '');
+  if (b === 'IP-guard' || b === '文亭') return '终端安全';
+  if (b === '华为' || b === '华三' || b === '思科') return '核心网络';
+  if (b === '长亭' || b === '安恒') return '态势感知';
+  if (b === '深信服') return '边界安全';
+  if (b === '腾讯云' || b === '阿里云') return '超融合云平台';
+  if (b === '闪捷' || b === '昂楷') return '数据防泄密';
+  return '零信任接入';
+}
+
+function buildDefaultProjectChannelMeta(project: ProjectRecord): Required<ProjectChannelExtension> {
+  const ext = project as NormalizedProjectRecord;
+  const seed = hashStringToIndex(project.id || project.code || project.name);
+  const directProject = seed % 5 === 4;
+  const partner = directProject
+    ? null
+    : CHANNEL_PARTNER_OPTIONS[seed % CHANNEL_PARTNER_OPTIONS.length];
+
+  const defaultBiz: ProjectBizMode =
+    ext.bizMode ||
+    (project.projectType === '过单'
+      ? '过单'
+      : seed % 4 === 1
+      ? '支撑'
+      : '自产');
+
+  const sourceModes: ProjectSourceMode[] = ['选型', '替换', '协同'];
+  const defaultSource: ProjectSourceMode =
+    ext.sourceMode ||
+    (project.followMode === '选型报价'
+      ? '选型'
+      : project.followMode === '配合跟进'
+      ? '协同'
+      : sourceModes[seed % sourceModes.length]);
+
+  const overdueDays = Math.max(
+    toNonNegInt(project.stagnantDays, 0),
+    getProjectStageStayDays(project)
+  );
+  const defaultWarn =
+    ext.warnCount !== undefined
+      ? ext.warnCount
+      : project.projectStatus === '跟单中' && overdueDays >= 14
+      ? Math.max(1, Math.floor(overdueDays / 10))
+      : 0;
+
+  return {
+    channelId: ext.channelId !== undefined ? ext.channelId : partner?.id || '',
+    channelName: ext.channelName !== undefined ? ext.channelName : partner?.name || '',
+    channelLevel: ext.channelLevel !== undefined ? ext.channelLevel : partner?.tier || '',
+    demandScenario:
+      ext.demandScenario ||
+      project.driver ||
+      DEMAND_SCENARIO_PRESETS[seed % DEMAND_SCENARIO_PRESETS.length],
+    bizMode: defaultBiz,
+    sourceMode: defaultSource,
+    productLine:
+      ext.productLine ||
+      project.productLines?.[0]?.productLine ||
+      inferProductLineFromBrand(project.brand),
+    urgeCount: ext.urgeCount !== undefined ? ext.urgeCount : overdueDays >= 12 ? (seed % 3) + 1 : 0,
+    lastUrgedAt: ext.lastUrgedAt || (overdueDays >= 12 ? '2026-12-23' : ''),
+    warnCount: defaultWarn,
+    testStatus:
+      ext.testStatus ||
+      (project.loanStatus === '借测中'
+        ? '借测中'
+        : project.loanStatus === '已退库'
+        ? '已完成测试'
+        : '未借测'),
+  };
+}
+
+export function getProjectChannelMeta(project: ProjectRecord): Required<ProjectChannelExtension> {
+  const defaults = buildDefaultProjectChannelMeta(project);
+  const store = safeReadStorage<Record<string, ProjectChannelExtension>>(
+    D05_PROJECT_META_STORAGE_KEY,
+    {}
+  );
+  const saved = store[project.id];
+  if (!saved) return defaults;
+  return {
+    ...defaults,
+    ...saved,
+    channelId: saved.channelId !== undefined ? saved.channelId : defaults.channelId,
+    channelName: saved.channelName !== undefined ? saved.channelName : defaults.channelName,
+    channelLevel: saved.channelLevel !== undefined ? saved.channelLevel : defaults.channelLevel,
+  };
+}
+
+export function saveProjectChannelMeta(
+  projectId: string,
+  patch: ProjectChannelExtension
+): void {
+  if (!projectId) return;
+  const store = safeReadStorage<Record<string, ProjectChannelExtension>>(
+    D05_PROJECT_META_STORAGE_KEY,
+    {}
+  );
+  store[projectId] = {
+    ...(store[projectId] || {}),
+    ...patch,
+  };
+  safeWriteStorage(D05_PROJECT_META_STORAGE_KEY, store);
+}
+
+export function listProjectChannelChanges(projectId?: string): ProjectChannelChangeRecord[] {
+  const list = safeReadStorage<ProjectChannelChangeRecord[]>(D05_CHANNEL_CHANGES_STORAGE_KEY, []);
+  if (!projectId) return list;
+  return list.filter((item) => item.projectId === projectId);
+}
+
+function buildLocalProjectReportOverview(
+  params: ProjectReportOverviewParams,
+  projects: ProjectRecord[],
+  targets: SalesTargetRecord[]
+): ProjectReportOverviewData {
+  const kw = (params.keyword || '').trim().toLowerCase();
+  const changes = listProjectChannelChanges();
+  const pendingByProject = new Map<string, ProjectChannelChangeRecord>();
+  changes.forEach((c) => {
+    if (c.status === 'PENDING' && !pendingByProject.has(c.projectId)) {
+      pendingByProject.set(c.projectId, c);
+    }
+  });
+
+  const enrichedAll: ProjectReportRowItem[] = projects.map((project) => {
+    const meta = getProjectChannelMeta(project);
+    const overdueDays = Math.max(
+      toNonNegInt(project.stagnantDays, 0),
+      project.projectStatus === '跟单中' ? getProjectStageStayDays(project) : 0
+    );
+    const isOverdueWarn = project.projectStatus === '跟单中' && overdueDays >= 10;
+    const warnCount = Math.max(meta.warnCount, isOverdueWarn ? 1 : 0);
+    return {
+      project,
+      channelId: meta.channelId,
+      channelName: meta.channelName,
+      channelLevel: meta.channelLevel,
+      demandScenario: meta.demandScenario,
+      bizMode: meta.bizMode,
+      sourceMode: meta.sourceMode,
+      productLine: meta.productLine,
+      urgeCount: meta.urgeCount,
+      lastUrgedAt: meta.lastUrgedAt || undefined,
+      warnCount,
+      isOverdueWarn,
+      overdueDays,
+      testStatus: meta.testStatus,
+      pendingChange: pendingByProject.get(project.id),
+    };
+  });
+
+  // 先按通用筛选（渠道、产品线、关键词、负责人）过滤，用于统计标签计数
+  const baseScoped = enrichedAll.filter((item) => {
+    if (params.channelId && params.channelId !== '全部') {
+      if (params.channelId === '__direct__') {
+        if (item.channelId) return false;
+      } else if (item.channelId !== params.channelId) {
+        return false;
+      }
+    }
+    if (params.productLine && params.productLine !== '全部' && item.productLine !== params.productLine) {
+      return false;
+    }
+    if (params.ownerId && params.ownerId !== '全部' && item.project.salesOwner !== params.ownerId) {
+      return false;
+    }
+    if (kw) {
+      const hay = [
+        item.project.name,
+        item.project.code,
+        item.project.customerName,
+        item.channelName,
+        item.demandScenario,
+        item.productLine,
+        item.project.salesOwner,
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+
+  const tabCounts: Record<Exclude<ProjectReportTab, '成交转化'>, number> = {
+    全部: baseScoped.length,
+    自产: baseScoped.filter((i) => i.bizMode === '自产').length,
+    支撑: baseScoped.filter((i) => i.bizMode === '支撑').length,
+    过单: baseScoped.filter((i) => i.bizMode === '过单').length,
+    成功: baseScoped.filter((i) => i.project.projectStatus === '签约').length,
+    失败: baseScoped.filter((i) => i.project.projectStatus === '丢单').length,
+  };
+
+  const activeTab = params.tab || (params.bizMode && params.bizMode !== '全部' ? params.bizMode : '全部');
+  const rows = baseScoped
+    .filter((item) => {
+      if (activeTab === '自产' || activeTab === '支撑' || activeTab === '过单') {
+        return item.bizMode === activeTab;
+      }
+      if (activeTab === '成功') return item.project.projectStatus === '签约';
+      if (activeTab === '失败') return item.project.projectStatus === '丢单';
+      return true;
+    })
+    .sort((a, b) => {
+      if (a.isOverdueWarn !== b.isOverdueWarn) return a.isOverdueWarn ? -1 : 1;
+      return b.project.expectedAmount - a.project.expectedAmount;
+    });
+
+  // 产品线金额分布
+  const lineMap = new Map<string, { brand: string; amount: number; count: number }>();
+  rows.forEach((item) => {
+    const key = item.productLine || '边界安全';
+    const prev = lineMap.get(key) || { brand: item.project.brand, amount: 0, count: 0 };
+    prev.amount += toFiniteNumber(item.project.expectedAmount, 0);
+    prev.count += 1;
+    lineMap.set(key, prev);
+  });
+  const totalLineAmt = Array.from(lineMap.values()).reduce((s, v) => s + v.amount, 0);
+  const productLineDistribution: ProductLineDistItem[] = Array.from(lineMap.entries())
+    .map(([line, v]) => ({
+      line,
+      brand: v.brand,
+      amountWan: Number((v.amount / 10000).toFixed(1)),
+      count: v.count,
+      sharePct: safeRate(v.amount, totalLineAmt, 0),
+    }))
+    .sort((a, b) => b.amountWan - a.amountWan);
+
+  // 加权保有量（默认必签 90% / 可控 60% / 参与 30% / 线索 10%，支持后台业务规则实时配置）
+  const activeRows = rows.filter((r) => r.project.projectStatus === '跟单中');
+  const opsWeights = getSalesRenewalOpsRulesSync().weightedPoolWeights;
+  const poolWeights: { pool: '必签' | '可控' | '参与' | '线索'; weightPct: number }[] = [
+    { pool: '必签', weightPct: opsWeights.mustWin },
+    { pool: '可控', weightPct: opsWeights.controllable },
+    { pool: '参与', weightPct: opsWeights.participate },
+    { pool: '线索', weightPct: opsWeights.lead },
+  ];
+
+  const leadPoolItems = INITIAL_LEADS.filter((l) => {
+    if (l.status === '已转项目') return false;
+    if (params.channelId && params.channelId !== '全部' && params.channelId !== '__direct__') {
+      return false;
+    }
+    if (params.ownerId && params.ownerId !== '全部') {
+      if (l.salesOwner !== params.ownerId && l.owner !== params.ownerId) return false;
+    }
+    if (kw) {
+      const hay = `${l.code} ${l.customer} ${l.source} ${l.owner} ${l.salesOwner} ${(l.comments || []).join(' ')}`.toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+  const avgActiveDealWan =
+    activeRows.length > 0
+      ? activeRows.reduce((s, r) => s + toFiniteNumber(r.project.expectedAmount, 0), 0) / activeRows.length / 10000
+      : 26.5;
+  const leadEstUnitWan = Math.max(12, Math.min(45, Number((avgActiveDealWan * 0.45).toFixed(1))));
+  const leadPoolAmountWan = Number((leadPoolItems.length * leadEstUnitWan).toFixed(1));
+
+  const rawPoolRows = poolWeights.map(({ pool, weightPct }) => {
+    if (pool === '线索') {
+      const amountWan = activeTab === '成功' || activeTab === '失败' ? 0 : leadPoolAmountWan;
+      const count = activeTab === '成功' || activeTab === '失败' ? 0 : leadPoolItems.length;
+      return {
+        pool,
+        count,
+        amountWan,
+        weightedAmountWan: Number(((amountWan * weightPct) / 100).toFixed(1)),
+        weightPct,
+      };
+    }
+    const matched = activeRows.filter((r) => r.project.winStatus === pool);
+    const amountWan = Number(
+      (matched.reduce((s, r) => s + toFiniteNumber(r.project.expectedAmount, 0), 0) / 10000).toFixed(1)
+    );
+    return {
+      pool,
+      count: matched.length,
+      amountWan,
+      weightedAmountWan: Number(((amountWan * weightPct) / 100).toFixed(1)),
+      weightPct,
+    };
+  });
+
+  const totalHoldingAmtWan = Number(
+    rawPoolRows.reduce((s, r) => s + r.amountWan, 0).toFixed(1)
+  );
+  const totalWeightedWan = Number(
+    rawPoolRows.reduce((s, r) => s + r.weightedAmountWan, 0).toFixed(1)
+  );
+  const holdingRows: WeightedHoldingPoolRow[] = rawPoolRows.map((r) => ({
+    ...r,
+    amountSharePct: safeRate(r.amountWan, totalHoldingAmtWan, 0),
+  }));
+
+  const sourceTotalAmt = activeRows.reduce((s, r) => s + toFiniteNumber(r.project.expectedAmount, 0), 0);
+  const bySourceMode: SourceModeBreakdownItem[] = (['选型', '替换', '协同'] as ProjectSourceMode[]).map((mode) => {
+    const matched = activeRows.filter((r) => r.sourceMode === mode);
+    const amt = matched.reduce((s, r) => s + toFiniteNumber(r.project.expectedAmount, 0), 0);
+    return {
+      mode,
+      count: matched.length,
+      amountWan: Number((amt / 10000).toFixed(1)),
+      sharePct: safeRate(amt, sourceTotalAmt, 0),
+    };
+  });
+
+  // 加权业绩预测
+  const annualTargetWan = targets.reduce(
+    (s, t) => s + toFiniteNumber(t.productTargetWan, 0) + toFiniteNumber(t.renewTargetWan, 0),
+    0
+  );
+  const quarterTargetWan = Number(
+    (annualTargetWan > 0 ? annualTargetWan / 4 : 680).toFixed(1)
+  );
+  const completedAmountWan = Number(
+    (
+      baseScoped
+        .filter((r) => r.project.projectStatus === '签约')
+        .reduce((s, r) => s + toFiniteNumber(r.project.expectedAmount, 0), 0) / 10000
+    ).toFixed(1)
+  );
+  const estimatedTotalWan = Number((completedAmountWan + totalWeightedWan).toFixed(1));
+  const completionPct = safeRate(completedAmountWan, quarterTargetWan, 1);
+  const estimatedPct = safeRate(estimatedTotalWan, quarterTargetWan, 1);
+  const gapAmountWan = Number(Math.max(0, quarterTargetWan - estimatedTotalWan).toFixed(1));
+
+  // 阶段转化漏斗
+  const stageFunnel: ProjectReportFunnelStage[] = ACTIVE_PROJECT_STAGES.map((stage) => {
+    const matched = baseScoped.filter((r) => r.project.stage === stage);
+    const amountWan = Number(
+      (matched.reduce((s, r) => s + toFiniteNumber(r.project.expectedAmount, 0), 0) / 10000).toFixed(1)
+    );
+    return {
+      stage,
+      count: matched.length,
+      amountWan,
+      conversionPct: STAGE_WIN_RATE[stage] ?? 20,
+    };
+  });
+
+  return {
+    tabCounts,
+    productLineDistribution,
+    weightedHoldings: {
+      totalAmountWan: totalHoldingAmtWan,
+      totalWeightedWan,
+      rows: holdingRows,
+      bySourceMode,
+    },
+    weightedForecast: {
+      quarterTargetWan,
+      completedAmountWan,
+      completionPct,
+      estimatedTotalWan,
+      estimatedPct,
+      gapAmountWan,
+    },
+    stageFunnel,
+    rows,
+  };
+}
+
+/**
+ * 获取销售项目报告总览（产品线分布 / 加权保有量 / 加权业绩预测 / 阶段漏斗 / 预警台账）
+ * GET /api/v1/sales/project-report-overview
+ */
+export async function getProjectReportOverview(
+  params: ProjectReportOverviewParams = {},
+  fallbackContext?: { projects?: ProjectRecord[]; targets?: SalesTargetRecord[] },
+  signal?: AbortSignal
+): Promise<SalesApiResult<ProjectReportOverviewData>> {
+  const projects = fallbackContext?.projects ?? INITIAL_PROJECTS;
+  const targets = fallbackContext?.targets ?? [];
+  const localData = buildLocalProjectReportOverview(params, projects, targets);
+
+  if (API_MODE !== 'remote') {
+    return { data: localData, source: 'mock' };
+  }
+
+  try {
+    const qs = buildQueryString({
+      quarter: params.quarter,
+      tab: params.tab && params.tab !== '全部' ? params.tab : undefined,
+      bizMode: params.bizMode && params.bizMode !== '全部' ? params.bizMode : undefined,
+      channelId: params.channelId && params.channelId !== '全部' ? params.channelId : undefined,
+      productLine: params.productLine && params.productLine !== '全部' ? params.productLine : undefined,
+      region: params.region,
+      ownerId: params.ownerId && params.ownerId !== '全部' ? params.ownerId : undefined,
+      keyword: params.keyword?.trim(),
+    });
+    const res = await request<Partial<ProjectReportOverviewData>>(
+      `${SALES_PROJECT_ENDPOINTS.projectReportOverview}${qs}`,
+      { method: 'GET', signal }
+    );
+    const rd = res.data;
+    if (rd && rd.weightedHoldings && rd.weightedForecast) {
+      return {
+        data: {
+          ...localData,
+          tabCounts: rd.tabCounts ? { ...localData.tabCounts, ...rd.tabCounts } : localData.tabCounts,
+          productLineDistribution: Array.isArray(rd.productLineDistribution) && rd.productLineDistribution.length > 0
+            ? rd.productLineDistribution
+            : localData.productLineDistribution,
+          weightedHoldings: {
+            ...localData.weightedHoldings,
+            ...rd.weightedHoldings,
+          },
+          weightedForecast: {
+            ...localData.weightedForecast,
+            ...rd.weightedForecast,
+          },
+          stageFunnel: Array.isArray(rd.stageFunnel) && rd.stageFunnel.length > 0
+            ? rd.stageFunnel
+            : localData.stageFunnel,
+          rows: Array.isArray(rd.rows) ? rd.rows : localData.rows,
+        },
+        source: 'remote',
+      };
+    }
+    return { data: localData, source: 'fallback', fallbackReason: '返回数据结构不完整' };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return { data: localData, source: 'fallback', fallbackReason: getErrorMessage(err) };
+  }
+}
+
+/**
+ * 项目催办（原子递增催办次数并记录最近催办时间）
+ * POST /api/v1/sales/projects/:id/urge
+ */
+export async function urgeProject(
+  projectId: string,
+  project?: ProjectRecord
+): Promise<SalesApiResult<UrgeProjectResult>> {
+  const nowStr = getTodayStr();
+  const baseMeta = project
+    ? getProjectChannelMeta(project)
+    : safeReadStorage<Record<string, ProjectChannelExtension>>(D05_PROJECT_META_STORAGE_KEY, {})[projectId];
+  const nextCount = toNonNegInt(baseMeta?.urgeCount, 0) + 1;
+  const localResult: UrgeProjectResult = {
+    projectId,
+    urgeCount: nextCount,
+    lastUrgedAt: nowStr,
+  };
+
+  if (API_MODE !== 'remote') {
+    saveProjectChannelMeta(projectId, {
+      urgeCount: nextCount,
+      lastUrgedAt: nowStr,
+    });
+    return { data: localResult, source: 'mock' };
+  }
+
+  try {
+    const res = await request<Partial<UrgeProjectResult>>(
+      SALES_PROJECT_ENDPOINTS.projectUrge(projectId),
+      { method: 'POST' }
+    );
+    const result: UrgeProjectResult = {
+      projectId,
+      urgeCount: toNonNegInt(res.data?.urgeCount, nextCount),
+      lastUrgedAt: formatIsoDateOnly(res.data?.lastUrgedAt, nowStr),
+    };
+    saveProjectChannelMeta(projectId, {
+      urgeCount: result.urgeCount,
+      lastUrgedAt: result.lastUrgedAt,
+    });
+    return { data: result, source: 'remote' };
+  } catch (err) {
+    saveProjectChannelMeta(projectId, { urgeCount: nextCount, lastUrgedAt: nowStr });
+    return { data: localResult, source: 'fallback', fallbackReason: getErrorMessage(err) };
+  }
+}
+
+/**
+ * 发起项目渠道变更申请
+ * POST /api/v1/sales/projects/:id/channel-change
+ */
+export async function requestProjectChannelChange(
+  projectId: string,
+  payload: RequestChannelChangePayload
+): Promise<SalesApiResult<ProjectChannelChangeRecord>> {
+  const record: ProjectChannelChangeRecord = {
+    id: `chg-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+    projectId,
+    projectName: payload.projectName || '',
+    fromChannelId: payload.fromChannelId || '',
+    fromChannelName: payload.fromChannelName || '直客（无渠道）',
+    toChannelId: payload.toChannelId,
+    toChannelName: payload.toChannelName || '直客（无渠道）',
+    toChannelLevel: payload.toChannelLevel || '',
+    reason: payload.reason.trim(),
+    applicantName: payload.applicantName || '当前用户',
+    status: 'PENDING',
+    createdAt: getTodayStr(),
+  };
+
+  if (API_MODE !== 'remote') {
+    const list = listProjectChannelChanges();
+    safeWriteStorage(D05_CHANNEL_CHANGES_STORAGE_KEY, [record, ...list]);
+    return { data: record, source: 'mock' };
+  }
+
+  try {
+    const res = await request<Partial<ProjectChannelChangeRecord>>(
+      SALES_PROJECT_ENDPOINTS.projectChannelChange(projectId),
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          toChannelId: payload.toChannelId,
+          toChannelName: payload.toChannelName,
+          reason: payload.reason.trim(),
+        }),
+      }
+    );
+    const merged: ProjectChannelChangeRecord = {
+      ...record,
+      ...(res.data || {}),
+      id: res.data?.id || record.id,
+      status: (res.data?.status as ProjectChannelChangeRecord['status']) || 'PENDING',
+    };
+    const list = listProjectChannelChanges();
+    safeWriteStorage(D05_CHANNEL_CHANGES_STORAGE_KEY, [merged, ...list]);
+    return { data: merged, source: 'remote' };
+  } catch (err) {
+    const list = listProjectChannelChanges();
+    safeWriteStorage(D05_CHANNEL_CHANGES_STORAGE_KEY, [record, ...list]);
+    return { data: record, source: 'fallback', fallbackReason: getErrorMessage(err) };
+  }
+}
+
+/**
+ * 审批项目渠道变更申请（通过后原子回写项目关联渠道）
+ * POST /api/v1/sales/channel-changes/:changeId/review
+ */
+export async function reviewProjectChannelChange(
+  changeId: string,
+  decision: 'APPROVED' | 'REJECTED',
+  reviewer = '销售总监'
+): Promise<SalesApiResult<ProjectChannelChangeRecord | null>> {
+  const list = listProjectChannelChanges();
+  const target = list.find((c) => c.id === changeId);
+  const nowStr = getTodayStr();
+
+  const applyLocal = (): ProjectChannelChangeRecord | null => {
+    if (!target) return null;
+    const updated: ProjectChannelChangeRecord = {
+      ...target,
+      status: decision,
+      reviewedBy: reviewer,
+      reviewedAt: nowStr,
+    };
+    const nextList = list.map((c) => (c.id === changeId ? updated : c));
+    safeWriteStorage(D05_CHANNEL_CHANGES_STORAGE_KEY, nextList);
+    if (decision === 'APPROVED') {
+      saveProjectChannelMeta(target.projectId, {
+        channelId: target.toChannelId,
+        channelName: target.toChannelId ? target.toChannelName : '',
+        channelLevel: target.toChannelId ? target.toChannelLevel : '',
+      });
+    }
+    return updated;
+  };
+
+  if (API_MODE !== 'remote') {
+    return { data: applyLocal(), source: 'mock' };
+  }
+
+  try {
+    await request<unknown>(SALES_PROJECT_ENDPOINTS.reviewChannelChange(changeId), {
+      method: 'POST',
+      body: JSON.stringify({ status: decision, reviewer }),
+    });
+    return { data: applyLocal(), source: 'remote' };
+  } catch (err) {
+    return { data: applyLocal(), source: 'fallback', fallbackReason: getErrorMessage(err) };
+  }
+}
+
 export const salesProjectApi = {
   listLeads,
   createLead,
@@ -2360,6 +3206,10 @@ export const salesProjectApi = {
   getUnifiedSalesFunnel,
   getStageStagnationAlerts,
   getProjectAnalysis,
+  getProjectReportOverview,
+  urgeProject,
+  requestProjectChannelChange,
+  reviewProjectChannelChange,
 };
 
 export async function saveProjectFields(id: string, patch: Partial<ProjectRecord>) {

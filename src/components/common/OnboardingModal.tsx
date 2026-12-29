@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, Check, Command, TrendingUp, X } from 'lucide-react';
+import { ArrowRight, Check, Command, Menu, TrendingUp, X } from 'lucide-react';
+import { BrandCrestSvg } from '@/components/common/BrandCrest';
 import { useViewport } from '@/hooks/useViewport';
 
 interface OnboardingModalProps {
@@ -73,8 +74,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
           {/* 移动顶栏微缩 */}
           <div className="flex h-8 items-center justify-between border-b border-[#E2E8F0] bg-[#F3F6FA] px-2.5">
             <div className="flex items-center gap-1.5">
-              <span className="flex h-4 w-4 items-center justify-center rounded-[5px] border border-[#DCE3EE] bg-white text-[9px] text-slate-600">
-                ≡
+              <span className="flex h-4 w-4 items-center justify-center rounded-[5px] border border-[#DCE3EE] bg-white text-slate-600">
+                <Menu className="h-2.5 w-2.5" />
               </span>
               <span className="text-[10.5px] font-semibold text-slate-800">
                 {miniNav === 'portal' ? '企业门户' : miniNav === 'todo' ? '我的待办' : '项目管理'}
@@ -152,9 +153,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
         <div className="mx-auto w-full max-w-[332px] overflow-hidden rounded-xl border border-[#DCE3EE] bg-white shadow-sm">
           <div className="flex h-8 items-center justify-between border-b border-[#E2E8F0] bg-[#F3F6FA] px-3">
             <div className="flex items-center gap-2 text-[10px]">
-              <span className="flex h-4 w-4 items-center justify-center rounded-[5px] bg-[#2356D8] text-[8px] font-bold text-white">
-                智
-              </span>
+              <BrandCrestSvg className="h-4 w-4 shrink-0" />
               {(
                 [
                   ['portal', '协同办公'],
@@ -422,6 +421,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
             className="relative z-10 flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-b-0 border-[#DCE3EE] bg-white shadow-[0_24px_80px_rgba(15,23,42,0.16)] sm:rounded-2xl sm:border-b"
           >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[2.5px] bg-gradient-to-r from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]"
+            />
             <div className="flex shrink-0 justify-center bg-[#F3F6FA] pb-1 pt-2.5 sm:hidden" aria-hidden="true">
               <span className="h-1 w-10 rounded-full bg-slate-300/85" />
             </div>

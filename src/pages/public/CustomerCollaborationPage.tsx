@@ -15,11 +15,12 @@ import {
   Phone,
   Printer,
   RefreshCw,
-  ShieldCheck,
   Star,
   Undo2,
   Wrench,
 } from 'lucide-react';
+import { BrandLogoLockup } from '@/components/common/BrandCrest';
+import { BRAND_CONFIG } from '@/config/brand';
 import { VendorLogo, isKnownVendor } from '@/components/common/VendorLogo';
 import { API_MODE } from '@/services/http';
 import {
@@ -36,6 +37,8 @@ interface CustomerCollaborationPageProps {
   token?: string;
 }
 
+const PORTAL_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
 const SCENE_META: Record<
   PublicPortalScene,
   {
@@ -44,6 +47,7 @@ const SCENE_META: Record<
     doneTitle: string;
     needSignature: boolean;
     badgeCls: string;
+    topBarCls: string;
     icon: React.ReactNode;
   }
 > = {
@@ -53,6 +57,7 @@ const SCENE_META: Record<
     doneTitle: '到货电子签收已生效',
     needSignature: true,
     badgeCls: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]',
+    topBarCls: 'from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]',
     icon: <PackageCheck className="h-3.5 w-3.5" />,
   },
   pmp_accept: {
@@ -61,6 +66,7 @@ const SCENE_META: Record<
     doneTitle: '项目终验确认已归档',
     needSignature: true,
     badgeCls: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200',
+    topBarCls: 'from-[#10B981] to-[#0D9488]',
     icon: <ClipboardCheck className="h-3.5 w-3.5" />,
   },
   csat_review: {
@@ -69,6 +75,7 @@ const SCENE_META: Record<
     doneTitle: '感谢您的服务反馈',
     needSignature: false,
     badgeCls: 'bg-amber-50 text-[#B45309] ring-amber-200',
+    topBarCls: 'from-[#F59E0B] to-[#EA580C]',
     icon: <Star className="h-3.5 w-3.5" />,
   },
   asset_repair: {
@@ -77,6 +84,7 @@ const SCENE_META: Record<
     doneTitle: '400 报修工单已受理',
     needSignature: false,
     badgeCls: 'bg-rose-50 text-[#DC2626] ring-rose-200',
+    topBarCls: 'from-[#F43F5E] to-[#BE123C]',
     icon: <Wrench className="h-3.5 w-3.5" />,
   },
 };
@@ -88,6 +96,8 @@ const CSAT_DIMENSIONS: Array<{ key: keyof PublicPortalRatings; label: string }> 
   { key: 'deliveryQuality', label: '交付质量' },
   { key: 'overallValue', label: '综合价值' },
 ];
+
+const CSAT_QUICK_TAGS = ['响应迅速', '技术专业', '交付规范', '沟通顺畅'] as const;
 
 const FAULT_TYPES = ['设备宕机', '网络中断', '策略异常', '硬件告警', '巡检协助'] as const;
 
@@ -141,19 +151,28 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
     deliveryQuality: 5,
     overallValue: 5,
   });
-  const [hoverRatings, setHoverRatings] = useState<Partial<Record<keyof PublicPortalRatings, number>>>({});
+  const [hoverRatings, setHoverRatings] = useState<
+    Partial<Record<keyof PublicPortalRatings, number>>
+  >({});
   const [faultType, setFaultType] = useState<string>(FAULT_TYPES[0]);
   const [urgency, setUrgency] = useState<'一般' | '紧急' | '特急'>('紧急');
   const [faultDesc, setFaultDesc] = useState('');
   const [contactPhone, setContactPhone] = useState('');
 
   const [strokeCount, setStrokeCount] = useState(0);
+  const [isDrawing, setIsDrawing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [invalidField, setInvalidField] = useState<'phoneTail' | 'signerName' | 'signature' | 'faultDesc' | null>(null);
+  const [formErrorSeq, setFormErrorSeq] = useState(0);
+  const [invalidField, setInvalidField] = useState<
+    'phoneTail' | 'signerName' | 'signature' | 'faultDesc' | null
+  >(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const signerInputRef = useRef<HTMLInputElement | null>(null);
+  const phoneTailInputRef = useRef<HTMLInputElement | null>(null);
+  const faultDescRef = useRef<HTMLTextAreaElement | null>(null);
   const drawingRef = useRef(false);
   const strokesRef = useRef<StrokePoint[][]>([]);
   const currentStrokeRef = useRef<StrokePoint[]>([]);
@@ -161,6 +180,13 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
   const copyTimerRef = useRef<number | null>(null);
 
   const hasStroke = strokeCount > 0;
+  const sceneMeta = detail ? SCENE_META[detail.scene] : null;
+
+  useEffect(() => {
+    document.title = sceneMeta
+      ? `${sceneMeta.label} · ${BRAND_CONFIG.shortName}`
+      : `客户协同 · ${BRAND_CONFIG.shortName}`;
+  }, [sceneMeta]);
 
   useEffect(() => {
     return () => {
@@ -194,6 +220,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
     setFormError(null);
     setInvalidField(null);
     setReceipt(null);
+    setIsDrawing(false);
     strokesRef.current = [];
     currentStrokeRef.current = [];
     setStrokeCount(0);
@@ -275,7 +302,6 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
     }
   }, []);
 
-  // 高清手写签字画布：保留已有笔迹，避免手机滚动引起地址栏缩放时误清签名
   const syncCanvasResolution = useCallback(
     (force = false) => {
       const canvas = canvasRef.current;
@@ -289,7 +315,12 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
       }
       const prevW = canvasSizeRef.current.w;
       const prevH = canvasSizeRef.current.h;
-      if (prevW > 0 && prevH > 0 && (prevW !== nextW || prevH !== nextH) && strokesRef.current.length > 0) {
+      if (
+        prevW > 0 &&
+        prevH > 0 &&
+        (prevW !== nextW || prevH !== nextH) &&
+        strokesRef.current.length > 0
+      ) {
         const sx = nextW / prevW;
         const sy = nextH / prevH;
         strokesRef.current = strokesRef.current.map((s) =>
@@ -341,6 +372,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
     e.currentTarget.setPointerCapture(e.pointerId);
     const pt = getCanvasPoint(e);
     drawingRef.current = true;
+    setIsDrawing(true);
     currentStrokeRef.current = [pt];
     strokesRef.current.push(currentStrokeRef.current);
     const ctx = canvas.getContext('2d');
@@ -381,6 +413,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
 
   const handlePointerUp = () => {
     drawingRef.current = false;
+    setIsDrawing(false);
     currentStrokeRef.current = [];
   };
 
@@ -415,29 +448,53 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
     [detail?.items]
   );
 
+  const toggleQuickPraiseTag = (tag: string) => {
+    setRemark((prev) => {
+      const tokens = prev
+        .split(/[，,、\s]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      if (tokens.includes(tag)) {
+        return tokens.filter((t) => t !== tag).join('，');
+      }
+      return prev.trim() ? `${prev.trim()}，${tag}` : tag;
+    });
+  };
+
+  const raiseValidationError = (
+    field: 'phoneTail' | 'signerName' | 'signature' | 'faultDesc',
+    msg: string
+  ) => {
+    setInvalidField(field);
+    setFormError(msg);
+    setFormErrorSeq((s) => s + 1);
+    if (field === 'signerName') signerInputRef.current?.focus();
+    else if (field === 'phoneTail') phoneTailInputRef.current?.focus();
+    else if (field === 'faultDesc') faultDescRef.current?.focus();
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!detail || submitting) return;
     const meta = SCENE_META[detail.scene];
 
     if (detail.requirePhoneTail && !/^\d{4}$/.test(phoneTail.trim())) {
-      setInvalidField('phoneTail');
-      setFormError('请输入联系人手机后 4 位数字');
+      raiseValidationError('phoneTail', '请输入联系人手机后 4 位数字');
       return;
     }
     if (!signerName.trim()) {
-      setInvalidField('signerName');
-      setFormError(detail.scene === 'asset_repair' ? '请填写报修联系人姓名' : '请填写确认人姓名');
+      raiseValidationError(
+        'signerName',
+        detail.scene === 'asset_repair' ? '请填写报修联系人姓名' : '请填写确认人姓名'
+      );
       return;
     }
     if (meta.needSignature && !hasStroke) {
-      setInvalidField('signature');
-      setFormError('请在签字区内手写签名后再提交');
+      raiseValidationError('signature', '请在签字区内手写签名后再提交');
       return;
     }
     if (detail.scene === 'asset_repair' && !faultDesc.trim()) {
-      setInvalidField('faultDesc');
-      setFormError('请简述设备故障现象，便于工程师快速响应');
+      raiseValidationError('faultDesc', '请简述设备故障现象，便于工程师快速响应');
       return;
     }
 
@@ -457,35 +514,34 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
         faultType: detail.scene === 'asset_repair' ? faultType : undefined,
         faultDesc: detail.scene === 'asset_repair' ? faultDesc.trim() : undefined,
         urgency: detail.scene === 'asset_repair' ? urgency : undefined,
-        contactPhone: detail.scene === 'asset_repair' ? contactPhone.trim() || undefined : undefined,
+        contactPhone:
+          detail.scene === 'asset_repair' ? contactPhone.trim() || undefined : undefined,
       });
       setReceipt(res.data);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : '提交失败，请重试');
+      setFormErrorSeq((s) => s + 1);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const sceneMeta = detail ? SCENE_META[detail.scene] : null;
   const phoneTailValid = /^\d{4}$/.test(phoneTail.trim());
 
   return (
-    <div className="min-h-dvh bg-[#F7F9FC] text-slate-900 print:bg-white">
+    <div className="relative min-h-dvh overflow-x-clip bg-[#F7F9FC] text-slate-900 print:bg-white">
+      <div
+        aria-hidden="true"
+        className="oa-blueprint-grid pointer-events-none absolute inset-x-0 top-0 h-60 opacity-65 print:hidden"
+      />
+
       {/* 极简商务蓝铂顶部品牌栏 */}
       <header className="sticky top-0 z-20 border-b border-[#E2E8F0] bg-[#F3F6FA]/95 backdrop-blur-md print:static print:border-slate-200 print:bg-white">
-        <div className="mx-auto flex h-13 max-w-[560px] items-center justify-between gap-3 px-4 sm:px-5">
+        <div className="mx-auto flex h-12 max-w-[560px] items-center justify-between gap-3 px-4 sm:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#2356D8] to-[#1B44B0] text-white shadow-[0_2px_6px_rgba(35,86,216,0.28)]">
-              <ShieldCheck className="h-4 w-4" />
-            </span>
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-[14.5px] font-bold tracking-tight text-slate-900">
-                智企协同
-              </span>
-              <span className="h-3.5 w-px shrink-0 bg-[#CBD5E1]" aria-hidden="true" />
-              <span className="truncate text-xs font-medium text-slate-500">客户协同</span>
-            </div>
+            <BrandLogoLockup size="sm" />
+            <span className="h-3.5 w-px shrink-0 bg-[#CBD5E1]" aria-hidden="true" />
+            <span className="truncate text-xs font-medium text-slate-500">客户协同</span>
           </div>
           {sceneMeta && (
             <span
@@ -498,10 +554,10 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
         </div>
       </header>
 
-      <main className="mx-auto max-w-[560px] px-3.5 pb-12 pt-4 sm:px-5 sm:pb-16 sm:pt-6 print:max-w-none print:p-4">
+      <main className="relative z-10 mx-auto max-w-[560px] px-3.5 pb-12 pt-4 sm:px-5 sm:pb-16 sm:pt-6 print:max-w-none print:p-4">
         {/* 非 remote 模式下的演示场景切换条（remote 模式绝对隐藏） */}
         {API_MODE !== 'remote' && activeToken.startsWith('demo-') && (
-          <div className="mb-3.5 flex items-center gap-1 rounded-xl border border-[#DCE4F0] bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.03)] print:hidden">
+          <div className="ax-segmented mb-3.5 flex w-full items-center gap-1 !rounded-xl !p-1 print:hidden">
             {DEMO_SCENE_TOKENS.map((item) => {
               const active = activeToken === item.token;
               return (
@@ -510,14 +566,14 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                   type="button"
                   onClick={() => setActiveToken(item.token)}
                   className={`relative flex-1 rounded-lg py-1.5 text-[11.5px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/35 ${
-                    active ? 'text-white' : 'text-slate-600 hover:bg-[#F3F6FA] hover:text-slate-900'
+                    active ? 'text-[#1D46B8]' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {active && (
                     <motion.span
                       layoutId="portal-demo-scene-pill"
-                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                      className="absolute inset-0 rounded-lg bg-[#2356D8] shadow-sm"
+                      transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                      className="absolute inset-0 rounded-lg border border-[#D4DFEE] bg-white shadow-xs"
                     />
                   )}
                   <span className="relative z-10">{item.label}</span>
@@ -532,42 +588,46 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
             <div className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white">
               <div className="border-b border-[#EDF2F7] px-4 py-4 sm:px-5">
                 <div className="flex items-center justify-between gap-3">
-                  <div className="h-5 w-3/5 animate-pulse rounded-md bg-slate-200/80" />
-                  <div className="h-5 w-16 animate-pulse rounded-full bg-slate-100" />
+                  <div className="oa-skeleton h-5 w-3/5 rounded-md" />
+                  <div className="oa-skeleton h-5 w-16 rounded-full" />
                 </div>
                 <div className="mt-2.5 flex gap-3">
-                  <div className="h-3.5 w-32 animate-pulse rounded bg-slate-100" />
-                  <div className="h-3.5 w-24 animate-pulse rounded bg-slate-100" />
+                  <div className="oa-skeleton h-3.5 w-32 rounded" />
+                  <div className="oa-skeleton h-3.5 w-24 rounded" />
                 </div>
               </div>
               <div className="divide-y divide-[#EDF2F7] px-4 sm:px-5">
                 {[0, 1, 2].map((idx) => (
                   <div key={idx} className="flex items-center justify-between gap-3 py-3.5">
                     <div className="flex-1 space-y-1.5">
-                      <div className="h-4 w-2/3 animate-pulse rounded bg-slate-100" />
-                      <div className="h-3 w-1/3 animate-pulse rounded bg-slate-100/80" />
+                      <div className="oa-skeleton h-4 w-2/3 rounded" />
+                      <div className="oa-skeleton h-3 w-1/3 rounded" />
                     </div>
-                    <div className="h-5 w-12 animate-pulse rounded-md bg-slate-100" />
+                    <div className="oa-skeleton h-5 w-12 rounded-md" />
                   </div>
                 ))}
               </div>
             </div>
             <div className="space-y-3 rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="h-10 animate-pulse rounded-xl bg-slate-100" />
-                <div className="h-10 animate-pulse rounded-xl bg-slate-100" />
+                <div className="oa-skeleton h-10 rounded-xl" />
+                <div className="oa-skeleton h-10 rounded-xl" />
               </div>
-              <div className="h-36 animate-pulse rounded-xl bg-slate-100/90" />
-              <div className="h-11 animate-pulse rounded-xl bg-slate-200/70" />
+              <div className="oa-skeleton h-36 rounded-xl" />
+              <div className="oa-skeleton h-11 rounded-xl" />
             </div>
           </div>
         ) : loadError || !detail || !sceneMeta ? (
           <motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className="rounded-2xl border border-[#E2E8F0] bg-white px-5 py-12 text-center shadow-[0_1px_3px_rgba(15,23,42,0.04)]"
+            transition={{ duration: 0.22, ease: PORTAL_EASE }}
+            className="relative overflow-hidden rounded-2xl border border-[#DCE4F0] bg-white px-5 py-12 text-center shadow-[0_8px_28px_-12px_rgba(15,23,42,0.08)]"
           >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r from-[#F43F5E] via-[#E11D48] to-[#BE123C]"
+            />
             <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
               <AlertTriangle className="h-5 w-5" />
             </span>
@@ -578,10 +638,10 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
             <button
               type="button"
               onClick={() => setReloadNonce((n) => n + 1)}
-              className="mt-5 inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-4 text-xs font-semibold text-slate-700 transition hover:border-[#94A3B8] hover:bg-[#F7F9FC] active:scale-[0.98]"
+              className="oa-btn-ghost mt-5 h-9 px-4 text-xs"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              重新加载
+              <span>重新加载</span>
             </button>
           </motion.div>
         ) : (
@@ -593,20 +653,30 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                 initial={{ opacity: 0, scale: 0.98, y: 10 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                className="overflow-hidden rounded-2xl border border-[#D4E8DF] bg-white shadow-[0_8px_28px_rgba(15,23,42,0.06)] print:rounded-xl print:border-slate-300 print:shadow-none"
+                transition={{ duration: 0.26, ease: PORTAL_EASE }}
+                className="relative overflow-hidden rounded-2xl border border-[#CBE4D8] bg-white shadow-[0_14px_38px_-12px_rgba(15,23,42,0.09),inset_0_1px_0_#FFFFFF] print:rounded-xl print:border-slate-300 print:shadow-none"
               >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r from-[#10B981] via-[#0F8A5F] to-[#0D9488]"
+                />
                 <div className="border-b border-emerald-100/90 bg-gradient-to-r from-[#ECFDF5] via-[#F4FDF9] to-white px-4 py-4 sm:px-5 sm:py-5">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <motion.span
-                        initial={{ scale: 0.65, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0F8A5F] text-white shadow-[0_4px_12px_rgba(15,138,95,0.26)]"
-                      >
-                        <CheckCircle2 className="h-5 w-5" />
-                      </motion.span>
+                    <div className="flex min-w-0 items-center gap-3.5">
+                      <div className="relative flex h-11 w-11 shrink-0 items-center justify-center">
+                        <span
+                          aria-hidden="true"
+                          className="oa-pulse-ring pointer-events-none absolute inset-0 rounded-full bg-emerald-400/30 print:hidden"
+                        />
+                        <motion.span
+                          initial={{ scale: 0.65, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          transition={{ type: 'spring', stiffness: 460, damping: 26 }}
+                          className="relative z-10 flex h-10 w-10 items-center justify-center rounded-full bg-[#0F8A5F] text-white shadow-[0_4px_12px_rgba(15,138,95,0.28)]"
+                        >
+                          <CheckCircle2 className="h-5 w-5" />
+                        </motion.span>
+                      </div>
                       <div className="min-w-0">
                         <div className="text-[15.5px] font-bold tracking-tight text-slate-900">
                           {sceneMeta.doneTitle}
@@ -693,7 +763,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                   )}
                   <div className="py-3">
                     <div className="text-slate-400">回执摘要</div>
-                    <div className="mt-1 break-words leading-relaxed font-medium text-slate-700">
+                    <div className="mt-1 break-words font-medium leading-relaxed text-slate-700">
                       {receipt.summary}
                     </div>
                   </div>
@@ -740,10 +810,10 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                     <button
                       type="button"
                       onClick={() => window.print()}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:border-[#2356D8] hover:text-[#2356D8] active:scale-[0.98]"
+                      className="oa-btn-ghost h-9 px-3.5 text-xs"
                     >
                       <Printer className="h-3.5 w-3.5" />
-                      打印 / 保存电子凭证
+                      <span>打印 / 保存电子凭证</span>
                     </button>
                   </div>
                 </div>
@@ -755,13 +825,17 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: 0.22, ease: PORTAL_EASE }}
                 onSubmit={handleSubmit}
                 className="space-y-3.5"
                 noValidate
               >
                 {/* 业务单据主体单层白卡 */}
-                <section className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+                <section className="relative overflow-hidden rounded-2xl border border-[#DCE4F0] bg-white shadow-[0_2px_8px_-2px_rgba(15,23,42,0.05),inset_0_1px_0_#FFFFFF]">
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r ${sceneMeta.topBarCls}`}
+                  />
                   <div className="border-b border-[#EDF2F7] px-4 py-3.5 sm:px-5 sm:py-4">
                     <div className="flex items-start justify-between gap-2.5">
                       <h2 className="min-w-0 break-words text-[15px] font-bold leading-snug text-slate-900 sm:text-[16px]">
@@ -797,11 +871,13 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                               {(item.model || item.snCode) && (
                                 <div className="mt-0.5 flex flex-wrap gap-x-2.5 gap-y-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
                                   {item.model && <span className="break-all">{item.model}</span>}
-                                  {item.snCode && <span className="break-all">SN {item.snCode}</span>}
+                                  {item.snCode && (
+                                    <span className="break-all">SN {item.snCode}</span>
+                                  )}
                                 </div>
                               )}
                             </div>
-                            <span className="shrink-0 rounded-md bg-[#EEF3FF] px-2 py-0.5 font-semibold text-[#1D46B8] tabular-nums ring-1 ring-inset ring-[#C7D8FE]/70">
+                            <span className="shrink-0 rounded-md bg-[#EEF3FF] px-2 py-0.5 font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/70 tabular-nums">
                               {item.qty} {item.unit || '套'}
                             </span>
                           </div>
@@ -809,7 +885,9 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                       </div>
                       <div className="flex items-center justify-between border-t border-[#EDF2F7] bg-[#FAFBFD] px-4 py-2.5 text-[11.5px] tabular-nums sm:px-5">
                         <span className="text-slate-500">共 {detail.items.length} 项到货明细</span>
-                        <span className="font-semibold text-slate-800">合计 {outboundTotalQty} 件</span>
+                        <span className="font-semibold text-slate-800">
+                          合计 {outboundTotalQty} 件
+                        </span>
                       </div>
                     </>
                   )}
@@ -853,7 +931,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                               className="h-full rounded-full bg-gradient-to-r from-[#D97706] to-[#F59E0B]"
                               initial={false}
                               animate={{ width: `${(avgRatingNum / 5) * 100}%` }}
-                              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                              transition={{ duration: 0.22, ease: PORTAL_EASE }}
                             />
                           </div>
                         </div>
@@ -1002,6 +1080,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                           </span>
                         </div>
                         <textarea
+                          ref={faultDescRef}
                           id="portal-fault-desc"
                           rows={3}
                           maxLength={300}
@@ -1014,10 +1093,8 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                             }
                           }}
                           placeholder="如：主备切换告警、部分网段无法访问，附报错信息更佳"
-                          className={`w-full rounded-xl border bg-white px-3 py-2.5 text-xs leading-relaxed text-slate-900 outline-none transition placeholder:text-slate-400 focus:ring-2 ${
-                            invalidField === 'faultDesc'
-                              ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-rose-500/15'
-                              : 'border-[#CBD5E1] focus:border-[#2356D8] focus:ring-[#2356D8]/15'
+                          className={`oa-input rounded-xl py-2.5 text-xs leading-relaxed ${
+                            invalidField === 'faultDesc' ? 'oa-input-error' : ''
                           }`}
                         />
                       </div>
@@ -1026,7 +1103,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                 </section>
 
                 {/* 身份校验 + 手写签字板 */}
-                <section className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:p-5">
+                <section className="space-y-4 rounded-2xl border border-[#DCE4F0] bg-white p-4 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.05),inset_0_1px_0_#FFFFFF] sm:p-5">
                   <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                     <div>
                       <label
@@ -1036,6 +1113,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                         {detail.scene === 'asset_repair' ? '报修人姓名 *' : '确认人姓名 *'}
                       </label>
                       <input
+                        ref={signerInputRef}
                         id="portal-signer-name"
                         value={signerName}
                         onChange={(e) => {
@@ -1046,10 +1124,8 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                           }
                         }}
                         placeholder="请输入真实姓名"
-                        className={`h-10 w-full rounded-xl border px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:ring-2 ${
-                          invalidField === 'signerName'
-                            ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-rose-500/15'
-                            : 'border-[#CBD5E1] focus:border-[#2356D8] focus:ring-[#2356D8]/15'
+                        className={`oa-input h-10 rounded-xl text-sm ${
+                          invalidField === 'signerName' ? 'oa-input-error' : ''
                         }`}
                       />
                     </div>
@@ -1069,6 +1145,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                         </label>
                         <div className="relative">
                           <input
+                            ref={phoneTailInputRef}
                             id="portal-phone-tail"
                             inputMode="numeric"
                             autoComplete="one-time-code"
@@ -1082,20 +1159,28 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                               }
                             }}
                             placeholder="输入 4 位尾号"
-                            className={`h-10 w-full rounded-xl border pl-3 pr-9 font-mono text-sm tracking-[0.28em] text-slate-900 tabular-nums outline-none transition placeholder:tracking-normal placeholder:text-slate-400 focus:ring-2 ${
+                            className={`oa-input h-10 rounded-xl pl-3 pr-9 font-mono text-sm tracking-[0.28em] tabular-nums placeholder:tracking-normal ${
                               invalidField === 'phoneTail'
-                                ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-rose-500/15'
+                                ? 'oa-input-error'
                                 : phoneTailValid
-                                ? 'border-emerald-300 bg-emerald-50/20 focus:border-[#0F8A5F] focus:ring-emerald-500/15'
-                                : 'border-[#CBD5E1] focus:border-[#2356D8] focus:ring-[#2356D8]/15'
+                                ? '!border-emerald-300 !bg-emerald-50/20'
+                                : ''
                             }`}
                           />
-                          {phoneTailValid && (
-                            <CheckCircle2
-                              aria-hidden="true"
-                              className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#0F8A5F]"
-                            />
-                          )}
+                          <AnimatePresence>
+                            {phoneTailValid && (
+                              <motion.span
+                                initial={{ opacity: 0, scale: 0.7 }}
+                                animate={{ opacity: 1, scale: 1 }}
+                                exit={{ opacity: 0, scale: 0.7 }}
+                                transition={{ type: 'spring', stiffness: 520, damping: 28 }}
+                                aria-hidden="true"
+                                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#0F8A5F]"
+                              >
+                                <CheckCircle2 className="h-4 w-4" />
+                              </motion.span>
+                            )}
+                          </AnimatePresence>
                         </div>
                       </div>
                     ) : detail.scene === 'asset_repair' ? (
@@ -1113,7 +1198,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                           value={contactPhone}
                           onChange={(e) => setContactPhone(e.target.value)}
                           placeholder="便于工程师回电确认"
-                          className="h-10 w-full rounded-xl border border-[#CBD5E1] px-3 font-mono text-sm text-slate-900 tabular-nums outline-none transition placeholder:font-sans placeholder:text-slate-400 focus:border-[#2356D8] focus:ring-2 focus:ring-[#2356D8]/15"
+                          className="oa-input h-10 rounded-xl font-mono text-sm tabular-nums placeholder:font-sans"
                         />
                       </div>
                     ) : null}
@@ -1125,11 +1210,19 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                         <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
                           <PenTool className="h-3.5 w-3.5 text-[#2356D8]" />
                           <span>手写签名区 *</span>
-                          {hasStroke && (
-                            <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F8A5F]">
-                              已落笔
-                            </span>
-                          )}
+                          <AnimatePresence>
+                            {hasStroke && (
+                              <motion.span
+                                initial={{ opacity: 0, scale: 0.8 }}
+                                animate={{ opacity: 1, scale: 1 }}
+                                exit={{ opacity: 0, scale: 0.8 }}
+                                transition={{ type: 'spring', stiffness: 500, damping: 28 }}
+                                className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80"
+                              >
+                                已落笔
+                              </motion.span>
+                            )}
+                          </AnimatePresence>
                         </span>
                         <div className="flex items-center gap-1">
                           <button
@@ -1153,14 +1246,33 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                         </div>
                       </div>
                       <div
-                        className={`relative overflow-hidden rounded-xl border border-dashed bg-[#FAFBFD] transition-colors ${
+                        className={`relative overflow-hidden rounded-xl border transition-all duration-150 ${
                           invalidField === 'signature'
-                            ? 'border-[#DC2626] bg-rose-50/25'
+                            ? 'border-dashed border-[#DC2626] bg-rose-50/25'
+                            : isDrawing
+                            ? 'border-[#2356D8] bg-white shadow-[0_0_0_3px_rgba(35,86,216,0.11)]'
                             : hasStroke
                             ? 'border-[#93B4FD] bg-white'
-                            : 'border-[#94A3B8]'
+                            : 'border-dashed border-[#94A3B8] bg-[#FAFBFD]'
                         }`}
                       >
+                        {/* 四角精工裁切标尺线 */}
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-2.5 top-2.5 h-2.5 w-2.5 border-l border-t border-slate-300/80"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute right-2.5 top-2.5 h-2.5 w-2.5 border-r border-t border-slate-300/80"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute bottom-2.5 left-2.5 h-2.5 w-2.5 border-b border-l border-slate-300/80"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute bottom-2.5 right-2.5 h-2.5 w-2.5 border-b border-r border-slate-300/80"
+                        />
                         <div
                           aria-hidden="true"
                           className="pointer-events-none absolute inset-x-5 bottom-6 border-b border-dashed border-slate-200/90"
@@ -1179,7 +1291,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                               initial={{ opacity: 0 }}
                               animate={{ opacity: 1 }}
                               exit={{ opacity: 0, scale: 0.97 }}
-                              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                              transition={{ duration: 0.18, ease: PORTAL_EASE }}
                               className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 text-slate-400"
                             >
                               <PenTool className="h-4 w-4 text-slate-300" />
@@ -1193,12 +1305,35 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
 
                   {detail.scene !== 'asset_repair' && (
                     <div>
-                      <label
-                        htmlFor="portal-remark"
-                        className="mb-1.5 block text-xs font-medium text-slate-600"
-                      >
-                        补充说明（选填）
-                      </label>
+                      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                        <label
+                          htmlFor="portal-remark"
+                          className="block text-xs font-medium text-slate-600"
+                        >
+                          补充说明（选填）
+                        </label>
+                        {detail.scene === 'csat_review' && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {CSAT_QUICK_TAGS.map((tag) => {
+                              const active = remark.includes(tag);
+                              return (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  onClick={() => toggleQuickPraiseTag(tag)}
+                                  className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium transition ${
+                                    active
+                                      ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#93B4FD]'
+                                      : 'bg-[#F3F6FA] text-slate-500 hover:bg-[#E8EEF7] hover:text-slate-800'
+                                  }`}
+                                >
+                                  {tag}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                       <input
                         id="portal-remark"
                         value={remark}
@@ -1208,20 +1343,21 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                             ? '欢迎留下服务建议或表扬工程师'
                             : '如有外包装异常或补充意见请注明'
                         }
-                        className="h-10 w-full rounded-xl border border-[#CBD5E1] px-3 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#2356D8] focus:ring-2 focus:ring-[#2356D8]/15"
+                        className="oa-input h-10 rounded-xl text-xs"
                       />
                     </div>
                   )}
 
-                  <AnimatePresence>
+                  <AnimatePresence mode="wait">
                     {formError && (
                       <motion.div
-                        initial={{ opacity: 0, y: -4 }}
-                        animate={{ opacity: 1, y: 0 }}
+                        key={`ferr-${formErrorSeq}`}
+                        initial={{ opacity: 0, y: -4, x: 0 }}
+                        animate={{ opacity: 1, y: 0, x: [0, -5, 5, -3, 3, 0] }}
                         exit={{ opacity: 0, y: -4 }}
-                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                        transition={{ duration: 0.28 }}
                         role="alert"
-                        className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-[#DC2626]"
+                        className="flex items-center gap-2 rounded-xl border border-[#F9B5C4] bg-gradient-to-r from-[#FFF5F7] to-[#FFF9FA] px-3 py-2.5 text-xs font-medium text-[#BE123C]"
                       >
                         <AlertTriangle className="h-4 w-4 shrink-0" />
                         <span>{formError}</span>
@@ -1232,7 +1368,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#2356D8] text-sm font-semibold text-white shadow-[0_4px_14px_rgba(35,86,216,0.28)] transition hover:bg-[#1B44B0] active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/40 focus-visible:ring-offset-2 disabled:opacity-55"
+                    className="oa-btn-primary h-11 w-full justify-center rounded-xl text-sm font-semibold"
                   >
                     {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                     <span>{submitting ? '正在提交...' : sceneMeta.actionLabel}</span>

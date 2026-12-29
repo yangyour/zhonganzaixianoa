@@ -33,7 +33,8 @@ export type ContractSubTab =
   | 'outbound'
   | 'invoice'
   | 'return'
-  | 'files';
+  | 'files'
+  | 'address';
 
 export interface ContractDetailTabDef {
   id: ContractSubTab;
@@ -42,7 +43,7 @@ export interface ContractDetailTabDef {
 }
 
 /**
- * 销售合同 9 联履约页签定义（严格绑定 FeatureKey）
+ * 销售合同 10 联履约页签定义（严格绑定 FeatureKey）
  */
 export const CONTRACT_DETAIL_TABS: readonly ContractDetailTabDef[] = [
   { id: 'main', label: '主信息' },
@@ -53,7 +54,8 @@ export const CONTRACT_DETAIL_TABS: readonly ContractDetailTabDef[] = [
   { id: 'outbound', label: '出库单', featureKey: 'commerce.purchase' },
   { id: 'invoice', label: '开票信息', featureKey: 'commerce.finance' },
   { id: 'return', label: '销售退还', featureKey: 'commerce.purchase' },
-  { id: 'files', label: '附件与变更' },
+  { id: 'files', label: '附件与签章' },
+  { id: 'address', label: '地址变更' },
 ] as const;
 
 export interface ApiCallResult<T> {
@@ -71,6 +73,9 @@ export interface AmountValidationResult {
 
 export interface ListSalesContractsParams {
   allPages?: boolean;
+  tab?: string;
+  channelId?: string;
+  isAbnormal?: boolean;
   subGroup?: '总览' | '账期合同' | '7天临期/超期预警' | '7天临期与超期预警';
   stageNode?: string;
   businessType?: '全部' | '自产' | '过单';
@@ -371,6 +376,9 @@ export interface InvoiceResult {
 export const COMMERCE_API_ENDPOINTS = {
   salesContracts: '/commerce/sales-contracts',
   salesContractFulfillment: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/fulfillment`,
+  salesContractReturns: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/returns`,
+  salesContractReviewDecision: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/review-decision`,
+  commerceAnalyticsBoard: '/commerce/analytics-board',
   signStandardContract: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/seal`,
   standardContractPdf: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/pdf`,
   urgeContractNode: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/urge`,
@@ -776,6 +784,166 @@ function normalizeStageNode(raw: unknown, status?: string): ContractStageNode {
   return status === '已完成' ? '已完成' : '待采购';
 }
 
+export type ContractRejectMajorCategory = '厂家原因' | '商务原因' | '渠道原因';
+
+export const CONTRACT_REJECT_MAJOR_CATEGORIES: readonly ContractRejectMajorCategory[] = [
+  '厂家原因',
+  '商务原因',
+  '渠道原因',
+] as const;
+
+export const CONTRACT_REJECT_DETAIL_REASONS = [
+  '税率修改',
+  '渠道更改',
+  '价格调整',
+  '项目类型',
+  '服务类型',
+  '业务归属',
+  '基础信息',
+  '付款方式',
+  '服务时间',
+] as const;
+
+export type ContractRejectDetailReason = (typeof CONTRACT_REJECT_DETAIL_REASONS)[number];
+
+export interface SalesContractProductItem {
+  id: string;
+  contractId: string;
+  contractCode: string;
+  contractTitle: string;
+  channelId: string;
+  channelName: string;
+  channelCategory: string;
+  customer: string;
+  owner: string;
+  brand: string;
+  productLine: string;
+  productName: string;
+  productModel: string;
+  quantity: number;
+  unitPrice: number;
+  totalAmount: number;
+  taxRate: number;
+  serviceMode: string;
+  overallDiscountPct: number;
+  isAbnormal: boolean;
+  stageNode: ContractStageNode;
+  date: string;
+}
+
+export interface SalesContractReturnRecord {
+  id: string;
+  returnNo: string;
+  contractId: string;
+  contractCode: string;
+  productName: string;
+  quantity: number;
+  refundAmount: number;
+  snCodes: string[];
+  reason: string;
+  status: '已登记' | '已退库' | '已冲销';
+  operatorId: string;
+  operatorName: string;
+  createdAt: string;
+}
+
+export interface CreateSalesContractReturnPayload {
+  contractCode?: string;
+  productName: string;
+  quantity: number;
+  refundAmount: number;
+  snCodes?: string[];
+  reason: string;
+  operatorId?: string;
+  operatorName?: string;
+}
+
+export interface ContractRejectionLogRecord {
+  id: string;
+  contractId: string;
+  contractCode: string;
+  contractTitle: string;
+  channelName: string;
+  customer: string;
+  majorCategory: ContractRejectMajorCategory;
+  detailReason: string;
+  comment: string;
+  reviewerId: string;
+  reviewerName: string;
+  createdAt: string;
+}
+
+export interface SubmitContractReviewDecisionPayload {
+  contractId: string;
+  contractCode?: string;
+  contractTitle?: string;
+  channelName?: string;
+  customer?: string;
+  decision: 'approve' | 'reject';
+  majorCategory?: ContractRejectMajorCategory;
+  detailReason?: string;
+  comment?: string;
+  reviewerId?: string;
+  reviewerName?: string;
+}
+
+export interface SubmitContractReviewDecisionResult {
+  contractId: string;
+  decision: 'approve' | 'reject';
+  nextStageNode: ContractStageNode;
+  rejectionLog?: ContractRejectionLogRecord;
+  reviewedAt: string;
+}
+
+export type CommerceAnalyticsGranularity = 'WEEK' | 'MONTH' | 'YEAR' | 'CUSTOM';
+
+export interface CommerceAnalyticsBoardParams {
+  granularity: CommerceAnalyticsGranularity;
+  startDate?: string;
+  endDate?: string;
+  handlerId?: string;
+  channelId?: string;
+  customerId?: string;
+}
+
+export interface CommerceWorkloadRow {
+  userId: string;
+  userName: string;
+  normalSalesCount: number;
+  abnormalSalesCount: number;
+  purchaseCount: number;
+  loanCount: number;
+  totalCount: number;
+}
+
+export interface CommerceStageBreakdownItem {
+  stage: string;
+  count: number;
+  amount: number;
+}
+
+export interface CommerceAnalyticsBoardData {
+  granularity: CommerceAnalyticsGranularity;
+  kpis: {
+    salesContractCount: number;
+    salesContractAmount: number;
+    purchaseContractCount: number;
+    purchaseContractAmount: number;
+    loanOrderCount: number;
+    abnormalContractCount: number;
+    receivableAmount: number;
+  };
+  workloadRanking: CommerceWorkloadRow[];
+  salesStageBreakdown: CommerceStageBreakdownItem[];
+  purchaseStageBreakdown: CommerceStageBreakdownItem[];
+  rejectionByCategory: { category: ContractRejectMajorCategory; count: number }[];
+  rejectionByDetail: { reason: string; count: number; sharePct: number }[];
+  recentRejections: ContractRejectionLogRecord[];
+  handlers: { id: string; name: string }[];
+  channels: { id: string; name: string }[];
+  customers: { id: string; name: string }[];
+}
+
 export type NormalizedSalesContractRow = HubRow & {
   fulfillmentMode?: string;
   contractTemplateMode?: string;
@@ -789,6 +957,27 @@ export type NormalizedSalesContractRow = HubRow & {
   sealedPdfKey?: string;
   sealedAt?: string;
   signerName?: string;
+  channelId?: string;
+  channelName?: string;
+  channelCategory?: string;
+  overallDiscountPct?: number;
+  priceApprovalNo?: string;
+  vendorOrderNo?: string;
+  isSpecialOrder?: boolean;
+  isAbnormal?: boolean;
+  abnormalType?: string;
+  abnormalNote?: string;
+  downPaymentAmount?: number;
+  tailPaymentAmount?: number;
+  trainingFee?: number;
+  fundingInterest?: number;
+  actualProfit?: number;
+  commerceHandlerId?: string;
+  commerceHandlerName?: string;
+  serviceStartDate?: string;
+  serviceEndDate?: string;
+  isRenewed?: boolean;
+  productItems?: SalesContractProductItem[];
 };
 
 export type NormalizedPurchaseOrderRow = HubRow & {
@@ -1166,6 +1355,47 @@ export function normalizeSalesContractRow(raw: unknown): NormalizedSalesContract
     sealedPdfKey: String(r.sealedPdfKey || ''),
     sealedAt: r.sealedAt ? formatContractDateTime(r.sealedAt, '') || undefined : undefined,
     signerName: typeof r.signerName === 'string' ? r.signerName : undefined,
+    channelId: typeof (r.channelId ?? r.channel_id) === 'string' ? String(r.channelId ?? r.channel_id) : undefined,
+    channelName: typeof (r.channelName ?? r.channel_name) === 'string' ? String(r.channelName ?? r.channel_name) : undefined,
+    channelCategory:
+      typeof (r.channelCategory ?? r.channel_category) === 'string'
+        ? String(r.channelCategory ?? r.channel_category)
+        : undefined,
+    overallDiscountPct: toOptionalNumber(r.overallDiscountPct ?? r.overall_discount_pct),
+    priceApprovalNo:
+      typeof (r.priceApprovalNo ?? r.price_approval_no) === 'string'
+        ? String(r.priceApprovalNo ?? r.price_approval_no)
+        : undefined,
+    vendorOrderNo:
+      typeof (r.vendorOrderNo ?? r.vendor_order_no) === 'string'
+        ? String(r.vendorOrderNo ?? r.vendor_order_no)
+        : undefined,
+    isSpecialOrder: Boolean(r.isSpecialOrder ?? r.is_special_order),
+    isAbnormal: Boolean(r.isAbnormal ?? r.is_abnormal),
+    abnormalType:
+      typeof (r.abnormalType ?? r.abnormal_type) === 'string'
+        ? String(r.abnormalType ?? r.abnormal_type)
+        : undefined,
+    abnormalNote:
+      typeof (r.abnormalNote ?? r.abnormal_note) === 'string'
+        ? String(r.abnormalNote ?? r.abnormal_note)
+        : undefined,
+    downPaymentAmount: toOptionalNumber(r.downPaymentAmount ?? r.down_payment_amount),
+    tailPaymentAmount: toOptionalNumber(r.tailPaymentAmount ?? r.tail_payment_amount),
+    trainingFee: toOptionalNumber(r.trainingFee ?? r.training_fee),
+    fundingInterest: toOptionalNumber(r.fundingInterest ?? r.funding_interest),
+    actualProfit: toOptionalNumber(r.actualProfit ?? r.actual_profit),
+    commerceHandlerId:
+      typeof (r.commerceHandlerId ?? r.commerce_handler_id) === 'string'
+        ? String(r.commerceHandlerId ?? r.commerce_handler_id)
+        : undefined,
+    commerceHandlerName:
+      typeof (r.commerceHandlerName ?? r.commerce_handler_name) === 'string'
+        ? String(r.commerceHandlerName ?? r.commerce_handler_name)
+        : undefined,
+    serviceStartDate: toDateOnly(r.serviceStartDate ?? r.service_start_date, '') || undefined,
+    serviceEndDate: toDateOnly(r.serviceEndDate ?? r.service_end_date, '') || undefined,
+    isRenewed: Boolean(r.isRenewed ?? r.is_renewed),
   };
 }
 
@@ -1305,6 +1535,9 @@ export async function listSalesContracts(
   }
 
   const qs = buildQueryString({
+    tab: params.tab,
+    channelId: params.channelId && params.channelId !== '全部' ? params.channelId : undefined,
+    isAbnormal: params.isAbnormal ? '1' : undefined,
     subGroup: normalizeAlertSubGroup(params.subGroup),
     stageNode: params.stageNode,
     businessType: params.businessType,
@@ -2111,6 +2344,11 @@ export async function createInvoice(
 
 export const commerceApi = {
   listSalesContracts,
+  listSalesContractItems,
+  listSalesContractReturns,
+  createSalesContractReturn,
+  submitContractReviewDecision,
+  getCommerceAnalyticsBoard,
   getSalesContractFulfillment,
   signStandardContract,
   downloadStandardContractPdf,
@@ -2151,4 +2389,893 @@ export async function registerReturn(kind: 'salesContracts' | 'purchaseOrders', 
     method: 'POST', body: JSON.stringify({ amount, remark }),
   });
   if (!res.data?.id) throw new Error('未收到退还单号');
+}
+
+// ============================================================================
+// D08 渠道销售合同全链路扩展（折扣/异常/退货/结构化驳回/商务数据看板）
+// ============================================================================
+
+const D08_RETURNS_STORAGE_KEY = 'zhonganoa_d08_sales_returns_v1';
+const D08_REJECTIONS_STORAGE_KEY = 'zhonganoa_d08_contract_rejections_v1';
+const D08_CONTRACT_OVERRIDES_KEY = 'zhonganoa_d08_contract_overrides_v1';
+
+const SEED_CHANNELS = [
+  { id: 'ch-sz-huazhi', name: '深圳华智信安科技', category: '核心金牌代理' },
+  { id: 'ch-gz-lingyun', name: '广州凌云数科系统', category: '战略总代渠道' },
+  { id: 'ch-zh-haohan', name: '珠海浩瀚集成工程', category: '区域银牌代理' },
+  { id: 'ch-dg-jindun', name: '东莞金盾网络安全', category: '核心金牌代理' },
+  { id: 'ch-yd-shunfeng', name: '汕头粤东智联信息', category: '区域认证代理' },
+  { id: 'ch-hh-dongjiang', name: '惠州东江数字科技', category: '区域银牌代理' },
+] as const;
+
+const SEED_COMMERCE_HANDLERS = [
+  { id: 'u-com-1', name: '孙晓梅' },
+  { id: 'u-com-2', name: '林嘉琪' },
+  { id: 'u-com-3', name: '陈思远' },
+  { id: 'u-com-4', name: '周雯静' },
+] as const;
+
+const BRAND_PRODUCT_CATALOG: Record<
+  string,
+  readonly { productLine: string; productName: string; productModel: string; serviceMode: string }[]
+> = {
+  深信服: [
+    { productLine: '大安全', productName: '深信服下一代防火墙 AF', productModel: 'AF-1000-FH1600', serviceMode: '原厂维保+渠道交付' },
+    { productLine: 'SASE', productName: '深信服安全访问服务边缘 SASE', productModel: 'SASE-ENT-500U', serviceMode: '云端订阅授权' },
+    { productLine: '大云', productName: '深信服超融合 HCI 节点', productModel: 'aServer-2205-G3', serviceMode: '现场实施交付' },
+    { productLine: 'MSS', productName: '深信服托管安全运营 MSS', productModel: 'MSS-PRO-7x24', serviceMode: '托管运维服务' },
+  ],
+  华为: [
+    { productLine: '大云', productName: '华为数据中心核心交换机', productModel: 'CE6865E-48S8CQ', serviceMode: '原厂发货+集成' },
+    { productLine: '大安全', productName: '华为 HiSecEngine 防火墙', productModel: 'USG6635E-AC', serviceMode: '渠道服务' },
+    { productLine: '服务续费', productName: '华为原厂 Co-Care 维保续费', productModel: 'HiCare-3Y-7x24', serviceMode: '服务续费' },
+  ],
+  'IP-guard': [
+    { productLine: 'EDS', productName: 'IP-guard 终端安全防泄密系统', productModel: 'IPG-V4-1000P', serviceMode: '软件授权+实施' },
+    { productLine: '众安服务包', productName: '终端合规巡检与策略调优包', productModel: 'ZA-SEC-PKG02', serviceMode: '众安原厂服务' },
+  ],
+  长亭: [
+    { productLine: '大安全', productName: '长亭雷池 WAF 应用防火墙', productModel: 'SafeLine-4000G', serviceMode: '渠道服务' },
+    { productLine: 'SaaS', productName: '长亭洞鉴安全评估订阅', productModel: 'X-Ray-SaaS-1Y', serviceMode: '云端订阅' },
+  ],
+  天融信: [
+    { productLine: '大安全', productName: '天融信昆仑边界安全网关', productModel: 'NGFW4000-UF-X600', serviceMode: '渠道服务' },
+  ],
+  阿里云: [
+    { productLine: '大云', productName: '阿里云专有云底座资源包', productModel: 'APSARA-ENT-2026', serviceMode: '云资源代购' },
+    { productLine: 'SaaS', productName: '阿里云安全中心企业版', productModel: 'SAS-ENT-300', serviceMode: '云端订阅' },
+  ],
+};
+
+function hashSeed(input: string): number {
+  let h = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    h = (h * 31 + input.charCodeAt(i)) >>> 0;
+  }
+  return h;
+}
+
+interface ContractD08Override {
+  isAbnormal?: boolean;
+  abnormalType?: string;
+  abnormalNote?: string;
+  contractStageNode?: ContractStageNode;
+  status?: string;
+  channelId?: string;
+  channelName?: string;
+  channelCategory?: string;
+  overallDiscountPct?: number;
+  priceApprovalNo?: string;
+  trainingFee?: number;
+  fundingInterest?: number;
+  serviceStartDate?: string;
+  serviceEndDate?: string;
+  lastRejectReason?: string;
+}
+
+function readContractOverrides(): Record<string, ContractD08Override> {
+  try {
+    const raw = localStorage.getItem(D08_CONTRACT_OVERRIDES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, ContractD08Override>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveContractD08Override(contractId: string, patch: ContractD08Override): void {
+  try {
+    const current = readContractOverrides();
+    current[contractId] = { ...(current[contractId] || {}), ...patch };
+    localStorage.setItem(D08_CONTRACT_OVERRIDES_KEY, JSON.stringify(current));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function buildSeedRejectionLogs(): ContractRejectionLogRecord[] {
+  const today = getTodayStr();
+  const ym = today.slice(0, 7);
+  return [
+    {
+      id: 'rej-seed-1',
+      contractId: 'sc-1',
+      contractCode: 'XS-2026-0812',
+      contractTitle: '深信服全网安全态势感知扩容项目',
+      channelName: '深圳华智信安科技',
+      customer: '深圳前海智造科技有限公司',
+      majorCategory: '渠道原因',
+      detailReason: '渠道更改',
+      comment: '签约主体与原厂报备下游代理商不一致，需更换为金牌代理主体',
+      reviewerId: 'u-com-1',
+      reviewerName: '孙晓梅',
+      createdAt: `${ym}-04 10:25`,
+    },
+    {
+      id: 'rej-seed-2',
+      contractId: 'sc-2',
+      contractCode: 'XS-2026-0819',
+      contractTitle: '华为数据中心核心网络切换合同',
+      channelName: '广州凌云数科系统',
+      customer: '广州南沙港务集团有限公司',
+      majorCategory: '厂家原因',
+      detailReason: '服务类型',
+      comment: '原厂特价批复的服务级别与合同配置清单存在差异，需重新核对',
+      reviewerId: 'u-com-2',
+      reviewerName: '林嘉琪',
+      createdAt: `${ym}-08 15:40`,
+    },
+    {
+      id: 'rej-seed-3',
+      contractId: 'sc-3',
+      contractCode: 'XS-2026-0825',
+      contractTitle: 'IP-guard 终端防泄密年度续费',
+      channelName: '东莞金盾网络安全',
+      customer: '东莞精工电子股份有限公司',
+      majorCategory: '商务原因',
+      detailReason: '税率修改',
+      comment: '纯软件维保服务应按 6% 专票开具，原合同误填为 13% 硬件税率',
+      reviewerId: 'u-com-1',
+      reviewerName: '孙晓梅',
+      createdAt: `${ym}-11 09:18`,
+    },
+    {
+      id: 'rej-seed-4',
+      contractId: 'sc-4',
+      contractCode: 'XS-2026-0831',
+      contractTitle: '长亭雷池 WAF 金融行业集群采购',
+      channelName: '珠海浩瀚集成工程',
+      customer: '珠海横琴商业银行股份有限公司',
+      majorCategory: '渠道原因',
+      detailReason: '付款方式',
+      comment: '下游渠道要求 90 天账期超出标准授信额度，需补交资金利息承担说明',
+      reviewerId: 'u-com-3',
+      reviewerName: '陈思远',
+      createdAt: `${ym}-15 16:50`,
+    },
+    {
+      id: 'rej-seed-5',
+      contractId: 'sc-5',
+      contractCode: 'XS-2026-0838',
+      contractTitle: '深信服 SASE 零信任分支接入项目',
+      channelName: '深圳华智信安科技',
+      customer: '深圳市华强数字能源有限公司',
+      majorCategory: '厂家原因',
+      detailReason: '价格调整',
+      comment: '综合折扣低于总代底价 68%，需补附原厂大区特价审批单编号',
+      reviewerId: 'u-com-2',
+      reviewerName: '林嘉琪',
+      createdAt: `${ym}-19 14:12`,
+    },
+    {
+      id: 'rej-seed-6',
+      contractId: 'sc-6',
+      contractCode: 'XS-2026-0844',
+      contractTitle: '天融信边界安全网关升级改造',
+      channelName: '惠州东江数字科技',
+      customer: '惠州仲恺高新产业园管委会',
+      majorCategory: '商务原因',
+      detailReason: '基础信息',
+      comment: '签约主体与开票抬头信息不一致，缺少附件签字页',
+      reviewerId: 'u-com-4',
+      reviewerName: '周雯静',
+      createdAt: `${ym}-22 11:30`,
+    },
+    {
+      id: 'rej-seed-7',
+      contractId: 'sc-7',
+      contractCode: 'XS-2026-0849',
+      contractTitle: '深信服超融合三节点扩容订单',
+      channelName: '汕头粤东智联信息',
+      customer: '粤东医科大学附属中心医院',
+      majorCategory: '厂家原因',
+      detailReason: '项目类型',
+      comment: '自产与过单业务属性核对不一致，需更新项目类型与单价',
+      reviewerId: 'u-com-3',
+      reviewerName: '陈思远',
+      createdAt: `${ym}-24 17:05`,
+    },
+    {
+      id: 'rej-seed-8',
+      contractId: 'sc-8',
+      contractCode: 'XS-2026-0852',
+      contractTitle: '阿里云政企云安全年度托管包',
+      channelName: '广州凌云数科系统',
+      customer: '广东粤海数智水务有限公司',
+      majorCategory: '渠道原因',
+      detailReason: '服务时间',
+      comment: '服务起止时间与原厂订阅周期未对齐，请调整后重提',
+      reviewerId: 'u-com-1',
+      reviewerName: '孙晓梅',
+      createdAt: `${ym}-26 10:08`,
+    },
+  ];
+}
+
+function readRejectionLogs(): ContractRejectionLogRecord[] {
+  try {
+    const raw = localStorage.getItem(D08_REJECTIONS_STORAGE_KEY);
+    if (!raw) {
+      const seed = buildSeedRejectionLogs();
+      localStorage.setItem(D08_REJECTIONS_STORAGE_KEY, JSON.stringify(seed));
+      return seed;
+    }
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ContractRejectionLogRecord[]) : buildSeedRejectionLogs();
+  } catch {
+    return buildSeedRejectionLogs();
+  }
+}
+
+function writeRejectionLogs(logs: ContractRejectionLogRecord[]): void {
+  try {
+    localStorage.setItem(D08_REJECTIONS_STORAGE_KEY, JSON.stringify(logs));
+  } catch {
+    // ignore
+  }
+}
+
+function readReturnRecordsMap(): Record<string, SalesContractReturnRecord[]> {
+  try {
+    const raw = localStorage.getItem(D08_RETURNS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, SalesContractReturnRecord[]>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeReturnRecordsMap(map: Record<string, SalesContractReturnRecord[]>): void {
+  try {
+    localStorage.setItem(D08_RETURNS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * 为销售合同补齐 D08 总代渠道全链路元数据（确定性派生 + localStorage 持久化叠加）
+ */
+export function enrichSalesContractRow(row: HubRow): NormalizedSalesContractRow {
+  const base = row as NormalizedSalesContractRow;
+  if (API_MODE === 'remote') {
+    const amount = Number(row.amount || 0);
+    const downPaymentAmount = base.downPaymentAmount ?? Math.round(amount * 0.3);
+    const tailPaymentAmount = base.tailPaymentAmount ?? Math.max(0, amount - downPaymentAmount);
+    const purchaseAmt = row.purchaseAmount != null ? Number(row.purchaseAmount) : undefined;
+    const fundingInterest = base.fundingInterest ?? 0;
+    const trainingFee = base.trainingFee ?? 0;
+    const actualProfit =
+      base.actualProfit ??
+      (purchaseAmt != null ? Math.max(0, Math.round(amount - purchaseAmt - fundingInterest - trainingFee)) : undefined);
+    return {
+      ...base,
+      isAbnormal: Boolean(base.isAbnormal || base.warning),
+      downPaymentAmount,
+      tailPaymentAmount,
+      fundingInterest,
+      trainingFee,
+      actualProfit,
+      productItems: Array.isArray(base.productItems) ? base.productItems : [],
+    };
+  }
+  const overrides = readContractOverrides();
+  const ov = overrides[row.id];
+  const h = hashSeed(row.id || row.code || row.title);
+  const channel = SEED_CHANNELS[h % SEED_CHANNELS.length];
+  const handler = SEED_COMMERCE_HANDLERS[h % SEED_COMMERCE_HANDLERS.length];
+  const amount = Number(row.amount || 0);
+  const purchaseAmt =
+    row.purchaseAmount != null
+      ? Number(row.purchaseAmount)
+      : Math.round(amount * (0.68 + ((h % 14) / 100)));
+  const discountPct =
+    ov?.overallDiscountPct ??
+    base.overallDiscountPct ??
+    Number((66 + (h % 26) + ((h % 9) * 0.1)).toFixed(1));
+  const paymentDays = base.paymentTermDays ?? (h % 3 === 0 ? 60 : h % 2 === 0 ? 30 : 0);
+  const fundingInterest =
+    ov?.fundingInterest ??
+    base.fundingInterest ??
+    (paymentDays > 30 ? Math.round(amount * 0.008 * (paymentDays / 30)) : Math.round(amount * 0.002));
+  const trainingFee = ov?.trainingFee ?? base.trainingFee ?? (h % 4 === 0 ? 3500 : 0);
+  const actualProfit =
+    base.actualProfit ?? Math.max(0, Math.round(amount - purchaseAmt - fundingInterest - trainingFee));
+  const downPaymentAmount = base.downPaymentAmount ?? Math.round(amount * 0.3);
+  const tailPaymentAmount = base.tailPaymentAmount ?? Math.max(0, amount - downPaymentAmount);
+
+  const defaultAbnormal =
+    Boolean(base.isAbnormal) ||
+    Boolean(base.warning) ||
+    discountPct < 70 ||
+    h % 5 === 1;
+  const isAbnormal = ov?.isAbnormal !== undefined ? ov.isAbnormal : defaultAbnormal;
+  const abnormalType =
+    ov?.abnormalType ||
+    base.abnormalType ||
+    (discountPct < 70
+      ? '超低折扣特批'
+      : paymentDays >= 60
+      ? '长账期授信异常'
+      : isAbnormal
+      ? '非标条款/报备差异'
+      : '');
+  const abnormalNote =
+    ov?.abnormalNote ||
+    base.abnormalNote ||
+    (isAbnormal
+      ? discountPct < 70
+        ? `综合折扣 ${discountPct}% 低于渠道标准线 70%，需附原厂特价审批`
+        : paymentDays >= 60
+        ? `账期 ${paymentDays} 天，资金占用利息 ¥${fundingInterest.toLocaleString('zh-CN')}`
+        : '渠道签约主体与原厂报备单需商务复核确认'
+      : '');
+
+  const brandName = row.brand || '深信服';
+  const catalog = BRAND_PRODUCT_CATALOG[brandName] || BRAND_PRODUCT_CATALOG['深信服'];
+  const lineCount = amount >= 400000 ? 2 : 1;
+  const productItems: SalesContractProductItem[] =
+    base.productItems && base.productItems.length > 0
+      ? base.productItems
+      : Array.from({ length: lineCount }).map((_, idx) => {
+          const tpl = catalog[(h + idx) % catalog.length];
+          const qty = idx === 0 ? Math.max(1, (h % 4) + 1) : 1;
+          const lineAmt =
+            lineCount === 1
+              ? amount
+              : idx === 0
+              ? Math.round(amount * 0.72)
+              : Math.max(0, amount - Math.round(amount * 0.72));
+          const unitPrice = qty > 0 ? Math.round(lineAmt / qty) : lineAmt;
+          return {
+            id: `${row.id}-item-${idx + 1}`,
+            contractId: row.id,
+            contractCode: row.code,
+            contractTitle: row.title,
+            channelId: ov?.channelId || base.channelId || channel.id,
+            channelName: ov?.channelName || base.channelName || channel.name,
+            channelCategory: ov?.channelCategory || base.channelCategory || channel.category,
+            customer: row.customer,
+            owner: row.owner,
+            brand: brandName,
+            productLine: tpl.productLine,
+            productName: tpl.productName,
+            productModel: tpl.productModel,
+            quantity: qty,
+            unitPrice,
+            totalAmount: lineAmt,
+            taxRate: tpl.productLine === '服务续费' || tpl.productLine === 'MSS' ? 0.06 : 0.13,
+            serviceMode: tpl.serviceMode,
+            overallDiscountPct: discountPct,
+            isAbnormal,
+            stageNode: (ov?.contractStageNode || row.contractStageNode || '待采购') as ContractStageNode,
+            date: row.date || getTodayStr(),
+          };
+        });
+
+  return {
+    ...base,
+    channelId: ov?.channelId || base.channelId || channel.id,
+    channelName: ov?.channelName || base.channelName || channel.name,
+    channelCategory: ov?.channelCategory || base.channelCategory || channel.category,
+    overallDiscountPct: discountPct,
+    priceApprovalNo:
+      ov?.priceApprovalNo ||
+      base.priceApprovalNo ||
+      `JGSP-${(row.date || '2026-06').slice(0, 7).replace('-', '')}-${String((h % 899) + 100)}`,
+    vendorOrderNo: base.vendorOrderNo || `VO-${String((h % 89999) + 10000)}`,
+    isSpecialOrder: base.isSpecialOrder ?? discountPct < 72,
+    isAbnormal,
+    abnormalType,
+    abnormalNote,
+    downPaymentAmount,
+    tailPaymentAmount,
+    trainingFee,
+    fundingInterest,
+    actualProfit,
+    commerceHandlerId: base.commerceHandlerId || handler.id,
+    commerceHandlerName: base.commerceHandlerName || handler.name,
+    contractStageNode: ov?.contractStageNode || base.contractStageNode,
+    status: ov?.status || base.status,
+    productItems,
+  };
+}
+
+export async function listSalesContractItems(
+  params: { channelId?: string; keyword?: string; onlyAbnormal?: boolean } = {},
+  fallbackContracts: HubRow[] = [],
+  signal?: AbortSignal
+): Promise<ApiCallResult<SalesContractProductItem[]>> {
+  const buildLocal = (rows: HubRow[]) => {
+    const kw = (params.keyword || '').trim().toLowerCase();
+    const list: SalesContractProductItem[] = [];
+    rows.forEach((raw) => {
+      const enriched = enrichSalesContractRow(raw);
+      if (params.channelId && params.channelId !== '全部' && enriched.channelId !== params.channelId) {
+        return;
+      }
+      if (params.onlyAbnormal && !enriched.isAbnormal) return;
+      (enriched.productItems || []).forEach((it) => {
+        if (kw) {
+          const hay = `${it.contractCode} ${it.contractTitle} ${it.channelName} ${it.customer} ${it.brand} ${it.productLine} ${it.productName} ${it.productModel}`.toLowerCase();
+          if (!hay.includes(kw)) return;
+        }
+        list.push(it);
+      });
+    });
+    return list;
+  };
+
+  if (API_MODE !== 'remote') {
+    const source = fallbackContracts.length > 0 ? fallbackContracts : INITIAL_HUB_DATA.salesContracts;
+    return { data: buildLocal(source), source: 'mock' };
+  }
+
+  try {
+    const qs = buildQueryString({
+      tab: 'items',
+      channelId: params.channelId,
+      keyword: params.keyword,
+      isAbnormal: params.onlyAbnormal ? 'true' : undefined,
+    });
+    const res = await request<{ items?: SalesContractProductItem[] }>(
+      `${COMMERCE_API_ENDPOINTS.salesContracts}${qs}`,
+      { signal }
+    );
+    if (Array.isArray(res.data?.items)) {
+      return { data: res.data.items, source: 'remote' };
+    }
+    return { data: buildLocal(fallbackContracts), source: 'fallback' };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    return {
+      data: buildLocal(fallbackContracts.length > 0 ? fallbackContracts : INITIAL_HUB_DATA.salesContracts),
+      source: 'fallback',
+      fallbackReason: err instanceof Error ? err.message : 'fallback',
+    };
+  }
+}
+
+export async function listSalesContractReturns(
+  contractId: string,
+  signal?: AbortSignal
+): Promise<ApiCallResult<SalesContractReturnRecord[]>> {
+  const localMap = readReturnRecordsMap();
+  const localItems = localMap[contractId] || [];
+
+  if (API_MODE !== 'remote') {
+    return { data: localItems, source: 'mock' };
+  }
+
+  try {
+    const res = await request<{ items?: SalesContractReturnRecord[] } | SalesContractReturnRecord[]>(
+      COMMERCE_API_ENDPOINTS.salesContractReturns(contractId),
+      { signal }
+    );
+    const items = Array.isArray(res.data)
+      ? res.data
+      : Array.isArray(res.data?.items)
+      ? res.data.items
+      : [];
+    return { data: items, source: 'remote' };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    return { data: localItems, source: 'fallback' };
+  }
+}
+
+export async function createSalesContractReturn(
+  contractId: string,
+  payload: CreateSalesContractReturnPayload
+): Promise<ApiCallResult<SalesContractReturnRecord>> {
+  const nowStr = getNowMinuteStr();
+  const ym = getTodayStr().slice(0, 7).replace('-', '');
+  const localRecord: SalesContractReturnRecord = {
+    id: `sr-${Date.now()}`,
+    returnNo: `XSTH-${ym}-${String(Math.floor(Math.random() * 8900 + 1000))}`,
+    contractId,
+    contractCode: payload.contractCode || contractId,
+    productName: payload.productName.trim(),
+    quantity: Math.max(1, Math.round(payload.quantity)),
+    refundAmount: Number(payload.refundAmount),
+    snCodes: payload.snCodes || [],
+    reason: payload.reason.trim(),
+    status: '已登记',
+    operatorId: payload.operatorId || 'u-com-1',
+    operatorName: payload.operatorName || '孙晓梅',
+    createdAt: nowStr,
+  };
+
+  if (API_MODE !== 'remote') {
+    const map = readReturnRecordsMap();
+    map[contractId] = [localRecord, ...(map[contractId] || [])];
+    writeReturnRecordsMap(map);
+    return { data: localRecord, source: 'mock' };
+  }
+
+  const res = await request<SalesContractReturnRecord>(
+    COMMERCE_API_ENDPOINTS.salesContractReturns(contractId),
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+  return { data: res.data || localRecord, source: 'remote' };
+}
+
+export async function submitContractReviewDecision(
+  payload: SubmitContractReviewDecisionPayload
+): Promise<ApiCallResult<SubmitContractReviewDecisionResult>> {
+  if (payload.decision === 'reject' && (!payload.majorCategory || !payload.detailReason)) {
+    throw new Error('驳回合同必须选择驳回归属大类与具体细项');
+  }
+  const reviewedAt = getNowMinuteStr();
+  const nextStageNode: ContractStageNode = payload.decision === 'approve' ? '待采购' : '待审批';
+
+  const rejectionLog: ContractRejectionLogRecord | undefined =
+    payload.decision === 'reject'
+      ? {
+          id: `rej-${Date.now()}`,
+          contractId: payload.contractId,
+          contractCode: payload.contractCode || payload.contractId,
+          contractTitle: payload.contractTitle || '销售合同',
+          channelName: payload.channelName || '渠道合作方',
+          customer: payload.customer || '终端客户',
+          majorCategory: payload.majorCategory!,
+          detailReason: payload.detailReason!,
+          comment: payload.comment?.trim() || `${payload.majorCategory} · ${payload.detailReason}`,
+          reviewerId: payload.reviewerId || 'u-com-1',
+          reviewerName: payload.reviewerName || '孙晓梅',
+          createdAt: reviewedAt,
+        }
+      : undefined;
+
+  if (API_MODE !== 'remote') {
+    if (rejectionLog) {
+      const logs = readRejectionLogs();
+      writeRejectionLogs([rejectionLog, ...logs]);
+      saveContractD08Override(payload.contractId, {
+        contractStageNode: '待审批',
+        isAbnormal: true,
+        abnormalType: `${payload.majorCategory}·${payload.detailReason}`,
+        abnormalNote: rejectionLog.comment,
+        lastRejectReason: `${payload.majorCategory} / ${payload.detailReason}`,
+      });
+    } else {
+      saveContractD08Override(payload.contractId, {
+        contractStageNode: '待采购',
+        status: '履约中',
+      });
+    }
+    return {
+      data: {
+        contractId: payload.contractId,
+        decision: payload.decision,
+        nextStageNode,
+        rejectionLog,
+        reviewedAt,
+      },
+      source: 'mock',
+    };
+  }
+
+  const res = await request<SubmitContractReviewDecisionResult>(
+    COMMERCE_API_ENDPOINTS.salesContractReviewDecision(payload.contractId),
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+  return {
+    data: res.data || {
+      contractId: payload.contractId,
+      decision: payload.decision,
+      nextStageNode,
+      rejectionLog,
+      reviewedAt,
+    },
+    source: 'remote',
+  };
+}
+
+export async function getCommerceAnalyticsBoard(
+  params: CommerceAnalyticsBoardParams,
+  fallbackContext?: {
+    salesContracts?: HubRow[];
+    purchaseContracts?: HubRow[];
+    loanContracts?: HubRow[];
+  },
+  signal?: AbortSignal
+): Promise<ApiCallResult<CommerceAnalyticsBoardData>> {
+  const buildLocal = (): CommerceAnalyticsBoardData => {
+    const rawSales =
+      fallbackContext?.salesContracts && fallbackContext.salesContracts.length > 0
+        ? fallbackContext.salesContracts
+        : INITIAL_HUB_DATA.salesContracts;
+    const rawPurchases =
+      fallbackContext?.purchaseContracts && fallbackContext.purchaseContracts.length > 0
+        ? fallbackContext.purchaseContracts
+        : INITIAL_HUB_DATA.purchaseContracts;
+    const rawLoans =
+      fallbackContext?.loanContracts && fallbackContext.loanContracts.length > 0
+        ? fallbackContext.loanContracts
+        : INITIAL_HUB_DATA.loanContracts || [];
+
+    const allSales = rawSales.map(enrichSalesContractRow);
+    const todayIso = getTodayStr();
+    const todayDate = new Date(todayIso);
+    const weekStartIso = (() => {
+      const d = new Date(todayDate);
+      d.setDate(d.getDate() - 7);
+      return d.toISOString().slice(0, 10);
+    })();
+    const monthPrefix = todayIso.slice(0, 7);
+    const yearPrefix = todayIso.slice(0, 4);
+    const inDateWindow = (rawDate?: string): boolean => {
+      const d = toDateOnly(rawDate, '');
+      if (!d) return params.granularity !== 'CUSTOM';
+      if (params.granularity === 'CUSTOM') {
+        if (params.startDate && d < params.startDate) return false;
+        if (params.endDate && d > params.endDate) return false;
+        return true;
+      }
+      if (params.granularity === 'WEEK') return d >= weekStartIso && d <= todayIso;
+      if (params.granularity === 'MONTH') return d.startsWith(monthPrefix);
+      return d.startsWith(yearPrefix);
+    };
+
+    // 供筛选器使用的全量维度选项
+    const handlersMap = new Map<string, string>();
+    SEED_COMMERCE_HANDLERS.forEach((h) => handlersMap.set(h.id, h.name));
+    allSales.forEach((s) => {
+      if (s.commerceHandlerId && s.commerceHandlerName) {
+        handlersMap.set(s.commerceHandlerId, s.commerceHandlerName);
+      }
+    });
+    const channelsMap = new Map<string, string>();
+    SEED_CHANNELS.forEach((c) => channelsMap.set(c.id, c.name));
+    allSales.forEach((s) => {
+      if (s.channelId && s.channelName) channelsMap.set(s.channelId, s.channelName);
+    });
+    const customersSet = new Set<string>();
+    allSales.forEach((s) => {
+      if (s.customer) customersSet.add(s.customer);
+    });
+
+    const filteredSales = allSales.filter((s) => {
+      if (!inDateWindow(s.date)) return false;
+      if (params.handlerId && params.handlerId !== '全部' && s.commerceHandlerId !== params.handlerId) {
+        return false;
+      }
+      if (params.channelId && params.channelId !== '全部' && s.channelId !== params.channelId) {
+        return false;
+      }
+      if (params.customerId && params.customerId !== '全部' && s.customer !== params.customerId) {
+        return false;
+      }
+      return true;
+    });
+
+    const filteredPurchases = rawPurchases.filter((p) => inDateWindow(p.date));
+    const filteredLoans = rawLoans.filter((l) => inDateWindow(l.date));
+
+    const salesContractAmount = filteredSales.reduce((s, r) => s + (r.amount || 0), 0);
+    const purchaseContractAmount = filteredPurchases.reduce((s, r) => s + (r.amount || 0), 0);
+    const abnormalContractCount = filteredSales.filter((r) => r.isAbnormal).length;
+    const receivableAmount = filteredSales.reduce(
+      (s, r) => s + Math.max(0, (r.amount || 0) - (r.receivedAmount || 0)),
+      0
+    );
+
+    // 商务部成员工作量排名
+    const workloadMap = new Map<string, CommerceWorkloadRow>();
+    SEED_COMMERCE_HANDLERS.forEach((h) => {
+      if (params.handlerId && params.handlerId !== '全部' && h.id !== params.handlerId) return;
+      workloadMap.set(h.id, {
+        userId: h.id,
+        userName: h.name,
+        normalSalesCount: 0,
+        abnormalSalesCount: 0,
+        purchaseCount: 0,
+        loanCount: 0,
+        totalCount: 0,
+      });
+    });
+
+    filteredSales.forEach((s) => {
+      const uid = s.commerceHandlerId || 'u-com-1';
+      const uname = s.commerceHandlerName || '孙晓梅';
+      if (!workloadMap.has(uid)) {
+        workloadMap.set(uid, {
+          userId: uid,
+          userName: uname,
+          normalSalesCount: 0,
+          abnormalSalesCount: 0,
+          purchaseCount: 0,
+          loanCount: 0,
+          totalCount: 0,
+        });
+      }
+      const row = workloadMap.get(uid)!;
+      if (s.isAbnormal) row.abnormalSalesCount += 1;
+      else row.normalSalesCount += 1;
+    });
+
+    const handlerIds = Array.from(workloadMap.keys());
+    if (handlerIds.length > 0) {
+      filteredPurchases.forEach((p, i) => {
+        const uid = handlerIds[hashSeed(p.id || String(i)) % handlerIds.length];
+        workloadMap.get(uid)!.purchaseCount += 1;
+      });
+      filteredLoans.forEach((l, i) => {
+        const uid = handlerIds[hashSeed(l.id || String(i)) % handlerIds.length];
+        workloadMap.get(uid)!.loanCount += 1;
+      });
+    }
+
+    const workloadRanking = Array.from(workloadMap.values())
+      .map((r) => ({
+        ...r,
+        totalCount: r.normalSalesCount + r.abnormalSalesCount + r.purchaseCount + r.loanCount,
+      }))
+      .sort((a, b) => b.totalCount - a.totalCount);
+
+    // 销售履约阶段分布
+    const salesStageMap = new Map<string, { count: number; amount: number }>();
+    CONTRACT_STAGE_NODES.forEach((n) => salesStageMap.set(n.key, { count: 0, amount: 0 }));
+    filteredSales.forEach((s) => {
+      const stage = s.contractStageNode || '待采购';
+      const cur = salesStageMap.get(stage) || { count: 0, amount: 0 };
+      cur.count += 1;
+      cur.amount += s.amount || 0;
+      salesStageMap.set(stage, cur);
+    });
+    const salesStageBreakdown = Array.from(salesStageMap.entries())
+      .map(([stage, val]) => ({ stage, count: val.count, amount: val.amount }))
+      .filter((x) => x.count > 0);
+
+    // 采购履约阶段分布
+    const purchaseStages = ['待审批', '待到货', '部分入库', '待付款', '已完成'];
+    const purchaseStageMap = new Map<string, { count: number; amount: number }>();
+    purchaseStages.forEach((st) => purchaseStageMap.set(st, { count: 0, amount: 0 }));
+    filteredPurchases.forEach((p, idx) => {
+      const rawSt = p.status || purchaseStages[idx % purchaseStages.length];
+      const normalized =
+        rawSt.includes('完成')
+          ? '已完成'
+          : rawSt.includes('入库')
+          ? '部分入库'
+          : rawSt.includes('付')
+          ? '待付款'
+          : rawSt.includes('审')
+          ? '待审批'
+          : '待到货';
+      const cur = purchaseStageMap.get(normalized) || { count: 0, amount: 0 };
+      cur.count += 1;
+      cur.amount += p.amount || 0;
+      purchaseStageMap.set(normalized, cur);
+    });
+    const purchaseStageBreakdown = Array.from(purchaseStageMap.entries())
+      .map(([stage, val]) => ({ stage, count: val.count, amount: val.amount }))
+      .filter((x) => x.count > 0);
+
+    // 驳回原因归因统计（与 submitContractReviewDecision 实时联动）
+    const allLogs = readRejectionLogs();
+    const filteredLogs = allLogs.filter((log) => {
+      if (!inDateWindow(log.createdAt.slice(0, 10))) return false;
+      if (params.handlerId && params.handlerId !== '全部' && log.reviewerId !== params.handlerId) {
+        return false;
+      }
+      if (params.channelId && params.channelId !== '全部') {
+        const chName = channelsMap.get(params.channelId);
+        if (chName && log.channelName !== chName) return false;
+      }
+      if (params.customerId && params.customerId !== '全部' && log.customer !== params.customerId) {
+        return false;
+      }
+      return true;
+    });
+
+    const catCounts = new Map<ContractRejectMajorCategory, number>([
+      ['厂家原因', 0],
+      ['商务原因', 0],
+      ['渠道原因', 0],
+    ]);
+    const detailCounts = new Map<string, number>();
+    CONTRACT_REJECT_DETAIL_REASONS.forEach((r) => detailCounts.set(r, 0));
+
+    filteredLogs.forEach((log) => {
+      catCounts.set(log.majorCategory, (catCounts.get(log.majorCategory) || 0) + 1);
+      detailCounts.set(log.detailReason, (detailCounts.get(log.detailReason) || 0) + 1);
+    });
+
+    const totalRejects = filteredLogs.length;
+    const rejectionByCategory = CONTRACT_REJECT_MAJOR_CATEGORIES.map((category) => ({
+      category,
+      count: catCounts.get(category) || 0,
+    }));
+    const rejectionByDetail = Array.from(detailCounts.entries())
+      .map(([reason, count]) => ({
+        reason,
+        count,
+        sharePct: totalRejects > 0 ? Number(((count / totalRejects) * 100).toFixed(1)) : 0,
+      }))
+      .sort((a, b) => b.count - a.count);
+
+    return {
+      granularity: params.granularity,
+      kpis: {
+        salesContractCount: filteredSales.length,
+        salesContractAmount,
+        purchaseContractCount: filteredPurchases.length,
+        purchaseContractAmount,
+        loanOrderCount: filteredLoans.length,
+        abnormalContractCount,
+        receivableAmount,
+      },
+      workloadRanking,
+      salesStageBreakdown,
+      purchaseStageBreakdown,
+      rejectionByCategory,
+      rejectionByDetail,
+      recentRejections: filteredLogs.slice(0, 12),
+      handlers: Array.from(handlersMap.entries()).map(([id, name]) => ({ id, name })),
+      channels: Array.from(channelsMap.entries()).map(([id, name]) => ({ id, name })),
+      customers: Array.from(customersSet).map((name) => ({ id: name, name })),
+    };
+  };
+
+  if (API_MODE !== 'remote') {
+    return { data: buildLocal(), source: 'mock' };
+  }
+
+  try {
+    const qs = buildQueryString({
+      granularity: params.granularity,
+      startDate: params.startDate,
+      endDate: params.endDate,
+      handlerId: params.handlerId,
+      channelId: params.channelId,
+      customerId: params.customerId,
+    });
+    const res = await request<CommerceAnalyticsBoardData>(
+      `${COMMERCE_API_ENDPOINTS.commerceAnalyticsBoard}${qs}`,
+      { signal }
+    );
+    if (res.data?.kpis) {
+      return { data: res.data, source: 'remote' };
+    }
+    return { data: buildLocal(), source: 'fallback' };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    return {
+      data: buildLocal(),
+      source: 'fallback',
+      fallbackReason: err instanceof Error ? err.message : 'fallback',
+    };
+  }
 }

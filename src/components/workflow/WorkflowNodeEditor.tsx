@@ -53,6 +53,8 @@ const CONDITION_PRESETS = [
   { value: 'none', label: '无条件（默认经过）' },
   { value: 'amount', label: '金额满足条件' },
   { value: 'marginBelowRedline', label: '毛利低于红线' },
+  { value: 'discountBelowPct', label: '综合折扣低于阈值' },
+  { value: 'isAbnormal', label: '异常合同触发' },
   { value: 'urgent', label: '紧急单触发' },
 ] as const;
 
@@ -104,6 +106,12 @@ function summarizeCondition(cond: WorkflowNodeCondition | null | undefined): str
   }
   if (cond.field === 'marginBelowRedline') {
     return cond.value ? '毛利低于红线' : '毛利高于红线';
+  }
+  if (cond.field === 'discountBelowPct') {
+    return `综合折扣 ${cond.operator} ${Number(cond.value ?? 80)}%`;
+  }
+  if (cond.field === 'isAbnormal') {
+    return cond.value ? '异常合同' : '常规合同';
   }
   if (cond.field === 'urgent') {
     return cond.value ? '紧急单' : '非紧急单';
@@ -302,8 +310,13 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
     }
   };
 
-  const conditionKind: 'none' | 'amount' | 'marginBelowRedline' | 'urgent' =
-    selectedNode?.condition?.field || 'none';
+  const conditionKind:
+    | 'none'
+    | 'amount'
+    | 'marginBelowRedline'
+    | 'discountBelowPct'
+    | 'isAbnormal'
+    | 'urgent' = selectedNode?.condition?.field || 'none';
 
   const handleConditionKindChange = (kind: typeof conditionKind) => {
     if (kind === 'none') {
@@ -319,6 +332,18 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
     if (kind === 'marginBelowRedline') {
       updateSelectedNode({
         condition: { field: 'marginBelowRedline', operator: '==', value: true },
+      });
+      return;
+    }
+    if (kind === 'discountBelowPct') {
+      updateSelectedNode({
+        condition: { field: 'discountBelowPct', operator: '<=', value: 75 },
+      });
+      return;
+    }
+    if (kind === 'isAbnormal') {
+      updateSelectedNode({
+        condition: { field: 'isAbnormal', operator: '==', value: true },
       });
       return;
     }
@@ -870,6 +895,40 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                             condition: {
                               ...selectedNode.condition!,
                               value: typeof val === 'number' ? val : 0,
+                            },
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {conditionKind === 'discountBelowPct' && selectedNode.condition && (
+                  <div className="mt-2 grid grid-cols-5 gap-2">
+                    <div className="col-span-2">
+                      <Select
+                        className="w-full"
+                        value={selectedNode.condition.operator}
+                        onChange={(op: WorkflowNodeCondition['operator']) =>
+                          updateSelectedNode({
+                            condition: { ...selectedNode.condition!, operator: op },
+                          })
+                        }
+                        options={AMOUNT_OPERATORS}
+                      />
+                    </div>
+                    <div className="col-span-3">
+                      <InputNumber
+                        className="w-full"
+                        min={1}
+                        max={100}
+                        suffix="%"
+                        value={Number(selectedNode.condition.value ?? 75)}
+                        onChange={(val) =>
+                          updateSelectedNode({
+                            condition: {
+                              ...selectedNode.condition!,
+                              value: typeof val === 'number' ? val : 75,
                             },
                           })
                         }

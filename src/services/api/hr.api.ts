@@ -287,7 +287,7 @@ export function canManageCompensation(
   if (user.isAdmin) return true;
   if (serverCanManage === true) return true;
   if (user.role === 'HRBP' || user.role === '人事经理') return true;
-  if (user.personaId === 'admin' || user.personaId === 'finance') return true;
+  if (user.personaId === 'admin' || user.personaId === 'finance' || user.personaId === 'hr') return true;
   if (HR_EXEC_ROLE_PATTERN.test(user.role || '')) return true;
   if (HR_EXEC_DEPT_PATTERN.test(user.department || '') && user.dataScope === 'ALL') return true;
   return false;

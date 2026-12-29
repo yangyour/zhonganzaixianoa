@@ -64,11 +64,11 @@ export const DualPortraitRadar: React.FC<{
   const hoveredAxis = hoveredIdx !== null ? axes[hoveredIdx] : null;
 
   return (
-    <div className={`relative flex w-full max-w-full flex-col items-center overflow-hidden select-none ${className}`}>
+    <div className={`relative flex w-full max-w-full flex-col items-center overflow-hidden rounded-xl oa-chart-dot-grid-subtle px-2 py-1.5 select-none ${className}`}>
       <svg
         viewBox="0 0 380 232"
         style={{ height: effectiveHeight }}
-        className="w-full max-w-[380px]"
+        className="w-full max-w-[380px] overflow-visible"
         role="img"
         aria-label="五维能力与画像对比雷达图"
       >
@@ -135,12 +135,15 @@ export const DualPortraitRadar: React.FC<{
         <motion.polygon
           initial={{ opacity: 0, scale: 0.82 }}
           animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-          style={{ transformOrigin: `${cx}px ${cy}px` }}
+          transition={{ duration: 0.44, ease: [0.22, 1, 0.36, 1] }}
+          style={{
+            transformOrigin: `${cx}px ${cy}px`,
+            filter: `drop-shadow(0 0 8px ${primaryColor}48)`,
+          }}
           points={polyPoints(primaryRatios)}
           fill={`url(#${gradId})`}
           stroke={primaryColor}
-          strokeWidth="2.1"
+          strokeWidth="2.2"
           strokeLinejoin="round"
         />
 

@@ -4,6 +4,10 @@ node_modules/
 
 # Build output
 dist/
+dist-dmp/
+dist-ecp/
+dist-dmp-demo/
+dist-ecp-demo/
 dist-ssr/
 
 # Local env & server credentials (NEVER commit)

@@ -1854,21 +1854,82 @@ export interface EmployeeTalentRoiRow {
   quadrant: '高产领航标杆' | '高产低薪洼地' | '新锐蓄力成长' | '高薪低效关注';
 }
 
+export interface OrgTalentRoiSummary {
+  rows: EmployeeTalentRoiRow[];
+  totalAnnualCostWan: number;
+  totalAttributedWan: number;
+  avgAnnualCostWan: number;
+  avgAttributedWan: number;
+  avgRoiMultiple: number;
+  medianRoiMultiple: number;
+}
+
+/**
+ * 基于当前集合的均值十字轴（成本均值 × 产出均值）统一划定四象限，
+ * 确保四象限分布图、象限计数与明细表 100% 几何一致。
+ */
+export function summarizeTalentRoiScope(
+  inputRows: Omit<EmployeeTalentRoiRow, 'quadrant'>[]
+): OrgTalentRoiSummary {
+  const count = inputRows.length;
+  const totalAnnualCostWan = Number(
+    inputRows.reduce((s, r) => s + r.annualCostWan, 0).toFixed(1)
+  );
+  const totalAttributedWan = Number(
+    inputRows.reduce((s, r) => s + r.attributedOutputWan, 0).toFixed(1)
+  );
+  const avgAnnualCostWan = count > 0 ? Number((totalAnnualCostWan / count).toFixed(1)) : 0;
+  const avgAttributedWan = count > 0 ? Number((totalAttributedWan / count).toFixed(1)) : 0;
+  const avgRoiMultiple = Number(
+    (totalAttributedWan / Math.max(1, totalAnnualCostWan)).toFixed(1)
+  );
+
+  const rows: EmployeeTalentRoiRow[] = inputRows.map((r) => {
+    const highCost = r.annualCostWan >= avgAnnualCostWan;
+    const highOutput = r.attributedOutputWan > 0 && r.attributedOutputWan >= avgAttributedWan;
+    const quadrant: EmployeeTalentRoiRow['quadrant'] =
+      highCost && highOutput
+        ? '高产领航标杆'
+        : !highCost && highOutput
+        ? '高产低薪洼地'
+        : highCost && !highOutput
+        ? '高薪低效关注'
+        : '新锐蓄力成长';
+    return { ...r, quadrant };
+  });
+
+  rows.sort((a, b) => b.roiMultiple - a.roiMultiple || b.attributedOutputWan - a.attributedOutputWan);
+
+  const sortedRois = rows.map((r) => r.roiMultiple).sort((a, b) => a - b);
+  const mid = Math.floor(sortedRois.length / 2);
+  const medianRoiMultiple =
+    sortedRois.length === 0
+      ? 0
+      : sortedRois.length % 2 === 1
+      ? sortedRois[mid]
+      : Number(((sortedRois[mid - 1] + sortedRois[mid]) / 2).toFixed(1));
+
+  return {
+    rows,
+    totalAnnualCostWan,
+    totalAttributedWan,
+    avgAnnualCostWan,
+    avgAttributedWan,
+    avgRoiMultiple,
+    medianRoiMultiple,
+  };
+}
+
 export function computeOrgTalentRoi(params: {
   employees: HrEmployeeArchive[];
   payrollSlips: HrPayrollSlip[];
   projects: ProjectRecord[];
   getLiveOaMetrics: (emp: HrEmployeeArchive) => EmployeeLiveOaMetrics;
-}): {
-  rows: EmployeeTalentRoiRow[];
-  totalAnnualCostWan: number;
-  totalAttributedWan: number;
-  avgRoiMultiple: number;
-} {
+}): OrgTalentRoiSummary {
   const { employees, payrollSlips, projects, getLiveOaMetrics } = params;
   const activeEmps = employees.filter((e) => e.status !== '已离职');
 
-  const rows: EmployeeTalentRoiRow[] = activeEmps.map((emp) => {
+  const rawRows: Omit<EmployeeTalentRoiRow, 'quadrant'>[] = activeEmps.map((emp) => {
     const slip = payrollSlips.find((p) => p.empId === emp.id || p.empName === emp.name);
     const monthlyGross = slip
       ? slip.basePay + slip.perfBonus + slip.contributionBonus
@@ -1918,19 +1979,6 @@ export function computeOrgTalentRoi(params: {
       (attributedOutputWan / Math.max(1, annualCostWan)).toFixed(1)
     );
 
-    let quadrant: EmployeeTalentRoiRow['quadrant'] = '高产领航标杆';
-    if (emp.status === '试用期') {
-      quadrant = '新锐蓄力成长';
-    } else if (roiMultiple >= 5.2 && emp.baseMonthlySalary <= 20000) {
-      quadrant = '高产低薪洼地';
-    } else if (roiMultiple < 3.6 && emp.currentPerfScore < 84) {
-      quadrant = '高薪低效关注';
-    } else if (roiMultiple >= 4.2 || emp.currentPerfGrade === 'S' || emp.currentPerfGrade === 'A') {
-      quadrant = '高产领航标杆';
-    } else {
-      quadrant = '新锐蓄力成长';
-    }
-
     return {
       empId: emp.id,
       name: emp.name,
@@ -1942,26 +1990,8 @@ export function computeOrgTalentRoi(params: {
       attributedOutputWan,
       roiMultiple,
       outputNote,
-      quadrant,
     };
   });
 
-  rows.sort((a, b) => b.roiMultiple - a.roiMultiple);
-
-  const totalAnnualCostWan = Number(
-    rows.reduce((s, r) => s + r.annualCostWan, 0).toFixed(1)
-  );
-  const totalAttributedWan = Number(
-    rows.reduce((s, r) => s + r.attributedOutputWan, 0).toFixed(1)
-  );
-  const avgRoiMultiple = Number(
-    (totalAttributedWan / Math.max(1, totalAnnualCostWan)).toFixed(1)
-  );
-
-  return {
-    rows,
-    totalAnnualCostWan,
-    totalAttributedWan,
-    avgRoiMultiple,
-  };
+  return summarizeTalentRoiScope(rawRows);
 }

@@ -24,6 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { Drawer, DrawerKvGrid, DrawerSection } from '@/components/common/Drawer';
+import { GradedKpiPanel } from '@/components/analytics/GradedKpiPanel';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { CategoryBar, RingGauge } from '@/components/ui/DataVizKit';
@@ -238,7 +239,12 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     return allowed.length ? allowed : [{ id: user?.id, name: user?.name || '', role: user?.role || '' }];
   }, [remote, remoteEmployees, canViewRecord, user?.id, user?.name, user?.role]);
 
-  const [activeTab, setActiveTab] = useState<'library' | 'builder' | 'execute'>(defaultTab);
+  const [activeTab, setActiveTab] = useState<'graded' | 'library' | 'builder' | 'execute'>(
+    defaultTab === 'execute' ? 'graded' : defaultTab
+  );
+  useEffect(() => {
+    setActiveTab(defaultTab === 'execute' ? 'graded' : defaultTab);
+  }, [defaultTab]);
   const [libraryCat, setLibraryCat] = useState<string>('全部');
   const [builderCat, setBuilderCat] = useState<string>('全部');
 
@@ -999,7 +1005,8 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
 
   return (
     <PageShell>
-      {/* 顶部三联 KPI 指标带（手机端 1+2 完整矩形） */}
+      {/* 顶部三联 KPI 指标带（仅非多岗位分级考核模式展示，避免与多岗位榜单指标语义冲突） */}
+      {activeTab !== 'graded' && (
       <MetricBand
         cols={3}
         className="max-sm:px-3 max-sm:py-2.5 [&>div>div]:grid-cols-2 sm:[&>div>div]:grid-cols-3"
@@ -1043,6 +1050,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
           className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[19px]"
         />
       </MetricBand>
+      )}
 
       {/* 单行/移动双行切换与操作工具条 */}
       <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between">
@@ -1053,9 +1061,10 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             onChange={(v) => setActiveTab(v as typeof activeTab)}
             className="shrink-0 flex-nowrap"
             options={[
-              { value: 'execute', label: '绩效考核台' },
+              { value: 'graded', label: '多岗位分级考核' },
+              { value: 'execute', label: '单人实绩核验' },
               { value: 'builder', label: '考核模板配置' },
-              { value: 'library', label: `指标库 (${allMetricLibrary.length})` },
+              { value: 'library', label: '基础指标库', count: allMetricLibrary.length },
             ]}
           />
         </div>
@@ -1191,6 +1200,13 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
           )}
         </div>
       </FilterToolbar>
+
+      {/* 视图 0：多岗位初/中/高级考核与自定义 KPI 指标库 */}
+      {activeTab === 'graded' && (
+        <div className="pt-2 pb-6">
+          <GradedKpiPanel />
+        </div>
+      )}
 
       {/* 视图 1：行为自动取数考核台 */}
       <AnimatePresence mode="wait">

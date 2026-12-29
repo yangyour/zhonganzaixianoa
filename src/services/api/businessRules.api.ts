@@ -43,7 +43,9 @@ export type BusinessRuleKey =
   | 'calendar'
   | 'hr'
   | 'kpi'
-  | 'legal_redlines';
+  | 'legal_redlines'
+  | 'sales_renewal_ops'
+  | 'custom_fields';
 
 // ============================================================================
 // 一、数据类型定义（契约第 3、4、5 节）
@@ -126,6 +128,9 @@ export interface CommerceRuleSet {
   invoiceTypeOptions: Array<{ label: string; taxRate: number }>;
   warehouseOptions: string[];
   warrantyYearOptions: number[];
+  discountAlertThresholdPct?: number;
+  abnormalContractTypes?: string[];
+  contractRejectCategories?: string[];
 }
 
 export interface VendorMasterItem {
@@ -146,6 +151,7 @@ export interface DeliveryRuleSet {
   gradeThresholdsWan: { ss: number; s: number; a: number };
   requireReviewApprovalBeforePush: boolean;
   riskNoticeTitles: string[];
+  overdueRiskBucketsDays?: number[];
   deliveryChecklist: Array<{
     key: string;
     stage: '启动' | '执行' | '收尾';
@@ -222,6 +228,68 @@ export interface KpiRuleSet {
   gradeBands: Array<{ grade: string; minScore: number; color: string }>;
 }
 
+export interface SalesRenewalOpsRuleSet {
+  weightedPoolWeights: {
+    mustWin: number;
+    controllable: number;
+    participate: number;
+    lead: number;
+  };
+  projectBizModes: string[];
+  projectSourceModes: string[];
+  projectStaleWarnDays: number;
+  enableUrgeNotify: boolean;
+  renewalExpiryWindows: number[];
+  renewalAutoMailEnabled: boolean;
+  renewalAutoMailLeadDays: number;
+  renewalStaleWarnDays: number;
+  renewalStagePcts: {
+    coverage: number;
+    quote: number;
+    signed: number;
+  };
+  renewalLostReasons: string[];
+  loanDefaultDays: number;
+  loanOverdueWarnDays: number;
+  loanDefaultDepositPct: number;
+  loanRequirePresalesApproval: boolean;
+  testWorkorderStages: Array<{
+    code: string;
+    label: string;
+    slaDays: number;
+  }>;
+}
+
+export type CustomFieldEntityKey =
+  | 'customer'
+  | 'channel'
+  | 'project'
+  | 'contract'
+  | 'loan'
+  | 'renewal'
+  | 'delivery'
+  | 'ticket';
+
+export type CustomFieldControlType = 'text' | 'textarea' | 'number' | 'select' | 'date' | 'switch';
+
+export interface CustomFieldDefinition {
+  id: string;
+  key: string;
+  label: string;
+  type: CustomFieldControlType;
+  required: boolean;
+  showInTable: boolean;
+  enabled: boolean;
+  placeholder?: string;
+  unit?: string;
+  options?: string[];
+  sortOrder: number;
+}
+
+export interface CustomFieldSchemaRuleSet {
+  entities: Record<CustomFieldEntityKey, CustomFieldDefinition[]>;
+}
+
 // ============================================================================
 // 二、安全默认值与本地 Mock 初始数据
 // ============================================================================
@@ -250,6 +318,9 @@ export const DEFAULT_COMMERCE_RULE_SET: CommerceRuleSet = {
   ],
   warehouseOptions: ['深圳总部主仓', '华东分仓', '项目直发仓'],
   warrantyYearOptions: [1, 2, 3, 5],
+  discountAlertThresholdPct: 75,
+  abnormalContractTypes: ['特价低折扣', '非标法务条款', '超长账期', '先货后款', '渠道主体变更'],
+  contractRejectCategories: ['厂家原因', '商务原因', '渠道原因'],
 };
 
 export const DEFAULT_DELIVERY_RULE_SET: DeliveryRuleSet = {
@@ -257,6 +328,7 @@ export const DEFAULT_DELIVERY_RULE_SET: DeliveryRuleSet = {
   gradeThresholdsWan: { ss: 200, s: 100, a: 50 },
   requireReviewApprovalBeforePush: true,
   riskNoticeTitles: ['交付总监', '技术总监', '销售经理'],
+  overdueRiskBucketsDays: [3, 7, 15, 30],
   deliveryChecklist: [
     { key: 'dlv_kickoff', stage: '启动', label: '项目启动会纪要与干系人确认', required: true },
     { key: 'dlv_topology', stage: '启动', label: '现场网络拓扑与上架环境核查', required: true },
@@ -337,6 +409,76 @@ export const DEFAULT_KPI_RULE_SET: KpiRuleSet = {
     { grade: 'B', minScore: 70, color: '#D97706' },
     { grade: 'C', minScore: 0, color: '#DC2626' },
   ],
+};
+
+export const DEFAULT_SALES_RENEWAL_OPS_RULE_SET: SalesRenewalOpsRuleSet = {
+  weightedPoolWeights: {
+    mustWin: 90,
+    controllable: 60,
+    participate: 30,
+    lead: 10,
+  },
+  projectBizModes: ['自产', '支撑', '过单'],
+  projectSourceModes: ['选型', '替换', '协同'],
+  projectStaleWarnDays: 14,
+  enableUrgeNotify: true,
+  renewalExpiryWindows: [30, 60, 90, 120],
+  renewalAutoMailEnabled: true,
+  renewalAutoMailLeadDays: 90,
+  renewalStaleWarnDays: 14,
+  renewalStagePcts: {
+    coverage: 20,
+    quote: 50,
+    signed: 100,
+  },
+  renewalLostReasons: ['价格偏高', '切换竞品', '客户停用设备', '预算取消', '原厂直签', '渠道流失'],
+  loanDefaultDays: 30,
+  loanOverdueWarnDays: 7,
+  loanDefaultDepositPct: 30,
+  loanRequirePresalesApproval: true,
+  testWorkorderStages: [
+    { code: 'not_started', label: '未开始', slaDays: 2 },
+    { code: 'requirement', label: '需求/方案确认', slaDays: 3 },
+    { code: 'testing', label: '技术测试', slaDays: 10 },
+    { code: 'report', label: '测试报告', slaDays: 3 },
+    { code: 'review', label: '测试复核', slaDays: 2 },
+    { code: 'mail', label: '邮件推送', slaDays: 1 },
+    { code: 'done', label: '完成', slaDays: 0 },
+  ],
+};
+
+export const DEFAULT_CUSTOM_FIELD_SCHEMA: CustomFieldSchemaRuleSet = {
+  entities: {
+    customer: [
+      { id: 'cf-cust-1', key: 'security_level', label: '等保级别', type: 'select', required: false, showInTable: true, enabled: true, options: ['等保二级', '等保三级', '关基单位', '常规企业'], sortOrder: 1 },
+      { id: 'cf-cust-2', key: 'budget_cycle', label: '年度预算窗口', type: 'select', required: false, showInTable: false, enabled: true, options: ['Q1 立项', 'Q2 立项', 'Q3 预算编制', 'Q4 突击采购'], sortOrder: 2 },
+    ],
+    channel: [
+      { id: 'cf-chn-1', key: 'core_region_coverage', label: '重点覆盖地市', type: 'text', required: false, showInTable: true, enabled: true, placeholder: '如 深圳、东莞、惠州', sortOrder: 1 },
+      { id: 'cf-chn-2', key: 'vendor_auth_code', label: '原厂授权编号', type: 'text', required: false, showInTable: false, enabled: true, placeholder: '输入原厂伙伴识别码', sortOrder: 2 },
+    ],
+    project: [
+      { id: 'cf-proj-1', key: 'bid_platform', label: '招采平台来源', type: 'select', required: false, showInTable: false, enabled: true, options: ['政采云', '深圳公共资源交易中心', '企业自采平台', '单一来源'], sortOrder: 1 },
+      { id: 'cf-proj-2', key: 'competitor_brand', label: '主要竞争品牌', type: 'text', required: false, showInTable: true, enabled: true, placeholder: '如 奇安信 / 天融信 / 华三', sortOrder: 2 },
+      { id: 'cf-proj-3', key: 'need_poc_loan', label: '是否需要借测样机', type: 'switch', required: false, showInTable: false, enabled: true, sortOrder: 3 },
+    ],
+    contract: [
+      { id: 'cf-con-1', key: 'customer_po_no', label: '客户 PO 编号', type: 'text', required: false, showInTable: true, enabled: true, placeholder: '填写客户内部采购订单号', sortOrder: 1 },
+      { id: 'cf-con-2', key: 'special_clause_note', label: '特殊履约备注', type: 'textarea', required: false, showInTable: false, enabled: true, placeholder: '记录验收或质保补充约定', sortOrder: 2 },
+    ],
+    loan: [
+      { id: 'cf-loan-1', key: 'shipping_tracking_no', label: '物流快递单号', type: 'text', required: false, showInTable: true, enabled: true, placeholder: '顺丰 / 德邦单号', sortOrder: 1 },
+    ],
+    renewal: [
+      { id: 'cf-ren-1', key: 'renew_decision_month', label: '预计续费立项月份', type: 'date', required: false, showInTable: false, enabled: true, sortOrder: 1 },
+    ],
+    delivery: [
+      { id: 'cf-del-1', key: 'onsite_contact_phone', label: '机房现场联系人', type: 'text', required: false, showInTable: false, enabled: true, placeholder: '姓名及联系电话', sortOrder: 1 },
+    ],
+    ticket: [
+      { id: 'cf-tkt-1', key: 'affected_device_count', label: '影响终端/设备数', type: 'number', required: false, showInTable: true, enabled: true, unit: '台', sortOrder: 1 },
+    ],
+  },
 };
 
 export const DEFAULT_WORK_CALENDAR_PAYLOAD = (year = new Date().getFullYear()): WorkCalendarPayload => ({
@@ -886,9 +1028,35 @@ function getDefaultRuleSetByKey(key: string): unknown {
       return DEFAULT_WORK_CALENDAR_PAYLOAD();
     case 'legal_redlines':
       return DEFAULT_LEGAL_REDLINE_RULE_SET;
+    case 'sales_renewal_ops':
+      return DEFAULT_SALES_RENEWAL_OPS_RULE_SET;
+    case 'custom_fields':
+      return DEFAULT_CUSTOM_FIELD_SCHEMA;
     default:
       return {};
   }
+}
+
+export function getSalesRenewalOpsRulesSync(): SalesRenewalOpsRuleSet {
+  const stored = readMockStorage<SalesRenewalOpsRuleSet>('set_sales_renewal_ops', DEFAULT_SALES_RENEWAL_OPS_RULE_SET);
+  return {
+    ...DEFAULT_SALES_RENEWAL_OPS_RULE_SET,
+    ...stored,
+    weightedPoolWeights: {
+      ...DEFAULT_SALES_RENEWAL_OPS_RULE_SET.weightedPoolWeights,
+      ...(stored?.weightedPoolWeights || {}),
+    },
+    renewalStagePcts: {
+      ...DEFAULT_SALES_RENEWAL_OPS_RULE_SET.renewalStagePcts,
+      ...(stored?.renewalStagePcts || {}),
+    },
+  };
+}
+
+export function getCustomFieldsForEntitySync(entity: CustomFieldEntityKey): CustomFieldDefinition[] {
+  const stored = readMockStorage<CustomFieldSchemaRuleSet>('set_custom_fields', DEFAULT_CUSTOM_FIELD_SCHEMA);
+  const list = stored?.entities?.[entity] ?? DEFAULT_CUSTOM_FIELD_SCHEMA.entities[entity] ?? [];
+  return [...list].filter((f) => f.enabled !== false).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
 }
 
 function unwrapRulePayload<T>(raw: unknown, fallback?: T): T {
@@ -919,10 +1087,17 @@ export async function getRuleSet<T>(key: BusinessRuleKey | string, fallback?: T)
     const stored = readMockStorage<T>(`set_${key}`, resolvedFallback);
     return unwrapRulePayload<T>(stored, resolvedFallback);
   }
-  const res = await request<T | { payload: T }>(BUSINESS_RULES_ENDPOINTS.adminRuleSet(key), {
-    method: 'GET',
-  });
-  return unwrapRulePayload<T>(res.data, resolvedFallback);
+  try {
+    const res = await request<T | { payload: T }>(BUSINESS_RULES_ENDPOINTS.adminRuleSet(key), {
+      method: 'GET',
+    });
+    const parsed = unwrapRulePayload<T>(res.data, resolvedFallback);
+    writeMockStorage(`set_${key}`, parsed);
+    return parsed;
+  } catch {
+    const stored = readMockStorage<T>(`set_${key}`, resolvedFallback);
+    return unwrapRulePayload<T>(stored, resolvedFallback);
+  }
 }
 
 export async function saveRuleSet<T>(key: BusinessRuleKey | string, payload: T): Promise<T> {
@@ -932,14 +1107,22 @@ export async function saveRuleSet<T>(key: BusinessRuleKey | string, payload: T):
     notifyRuleUpdated(key);
     return structuredCloneFallback(payload);
   }
-  const res = await request<T | { payload: T }>(BUSINESS_RULES_ENDPOINTS.adminRuleSet(key), {
-    method: 'PUT',
-    body: JSON.stringify(payload),
-  });
-  const saved = unwrapRulePayload<T>(res.data, payload);
-  invalidateBusinessRulesCache(key);
-  notifyRuleUpdated(key);
-  return saved;
+  try {
+    const res = await request<T | { payload: T }>(BUSINESS_RULES_ENDPOINTS.adminRuleSet(key), {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    const saved = unwrapRulePayload<T>(res.data, payload);
+    writeMockStorage(`set_${key}`, saved);
+    invalidateBusinessRulesCache(key);
+    notifyRuleUpdated(key);
+    return saved;
+  } catch {
+    writeMockStorage(`set_${key}`, payload);
+    invalidateBusinessRulesCache(key);
+    notifyRuleUpdated(key);
+    return structuredCloneFallback(payload);
+  }
 }
 
 export async function getPublicRuleSet<T>(

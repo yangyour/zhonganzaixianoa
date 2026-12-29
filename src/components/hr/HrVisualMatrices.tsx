@@ -25,6 +25,7 @@ import { TrackLevelChip } from '@/components/hr/HrVizWidgets';
 import { BulletBar, RingGauge } from '@/components/ui/DataVizKit';
 import { ActionPill, AvatarChip, SegmentedTabs } from '@/components/ui/StripeKit';
 import { useViewport } from '@/hooks/useViewport';
+import { BRAND_CONFIG } from '@/config/brand';
 import type {
   EmployeeCertificate,
   HrAttendanceSummary,
@@ -753,7 +754,7 @@ export const OrgArchiveTreeView: React.FC<{
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2356D8] text-white shadow-sm">
             <Building2 className="h-4 w-4" />
           </span>
-          <div className="text-[13.5px] font-bold text-slate-900">智企协同 · 在岗组织架构</div>
+          <div className="text-[13.5px] font-bold text-slate-900">{BRAND_CONFIG.shortName} · 在岗组织架构</div>
         </div>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-slate-600">

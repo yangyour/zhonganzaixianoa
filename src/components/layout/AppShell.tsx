@@ -22,8 +22,10 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { BRAND_CONFIG } from '@/config/brand';
+import { BRAND_CONFIG, PERSONA_DIMENSION_ORDER } from '@/config/brand';
 import { EDITION_LIST, EDITION_PACKAGES, type EditionId } from '@/config/editions';
+import { DEFAULT_ROLE_DENIED_MENUS } from '@/store/helpers/storePersistence';
+import type { RolePersonaId } from '@/types/oa';
 import {
   filterModulesByFeatures,
   getAllFlatRoutes,
@@ -42,12 +44,15 @@ import { WORKFLOW_MUTATED_EVENT } from '@/services/api/workflow.api';
 import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 import { WorkspaceSidebar } from '@/components/layout/WorkspaceSidebar';
+import { OrgModeSwitcherPill } from '@/components/layout/OrgModeSwitcherPill';
+import { LicenseAndUpdateBanner } from '@/components/layout/LicenseAndUpdateBanner';
+import { useActiveOrgMode } from '@/utils/orgModeStore';
+import { BrandGemPlaque, BrandLogoLockup } from '@/components/common/BrandCrest';
 import { CommandPalette } from '@/components/common/CommandPalette';
 import { ErrorBoundary, RouteFallback } from '@/components/common/ErrorBoundary';
 import { NotificationInboxDrawer } from '@/components/common/NotificationInboxDrawer';
 import { OnboardingModal } from '@/components/common/OnboardingModal';
 import { Modal } from '@/components/common/Modal';
-import { ToastViewport } from '@/components/common/ToastViewport';
 import { Watermark } from '@/components/common/Watermark';
 import { WorkflowDetailDrawer } from '@/components/workflow/WorkflowDetailDrawer';
 import { StartWorkflowDrawer } from '@/components/workflow/StartWorkflowDrawer';
@@ -62,10 +67,12 @@ export const AppShell: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { isMobile, isTablet } = useViewport();
+  const { orgMode: activeOrgMode } = useActiveOrgMode();
   const {
     user,
     logout,
     switchPersona,
+    roleDeniedMenus,
     editionConfig,
     switchEdition,
     runtimeSettings,
@@ -109,11 +116,27 @@ export const AppShell: React.FC = () => {
   const newPwdInputRef = useRef<HTMLInputElement | null>(null);
   const [navSlotWidth, setNavSlotWidth] = useState<number>(820);
 
+  const handleSwitchDemoPersona = (personaId: RolePersonaId) => {
+    const target = BRAND_CONFIG.demoPersonas.find((item) => item.id === personaId);
+    switchPersona(personaId);
+    setUserMenuOpen(false);
+    if (!target || target.isAdmin) return;
+    const denied = roleDeniedMenus[personaId] ?? DEFAULT_ROLE_DENIED_MENUS[personaId] ?? [];
+    if (denied.includes(activeModule.id)) {
+      navigate('/application/synergy/enterprisePortal', { replace: true });
+    }
+  };
+
   const disabledMenus = useMemo(() => getCurrentDisabledMenus(), [getCurrentDisabledMenus]);
   const enabledModules = useMemo(() => {
-    const featureFiltered = filterModulesByFeatures(editionConfig.features, disabledMenus);
+    const featureFiltered = filterModulesByFeatures(
+      editionConfig.features,
+      disabledMenus,
+      activeOrgMode,
+      editionConfig.editionId
+    );
     return applyRuntimeMenusToModules(featureFiltered, runtimeMenus);
-  }, [editionConfig.features, disabledMenus, runtimeMenus]);
+  }, [editionConfig.features, editionConfig.editionId, disabledMenus, runtimeMenus, activeOrgMode]);
   const activeModule = useMemo(
     () => resolveActiveModule(location.pathname, enabledModules),
     [location.pathname, enabledModules]
@@ -264,7 +287,20 @@ export const AppShell: React.FC = () => {
     userMenuOpen,
   ]);
 
-  // AppShell 挂载在登录后的路由内，登录跳转或切换账号后立即同步最新流程待办/待阅角标、商业套餐与运行时配置
+  // 切换至代理商体系时，若停留在总代专属渠道/借测页，自动平稳落回企业门户避免空白
+  useEffect(() => {
+    if (activeOrgMode !== 'reseller') return;
+    const isDistributorOnlyPath =
+      location.pathname.includes('/channelManage') ||
+      location.pathname.includes('/channelOperation') ||
+      location.pathname.includes('/channelAnalytics') ||
+      location.pathname.includes('/loanContractsOverview');
+    if (isDistributorOnlyPath) {
+      navigate('/application/synergy/enterprisePortal', { replace: true });
+    }
+  }, [activeOrgMode, location.pathname, navigate]);
+
+  // AppShell 挂载在登录后的路由内，登录跳转或切换账号/组织体系后立即同步待办角标、商业套餐与运行时配置
   useEffect(() => {
     refreshWorkflowBadges();
     void refreshEditionConfig();
@@ -273,6 +309,7 @@ export const AppShell: React.FC = () => {
     user?.id,
     user?.username,
     user?.personaId,
+    activeOrgMode,
     refreshWorkflowBadges,
     refreshEditionConfig,
     refreshRuntimeConfig,
@@ -447,29 +484,29 @@ export const AppShell: React.FC = () => {
 
         {/* 平板与桌面端 (>=768px) 左侧：品牌标识 + Priority+ 一级导航 */}
         <div className="hidden h-full min-w-0 flex-1 items-center gap-2.5 md:flex">
-          {/* 单行品牌标识 */}
+          {/* 一体式矢量图文品牌标识（若客户后台自定义企业名则保留自定义文字） */}
           <Link
             to="/application/synergy/enterprisePortal"
             onClick={closeAllMenus}
-            className="group flex shrink-0 items-center gap-2 rounded-lg py-1 pr-1 transition hover:opacity-95"
+            className="group flex shrink-0 items-center gap-2 rounded-lg py-1 pr-0.5 transition hover:opacity-95"
+            aria-label={displayBrandName}
           >
-            <div className="flex h-7 w-7 items-center justify-center rounded-[8px] border border-[#1D4ED8] bg-gradient-to-br from-[#0EA5E9] via-[#2563EB] to-[#4F46E5] text-white shadow-[0_3px_9px_-2px_rgba(37,99,235,0.42),inset_0_1px_0_rgba(255,255,255,0.34)] transition-transform duration-200 group-hover:scale-[1.05]">
-              <svg viewBox="0 0 24 24" fill="none" className="h-4 w-4" aria-hidden="true">
-                <rect x="3.5" y="3.5" width="7.5" height="7.5" rx="2" fill="currentColor" fillOpacity="0.95" />
-                <rect x="13" y="3.5" width="7.5" height="7.5" rx="2" fill="currentColor" fillOpacity="0.55" />
-                <rect x="3.5" y="13" width="7.5" height="7.5" rx="2" fill="currentColor" fillOpacity="0.55" />
-                <path
-                  d="M14.2 16.75L16.3 18.85L20.1 14.65"
-                  stroke="currentColor"
-                  strokeWidth="2.3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+            {runtimeSettings.companyName?.trim() ? (
+              <>
+                <BrandGemPlaque
+                  size="xs"
+                  className="transition-transform duration-200 group-hover:scale-[1.04]"
                 />
-              </svg>
-            </div>
-            <span className="max-w-[140px] truncate text-[14px] font-bold tracking-tight text-slate-900">
-              {displayBrandName}
-            </span>
+                <span className="max-w-[140px] truncate text-[14px] font-bold tracking-tight text-slate-900">
+                  {displayBrandName}
+                </span>
+              </>
+            ) : (
+              <BrandLogoLockup
+                size="md"
+                className="transition-transform duration-200 group-hover:scale-[1.02]"
+              />
+            )}
           </Link>
 
           <div className="h-4 w-px shrink-0 bg-[#D4DCE8]" />
@@ -734,6 +771,8 @@ export const AppShell: React.FC = () => {
 
         {/* 右侧工具区 */}
         <div className="flex shrink-0 items-center gap-1 md:gap-1.5">
+          <OrgModeSwitcherPill />
+          <LicenseAndUpdateBanner slot="header" />
           <OfflineSyncPill />
           <button
             type="button"
@@ -873,7 +912,9 @@ export const AppShell: React.FC = () => {
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 4, scale: 0.98 }}
                     transition={{ duration: 0.14 }}
-                    className="fixed left-3 right-3 top-[54px] z-50 max-h-[calc(100dvh-132px)] overflow-y-auto rounded-[12px] border border-[#DCE3EE] bg-white py-1.5 shadow-ax-high sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-[calc(100dvh-72px)] sm:w-60"
+                    className={`fixed left-3 right-3 top-[54px] z-50 max-h-[calc(100dvh-132px)] overflow-y-auto rounded-[12px] border border-[#DCE3EE] bg-white py-1.5 shadow-ax-high sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-[calc(100dvh-72px)] ${
+                      API_MODE !== 'remote' ? 'sm:w-72' : 'sm:w-60'
+                    }`}
                   >
                     <div className="border-b border-[#EEF2F7] px-3.5 py-2.5">
                       <div className="flex items-center justify-between gap-2">
@@ -896,30 +937,55 @@ export const AppShell: React.FC = () => {
                             <div className="mb-1.5 flex items-center justify-between px-1 text-[10.5px] font-semibold text-slate-400">
                               <span className="flex items-center gap-1">
                                 <UserCheck className="h-3 w-3 text-[#2356D8]" />
-                                体验角色切换
+                                切换角色视角
                               </span>
-                              <span className="text-[10px] font-medium text-[#1D46B8]">即时生效</span>
+                              <span className="text-[10px] font-medium text-[#1D46B8]">
+                                {BRAND_CONFIG.demoPersonas.length} 种权限维度
+                              </span>
                             </div>
-                            <div className="grid grid-cols-2 gap-1.5 sm:gap-1">
-                              {BRAND_CONFIG.demoPersonas.map((p) => {
-                                const active = user?.personaId === p.id;
+                            <div className="sidebar-scroll max-h-56 space-y-2 overflow-y-auto pr-0.5">
+                              {PERSONA_DIMENSION_ORDER.map((group) => {
+                                const groupItems = BRAND_CONFIG.demoPersonas.filter(
+                                  (item) => item.dimensionGroup === group
+                                );
+                                if (!groupItems.length) return null;
                                 return (
-                                  <button
-                                    key={p.id}
-                                    type="button"
-                                    onClick={() => {
-                                      switchPersona(p.id);
-                                      setUserMenuOpen(false);
-                                    }}
-                                    title={p.summary}
-                                    className={`min-h-[36px] truncate rounded-md px-2.5 py-1.5 text-left text-[11.5px] font-medium transition active:scale-[0.98] sm:min-h-0 sm:px-2 sm:py-1 sm:text-[11px] ${
-                                      active
-                                        ? 'bg-[#2356D8] text-white'
-                                        : 'bg-white text-slate-600 ring-1 ring-[#E2E8F0] hover:text-[#2356D8]'
-                                    }`}
-                                  >
-                                    {p.name} · {p.role.split('（')[0]}
-                                  </button>
+                                  <div key={group}>
+                                    <div className="mb-1 px-1 text-[10px] font-semibold text-slate-400">
+                                      {group}
+                                    </div>
+                                    <div className="space-y-1">
+                                      {groupItems.map((p) => {
+                                        const active = user?.personaId === p.id;
+                                        return (
+                                          <button
+                                            key={p.id}
+                                            type="button"
+                                            onClick={() => handleSwitchDemoPersona(p.id)}
+                                            title={p.summary}
+                                            className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] transition active:scale-[0.99] ${
+                                              active
+                                                ? 'bg-[#2356D8] text-white shadow-xs'
+                                                : 'bg-white text-slate-700 ring-1 ring-[#E2E8F0] hover:text-[#2356D8] hover:ring-[#93B4FD]'
+                                            }`}
+                                          >
+                                            <span className="min-w-0 flex-1 truncate font-medium">
+                                              {p.name} · {p.role}
+                                            </span>
+                                            <span
+                                              className={`shrink-0 rounded px-1.5 py-[1px] text-[9.5px] font-semibold ${
+                                                active
+                                                  ? 'bg-white/20 text-white'
+                                                  : 'bg-[#F3F6FA] text-slate-500'
+                                              }`}
+                                            >
+                                              {p.scopeTag}
+                                            </span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
                                 );
                               })}
                             </div>
@@ -1101,6 +1167,7 @@ export const AppShell: React.FC = () => {
         </AnimatePresence>
 
         <main className="relative min-w-0 flex-1 overflow-y-auto bg-[#F7F9FC]">
+          <LicenseAndUpdateBanner slot="banner" />
           <motion.div
             key={`route-gleam-${location.pathname}`}
             aria-hidden="true"
@@ -1109,10 +1176,10 @@ export const AppShell: React.FC = () => {
             transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
             className="pointer-events-none sticky top-0 z-30 h-[2px] w-full origin-left bg-gradient-to-r from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]"
           />
-          <ErrorBoundary resetKey={location.pathname}>
+          <ErrorBoundary resetKey={`${location.pathname}:${activeOrgMode}`}>
             <Suspense fallback={<RouteFallback />}>
               <motion.div
-                key={location.pathname}
+                key={`${location.pathname}:${activeOrgMode}`}
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
@@ -1552,7 +1619,6 @@ export const AppShell: React.FC = () => {
       </Modal>
 
       <AiAssistantDrawer />
-      <ToastViewport />
     </div>
   );
 };

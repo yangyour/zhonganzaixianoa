@@ -1,11 +1,21 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { ConfigProvider } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X } from 'lucide-react';
 import { registerOverlay } from '@/utils/overlayStack';
 import { useMediaQuery } from '@/hooks/useViewport';
 
 export type ModalTone = 'brand' | 'emerald' | 'amber' | 'rose' | 'cyan' | 'indigo';
+
+const MODAL_TOP_BAR: Record<ModalTone, string> = {
+  brand: 'from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]',
+  emerald: 'from-[#10B981] to-[#0D9488]',
+  amber: 'from-[#F59E0B] to-[#EA580C]',
+  rose: 'from-[#F43F5E] to-[#BE123C]',
+  cyan: 'from-[#06B6D4] to-[#0284C7]',
+  indigo: 'from-[#6366F1] to-[#7C3AED]',
+};
 
 const MODAL_ICON_CHIP: Record<ModalTone, string> = {
   brand:
@@ -53,6 +63,7 @@ export const Modal: React.FC<ModalProps> = ({
 }) => {
   const overlayId = useId();
   const isSheetViewport = useMediaQuery('(max-width: 639px)');
+  const popupHostRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
@@ -64,7 +75,8 @@ export const Modal: React.FC<ModalProps> = ({
   return createPortal(
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-[60] flex items-end justify-center p-0 sm:items-center sm:p-4">
+        <div ref={popupHostRef} className="fixed inset-0 z-[60] flex items-end justify-center p-0 sm:items-center sm:p-4">
+          <ConfigProvider getPopupContainer={() => popupHostRef.current || document.body}>
           <motion.div
             data-overlay-backdrop="true"
             initial={{ opacity: 0 }}
@@ -90,12 +102,16 @@ export const Modal: React.FC<ModalProps> = ({
             }
             exit={
               isSheetViewport
-                ? { opacity: 0, y: 36 }
-                : { opacity: 0, scale: 0.97, y: 6 }
+                ? { opacity: 0, y: 28, transition: { duration: 0.14, ease: [0.22, 1, 0.36, 1] } }
+                : { opacity: 0, scale: 0.975, y: 6, transition: { duration: 0.13, ease: [0.22, 1, 0.36, 1] } }
             }
-            transition={{ type: 'spring', stiffness: 450, damping: 36 }}
+            transition={{ type: 'spring', stiffness: 460, damping: 36 }}
             className={`relative z-10 flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-b-0 border-[#DCE3EE] bg-white shadow-[0_24px_64px_rgba(15,23,42,0.18)] sm:max-h-[88vh] sm:rounded-2xl sm:border-b ${maxWidthClass}`}
           >
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-x-0 top-0 z-20 h-[2.5px] bg-gradient-to-r ${MODAL_TOP_BAR[tone]}`}
+            />
             {/* 手机端底部 Sheet 拖拽提示条 */}
             <div className="flex shrink-0 justify-center bg-white pb-0.5 pt-2.5 sm:hidden" aria-hidden="true">
               <span className="h-1 w-10 rounded-full bg-slate-300/85" />
@@ -151,6 +167,7 @@ export const Modal: React.FC<ModalProps> = ({
               </div>
             )}
           </motion.div>
+          </ConfigProvider>
         </div>
       )}
     </AnimatePresence>,

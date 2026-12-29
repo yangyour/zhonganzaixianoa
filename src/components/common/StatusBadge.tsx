@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Activity,
   AlertCircle,
   AlertTriangle,
   Award,
@@ -87,7 +88,20 @@ const STYLE_MAP: Record<string, PillStyle> = {
   项目中标: SUCCESS,
   在使用: SUCCESS,
   已同步: SUCCESS,
+  已启用: SUCCESS,
+  已确认: SUCCESS,
+  已复核: SUCCESS,
   '已化解': SUCCESS,
+  合作中: SUCCESS,
+  在营: SUCCESS,
+  核心稳固: SUCCESS,
+  测试成功: SUCCESS,
+  已归还: SUCCESS,
+  已退还入库: SUCCESS,
+  已退还原厂: SUCCESS,
+  已发送: SUCCESS,
+  已连接: SUCCESS,
+  在线运行: SUCCESS,
 
   进行中: INFO,
   处理中: INFO,
@@ -107,6 +121,25 @@ const STYLE_MAP: Record<string, PillStyle> = {
   项目立项: INFO,
   采购准备: INFO,
   采购执行: INFO,
+  准入审核: INFO,
+  常规合作: INFO,
+  业务对接: INFO,
+  到货确认: INFO,
+  测试阶段: INFO,
+  测试中: INFO,
+  厂家借测中: INFO,
+  已入库: INFO,
+  已出库: INFO,
+  '需求/方案确认': INFO,
+  技术测试: INFO,
+  测试报告: INFO,
+  邮件推送: INFO,
+  商务谈判: INFO,
+  投递中: INFO,
+  系统覆盖: INFO,
+  重点攻坚: PURPLE,
+  战略深度: PURPLE,
+  高层决策: PURPLE,
   'MSP平台联动': CYAN,
   '企业微信群截图': TEAL,
   '重点·铁三角': PURPLE,
@@ -139,8 +172,12 @@ const STYLE_MAP: Record<string, PillStyle> = {
   '行业资质': TEAL,
   '学历学位': PURPLE,
   '标准': NEUTRAL,
+  '低关注': INFO,
+  '低风险': INFO,
   '已通过': SUCCESS,
   '待评审': WARNING,
+  '待核对': WARNING,
+  '余量偏低': WARNING,
   '未触发': NEUTRAL,
   '金额阈值准入': INFO,
   '战略标杆特批': PURPLE,
@@ -171,12 +208,32 @@ const STYLE_MAP: Record<string, PillStyle> = {
   'P2-高优告警': ORANGE,
   商务风险: ORANGE,
   中风险: ORANGE,
+  即将到期: WARNING,
+  已逾期: ORANGE,
+  已回滚: WARNING,
+  预警跟进: WARNING,
+  待加强: WARNING,
+  维保续费: WARNING,
+  商务结算: WARNING,
+  退还阶段: WARNING,
+  待审批: WARNING,
+  测试复核: WARNING,
+  待跟进: WARNING,
+  已暂停: WARNING,
 
   驳回: ERROR,
+  已驳回: ERROR,
+  已耗尽: ERROR,
   流程异常: ERROR,
   跟进超期: ERROR,
   已超时: ERROR,
   已过保: ERROR,
+  已到期: ERROR,
+  失败: ERROR,
+  测试失败: ERROR,
+  流失预警: ERROR,
+  已冻结: ERROR,
+  连接异常: ERROR,
   未批复: ERROR,
   丢单: ERROR,
   '丢单/取消': ERROR,
@@ -201,13 +258,33 @@ const STYLE_MAP: Record<string, PillStyle> = {
   天融信: PURPLE,
 
   未启动: NEUTRAL,
+  未开始: NEUTRAL,
+  待测试: NEUTRAL,
+  待备货: NEUTRAL,
+  待提交: NEUTRAL,
+  待采购: INFO,
+  待入库: CYAN,
+  待出库: INFO,
+  待交付: TEAL,
+  待核销: PURPLE,
+  总代服务: INFO,
+  服务中心: CYAN,
+  渠道服务: TEAL,
+  原厂服务: PURPLE,
+  无服务: NEUTRAL,
+  中危: WARNING,
+  常规: NEUTRAL,
+  待派发: WARNING,
+  考核中: INFO,
+  时钟异常: ERROR,
   未打开: NEUTRAL,
   启动: NEUTRAL,
   草稿: NEUTRAL,
   审批草稿: NEUTRAL,
   常规客户: NEUTRAL,
-  已到期: NEUTRAL,
+  已用完: NEUTRAL,
   已停用: NEUTRAL,
+  已撤销: VOID,
   已取消: VOID,
   已作废: VOID,
   作废: VOID,
@@ -330,13 +407,37 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
 
     // 测试 / 推进阶段
     case '项目测试':
+    case '测试阶段':
+    case '技术测试':
+    case '测试中':
       return <FlaskConical className={cls} />;
+    case '测试报告':
+    case '测试复核':
+    case '准入审核':
+    case '需求/方案确认':
+      return <FileCheck2 className={cls} />;
+    case '邮件推送':
+    case '已发送':
+      return <Send className={cls} />;
+    case '已入库':
+    case '已出库':
+    case '已退还入库':
+    case '已退还原厂':
+    case '到货确认':
+    case '已归还':
+      return <PackageCheck className={cls} />;
+    case '战略深度':
+    case '重点攻坚':
+    case '高层决策':
+      return <Sparkles className={cls} />;
     case '机会跟进':
     case '机会推进':
     case '机会验证':
     case '机会分析':
     case '方案评估':
     case '项目立项':
+    case '商务谈判':
+    case '厂家借测中':
     case '采购准备':
     case '采购执行':
       return <DuoStatusTrendIcon className={cls} />;
@@ -363,8 +464,17 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
     case '项目中标':
     case '在使用':
     case '已同步':
+    case '已启用':
+    case '已确认':
+    case '已复核':
     case '已化解':
     case '已通过':
+    case '合作中':
+    case '在营':
+    case '核心稳固':
+    case '测试成功':
+    case '已连接':
+    case '在线运行':
       return <DuoStatusDoneIcon className={cls} />;
 
     // 进行中
@@ -374,6 +484,10 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
     case '跟单中':
     case '经营中':
     case '已转项目':
+    case '常规合作':
+    case '业务对接':
+    case '投递中':
+    case '系统覆盖':
       return <DuoStatusRunIcon className={cls} />;
 
     // 等待
@@ -383,16 +497,38 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
     case '待经营':
     case '待响应':
     case '待评审':
+    case '待核对':
+    case '待审批':
+    case '待跟进':
+    case '待加强':
+    case '维保续费':
+    case '商务结算':
+    case '退还阶段':
+    case '即将到期':
+    case '预警跟进':
+    case '已回滚':
+    case '已暂停':
+    case '余量偏低':
     case '待挖掘':
     case '设备准备':
       return <DuoStatusWaitIcon className={cls} />;
 
     // 异常 / 驳回 / 丢单
     case '驳回':
+    case '已驳回':
+    case '已耗尽':
     case '流程异常':
     case '跟进超期':
     case '已超时':
     case '已过保':
+    case '已逾期':
+    case '已到期':
+    case '失败':
+    case '测试失败':
+    case '流失预警':
+    case '已冻结':
+    case '连接异常':
+    case '时钟异常':
     case '未批复':
     case '丢单':
     case '丢单/取消':
@@ -401,15 +537,32 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
 
     // 取消 / 作废 / 停用
     case '已取消':
+    case '已撤销':
     case '已作废':
     case '作废':
     case '被取消':
     case '已停用':
-    case '已到期':
+    case '已用完':
       return <DuoStatusVoidIcon className={cls} />;
+
+    case '低关注':
+    case '低风险':
+      return <DuoShieldOkIcon className={cls} />;
 
     // 未启动 / 草稿
     case '未启动':
+    case '未开始':
+    case '待测试':
+    case '待备货':
+    case '待提交':
+    case '待采购':
+    case '待入库':
+    case '待出库':
+    case '待交付':
+    case '待核销':
+    case '待派发':
+    case '无服务':
+    case '常规':
     case '未打开':
     case '草稿':
     case '审批草稿':
@@ -417,6 +570,16 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
     case '需求挖掘':
     case '标准':
       return <DuoStatusDraftIcon className={cls} />;
+
+    case '中危':
+      return <AlertTriangle className={cls} />;
+
+    case '总代服务':
+    case '服务中心':
+    case '渠道服务':
+    case '原厂服务':
+    case '考核中':
+      return <Activity className={cls} />;
 
     default:
       return null;

@@ -5,7 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5178",
+    "dev:dmp": "vite --mode dmp-demo --host 127.0.0.1 --port 5178",
+    "dev:ecp": "vite --mode ecp-demo --host 127.0.0.1 --port 5179",
     "build": "tsc --noEmit && vite build",
+    "build:dmp": "tsc --noEmit && vite build --mode dmp --outDir dist-dmp",
+    "build:ecp": "tsc --noEmit && vite build --mode ecp --outDir dist-ecp",
+    "build:dmp:demo": "tsc --noEmit && vite build --mode dmp-demo --outDir dist-dmp-demo",
+    "build:ecp:demo": "tsc --noEmit && vite build --mode ecp-demo --outDir dist-ecp-demo",
+    "build:all": "tsc --noEmit && vite build --mode dmp --outDir dist-dmp && vite build --mode ecp --outDir dist-ecp",
     "preview": "vite preview --port 4173",
     "typecheck": "tsc --noEmit"
   },

@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowUpRight, CheckCircle2, ChevronDown, ChevronRight, Loader2, MinusCircle, Package, Plus } from 'lucide-react';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
-import { DataTableCard, FilterPillGroup, ProgressBar } from '@/components/ui/StripeKit';
+import { DataTableCard, EmptyState, FilterPillGroup, ProgressBar } from '@/components/ui/StripeKit';
 import {
   consumeServiceEntitlement,
   convertEntitlementToUpsell,
@@ -184,11 +185,22 @@ export const ServiceEntitlementPanel: React.FC<ServiceEntitlementPanelProps> = (
         </div>
 
         {loading && items.length === 0 ? (
-          <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-400">
-            <Loader2 className="h-4 w-4 animate-spin text-[#2356D8]" />正在加载服务包余量...
+          <div className="divide-y divide-[#EDF2F7] px-4" aria-busy="true">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="flex items-center justify-between gap-4 py-3.5">
+                <div className="flex-1 space-y-1.5">
+                  <span className="oa-skeleton block h-4 w-56 rounded" />
+                  <span className="oa-skeleton block h-3 w-40 rounded" />
+                </div>
+                <span className="oa-skeleton block h-6 w-36 rounded-lg" />
+              </div>
+            ))}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="py-12 text-center text-xs text-slate-400">暂无匹配的服务包权益记录</div>
+          <EmptyState
+            icon={<Package className="h-5 w-5 text-[#2356D8]" />}
+            title={keyword || statusFilter !== 'all' ? '未找到匹配的服务包权益' : '暂无服务包权益账本'}
+          />
         ) : (
           <div className="divide-y divide-[#EDF2F7]">
             {filtered.map((item) => {
@@ -208,13 +220,17 @@ export const ServiceEntitlementPanel: React.FC<ServiceEntitlementPanelProps> = (
                         {!compact && <span className="font-semibold text-slate-900">{item.customerName}</span>}
                         <span className="truncate font-medium text-slate-700">{item.packageName}</span>
                         <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">{ITEM_TYPE_META[item.itemType]?.label || item.itemType}</span>
-                        {item.status === 'low_balance' ? (
-                          <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200">余量偏低</span>
-                        ) : item.status === 'exhausted' ? (
-                          <span className="inline-flex items-center rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200">已耗尽</span>
-                        ) : (
-                          <StatusBadge value={item.status === 'expired' ? '已过保' : '生效中'} />
-                        )}
+                        <StatusBadge
+                          value={
+                            item.status === 'low_balance'
+                              ? '余量偏低'
+                              : item.status === 'exhausted'
+                              ? '已耗尽'
+                              : item.status === 'expired'
+                              ? '已过保'
+                              : '生效中'
+                          }
+                        />
                       </div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 pl-7 text-[11px] tabular-nums text-slate-500">
                         <span>合同 {item.contractNo || '—'}</span>
@@ -232,7 +248,13 @@ export const ServiceEntitlementPanel: React.FC<ServiceEntitlementPanelProps> = (
                         <ProgressBar value={usedPct} showLabel={false} widthClass="w-36 sm:w-44" tone={tone} />
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <button type="button" onClick={() => { setConsumeTarget(item); setConsumeForm({ source: 'ticket_400', bizId: '', qty: '1', remark: '' }); }} className="oa-btn-ghost h-7 px-2 text-[11px]">
+                        <button
+                          type="button"
+                          disabled={remain <= 0 || item.status === 'exhausted'}
+                          title={remain <= 0 ? '当前服务包额度已耗尽' : undefined}
+                          onClick={() => { setConsumeTarget(item); setConsumeForm({ source: 'ticket_400', bizId: '', qty: '1', remark: '' }); }}
+                          className="oa-btn-ghost h-7 px-2 text-[11px]"
+                        >
                           <MinusCircle className="h-3.5 w-3.5 text-slate-500" />扣减
                         </button>
                         {item.upsellLeadId ? (
@@ -240,7 +262,7 @@ export const ServiceEntitlementPanel: React.FC<ServiceEntitlementPanelProps> = (
                             <CheckCircle2 className="h-3 w-3" />已转 {item.upsellLeadNo || '增购线索'}
                           </span>
                         ) : needUpsell ? (
-                          <button type="button" disabled={convertingId === item.id} onClick={() => void handleConvertUpsell(item)} className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-full bg-[#2356D8] px-3 text-[11px] font-semibold text-white transition hover:bg-[#1B44B0] disabled:opacity-50">
+                          <button type="button" disabled={convertingId === item.id} onClick={() => void handleConvertUpsell(item)} className="oa-btn-brand h-7 rounded-full px-3 text-[11px]">
                             {convertingId === item.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <ArrowUpRight className="h-3 w-3" />}转增购线索
                           </button>
                         ) : null}
@@ -248,30 +270,40 @@ export const ServiceEntitlementPanel: React.FC<ServiceEntitlementPanelProps> = (
                     </div>
                   </div>
 
-                  {expanded && (
-                    <div className="border-t border-[#EDF2F7] bg-[#F8FAFC] px-4 py-2.5 pl-11 text-[11px]">
-                      {item.usages.length === 0 ? (
-                        <div className="text-slate-400">暂无工单或巡检核销记录</div>
-                      ) : (
-                        <div className="divide-y divide-[#E2E8F0]/70">
-                          {item.usages.map((u) => (
-                            <div key={u.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="rounded bg-white px-1.5 py-0.5 font-medium text-slate-600 ring-1 ring-slate-200">{SOURCE_TYPE_LABEL[u.sourceType] || u.sourceType}</span>
-                                <span className="font-mono font-semibold text-[#1D46B8]">{u.sourceBizId}</span>
-                                <span className="text-slate-600">{u.remark}</span>
-                              </div>
-                              <div className="flex items-center gap-3 tabular-nums text-slate-500">
-                                <strong className="text-slate-800">-{u.deductQty} {item.unitLabel}</strong>
-                                <span>{u.operatorName}</span>
-                                <span className="text-slate-400">{u.createdAt?.slice(0, 16).replace("T", " ")}</span>
-                              </div>
+                  <AnimatePresence initial={false}>
+                    {expanded && (
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                        className="overflow-hidden border-t border-[#EDF2F7] bg-[#F8FAFC]"
+                      >
+                        <div className="px-4 py-2.5 pl-11 text-[11px]">
+                          {item.usages.length === 0 ? (
+                            <div className="text-slate-400">暂无工单或巡检核销记录</div>
+                          ) : (
+                            <div className="divide-y divide-[#E2E8F0]/70">
+                              {item.usages.map((u) => (
+                                <div key={u.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="rounded bg-white px-1.5 py-0.5 font-medium text-slate-600 ring-1 ring-slate-200">{SOURCE_TYPE_LABEL[u.sourceType] || u.sourceType}</span>
+                                    <span className="font-mono font-semibold text-[#1D46B8]">{u.sourceBizId}</span>
+                                    <span className="text-slate-600">{u.remark}</span>
+                                  </div>
+                                  <div className="flex items-center gap-3 tabular-nums text-slate-500">
+                                    <strong className="text-slate-800">-{u.deductQty} {item.unitLabel}</strong>
+                                    <span>{u.operatorName}</span>
+                                    <span className="text-slate-400">{u.createdAt?.slice(0, 16).replace("T", " ")}</span>
+                                  </div>
+                                </div>
+                              ))}
                             </div>
-                          ))}
+                          )}
                         </div>
-                      )}
-                    </div>
-                  )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               );
             })}

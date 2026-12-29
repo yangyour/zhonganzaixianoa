@@ -298,6 +298,13 @@ export const RealtimeProgressReportPage: React.FC = () => {
           type: 'bar',
           barMaxWidth: isMobile ? 20 : 28,
           cursor: 'pointer',
+          showBackground: true,
+          backgroundStyle: { color: '#F1F5F9', borderRadius: [6, 6, 0, 0] },
+          emphasis: {
+            focus: 'self',
+            itemStyle: { shadowBlur: 12, shadowColor: 'rgba(35,86,216,0.28)' },
+          },
+          blur: { itemStyle: { opacity: 0.3 } },
           data: values.map((v, i) => ({
             value: v,
             itemStyle: {
@@ -311,6 +318,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
           label: {
             show: true,
             position: 'top',
+            distance: 6,
             formatter: '{c}%',
             fontSize: 11,
             fontWeight: 700,
@@ -536,7 +544,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
           className="lg:col-span-7"
         >
           {deptStats.length > 0 ? (
-            <EChart option={deptBarOption} height={isMobile ? 216 : 224} onEvents={deptEvents} />
+            <EChart option={deptBarOption} height={isMobile ? 216 : 224} dotGrid onEvents={deptEvents} />
           ) : (
             <div className="flex h-[216px] sm:h-[224px] items-center justify-center text-xs text-slate-400">
               暂无部门推进记录
@@ -555,8 +563,8 @@ export const RealtimeProgressReportPage: React.FC = () => {
               centerValue={`${stats.avgProgress}%`}
               centerLabel="综合进度"
               unit="项"
-              layout={isMobile ? 'stacked' : 'side'}
-              ringSize={isMobile ? 136 : 156}
+              layout="auto"
+              ringSize={isMobile ? 120 : 138}
               activeName={healthFilter}
               onSelect={(name) =>
                 setHealthFilter((prev) =>

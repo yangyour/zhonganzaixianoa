@@ -260,7 +260,7 @@ const DEFAULT_MOCK_POLICIES: MockPolicyRecord[] = [
     ],
   },
   {
-    vendorCode: 'TENCENT',
+    vendorCode: 'TENCENTCLOUD',
     brand: '腾讯云',
     periodLabel: '2026-Annual',
     signedAmount: 1_360_000,
@@ -279,6 +279,28 @@ const DEFAULT_MOCK_POLICIES: MockPolicyRecord[] = [
     tiers: [
       { thresholdYuan: 800_000, rebatePct: 5 },
       { thresholdYuan: 1_600_000, rebatePct: 7.5 },
+    ],
+  },
+  {
+    vendorCode: 'QINGTENG',
+    brand: '青藤云',
+    periodLabel: '2026-Annual',
+    signedAmount: 920_000,
+    strategicBonusPct: 0.5,
+    tiers: [
+      { thresholdYuan: 800_000, rebatePct: 5 },
+      { thresholdYuan: 1_200_000, rebatePct: 8 },
+    ],
+  },
+  {
+    vendorCode: 'CISCO',
+    brand: '思科',
+    periodLabel: '2026-Annual',
+    signedAmount: 1_150_000,
+    strategicBonusPct: 0,
+    tiers: [
+      { thresholdYuan: 1_000_000, rebatePct: 4 },
+      { thresholdYuan: 2_000_000, rebatePct: 6.5 },
     ],
   },
 ];
@@ -328,6 +350,36 @@ const DEFAULT_MOCK_VOUCHERS: VendorRebateVoucher[] = [
     remark: 'IP-guard 终端安全季度渠道返点',
     createdBy: '财务商务组',
     createdAt: '2026-11-05',
+  },
+  {
+    id: 'rv-2026-tx-01',
+    vendorCode: 'TENCENTCLOUD',
+    vendorName: '腾讯云',
+    voucherNo: 'TX-REB-2026Q3-007',
+    periodLabel: '2026-Q3',
+    grantedAmount: 85_000,
+    usedAmount: 20_000,
+    remainingAmount: 65_000,
+    expireDate: '2027-03-31',
+    status: 'available',
+    remark: '腾讯云安全订阅年度渠道返点抵扣单',
+    createdBy: '财务商务组',
+    createdAt: '2026-11-12',
+  },
+  {
+    id: 'rv-2026-ah-01',
+    vendorCode: 'ANHENG',
+    vendorName: '安恒',
+    voucherNo: 'AH-REB-2026Q3-005',
+    periodLabel: '2026-Q3',
+    grantedAmount: 48_000,
+    usedAmount: 0,
+    remainingAmount: 48_000,
+    expireDate: '2027-05-31',
+    status: 'available',
+    remark: '安恒明御安全审计季度激励返点券',
+    createdBy: '财务商务组',
+    createdAt: '2026-11-18',
   },
   {
     id: 'rv-2026-ct-01',
@@ -394,7 +446,11 @@ function readLocalPolicies(): MockPolicyRecord[] {
     const raw = localStorage.getItem(STORAGE_POLICIES_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed as MockPolicyRecord[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return (parsed as MockPolicyRecord[]).map((p) =>
+          p.vendorCode === 'TENCENT' ? { ...p, vendorCode: 'TENCENTCLOUD' } : p
+        );
+      }
     }
   } catch {
     // ignore storage errors

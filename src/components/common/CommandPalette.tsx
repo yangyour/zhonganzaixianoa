@@ -627,6 +627,10 @@ export const CommandPalette: React.FC = () => {
             transition={{ duration: 0.16, ease: [0.24, 1, 0.4, 1] }}
             className="relative z-10 flex max-h-[82dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#DCE3EE] bg-white shadow-ax-high sm:max-h-none"
           >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 z-20 h-[2px] bg-gradient-to-r from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]"
+            />
             <div className="flex shrink-0 items-center gap-2.5 border-b border-[#E8EDF5] bg-[#F8FAFC] px-3.5 py-3 sm:gap-3 sm:px-4 sm:py-3.5">
               <Search className="h-4 w-4 shrink-0 text-[#2356D8]" />
               <input
@@ -697,7 +701,12 @@ export const CommandPalette: React.FC = () => {
                               layoutId="cmd-palette-active-item"
                               transition={{ type: 'spring', stiffness: 560, damping: 40 }}
                               className="pointer-events-none absolute inset-0 rounded-[9px] border border-[#C7D8FE] bg-gradient-to-r from-[#F0F7FF] to-[#EEF3FF] shadow-[0_1px_4px_-1px_rgba(35,86,216,0.14),inset_0_1px_0_#FFFFFF]"
-                            />
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="absolute bottom-2 left-0 top-2 w-[3px] rounded-r-full bg-[#2356D8]"
+                              />
+                            </motion.span>
                           )}
                           <div className="relative z-10 flex min-w-0 items-center gap-2.5">
                             {renderIcon(item.icon, active)}

@@ -1,11 +1,46 @@
 import { normalizeVendorName } from '@/components/common/VendorLogo';
+import {
+  AVAILABLE_CUSTOMERS_POOL,
+  buildDefaultContractsForPartner,
+  computeAiLifecycleReport,
+  CUSTOMER_INDUSTRY_MAP,
+  loadChannelWorkspaceState,
+  saveChannelWorkspaceState,
+  type ChannelAiLifecycleReport,
+  type ChannelBriefingRecord,
+  type ChannelContactRecord,
+  type ChannelContractLineItem,
+  type ChannelCustomDictBundle,
+  type ChannelCustomDictItem,
+  type ChannelCustomerContractRecord,
+  type ChannelPartnerExtRecord,
+  type ChannelRelatedCustomerRecord,
+  type ChannelTabItemRecord,
+  type LifecycleDimensionScore,
+  type LifecycleMatrixRule,
+} from '@/components/channel/channelMockData';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
-import { INITIAL_CHANNELS } from '@/mock/channelData';
 import { INITIAL_CUSTOMER_ASSETS } from '@/mock/enhancedSeedData';
 import { MODULE_SCHEMAS } from '@/mock/schemas';
 import { API_MODE, downloadBlob, request } from '@/services/http';
 import type { ChannelPartnerRecord, CustomerAssetItem } from '@/types/oa';
 import { getTodayStr } from '@/utils/date';
+
+export type {
+  ChannelAiLifecycleReport,
+  ChannelBriefingRecord,
+  ChannelContactRecord,
+  ChannelContractLineItem,
+  ChannelCustomDictBundle,
+  ChannelCustomDictItem,
+  ChannelCustomerContractRecord,
+  ChannelPartnerExtRecord,
+  ChannelRelatedCustomerRecord,
+  ChannelTabItemRecord,
+  LifecycleDimensionScore,
+  LifecycleMatrixRule,
+};
+export { AVAILABLE_CUSTOMERS_POOL };
 
 /* ============================================================================
  * M06 客户资产维保台账 · 渠道伙伴体系 · 供应链主数据 双模 API（mock | remote）
@@ -19,9 +54,25 @@ export const ASSET_CHANNEL_ENDPOINTS = {
   assets: '/assets',
   assetById: (id: string) => `/assets/${encodeURIComponent(id)}`,
   channels: '/channels',
+  channelById: (id: string) => `/channels/${encodeURIComponent(id)}`,
   channelFollowUps: (id: string) => `/channels/${encodeURIComponent(id)}/follow-ups`,
   channelHandover: '/channels/handover',
   channelAnalytics: '/channels/analytics',
+  channelTreeFacets: '/channels/tree-facets',
+  channelOperationsBoard: '/channels/operations-board',
+  channelTargets: (id: string) => `/channels/${encodeURIComponent(id)}/targets`,
+  channelBatchAction: '/channels/batch-action',
+  channelCustomDicts: '/channels/custom-dicts',
+  channelCustomDictById: (id: string) => `/channels/custom-dicts/${encodeURIComponent(id)}`,
+  channel360: (id: string) => `/channels/${encodeURIComponent(id)}/360`,
+  channelRelatedCustomers: (id: string) => `/channels/${encodeURIComponent(id)}/related-customers`,
+  channelCustomerContracts: (id: string, cid: string) =>
+    `/channels/${encodeURIComponent(id)}/related-customers/${encodeURIComponent(cid)}/contracts`,
+  channelTabRecords: (id: string) => `/channels/${encodeURIComponent(id)}/tab-records`,
+  channelBriefings: (id: string) => `/channels/${encodeURIComponent(id)}/briefings`,
+  channelCustomerRelation: (id: string) => `/channels/${encodeURIComponent(id)}/customer-relation`,
+  channelAiLifecycle: (id: string) => `/channels/${encodeURIComponent(id)}/ai-lifecycle-evaluate`,
+  channelLifecycleRules: '/channels/lifecycle-matrix-rules',
   suppliers: '/master/suppliers',
   products: '/master/products',
 } as const;
@@ -112,18 +163,64 @@ export interface UpsertCustomerAssetPayload {
 
 export interface ListChannelsParams {
   mode?: 'archive' | 'operation';
-  tier?: '全部' | ChannelPartnerRecord['tier'];
+  tier?: '全部' | string;
+  level?: string;
+  coopStage?: string;
+  tierGroup?: string;
   region?: string;
   status?: string;
   brand?: string;
+  ownerId?: string;
+  ownerName?: string;
+  specialistName?: string;
+  viewScope?: 'all' | 'mine' | 'assigned_by_me' | 'undertaken' | 'public_sea' | 'recent_90d' | 'inactive';
+  opsPool?: '基本盘' | '高价值';
+  currentUserName?: string;
   overdueOnly?: boolean;
   keyword?: string;
+  page?: number;
+  pageSize?: number;
 }
 
 export type AdaptedChannelPartnerRecord = ChannelPartnerRecord & {
   creditLimit?: number;
   creditLimitWan?: number;
   ownerId?: string;
+  level?: string;
+  coopStage?: string;
+  tierGroup?: string;
+  vendorLiaison?: string;
+  opsOwnerName?: string;
+  serviceSpecialistId?: string;
+  serviceSpecialistName?: string;
+  presalesOwnerName?: string;
+  upstreamChannel?: string;
+  employeeScale?: string;
+  industry?: string;
+  mainBusiness?: string;
+  regAddress?: string;
+  officeAddress?: string;
+  isPublicSea?: boolean;
+  seaEnteredAt?: string;
+  seaReason?: string;
+  assignedBy?: string;
+  assignedAt?: string;
+  signStatus?: string;
+  erpCode?: string;
+  customerCount?: number;
+  oppCount?: number;
+  renewalOppCount?: number;
+  oppTarget?: number;
+  oppActual?: number;
+  newSignTarget?: number;
+  devGoalNote?: string;
+  workPlanNote?: string;
+  yoyGrowthPct?: number;
+  lastYearActual?: number;
+  coopYears?: number;
+  qTargets?: { Q1: number; Q2: number; Q3: number; Q4: number };
+  qActuals?: { Q1: number; Q2: number; Q3: number; Q4: number };
+  monthlyActuals?: number[];
 };
 
 export interface ChannelListResult {
@@ -146,10 +243,18 @@ export interface ChannelCreditProfile {
 
 export interface CreateChannelPayload {
   name: string;
-  tier: ChannelPartnerRecord['tier'];
+  tier?: ChannelPartnerRecord['tier'];
+  level?: string;
+  coopStage?: string;
+  tierGroup?: string;
   region: ChannelPartnerRecord['region'];
   status?: ChannelPartnerRecord['status'];
   owner: string;
+  serviceSpecialistName?: string;
+  vendorLiaison?: string;
+  employeeScale?: string;
+  industry?: string;
+  regAddress?: string;
   annualTarget: number;
   actualAmount?: number;
   rebateRate?: string;
@@ -556,13 +661,27 @@ export function normalizeRemoteAssetItem(
   };
 }
 
-function normalizeChannelTier(raw: unknown): ChannelPartnerRecord['tier'] {
+export function normalizeCustomChannelLevel(raw: unknown): string {
   const val = typeof raw === 'string' ? raw.trim() : '';
+  if (!val) return '认证伙伴';
   const lower = val.toLowerCase();
-  if (val === '金牌总代' || val === '金牌' || lower === 'gold' || lower === 'gold_partner') {
+  if (lower === 'gold' || lower === 'gold_partner' || val === '金牌') return '金牌总代';
+  if (lower === 'silver' || lower === 'silver_partner' || val === '银牌') return '核心银牌';
+  if (lower === 'certified' || lower === 'partner') return '认证伙伴';
+  return val;
+}
+
+function normalizeChannelTier(raw: unknown): ChannelPartnerRecord['tier'] {
+  const val = normalizeCustomChannelLevel(raw);
+  if (
+    val === '金牌总代' ||
+    val.includes('钻石') ||
+    val.includes('铂金') ||
+    val.includes('金牌')
+  ) {
     return '金牌总代';
   }
-  if (val === '核心银牌' || val === '银牌' || lower === 'silver' || lower === 'silver_partner') {
+  if (val === '核心银牌' || val.includes('银牌')) {
     return '核心银牌';
   }
   return '认证伙伴';
@@ -594,9 +713,19 @@ function normalizeChannelRegion(raw: unknown): ChannelPartnerRecord['region'] {
 
 export function normalizeRemoteChannelPartner(raw: unknown): AdaptedChannelPartnerRecord {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const tier = normalizeChannelTier(r.tier ?? r.level);
+  const level = normalizeCustomChannelLevel(r.level ?? r.tier);
+  const tier = normalizeChannelTier(level);
   const region = normalizeChannelRegion(r.region);
   const status = normalizeChannelStatus(r.status);
+  const isPublicSea = Boolean(r.isPublicSea ?? r.is_public_sea ?? (String(r.coopStage ?? '') === '公海渠道'));
+  const coopStage =
+    (typeof r.coopStage === 'string' && r.coopStage.trim()) ||
+    (typeof r.coop_stage === 'string' && r.coop_stage.trim()) ||
+    (isPublicSea ? '公海渠道' : '合作运营');
+  const tierGroup =
+    (typeof r.tierGroup === 'string' && r.tierGroup.trim()) ||
+    (typeof r.tier_group === 'string' && r.tier_group.trim()) ||
+    (isPublicSea ? '公海渠道' : tier === '金牌总代' ? '基本盘渠道' : '普通渠道');
 
   const explicitActual = toFiniteNum(r.actualAmount);
   const outputWan = toWanFromYuan(r.annualOutput);
@@ -675,15 +804,47 @@ export function normalizeRemoteChannelPartner(raw: unknown): AdaptedChannelPartn
     code: String(r.code ?? r.id ?? '-'),
     name: String(r.name ?? '未命名渠道'),
     tier,
+    level,
+    coopStage,
+    tierGroup,
     region,
     status,
     owner,
     ownerId: ownerIdRaw || undefined,
+    vendorLiaison: typeof r.vendorLiaison === 'string' ? r.vendorLiaison : undefined,
+    opsOwnerName: typeof r.opsOwnerName === 'string' ? r.opsOwnerName : owner,
+    serviceSpecialistId: typeof r.serviceSpecialistId === 'string' ? r.serviceSpecialistId : undefined,
+    serviceSpecialistName: typeof r.serviceSpecialistName === 'string' ? r.serviceSpecialistName : '吴思琪',
+    presalesOwnerName: typeof r.presalesOwnerName === 'string' ? r.presalesOwnerName : '方明',
+    upstreamChannel: typeof r.upstreamChannel === 'string' ? r.upstreamChannel : '华南直供中心',
+    employeeScale: typeof r.employeeScale === 'string' ? r.employeeScale : '100-299人',
+    industry: typeof r.industry === 'string' ? r.industry : '政企与行业集成',
+    mainBusiness: typeof r.mainBusiness === 'string' ? r.mainBusiness : '网络安全集成与运维服务',
+    regAddress: typeof r.regAddress === 'string' ? r.regAddress : '',
+    officeAddress: typeof r.officeAddress === 'string' ? r.officeAddress : '',
+    isPublicSea,
+    seaEnteredAt: toDateOnly(r.seaEnteredAt) || undefined,
+    seaReason: typeof r.seaReason === 'string' ? r.seaReason : undefined,
+    assignedBy: typeof r.assignedBy === 'string' ? r.assignedBy : undefined,
+    assignedAt: toDateOnly(r.assignedAt) || undefined,
+    signStatus: typeof r.signStatus === 'string' ? r.signStatus : '已签约',
+    erpCode: typeof r.erpCode === 'string' ? r.erpCode : undefined,
     annualTarget,
     actualAmount,
     rebateRate,
-    activeCustomers: Math.max(0, Math.round(toFiniteNum(r.activeCustomers) ?? 0)),
+    activeCustomers: Math.max(0, Math.round(toFiniteNum(r.activeCustomers ?? r.customerCount) ?? 0)),
+    customerCount: Math.max(0, Math.round(toFiniteNum(r.customerCount ?? r.activeCustomers) ?? 0)),
     contractCount: Math.max(0, Math.round(toFiniteNum(r.contractCount) ?? 0)),
+    oppCount: Math.max(0, Math.round(toFiniteNum(r.oppCount) ?? 0)),
+    renewalOppCount: Math.max(0, Math.round(toFiniteNum(r.renewalOppCount) ?? 0)),
+    oppTarget: toFiniteNum(r.oppTarget) ?? Math.round(annualTarget * 1.3),
+    oppActual: toFiniteNum(r.oppActual) ?? Math.round(actualAmount * 1.2),
+    newSignTarget: toFiniteNum(r.newSignTarget) ?? Math.round(annualTarget * 0.3),
+    devGoalNote: typeof r.devGoalNote === 'string' ? r.devGoalNote : undefined,
+    workPlanNote: typeof r.workPlanNote === 'string' ? r.workPlanNote : undefined,
+    yoyGrowthPct: toFiniteNum(r.yoyGrowthPct) ?? undefined,
+    lastYearActual: toFiniteNum(r.lastYearActual) ?? undefined,
+    coopYears: toFiniteNum(r.coopYears) ?? undefined,
     overdueFollowDays,
     lastFollowAt,
     brands,
@@ -851,11 +1012,9 @@ export function groupCustomerAssets(
  * ========================================================================== */
 
 let mockAssets: CustomerAssetItem[] = INITIAL_CUSTOMER_ASSETS.map((a) => ({ ...a }));
-let mockChannels: ChannelPartnerRecord[] = INITIAL_CHANNELS.map((c) => ({
-  ...c,
-  brands: [...c.brands],
-  followLogs: c.followLogs.map((l) => ({ ...l })),
-}));
+function getMockChannelPartners(): ChannelPartnerExtRecord[] {
+  return loadChannelWorkspaceState().partners;
+}
 
 let mockSuppliers: SupplierMasterRecord[] = (MODULE_SCHEMAS.lx_supplier_info?.rows || []).map(
   (row, idx) => ({
@@ -1171,7 +1330,7 @@ export async function upsertCustomerAsset(
  * ========================================================================== */
 
 /**
- * 查询渠道伙伴列表（支持 archive 档案视图与 operation 经营视图筛选）
+ * 查询渠道伙伴列表（支持 archive 档案视图、左侧多维树筛选与 operation 经营视图筛选）
  * GET /api/v1/channels
  */
 export async function listChannels(
@@ -1179,7 +1338,13 @@ export async function listChannels(
   fallbackChannels?: ChannelPartnerRecord[],
   signal?: AbortSignal
 ): Promise<ChannelListResult> {
-  const base = fallbackChannels ?? mockChannels;
+  const wsPartners = getMockChannelPartners();
+  const base: AdaptedChannelPartnerRecord[] =
+    API_MODE !== 'remote'
+      ? wsPartners
+      : fallbackChannels && fallbackChannels.length > 0
+      ? fallbackChannels.map((c) => normalizeRemoteChannelPartner(c))
+      : wsPartners;
 
   const filterLocal = (rows: AdaptedChannelPartnerRecord[]) => {
     const kw = params.keyword?.trim().toLowerCase() || '';
@@ -1188,12 +1353,27 @@ export async function listChannels(
         ? canonicalBrandName(params.brand)
         : null;
     return rows.filter((c) => {
-      if (params.mode === 'operation' && c.status === '已冻结') return false;
-      if (params.tier && params.tier !== '全部' && c.tier !== params.tier) return false;
-      if (params.region && params.region !== '全部大区' && c.region !== params.region) return false;
+      if (params.viewScope === 'public_sea' && !c.isPublicSea) return false;
+      if (params.viewScope === 'mine' && params.currentUserName && (c.isPublicSea || c.owner !== params.currentUserName)) return false;
+      if (params.viewScope === 'assigned_by_me' && params.currentUserName && c.assignedBy !== params.currentUserName) return false;
+      if (params.viewScope === 'undertaken' && params.currentUserName && (c.isPublicSea || !c.assignedBy || c.owner !== params.currentUserName)) return false;
+      if (params.viewScope === 'recent_90d' && c.overdueFollowDays > 90) return false;
+      if (params.viewScope === 'inactive' && (c.isPublicSea || c.overdueFollowDays <= 30)) return false;
+      if (params.mode === 'operation' && !params.tierGroup && c.status === '已冻结' && !c.isPublicSea) return false;
+      if (params.mode === 'operation' && params.opsPool && (!params.tierGroup || params.tierGroup === '全部')) {
+        if (params.opsPool === '高价值' && c.tierGroup !== '高价值渠道') return false;
+        if (params.opsPool === '基本盘' && c.tierGroup !== '基本盘渠道' && c.tierGroup !== '高价值渠道') return false;
+      }
+      if (params.coopStage && params.coopStage !== '全部' && c.coopStage !== params.coopStage) return false;
+      if (params.level && params.level !== '全部' && (c.level || c.tier) !== params.level) return false;
+      if (params.tier && params.tier !== '全部' && c.tier !== params.tier && c.level !== params.tier) return false;
+      if (params.tierGroup && params.tierGroup !== '全部' && c.tierGroup !== params.tierGroup) return false;
+      if (params.region && params.region !== '全部大区' && params.region !== '全部' && c.region !== params.region) return false;
       if (params.status && params.status !== '全部' && c.status !== params.status) return false;
+      if (params.ownerName && params.ownerName !== '全部' && c.owner !== params.ownerName) return false;
+      if (params.specialistName && params.specialistName !== '全部' && c.serviceSpecialistName !== params.specialistName) return false;
       if (brandFilter && !c.brands.map(canonicalBrandName).includes(brandFilter)) return false;
-      if (params.overdueOnly && c.overdueFollowDays <= 14) return false;
+      if (params.overdueOnly && (c.isPublicSea || c.overdueFollowDays <= 14)) return false;
       if (kw) {
         const hay = [
           c.name,
@@ -1201,6 +1381,10 @@ export async function listChannels(
           c.owner,
           c.contactName,
           c.region,
+          c.coopStage || '',
+          c.level || '',
+          c.tierGroup || '',
+          c.serviceSpecialistName || '',
           ...c.brands.map(canonicalBrandName),
         ]
           .join(' ')
@@ -1220,11 +1404,20 @@ export async function listChannels(
     const qs = buildQueryString({
       mode: params.mode,
       tier: params.tier,
+      level: params.level,
+      coopStage: params.coopStage,
+      tierGroup: params.tierGroup,
       region: params.region,
       status: params.status,
       brand: params.brand,
+      ownerId: params.ownerId,
+      ownerName: params.ownerName,
+      specialistName: params.specialistName,
+      viewScope: params.viewScope,
       overdueOnly: params.overdueOnly ? true : undefined,
       keyword: params.keyword?.trim(),
+      page: params.page,
+      pageSize: params.pageSize,
     });
     const res = await request<unknown>(
       `${ASSET_CHANNEL_ENDPOINTS.channels}${qs}`,
@@ -1238,7 +1431,9 @@ export async function listChannels(
       : [];
     const adapted = rawItems.map(normalizeRemoteChannelPartner);
     const items =
-      params.mode === 'operation' ? adapted.filter((c) => c.status !== '已冻结') : adapted;
+      params.mode === 'operation' && !params.tierGroup
+        ? adapted.filter((c) => c.status !== '已冻结' || c.isPublicSea)
+        : adapted;
     const total =
       !Array.isArray(raw) && raw && typeof raw === 'object'
         ? toFiniteNum((raw as { total?: unknown }).total) ?? items.length
@@ -1256,57 +1451,113 @@ export async function listChannels(
 }
 
 /**
- * 新建渠道伙伴档案
+ * 新建渠道伙伴档案（支持自定义合作阶段、自定义合作等级与运营分层）
  * POST /api/v1/channels
  */
-export async function createChannel(payload: CreateChannelPayload): Promise<ChannelPartnerRecord> {
+export async function createChannel(payload: CreateChannelPayload): Promise<AdaptedChannelPartnerRecord> {
   const today = getTodayStr();
-  const seq = String(mockChannels.length + 1).padStart(3, '0');
+  const state = loadChannelWorkspaceState();
+  const seq = String(state.partners.length + 1).padStart(3, '0');
+  const resolvedLevel = normalizeCustomChannelLevel(payload.level ?? payload.tier ?? '核心银牌');
+  const resolvedTier = payload.tier ?? normalizeChannelTier(resolvedLevel);
+  const resolvedStage = payload.coopStage?.trim() || '合作孵化';
+  const isPublicSea = resolvedStage === '公海渠道' || payload.tierGroup === '公海渠道';
+  const resolvedTierGroup = payload.tierGroup?.trim() || (isPublicSea ? '公海渠道' : '待转化渠道');
   const defaultRebate =
-    payload.tier === '金牌总代' ? '6.0%' : payload.tier === '核心银牌' ? '5.0%' : '4.0%';
+    resolvedTier === '金牌总代' ? '6.0%' : resolvedTier === '核心银牌' ? '5.0%' : '4.0%';
+  const parsedTarget = Number(payload.annualTarget);
+  const annualTarget =
+    payload.annualTarget !== undefined && Number.isFinite(parsedTarget)
+      ? Math.max(0, parsedTarget)
+      : 600;
+  const actualAmount = Math.max(0, Number(payload.actualAmount) || 0);
 
-  const created: ChannelPartnerRecord = {
+  const created: ChannelPartnerExtRecord = {
     id: `ch-${Date.now()}`,
     code: `QD-${today.slice(0, 4)}-${seq}`,
     name: payload.name.trim(),
-    tier: payload.tier,
+    tier: resolvedTier,
+    level: resolvedLevel,
+    coopStage: resolvedStage,
+    tierGroup: resolvedTierGroup,
     region: payload.region,
-    status: payload.status || '准入审核',
-    owner: payload.owner.trim() || '陈志远',
-    annualTarget: Math.max(0, Number(payload.annualTarget) || 600),
-    actualAmount: Math.max(0, Number(payload.actualAmount) || 0),
+    status: isPublicSea ? '已冻结' : payload.status || '合作中',
+    owner: isPublicSea ? '公海待认领' : payload.owner.trim() || '陈志远',
+    annualTarget,
+    actualAmount,
     rebateRate: payload.rebateRate || defaultRebate,
     activeCustomers: payload.activeCustomers ?? 0,
+    customerCount: payload.activeCustomers ?? 0,
     contractCount: payload.contractCount ?? 0,
+    oppCount: 1,
+    renewalOppCount: 0,
     overdueFollowDays: 0,
     lastFollowAt: today,
     brands: (payload.brands.length ? payload.brands : ['华为', '深信服']).map(canonicalBrandName),
     contactName: payload.contactName.trim() || '待补充',
     contactPhone: payload.contactPhone.trim() || '13800000000',
     creditLevel: payload.creditLevel || 'AA',
+    creditLimitWan: payload.creditLimitWan || (resolvedTier === '金牌总代' ? 500 : 200),
+    vendorLiaison: payload.vendorLiaison?.trim() || '原厂区域经理',
+    opsOwnerName: payload.owner.trim() || '陈志远',
+    serviceSpecialistId: 'emp-s1',
+    serviceSpecialistName: payload.serviceSpecialistName?.trim() || '吴思琪',
+    presalesOwnerName: '方明',
+    upstreamChannel: '总部直供中心',
+    employeeScale: payload.employeeScale?.trim() || '50-99人',
+    industry: payload.industry?.trim() || '政企行业集成',
+    mainBusiness: '网络安全集成与技术服务',
+    regAddress: payload.regAddress?.trim() || '',
+    officeAddress: payload.regAddress?.trim() || '',
+    isPublicSea,
+    seaEnteredAt: isPublicSea ? today : '',
+    seaReason: isPublicSea ? '建档直接进入公海池' : '',
+    assignedBy: '向望俊',
+    assignedAt: today,
+    signStatus: '已签约',
+    erpCode: `ERP-QD-${seq}`,
+    oppTarget: Math.round(annualTarget * 1.3),
+    oppActual: 0,
+    newSignTarget: Math.round(annualTarget * 0.35),
+    devGoalNote: '完成首季项目破冰，建立常规拜访节奏。',
+    workPlanNote: '两周内安排联合售前赋能并对接 2 家意向客户。',
+    yoyGrowthPct: 0,
+    lastYearActual: 0,
+    coopYears: 1,
+    qTargets: {
+      Q1: Math.round(annualTarget * 0.2),
+      Q2: Math.round(annualTarget * 0.25),
+      Q3: Math.round(annualTarget * 0.25),
+      Q4: Math.max(0, annualTarget - Math.round(annualTarget * 0.7)),
+    },
+    qActuals: { Q1: 0, Q2: 0, Q3: 0, Q4: actualAmount },
+    monthlyActuals: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, actualAmount],
     followLogs: [
       {
         id: `fl-${Date.now()}`,
         date: today,
         operator: payload.owner.trim() || '陈志远',
-        content: `完成渠道伙伴「${payload.name.trim()}」准入建档，分配等级 ${payload.tier}。`,
+        content: `完成渠道伙伴「${payload.name.trim()}」建档，阶段：${resolvedStage}，等级：${resolvedLevel}。`,
       },
     ],
   };
 
   if (API_MODE === 'remote') {
     try {
-      const res = await request<ChannelPartnerRecord>(ASSET_CHANNEL_ENDPOINTS.channels, {
+      const res = await request<unknown>(ASSET_CHANNEL_ENDPOINTS.channels, {
         method: 'POST',
         body: JSON.stringify({ ...created, creditLimitWan: payload.creditLimitWan }),
       });
-      if (res.data) return res.data;
+      if (res.data) return normalizeRemoteChannelPartner(res.data);
     } catch {
-      // 降级本地落库
+      // fallback to local
     }
   }
 
-  mockChannels = [created, ...mockChannels];
+  saveChannelWorkspaceState({
+    ...state,
+    partners: [created, ...state.partners],
+  });
   return { ...created };
 }
 
@@ -1328,8 +1579,9 @@ export async function addChannelFollowUp(
   };
 
   const applyLocal = (): Omit<AddChannelFollowUpResult, 'source' | 'fallbackReason'> => {
+    const state = loadChannelWorkspaceState();
     let nextStatus: ChannelPartnerRecord['status'] = '合作中';
-    mockChannels = mockChannels.map((c) => {
+    const nextPartners = state.partners.map((c) => {
       if (c.id !== id) return c;
       nextStatus = c.status === '预警跟进' ? '合作中' : c.status;
       return {
@@ -1340,6 +1592,7 @@ export async function addChannelFollowUp(
         followLogs: [log, ...c.followLogs],
       };
     });
+    saveChannelWorkspaceState({ ...state, partners: nextPartners });
     return {
       channelId: id,
       log,
@@ -1388,12 +1641,15 @@ export async function handoverChannels(
   const targetOwner = payload.targetOwner.trim();
 
   const applyLocal = (): Omit<HandoverChannelsResult, 'source' | 'fallbackReason'> => {
-    mockChannels = mockChannels.map((c) => {
+    const state = loadChannelWorkspaceState();
+    const nextPartners = state.partners.map((c) => {
       if (!ids.includes(c.id)) return c;
       const reasonSuffix = payload.reason?.trim() ? `（原因：${payload.reason.trim()}）` : '';
       return {
         ...c,
         owner: targetOwner,
+        opsOwnerName: targetOwner,
+        isPublicSea: false,
         followLogs: [
           {
             id: `fl-ho-${Date.now()}-${c.id}`,
@@ -1405,6 +1661,7 @@ export async function handoverChannels(
         ],
       };
     });
+    saveChannelWorkspaceState({ ...state, partners: nextPartners });
     return {
       updatedIds: ids,
       targetOwner,
@@ -1652,7 +1909,7 @@ export async function getChannelAnalytics(
   fallbackChannels?: ChannelPartnerRecord[],
   signal?: AbortSignal
 ): Promise<ChannelAnalyticsResult> {
-  const base = fallbackChannels ?? mockChannels;
+  const base = fallbackChannels ?? getMockChannelPartners();
   const computeLocal = () => buildChannelAnalyticsSnapshot(base, params);
 
   if (API_MODE !== 'remote') {
@@ -2226,15 +2483,1547 @@ export async function upsertProduct(
   return { ...saved };
 }
 
+/* ============================================================================
+ * 4. D03 渠道多维计数树 · 自定义分层字典 · 批量治理/公海 · 渠道运营 5 联看板 API
+ * ========================================================================== */
+
+export interface ChannelTreeFacetItem {
+  label: string;
+  id?: string;
+  count: number;
+}
+
+export interface ChannelTreeFacetsResult {
+  total: number;
+  myChannels: number;
+  assignedByMe: number;
+  undertaken: number;
+  inactive: number;
+  recentThreeMonths: number;
+  publicSea: number;
+  byCoopStage: ChannelTreeFacetItem[];
+  byLevel: ChannelTreeFacetItem[];
+  byRegion: ChannelTreeFacetItem[];
+  byOwner: ChannelTreeFacetItem[];
+  bySpecialist: ChannelTreeFacetItem[];
+  source: DataSourceMode;
+}
+
+export async function getChannelTreeFacets(
+  currentUserName?: string,
+  signal?: AbortSignal
+): Promise<ChannelTreeFacetsResult> {
+  const computeLocal = (): ChannelTreeFacetsResult => {
+    const state = loadChannelWorkspaceState();
+    const list = state.partners;
+    const countMap = (fn: (p: ChannelPartnerExtRecord) => string) => {
+      const m = new Map<string, number>();
+      list.forEach((p) => {
+        const k = fn(p) || '未分类';
+        m.set(k, (m.get(k) || 0) + 1);
+      });
+      return m;
+    };
+    const stageMap = countMap((p) => p.coopStage);
+    const levelMap = countMap((p) => p.level || p.tier);
+    const regionMap = countMap((p) => p.region);
+    const ownerMap = new Map<string, number>();
+    const specMap = new Map<string, number>();
+    list.forEach((p) => {
+      if (!p.isPublicSea && p.owner && p.owner !== '公海待认领') {
+        ownerMap.set(p.owner, (ownerMap.get(p.owner) || 0) + 1);
+      }
+      if (!p.isPublicSea && p.serviceSpecialistName && p.serviceSpecialistName !== '未分配') {
+        specMap.set(p.serviceSpecialistName, (specMap.get(p.serviceSpecialistName) || 0) + 1);
+      }
+    });
+
+    const stageOrdered = state.dicts.coopStages
+      .filter((d) => d.status === '有效')
+      .map((d) => ({ label: d.name, count: stageMap.get(d.name) || 0 }));
+    stageMap.forEach((cnt, key) => {
+      if (!stageOrdered.some((x) => x.label === key)) stageOrdered.push({ label: key, count: cnt });
+    });
+
+    const levelOrdered = state.dicts.coopLevels
+      .filter((d) => d.status === '有效')
+      .map((d) => ({ label: d.name, count: levelMap.get(d.name) || 0 }));
+    levelMap.forEach((cnt, key) => {
+      if (!levelOrdered.some((x) => x.label === key)) levelOrdered.push({ label: key, count: cnt });
+    });
+
+    const byRegion = REGION_ORDER.map((r) => ({ label: r, count: regionMap.get(r) || 0 }));
+    const byOwner = Array.from(ownerMap.entries())
+      .map(([name, count]) => ({ id: name, label: name, count }))
+      .sort((a, b) => b.count - a.count);
+    const bySpecialist = Array.from(specMap.entries())
+      .map(([name, count]) => ({ id: name, label: name, count }))
+      .sort((a, b) => b.count - a.count);
+
+    return {
+      total: list.length,
+      myChannels: currentUserName
+        ? list.filter((p) => !p.isPublicSea && p.owner === currentUserName).length
+        : list.filter((p) => !p.isPublicSea).length,
+      assignedByMe: currentUserName
+        ? list.filter((p) => p.assignedBy === currentUserName).length
+        : list.filter((p) => Boolean(p.assignedBy)).length,
+      undertaken: currentUserName
+        ? list.filter((p) => !p.isPublicSea && Boolean(p.assignedBy) && p.owner === currentUserName).length
+        : list.filter((p) => !p.isPublicSea && Boolean(p.assignedBy)).length,
+      inactive: list.filter((p) => !p.isPublicSea && p.overdueFollowDays > 30).length,
+      recentThreeMonths: list.filter((p) => p.overdueFollowDays <= 90).length,
+      publicSea: list.filter((p) => p.isPublicSea).length,
+      byCoopStage: stageOrdered,
+      byLevel: levelOrdered,
+      byRegion,
+      byOwner,
+      bySpecialist,
+      source: 'mock',
+    };
+  };
+
+  if (API_MODE !== 'remote') return computeLocal();
+  try {
+    const res = await request<Omit<ChannelTreeFacetsResult, 'source'>>(
+      ASSET_CHANNEL_ENDPOINTS.channelTreeFacets,
+      { method: 'GET', signal }
+    );
+    if (res.data) return { ...res.data, source: 'remote' };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+  }
+  return { ...computeLocal(), source: 'fallback' };
+}
+
+export interface ChannelOperationsBoardParams {
+  year?: number;
+  period?: 'YEAR' | 'Q1' | 'Q2' | 'Q3' | 'Q4';
+  month?: number | null;
+  pool?: '基本盘' | '高价值';
+}
+
+export interface ChannelOperationsBoardResult {
+  year: number;
+  period: 'YEAR' | 'Q1' | 'Q2' | 'Q3' | 'Q4';
+  pool: '基本盘' | '高价值';
+  revenueTarget: number;
+  revenueActual: number;
+  revenueRate: number;
+  revenueYoyPct: number;
+  oppTarget: number;
+  oppActual: number;
+  oppRate: number;
+  oppYoyPct: number;
+  highValueTarget: number;
+  totalPoolTarget: number;
+  highValueSharePct: number;
+  newSignTarget: number;
+  newSignActual: number;
+  newSignPartnerCount: number;
+  pendingConvertCount: number;
+  trendPoints: { label: string; target: number; actual: number; rate: number }[];
+  attainmentBuckets: { key: 'over100' | '80to100' | 'under80' | 'unset'; label: string; count: number; color: string }[];
+  tierGroupCounts: { name: string; count: number }[];
+  source: DataSourceMode;
+}
+
+export async function getChannelOperationsBoard(
+  params: ChannelOperationsBoardParams = {},
+  signal?: AbortSignal
+): Promise<ChannelOperationsBoardResult> {
+  const year = params.year ?? 2026;
+  const period = params.period ?? 'YEAR';
+  const pool = params.pool ?? '基本盘';
+
+  const computeLocal = (): ChannelOperationsBoardResult => {
+    const state = loadChannelWorkspaceState();
+    const yearScale = year === 2024 ? 0.74 : year === 2025 ? 0.88 : 1;
+    const periodScale = period === 'YEAR' ? 1 : period === 'Q1' ? 0.2 : period === 'Q2' ? 0.24 : period === 'Q3' ? 0.26 : 0.3;
+    const monthScale = params.month ? 0.34 : 1;
+    const factor = yearScale * periodScale * monthScale;
+
+    const activePartners = state.partners.filter((p) => !p.isPublicSea);
+    const poolPartners =
+      pool === '高价值'
+        ? activePartners.filter((p) => p.tierGroup === '高价值渠道')
+        : activePartners.filter((p) => p.tierGroup === '基本盘渠道' || p.tierGroup === '高价值渠道');
+
+    const revenueTarget = Math.round(poolPartners.reduce((s, p) => s + p.annualTarget, 0) * factor);
+    const revenueActual = Math.round(poolPartners.reduce((s, p) => s + p.actualAmount, 0) * factor);
+    const lastYearActual = Math.round(poolPartners.reduce((s, p) => s + p.lastYearActual, 0) * factor);
+    const revenueRate = revenueTarget > 0 ? Number(((revenueActual / revenueTarget) * 100).toFixed(1)) : 0;
+    const revenueYoyPct =
+      lastYearActual > 0 ? Number((((revenueActual - lastYearActual) / lastYearActual) * 100).toFixed(1)) : 0;
+
+    const oppTarget = Math.round(poolPartners.reduce((s, p) => s + p.oppTarget, 0) * factor);
+    const oppActual = Math.round(poolPartners.reduce((s, p) => s + p.oppActual, 0) * factor);
+    const oppRate = oppTarget > 0 ? Number(((oppActual / oppTarget) * 100).toFixed(1)) : 0;
+    const oppYoyPct = Number((revenueYoyPct * 0.85 + 2.4).toFixed(1));
+
+    const highValueTarget = Math.round(
+      activePartners.filter((p) => p.tierGroup === '高价值渠道').reduce((s, p) => s + p.annualTarget, 0) * factor
+    );
+    const totalPoolTarget = Math.round(activePartners.reduce((s, p) => s + p.annualTarget, 0) * factor);
+    const highValueSharePct = totalPoolTarget > 0 ? Number(((highValueTarget / totalPoolTarget) * 100).toFixed(1)) : 0;
+
+    const newSignTarget = Math.round(activePartners.reduce((s, p) => s + p.newSignTarget, 0) * factor);
+    const newSignActual = Math.round(
+      activePartners
+        .filter((p) => p.coopYears <= 2)
+        .reduce((s, p) => s + p.actualAmount, 0) * factor
+    );
+    const newSignPartnerCount = activePartners.filter((p) => p.coopYears <= 1).length;
+    const pendingConvertCount = state.partners.filter((p) => p.tierGroup === '待转化渠道').length;
+
+    const quarters: ('Q1' | 'Q2' | 'Q3' | 'Q4')[] = ['Q1', 'Q2', 'Q3', 'Q4'];
+    const trendPoints =
+      period === 'YEAR'
+        ? quarters.map((q) => {
+            const t = Math.round(poolPartners.reduce((s, p) => s + p.qTargets[q], 0) * yearScale);
+            const a = Math.round(poolPartners.reduce((s, p) => s + p.qActuals[q], 0) * yearScale);
+            return { label: q, target: t, actual: a, rate: t > 0 ? Number(((a / t) * 100).toFixed(1)) : 0 };
+          })
+        : (() => {
+            const startIdx = period === 'Q1' ? 0 : period === 'Q2' ? 3 : period === 'Q3' ? 6 : 9;
+            const monthOffsets = params.month ? [params.month - 1 - startIdx].filter((o) => o >= 0 && o <= 2) : [0, 1, 2];
+            const offsets = monthOffsets.length ? monthOffsets : [0, 1, 2];
+            return offsets.map((offset) => {
+              const mIdx = startIdx + offset;
+              const t = Math.round((poolPartners.reduce((s, p) => s + p.qTargets[period], 0) * yearScale) / 3);
+              const a = Math.round(poolPartners.reduce((s, p) => s + (p.monthlyActuals[mIdx] || 0), 0) * yearScale);
+              return { label: `${mIdx + 1}月`, target: t, actual: a, rate: t > 0 ? Number(((a / t) * 100).toFixed(1)) : 0 };
+            });
+          })();
+
+    let over100 = 0;
+    let b80 = 0;
+    let under80 = 0;
+    let unset = 0;
+    poolPartners.forEach((p) => {
+      const pTarget =
+        period === 'YEAR'
+          ? Math.round(p.annualTarget * yearScale)
+          : Math.round((p.qTargets[period] || p.annualTarget * periodScale) * yearScale * monthScale);
+      const pActual =
+        period === 'YEAR'
+          ? Math.round(p.actualAmount * yearScale)
+          : params.month
+          ? Math.round((p.monthlyActuals[params.month - 1] || p.actualAmount * periodScale * 0.34) * yearScale)
+          : Math.round((p.qActuals[period] || p.actualAmount * periodScale) * yearScale);
+      if (!pTarget || pTarget <= 0) {
+        unset += 1;
+        return;
+      }
+      const r = (pActual / pTarget) * 100;
+      if (r >= 100) over100 += 1;
+      else if (r >= 80) b80 += 1;
+      else under80 += 1;
+    });
+
+    const attainmentBuckets: ChannelOperationsBoardResult['attainmentBuckets'] = [
+      { key: 'over100', label: '>100% 达标', count: over100, color: '#0F8A5F' },
+      { key: '80to100', label: '80-100% 稳健', count: b80, color: '#2356D8' },
+      { key: 'under80', label: '<80% 待追赶', count: under80, color: '#D97706' },
+      { key: 'unset', label: '未定制目标', count: unset, color: '#94A3B8' },
+    ];
+
+    const tierGroupCounts = state.dicts.opsTiers
+      .filter((d) => d.status === '有效')
+      .map((d) => ({
+        name: d.name,
+        count: state.partners.filter((p) => p.tierGroup === d.name).length,
+      }));
+
+    return {
+      year,
+      period,
+      pool,
+      revenueTarget,
+      revenueActual,
+      revenueRate,
+      revenueYoyPct,
+      oppTarget,
+      oppActual,
+      oppRate,
+      oppYoyPct,
+      highValueTarget,
+      totalPoolTarget,
+      highValueSharePct,
+      newSignTarget,
+      newSignActual,
+      newSignPartnerCount,
+      pendingConvertCount,
+      trendPoints,
+      attainmentBuckets,
+      tierGroupCounts,
+      source: 'mock',
+    };
+  };
+
+  if (API_MODE !== 'remote') return computeLocal();
+  try {
+    const qs = buildQueryString({ year, period, month: params.month ?? undefined, pool });
+    const res = await request<Omit<ChannelOperationsBoardResult, 'source'>>(
+      `${ASSET_CHANNEL_ENDPOINTS.channelOperationsBoard}${qs}`,
+      { method: 'GET', signal }
+    );
+    if (res.data) return { ...res.data, source: 'remote' };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+  }
+  return { ...computeLocal(), source: 'fallback' };
+}
+
+export interface SaveChannelTargetPayload {
+  year?: number;
+  annualTarget: number;
+  oppTarget: number;
+  newSignTarget: number;
+  qTargets?: { Q1: number; Q2: number; Q3: number; Q4: number };
+  devGoalNote?: string;
+  workPlanNote?: string;
+}
+
+export async function saveChannelTarget(
+  partnerId: string,
+  payload: SaveChannelTargetPayload
+): Promise<AdaptedChannelPartnerRecord | null> {
+  const applyLocal = (): AdaptedChannelPartnerRecord | null => {
+    const state = loadChannelWorkspaceState();
+    let updated: ChannelPartnerExtRecord | null = null;
+    const nextPartners = state.partners.map((p) => {
+      if (p.id !== partnerId) return p;
+      const annualTarget = Math.max(0, Number(payload.annualTarget) || 0);
+      const qTargets = payload.qTargets ?? {
+        Q1: Math.round(annualTarget * 0.2),
+        Q2: Math.round(annualTarget * 0.24),
+        Q3: Math.round(annualTarget * 0.26),
+        Q4: Math.max(0, annualTarget - Math.round(annualTarget * 0.7)),
+      };
+      updated = {
+        ...p,
+        annualTarget,
+        oppTarget: Math.max(0, Number(payload.oppTarget) || 0),
+        newSignTarget: Math.max(0, Number(payload.newSignTarget) || 0),
+        qTargets,
+        devGoalNote: payload.devGoalNote !== undefined ? payload.devGoalNote : p.devGoalNote,
+        workPlanNote: payload.workPlanNote !== undefined ? payload.workPlanNote : p.workPlanNote,
+      };
+      return updated;
+    });
+    saveChannelWorkspaceState({ ...state, partners: nextPartners });
+    return updated;
+  };
+
+  if (API_MODE === 'remote') {
+    try {
+      await request(ASSET_CHANNEL_ENDPOINTS.channelTargets(partnerId), {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      // fallback local
+    }
+  }
+  return applyLocal();
+}
+
+export interface BatchChannelActionPayload {
+  action: 'assign' | 'handover' | 'to_sea' | 'claim_sea' | 'batch_update';
+  channelIds: string[];
+  targetOwner?: string;
+  serviceSpecialistName?: string;
+  coopStage?: string;
+  level?: string;
+  tierGroup?: string;
+  reason?: string;
+  operator?: string;
+}
+
+export async function batchChannelAction(
+  payload: BatchChannelActionPayload
+): Promise<{ updatedCount: number; source: DataSourceMode }> {
+  const today = getTodayStr();
+  const ids = Array.from(new Set(payload.channelIds.filter(Boolean)));
+  const operator = payload.operator?.trim() || '当前用户';
+
+  const applyLocal = () => {
+    const state = loadChannelWorkspaceState();
+    let updatedCount = 0;
+    const nextPartners = state.partners.map((p) => {
+      if (!ids.includes(p.id)) return p;
+      updatedCount += 1;
+      if (payload.action === 'assign') {
+        const nextOwner = payload.targetOwner?.trim() || p.owner;
+        const nextSpec = payload.serviceSpecialistName?.trim() || p.serviceSpecialistName;
+        return {
+          ...p,
+          owner: nextOwner,
+          opsOwnerName: nextOwner,
+          serviceSpecialistName: nextSpec,
+          isPublicSea: false,
+          assignedBy: operator,
+          assignedAt: today,
+          status: p.status === '已冻结' ? ('合作中' as const) : p.status,
+          followLogs: [
+            { id: `fl-as-${Date.now()}-${p.id}`, date: today, operator, content: `已分派业务接口人：${nextOwner}，服务专员：${nextSpec}。` },
+            ...p.followLogs,
+          ],
+        };
+      }
+      if (payload.action === 'handover') {
+        const nextOwner = payload.targetOwner?.trim() || p.owner;
+        return {
+          ...p,
+          owner: nextOwner,
+          opsOwnerName: nextOwner,
+          isPublicSea: false,
+          followLogs: [
+            { id: `fl-ho-${Date.now()}-${p.id}`, date: today, operator, content: `工作交接至 ${nextOwner}${payload.reason ? `（${payload.reason}）` : ''}。` },
+            ...p.followLogs,
+          ],
+        };
+      }
+      if (payload.action === 'to_sea') {
+        return {
+          ...p,
+          isPublicSea: true,
+          coopStage: '公海渠道',
+          tierGroup: '公海渠道',
+          owner: '公海待认领',
+          opsOwnerName: '公海待认领',
+          status: '已冻结' as const,
+          seaEnteredAt: today,
+          seaReason: payload.reason?.trim() || '转入渠道公海统一调配',
+          followLogs: [
+            { id: `fl-sea-${Date.now()}-${p.id}`, date: today, operator, content: `转入渠道公海池（原因：${payload.reason?.trim() || '资源重配'}）。` },
+            ...p.followLogs,
+          ],
+        };
+      }
+      if (payload.action === 'claim_sea') {
+        const nextOwner = payload.targetOwner?.trim() || operator;
+        return {
+          ...p,
+          isPublicSea: false,
+          coopStage: payload.coopStage?.trim() || '合作孵化',
+          tierGroup: payload.tierGroup?.trim() || '待转化渠道',
+          owner: nextOwner,
+          opsOwnerName: nextOwner,
+          status: '合作中' as const,
+          overdueFollowDays: 0,
+          lastFollowAt: today,
+          seaReason: '',
+          assignedBy: operator,
+          assignedAt: today,
+          followLogs: [
+            { id: `fl-clm-${Date.now()}-${p.id}`, date: today, operator, content: `${nextOwner} 从渠道公海认领该伙伴，转入${payload.coopStage?.trim() || '合作孵化'}。` },
+            ...p.followLogs,
+          ],
+        };
+      }
+      const nextLevel = payload.level?.trim() ? normalizeCustomChannelLevel(payload.level) : p.level;
+      const nextStage = payload.coopStage?.trim() || p.coopStage;
+      const nextGroup = payload.tierGroup?.trim() || p.tierGroup;
+      return {
+        ...p,
+        level: nextLevel,
+        tier: normalizeChannelTier(nextLevel),
+        coopStage: nextStage,
+        tierGroup: nextGroup,
+        isPublicSea: nextStage === '公海渠道' || nextGroup === '公海渠道',
+        followLogs: [
+          { id: `fl-up-${Date.now()}-${p.id}`, date: today, operator, content: `批量调整分类：阶段 ${nextStage} · 等级 ${nextLevel} · 分层 ${nextGroup}。` },
+          ...p.followLogs,
+        ],
+      };
+    });
+    saveChannelWorkspaceState({ ...state, partners: nextPartners });
+    return updatedCount;
+  };
+
+  if (API_MODE !== 'remote') {
+    return { updatedCount: applyLocal(), source: 'mock' };
+  }
+  try {
+    await request(ASSET_CHANNEL_ENDPOINTS.channelBatchAction, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return { updatedCount: applyLocal(), source: 'remote' };
+  } catch {
+    return { updatedCount: applyLocal(), source: 'fallback' };
+  }
+}
+
+export async function updateChannelPartner(
+  partnerId: string,
+  patch: Partial<ChannelPartnerExtRecord>
+): Promise<AdaptedChannelPartnerRecord | null> {
+  const state = loadChannelWorkspaceState();
+  let updated: ChannelPartnerExtRecord | null = null;
+  const nextPartners = state.partners.map((p) => {
+    if (p.id !== partnerId) return p;
+    const nextLevel = patch.level ? normalizeCustomChannelLevel(patch.level) : p.level;
+    const nextStage = patch.coopStage ?? p.coopStage;
+    const nextTierGroup = patch.tierGroup ?? p.tierGroup;
+    const nextIsSea =
+      patch.isPublicSea !== undefined
+        ? patch.isPublicSea
+        : nextStage === '公海渠道' || nextTierGroup === '公海渠道';
+    updated = {
+      ...p,
+      ...patch,
+      level: nextLevel,
+      tier: patch.level ? normalizeChannelTier(nextLevel) : p.tier,
+      coopStage: nextIsSea ? '公海渠道' : nextStage,
+      tierGroup: nextIsSea ? '公海渠道' : nextTierGroup,
+      isPublicSea: nextIsSea,
+      status: nextIsSea ? '已冻结' : p.isPublicSea && !nextIsSea ? '合作中' : patch.status ?? p.status,
+      owner: nextIsSea ? '公海待认领' : p.owner === '公海待认领' ? (patch.owner || '向望俊') : (patch.owner ?? p.owner),
+    };
+    return updated;
+  });
+  saveChannelWorkspaceState({ ...state, partners: nextPartners });
+  if (API_MODE === 'remote') {
+    try {
+      await request(ASSET_CHANNEL_ENDPOINTS.channelById(partnerId), {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      });
+    } catch {
+      // ignore fallback
+    }
+  }
+  return updated;
+}
+
+export async function getChannelCustomDicts(signal?: AbortSignal): Promise<ChannelCustomDictBundle> {
+  const local = () => {
+    const d = loadChannelWorkspaceState().dicts;
+    return {
+      coopStages: [...d.coopStages].sort((a, b) => a.sortOrder - b.sortOrder),
+      coopLevels: [...d.coopLevels].sort((a, b) => a.sortOrder - b.sortOrder),
+      opsTiers: [...d.opsTiers].sort((a, b) => a.sortOrder - b.sortOrder),
+    };
+  };
+  if (API_MODE !== 'remote') return local();
+  try {
+    const res = await request<ChannelCustomDictBundle>(ASSET_CHANNEL_ENDPOINTS.channelCustomDicts, {
+      method: 'GET',
+      signal,
+    });
+    if (res.data?.coopStages) return res.data;
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+  }
+  return local();
+}
+
+export async function saveChannelCustomDictItem(payload: {
+  id?: string;
+  dictionaryCode: ChannelCustomDictItem['dictionaryCode'];
+  name: string;
+  sortOrder?: number;
+}): Promise<ChannelCustomDictBundle> {
+  const state = loadChannelWorkspaceState();
+  const key =
+    payload.dictionaryCode === 'chn_coop_stage'
+      ? 'coopStages'
+      : payload.dictionaryCode === 'chn_coop_level'
+      ? 'coopLevels'
+      : 'opsTiers';
+  const trimmed = payload.name.trim();
+  const currentList = [...state.dicts[key]];
+  const idx = payload.id ? currentList.findIndex((i) => i.id === payload.id) : -1;
+  if (idx >= 0) {
+    const oldName = currentList[idx].name;
+    currentList[idx] = {
+      ...currentList[idx],
+      name: trimmed,
+      code: trimmed,
+      sortOrder: payload.sortOrder ?? currentList[idx].sortOrder,
+    };
+    const nextPartners = state.partners.map((p) => {
+      if (key === 'coopStages' && p.coopStage === oldName) return { ...p, coopStage: trimmed };
+      if (key === 'coopLevels' && p.level === oldName) return { ...p, level: trimmed };
+      if (key === 'opsTiers' && p.tierGroup === oldName) return { ...p, tierGroup: trimmed };
+      return p;
+    });
+    saveChannelWorkspaceState({
+      ...state,
+      partners: nextPartners,
+      dicts: { ...state.dicts, [key]: currentList.sort((a, b) => a.sortOrder - b.sortOrder) },
+    });
+  } else {
+    const newItem: ChannelCustomDictItem = {
+      id: `di-custom-${Date.now()}`,
+      dictionaryCode: payload.dictionaryCode,
+      code: trimmed,
+      name: trimmed,
+      sortOrder: payload.sortOrder ?? currentList.length + 1,
+      status: '有效',
+    };
+    currentList.push(newItem);
+    saveChannelWorkspaceState({
+      ...state,
+      dicts: { ...state.dicts, [key]: currentList.sort((a, b) => a.sortOrder - b.sortOrder) },
+    });
+  }
+
+  if (API_MODE === 'remote') {
+    try {
+      await request(ASSET_CHANNEL_ENDPOINTS.channelCustomDicts, {
+        method: payload.id ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      // keep local
+    }
+  }
+  return getChannelCustomDicts();
+}
+
+export async function deleteChannelCustomDictItem(
+  dictionaryCode: ChannelCustomDictItem['dictionaryCode'],
+  id: string
+): Promise<ChannelCustomDictBundle> {
+  const state = loadChannelWorkspaceState();
+  const key =
+    dictionaryCode === 'chn_coop_stage'
+      ? 'coopStages'
+      : dictionaryCode === 'chn_coop_level'
+      ? 'coopLevels'
+      : 'opsTiers';
+  const removed = state.dicts[key].find((i) => i.id === id);
+  const nextList = state.dicts[key]
+    .filter((i) => i.id !== id)
+    .map((i, idx) => ({ ...i, sortOrder: idx + 1 }));
+  const fallbackName = nextList[0]?.name || '';
+  const nextPartners = removed && fallbackName
+    ? state.partners.map((p) => {
+        if (key === 'coopStages' && p.coopStage === removed.name) return { ...p, coopStage: fallbackName };
+        if (key === 'coopLevels' && p.level === removed.name) return { ...p, level: fallbackName, tier: normalizeChannelTier(fallbackName) };
+        if (key === 'opsTiers' && p.tierGroup === removed.name) return { ...p, tierGroup: fallbackName };
+        return p;
+      })
+    : state.partners;
+  saveChannelWorkspaceState({
+    ...state,
+    partners: nextPartners,
+    dicts: { ...state.dicts, [key]: nextList },
+  });
+  if (API_MODE === 'remote') {
+    try {
+      await request(ASSET_CHANNEL_ENDPOINTS.channelCustomDictById(id), { method: 'DELETE' });
+    } catch {
+      // keep local
+    }
+  }
+  return getChannelCustomDicts();
+}
+
+/* ============================================================================
+ * 5. D04 渠道 360° 全景 9 大页签 · 客户→合同→产品三级下钻 · AI 生命周期 7×3 评估 API
+ * ========================================================================== */
+
+export interface Channel360SalesBrief {
+  periodType: 'YEAR' | 'QUARTER' | 'MONTH';
+  targetAmount: number;
+  completedAmount: number;
+  completionRate: number;
+  yoyPct: number;
+  renewalTarget: number;
+  renewalActual: number;
+  renewalRate: number;
+  gapLossAmount: number;
+  customerOpsCount: number;
+  customerOpsOppAmount: number;
+  oppWinRate: number;
+  customerInspectCount: number;
+  inspectOppAmount: number;
+  customerChurnRate: number;
+}
+
+export interface Channel360DetailResult {
+  partner: ChannelPartnerExtRecord;
+  isFollowed?: boolean;
+  salesBrief: Channel360SalesBrief;
+  tabCounts: {
+    briefings: number;
+    customers: number;
+    opportunities: number;
+    renewals: number;
+    loans: number;
+    contracts: number;
+    deliveries: number;
+    supports: number;
+  };
+  contacts: ChannelContactRecord[];
+  trainings: { id: string; date: string; topic: string; trainer: string; attendees: number; brand: string }[];
+  expenses: { id: string; code: string; date: string; category: string; amount: number; applicant: string; status: string }[];
+  source: DataSourceMode;
+}
+
+function getPartnerContractsFromState(
+  state: ReturnType<typeof loadChannelWorkspaceState>,
+  partner: ChannelPartnerExtRecord
+): ChannelCustomerContractRecord[] {
+  const explicit = state.contracts.filter((c) => c.partnerId === partner.id);
+  if (explicit.length > 0) return explicit;
+  return buildDefaultContractsForPartner(partner);
+}
+
+export async function getChannel360(
+  partnerId: string,
+  params: { periodType?: 'YEAR' | 'QUARTER' | 'MONTH'; year?: number } = {},
+  signal?: AbortSignal
+): Promise<Channel360DetailResult | null> {
+  const periodType = params.periodType ?? 'YEAR';
+  const buildLocal = (): Channel360DetailResult | null => {
+    const state = loadChannelWorkspaceState();
+    const partner = state.partners.find((p) => p.id === partnerId);
+    if (!partner) return null;
+    const scale = periodType === 'YEAR' ? 1 : periodType === 'QUARTER' ? 0.28 : 0.1;
+    const targetAmount = Math.round(partner.annualTarget * scale);
+    const completedAmount = Math.round(partner.actualAmount * scale);
+    const completionRate = targetAmount > 0 ? Number(((completedAmount / targetAmount) * 100).toFixed(1)) : 0;
+    const renewalTarget = Math.round(targetAmount * 0.38);
+    const renewalActual = Math.round(completedAmount * 0.41);
+    const renewalRate = renewalTarget > 0 ? Number(((renewalActual / renewalTarget) * 100).toFixed(1)) : 0;
+    const gapLossAmount = Math.max(0, Math.round((renewalTarget - renewalActual) * 0.45));
+
+    const contracts = getPartnerContractsFromState(state, partner);
+    const customerIds = new Set(contracts.map((c) => c.customerId));
+    (state.extraCustomerLinks[partner.id] || []).forEach((c) => customerIds.add(c.customerId));
+    const customRenewals = state.renewals[partner.id] || [];
+    const customSupports = state.supports?.[partner.id] || [];
+    const briefings = state.briefings[partner.id] || [];
+    const isFollowed = (state.followedPartnerIds || []).includes(partner.id);
+
+    const contacts = state.contacts[partner.id] || [
+      {
+        id: `ct-${partner.id}-1`,
+        name: partner.contactName,
+        title: '渠道业务总监',
+        department: '渠道事业部',
+        phone: partner.contactPhone,
+        email: `${partner.code.toLowerCase()}@partner.cn`,
+        roleTag: '高层决策',
+        isPrimary: true,
+      },
+      {
+        id: `ct-${partner.id}-2`,
+        name: '林致远',
+        title: '商务采买经理',
+        department: '供应链商务部',
+        phone: '13823019944',
+        email: `biz@${partner.code.toLowerCase()}.cn`,
+        roleTag: '商务结算',
+        isPrimary: false,
+      },
+    ];
+
+    return {
+      partner,
+      isFollowed,
+      salesBrief: {
+        periodType,
+        targetAmount,
+        completedAmount,
+        completionRate,
+        yoyPct: partner.yoyGrowthPct,
+        renewalTarget,
+        renewalActual,
+        renewalRate,
+        gapLossAmount,
+        customerOpsCount: Math.max(customerIds.size, partner.customerCount),
+        customerOpsOppAmount: Math.round(partner.oppActual * scale),
+        oppWinRate: partner.tier === '金牌总代' ? 68.5 : partner.tier === '核心银牌' ? 54.2 : 41.0,
+        customerInspectCount: Math.max(2, Math.round(partner.customerCount * 0.65 * scale)),
+        inspectOppAmount: Math.round(partner.oppActual * 0.34 * scale),
+        customerChurnRate: partner.overdueFollowDays > 20 ? 11.4 : 3.2,
+      },
+      tabCounts: {
+        briefings: Math.max(briefings.length, 1),
+        customers: customerIds.size,
+        opportunities: 3,
+        renewals: 2 + customRenewals.length,
+        loans: 3,
+        contracts: contracts.length,
+        deliveries: Math.min(4, contracts.length),
+        supports: 4 + customSupports.length,
+      },
+      contacts,
+      trainings: [
+        { id: `tr-${partner.id}-1`, date: '2026-11-12', topic: `${partner.brands[0] || '深信服'} 零信任与终端联动实战认证`, trainer: '方明', attendees: 18, brand: partner.brands[0] || '深信服' },
+        { id: `tr-${partner.id}-2`, date: '2026-08-21', topic: '大客户等保 2.0 联合打单话术与招投标策略', trainer: partner.owner, attendees: 12, brand: partner.brands[1] || partner.brands[0] || '华为' },
+      ],
+      expenses: [
+        { id: `ex-${partner.id}-1`, code: `BX-2026-${partner.code.slice(-3)}1`, date: '2026-12-08', category: '联合市场沙龙', amount: 1.8, applicant: partner.owner, status: '已打款' },
+        { id: `ex-${partner.id}-2`, code: `BX-2026-${partner.code.slice(-3)}2`, date: '2026-10-25', category: '高层互访差旅', amount: 0.65, applicant: partner.serviceSpecialistName, status: '已完成' },
+      ],
+      source: 'mock',
+    };
+  };
+
+  if (API_MODE !== 'remote') return buildLocal();
+  try {
+    const qs = buildQueryString({ periodType, year: params.year ?? 2026 });
+    const res = await request<Omit<Channel360DetailResult, 'source'>>(
+      `${ASSET_CHANNEL_ENDPOINTS.channel360(partnerId)}${qs}`,
+      { method: 'GET', signal }
+    );
+    if (res.data?.partner) return { ...res.data, source: 'remote' };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+  }
+  const fallback = buildLocal();
+  return fallback ? { ...fallback, source: 'fallback' } : null;
+}
+
+export async function listChannelRelatedCustomers(
+  partnerId: string,
+  params: { continuous3Years?: boolean; keyword?: string } = {},
+  signal?: AbortSignal
+): Promise<{ items: ChannelRelatedCustomerRecord[]; source: DataSourceMode }> {
+  const buildLocal = (): ChannelRelatedCustomerRecord[] => {
+    const state = loadChannelWorkspaceState();
+    const partner = state.partners.find((p) => p.id === partnerId);
+    if (!partner) return [];
+    const contracts = getPartnerContractsFromState(state, partner);
+
+    const byCustomer = new Map<string, ChannelCustomerContractRecord[]>();
+    contracts.forEach((c) => {
+      const arr = byCustomer.get(c.customerId) || [];
+      arr.push(c);
+      byCustomer.set(c.customerId, arr);
+    });
+
+    const extraLinks = state.extraCustomerLinks[partnerId] || [];
+    extraLinks.forEach((lk) => {
+      if (!byCustomer.has(lk.customerId)) byCustomer.set(lk.customerId, []);
+    });
+
+    const rows: ChannelRelatedCustomerRecord[] = Array.from(byCustomer.entries()).map(([customerId, list]) => {
+      const extraMeta = extraLinks.find((x) => x.customerId === customerId);
+      const customerName = list[0]?.customerName || extraMeta?.customerName || '终端客户';
+      const indMeta = CUSTOMER_INDUSTRY_MAP[customerId] || {
+        industry: extraMeta?.industry || partner.industry,
+        region: extraMeta?.region || partner.region,
+      };
+      const sales2024 = list.filter((c) => c.year === 2024).reduce((s, c) => s + c.amount, 0);
+      const sales2025 = list.filter((c) => c.year === 2025).reduce((s, c) => s + c.amount, 0);
+      const sales2026 = list.filter((c) => c.year === 2026).reduce((s, c) => s + c.amount, 0);
+      const yoyGrowthPct =
+        sales2025 > 0 ? Number((((sales2026 - sales2025) / sales2025) * 100).toFixed(1)) : sales2026 > 0 ? 100 : 0;
+      const continuous3Years = sales2024 > 0 && sales2025 > 0 && sales2026 > 0;
+      const rel = state.customerRelations[`${partnerId}::${customerId}`];
+
+      return {
+        customerId,
+        customerName,
+        industry: indMeta.industry,
+        region: indMeta.region,
+        sales2024,
+        sales2025,
+        sales2026,
+        yoyGrowthPct,
+        continuous3Years,
+        relationStrength: rel?.relationStrength || (continuous3Years ? '核心稳固' : '常规合作'),
+        opsStatus: rel?.opsStatus || (sales2026 > 0 ? '在营' : '维保续费'),
+        onsiteVisitCount: rel?.onsiteVisitCount ?? (continuous3Years ? 8 : 3),
+        contractCount: list.length,
+        remark: rel?.remark || '渠道联合交付维护中',
+      };
+    });
+
+    const kw = params.keyword?.trim().toLowerCase() || '';
+    return rows
+      .filter((r) => {
+        if (params.continuous3Years && !r.continuous3Years) return false;
+        if (kw && !`${r.customerName} ${r.industry} ${r.relationStrength}`.toLowerCase().includes(kw)) return false;
+        return true;
+      })
+      .sort((a, b) => b.sales2026 - a.sales2026);
+  };
+
+  if (API_MODE !== 'remote') return { items: buildLocal(), source: 'mock' };
+  try {
+    const qs = buildQueryString({
+      continuous3Years: params.continuous3Years ? true : undefined,
+      keyword: params.keyword?.trim(),
+    });
+    const res = await request<ChannelRelatedCustomerRecord[] | { items: ChannelRelatedCustomerRecord[] }>(
+      `${ASSET_CHANNEL_ENDPOINTS.channelRelatedCustomers(partnerId)}${qs}`,
+      { method: 'GET', signal }
+    );
+    const items = Array.isArray(res.data) ? res.data : res.data?.items ?? [];
+    return { items, source: 'remote' };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return { items: buildLocal(), source: 'fallback' };
+  }
+}
+
+export async function listChannelCustomerContracts(
+  partnerId: string,
+  customerId: string,
+  signal?: AbortSignal
+): Promise<{ items: ChannelCustomerContractRecord[]; source: DataSourceMode }> {
+  const buildLocal = () => {
+    const state = loadChannelWorkspaceState();
+    const partner = state.partners.find((p) => p.id === partnerId);
+    if (!partner) return [];
+    return getPartnerContractsFromState(state, partner)
+      .filter((c) => c.partnerId === partnerId && c.customerId === customerId)
+      .sort((a, b) => b.signDate.localeCompare(a.signDate));
+  };
+
+  if (API_MODE !== 'remote') return { items: buildLocal(), source: 'mock' };
+  try {
+    const res = await request<ChannelCustomerContractRecord[] | { items: ChannelCustomerContractRecord[] }>(
+      ASSET_CHANNEL_ENDPOINTS.channelCustomerContracts(partnerId, customerId),
+      { method: 'GET', signal }
+    );
+    const items = Array.isArray(res.data) ? res.data : res.data?.items ?? [];
+    return { items, source: 'remote' };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return { items: buildLocal(), source: 'fallback' };
+  }
+}
+
+export async function updateChannelCustomerRelation(
+  partnerId: string,
+  payload: {
+    customerId: string;
+    customerName?: string;
+    industry?: string;
+    region?: string;
+    relationStrength: ChannelRelatedCustomerRecord['relationStrength'];
+    opsStatus: ChannelRelatedCustomerRecord['opsStatus'];
+    onsiteVisitCount: number;
+    remark?: string;
+  }
+): Promise<{ ok: boolean }> {
+  const state = loadChannelWorkspaceState();
+  const nextRel = {
+    ...state.customerRelations,
+    [`${partnerId}::${payload.customerId}`]: {
+      relationStrength: payload.relationStrength,
+      opsStatus: payload.opsStatus,
+      onsiteVisitCount: Math.max(0, Math.round(payload.onsiteVisitCount)),
+      remark: payload.remark?.trim() || '',
+    },
+  };
+  const existingLinks = state.extraCustomerLinks[partnerId] || [];
+  const nextLinks =
+    payload.customerName && !existingLinks.some((x) => x.customerId === payload.customerId)
+      ? {
+          ...state.extraCustomerLinks,
+          [partnerId]: [
+            ...existingLinks,
+            {
+              customerId: payload.customerId,
+              customerName: payload.customerName,
+              industry: payload.industry || '政企行业集成',
+              region: payload.region || '华南大区',
+            },
+          ],
+        }
+      : state.extraCustomerLinks;
+  saveChannelWorkspaceState({
+    ...state,
+    customerRelations: nextRel,
+    extraCustomerLinks: nextLinks,
+  });
+  if (API_MODE === 'remote') {
+    try {
+      await request(ASSET_CHANNEL_ENDPOINTS.channelCustomerRelation(partnerId), {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      // keep local
+    }
+  }
+  return { ok: true };
+}
+
+export type ChannelTabKey =
+  | 'briefings'
+  | 'opportunities'
+  | 'renewals'
+  | 'loans'
+  | 'contracts'
+  | 'deliveries'
+  | 'supports';
+
+export async function listChannelTabRecords(
+  partnerId: string,
+  tab: ChannelTabKey,
+  signal?: AbortSignal
+): Promise<{
+  briefings?: ChannelBriefingRecord[];
+  contracts?: ChannelCustomerContractRecord[];
+  items?: ChannelTabItemRecord[];
+  source: DataSourceMode;
+}> {
+  const buildLocal = () => {
+    const state = loadChannelWorkspaceState();
+    const partner = state.partners.find((p) => p.id === partnerId);
+    if (!partner) return { items: [], source: 'mock' as const };
+    const contracts = getPartnerContractsFromState(state, partner);
+    const brand0 = partner.brands[0] || '深信服';
+    const brand1 = partner.brands[1] || brand0;
+    const cust0 = contracts[0]?.customerName || '华南智能制造集团';
+    const cust1 = contracts[1]?.customerName || '深圳数科医疗中心';
+
+    if (tab === 'briefings') {
+      const list = state.briefings[partnerId] || [
+        {
+          id: `brf-auto-${partnerId}`,
+          briefingNo: `QDHB-2026-${partner.code.slice(-3)}1`,
+          partnerId,
+          reporterName: partner.owner,
+          senderName: partner.contactName,
+          senderTitle: '渠道负责人',
+          reportTime: `${partner.lastFollowAt || getTodayStr()} 15:20`,
+          targetAmount: partner.annualTarget,
+          completedAmount: partner.actualAmount,
+          oppPipelineAmount: Math.round(partner.oppActual * 0.72),
+          renewalPipelineAmount: Math.round(partner.actualAmount * 0.35),
+          lostCustomerCount: partner.overdueFollowDays > 20 ? 2 : 0,
+          sendStatus: '已发送' as const,
+          managerReply: '',
+          repliedBy: '',
+        },
+      ];
+      return { briefings: list, source: 'mock' as const };
+    }
+    if (tab === 'contracts') {
+      return { contracts, source: 'mock' as const };
+    }
+    if (tab === 'opportunities') {
+      return {
+        items: [
+          { id: `opp-${partnerId}-1`, code: `SJ-2026-${partner.code.slice(-3)}1`, title: '零信任安全接入与边界加固二期', customerName: cust0, brand: brand0, amount: 280, stage: '方案评估', ownerName: partner.owner, presalesName: partner.presalesOwnerName, subType: '渠道报备商机', loanStatus: '已借测', date: '2026-12-28', extra: '把握度 80% · 必签' },
+          { id: `opp-${partnerId}-2`, code: `SJ-2026-${partner.code.slice(-3)}2`, title: '研发终端文档防泄密全覆盖', customerName: cust1, brand: brand1, amount: 195, stage: '商务谈判', ownerName: partner.owner, presalesName: partner.presalesOwnerName, subType: '联合跟进项目', loanStatus: '测试成功', date: '2027-01-18', extra: '把握度 75% · 可控' },
+          { id: `opp-${partnerId}-3`, code: `SJ-2026-${partner.code.slice(-3)}3`, title: '数据中心态势感知扩容项目', customerName: cust0, brand: brand0, amount: 340, stage: '项目立项', ownerName: partner.serviceSpecialistName, presalesName: partner.presalesOwnerName, subType: '线索培育转化', loanStatus: '未借测', date: '2027-02-26', extra: '把握度 60% · 参与' },
+        ],
+        source: 'mock' as const,
+      };
+    }
+    if (tab === 'renewals') {
+      const custom = state.renewals[partnerId] || [];
+      const defaults: ChannelTabItemRecord[] = [
+        { id: `ren-${partnerId}-1`, code: `YX-2026-${partner.code.slice(-3)}1`, title: '2027 年度原厂维保与安全托管续费', customerName: cust0, brand: brand0, amount: 145, stage: '机会推进', ownerName: partner.serviceSpecialistName, date: '2027-02-15', extra: '60天内到期 · 已覆盖 2 次', expiryBucket: '60d', mailSent: true },
+        { id: `ren-${partnerId}-2`, code: `YX-2026-${partner.code.slice(-3)}2`, title: '终端加密授权年度续保扩容', customerName: cust1, brand: brand1, amount: 96, stage: '机会验证', ownerName: partner.serviceSpecialistName, date: '2027-03-20', extra: '90天内到期 · 待推送清单', expiryBucket: '90d', mailSent: false },
+      ];
+      return { items: [...custom, ...defaults], source: 'mock' as const };
+    }
+    if (tab === 'loans') {
+      return {
+        items: [
+          { id: `ln-${partnerId}-1`, code: `JC-2026-${partner.code.slice(-3)}1`, title: `${brand0} 下一代防火墙样机 POC 测试`, customerName: cust0, brand: brand0, amount: 42, stage: '测试中', ownerName: partner.presalesOwnerName, date: '2026-12-05', plannedStart: '2026-12-05', plannedEnd: '2027-01-15', testResult: '测试中', overdueDays: 0, extra: '已收押金 ¥10万' },
+          { id: `ln-${partnerId}-2`, code: `JC-2026-${partner.code.slice(-3)}2`, title: `${brand1} 数据防泄漏网关借测`, customerName: cust1, brand: brand1, amount: 28, stage: '已归还', ownerName: partner.presalesOwnerName, date: '2026-10-12', plannedStart: '2026-10-12', plannedEnd: '2026-11-12', testResult: '测试成功', overdueDays: 0, extra: '已出具测试报告并转化成交' },
+          { id: `ln-${partnerId}-3`, code: `JC-2026-${partner.code.slice(-3)}3`, title: '安全感知探针一体机演示', customerName: cust0, brand: brand0, amount: 35, stage: '设备准备', ownerName: partner.presalesOwnerName, date: '2026-12-01', plannedStart: '2026-12-01', plannedEnd: '2026-12-20', testResult: '待测试', overdueDays: 8, extra: '超期 8 天未归还，待催办' },
+        ],
+        source: 'mock' as const,
+      };
+    }
+    if (tab === 'deliveries') {
+      return {
+        items: contracts.slice(0, 4).map((c, idx) => ({
+          id: `dlv-${c.id}`,
+          code: `SS-2026-${partner.code.slice(-3)}${idx + 1}`,
+          title: c.projectType,
+          customerName: c.customerName,
+          brand: c.brand,
+          amount: c.amount,
+          stage: idx === 0 ? '进行中' : '已完成',
+          ownerName: partner.owner,
+          presalesName: partner.presalesOwnerName,
+          contactName: partner.contactName,
+          productLine: c.items[0]?.productLine || c.brand,
+          date: c.signDate,
+          extra: c.serviceType,
+        })),
+        source: 'mock' as const,
+      };
+    }
+    const customSupports = state.supports?.[partnerId] || [];
+    const defaultSupports: ChannelTabItemRecord[] = [
+      { id: `sup-${partnerId}-1`, code: `GD-2026-${partner.code.slice(-3)}1`, title: '双机 HA 策略切换告警排查', customerName: cust0, brand: brand0, amount: 0, stage: '已闭环', ownerName: partner.serviceSpecialistName, date: '2026-12-19', plannedStart: '2026-12-18', plannedEnd: '2026-12-19', actualStart: '2026-12-18', actualEnd: '2026-12-19', plannedManDays: 1.5, actualManDays: 1.2, serviceMode: '远程', sourcePlatform: 'MSP平台联动', extra: '周期 2 天 · 满意度 5.0' },
+      { id: `sup-${partnerId}-2`, code: `GD-2026-${partner.code.slice(-3)}2`, title: '季度等保合规策略巡检', customerName: cust1, brand: brand1, amount: 0, stage: '处理中', ownerName: partner.serviceSpecialistName, date: '2026-12-24', plannedStart: '2026-12-24', plannedEnd: '2026-12-27', actualStart: '2026-12-24', actualEnd: '-', plannedManDays: 2.0, actualManDays: 1.0, serviceMode: '上门', sourcePlatform: 'MSP平台联动', extra: '常规巡检 · 预计 3 天' },
+      { id: `sup-${partnerId}-3`, code: `GD-2026-${partner.code.slice(-3)}3`, title: '终端加密策略新版本兼容升级', customerName: cust0, brand: brand1, amount: 0, stage: '已完成', ownerName: partner.presalesOwnerName, date: '2026-11-28', plannedStart: '2026-11-26', plannedEnd: '2026-11-28', actualStart: '2026-11-26', actualEnd: '2026-11-28', plannedManDays: 2.5, actualManDays: 2.0, serviceMode: '远程', sourcePlatform: 'MSP平台联动', extra: '周期 3 天 · 远程闭环' },
+      { id: `sup-${partnerId}-4`, code: `GD-2026-${partner.code.slice(-3)}4`, title: '重保期间 7×24 安全值守支持', customerName: cust1, brand: brand0, amount: 0, stage: '已闭环', ownerName: partner.serviceSpecialistName, date: '2026-10-16', plannedStart: '2026-10-10', plannedEnd: '2026-10-16', actualStart: '2026-10-10', actualEnd: '2026-10-16', plannedManDays: 5.0, actualManDays: 4.5, serviceMode: '驻场', sourcePlatform: 'MSP平台联动', extra: '周期 7 天 · 零事故' },
+    ];
+    return {
+      items: [...customSupports, ...defaultSupports],
+      source: 'mock' as const,
+    };
+  };
+
+  if (API_MODE !== 'remote') return buildLocal();
+  try {
+    const res = await request<{
+      briefings?: ChannelBriefingRecord[];
+      contracts?: ChannelCustomerContractRecord[];
+      items?: ChannelTabItemRecord[];
+    }>(`${ASSET_CHANNEL_ENDPOINTS.channelTabRecords(partnerId)}?tab=${encodeURIComponent(tab)}`, {
+      method: 'GET',
+      signal,
+    });
+    if (res.data) return { ...res.data, source: 'remote' };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+  }
+  return { ...buildLocal(), source: 'fallback' };
+}
+
+export async function createChannelBriefing(
+  partnerId: string,
+  payload: {
+    reporterName: string;
+    senderName: string;
+    senderTitle?: string;
+    targetAmount: number;
+    completedAmount: number;
+    oppPipelineAmount: number;
+    renewalPipelineAmount: number;
+    lostCustomerCount: number;
+    managerReply?: string;
+  }
+): Promise<ChannelBriefingRecord> {
+  const state = loadChannelWorkspaceState();
+  const partner = state.partners.find((p) => p.id === partnerId);
+  const existingList =
+    state.briefings[partnerId] && state.briefings[partnerId].length > 0
+      ? state.briefings[partnerId]
+      : partner
+      ? [
+          {
+            id: `brf-auto-${partnerId}`,
+            briefingNo: `QDHB-2026-${partner.code.slice(-3)}1`,
+            partnerId,
+            reporterName: partner.owner,
+            senderName: partner.contactName,
+            senderTitle: '渠道负责人',
+            reportTime: `${partner.lastFollowAt || getTodayStr()} 15:20`,
+            targetAmount: partner.annualTarget,
+            completedAmount: partner.actualAmount,
+            oppPipelineAmount: Math.round(partner.oppActual * 0.72),
+            renewalPipelineAmount: Math.round(partner.actualAmount * 0.35),
+            lostCustomerCount: partner.overdueFollowDays > 20 ? 2 : 0,
+            sendStatus: '已发送' as const,
+            managerReply: '',
+            repliedBy: '',
+          },
+        ]
+      : [];
+  const created: ChannelBriefingRecord = {
+    id: `brf-${Date.now()}`,
+    briefingNo: `QDHB-${getTodayStr().replace(/-/g, '').slice(0, 6)}-${String(existingList.length + 1).padStart(2, '0')}`,
+    partnerId,
+    reporterName: payload.reporterName,
+    senderName: payload.senderName,
+    senderTitle: payload.senderTitle || '业务对接人',
+    reportTime: `${getTodayStr()} ${new Date().toTimeString().slice(0, 5)}`,
+    targetAmount: Math.max(0, payload.targetAmount),
+    completedAmount: Math.max(0, payload.completedAmount),
+    oppPipelineAmount: Math.max(0, payload.oppPipelineAmount),
+    renewalPipelineAmount: Math.max(0, payload.renewalPipelineAmount),
+    lostCustomerCount: Math.max(0, payload.lostCustomerCount),
+    sendStatus: '已发送',
+    managerReply: payload.managerReply || '',
+    repliedBy: '',
+  };
+  saveChannelWorkspaceState({
+    ...state,
+    briefings: { ...state.briefings, [partnerId]: [created, ...existingList] },
+  });
+  if (API_MODE === 'remote') {
+    try {
+      await request(ASSET_CHANNEL_ENDPOINTS.channelBriefings(partnerId), {
+        method: 'POST',
+        body: JSON.stringify(created),
+      });
+    } catch {
+      // keep local
+    }
+  }
+  return created;
+}
+
+export async function replyChannelBriefing(
+  partnerId: string,
+  briefingId: string,
+  replyText: string,
+  replierName: string
+): Promise<ChannelBriefingRecord | null> {
+  const state = loadChannelWorkspaceState();
+  const partner = state.partners.find((p) => p.id === partnerId);
+  const baseList =
+    state.briefings[partnerId] && state.briefings[partnerId].length > 0
+      ? state.briefings[partnerId]
+      : partner
+      ? [
+          {
+            id: `brf-auto-${partnerId}`,
+            briefingNo: `QDHB-2026-${partner.code.slice(-3)}1`,
+            partnerId,
+            reporterName: partner.owner,
+            senderName: partner.contactName,
+            senderTitle: '渠道负责人',
+            reportTime: `${partner.lastFollowAt || getTodayStr()} 15:20`,
+            targetAmount: partner.annualTarget,
+            completedAmount: partner.actualAmount,
+            oppPipelineAmount: Math.round(partner.oppActual * 0.72),
+            renewalPipelineAmount: Math.round(partner.actualAmount * 0.35),
+            lostCustomerCount: partner.overdueFollowDays > 20 ? 2 : 0,
+            sendStatus: '已发送' as const,
+            managerReply: '',
+            repliedBy: '',
+          },
+        ]
+      : [];
+  let updated: ChannelBriefingRecord | null = null;
+  const nextList = baseList.map((b) => {
+    if (b.id !== briefingId) return b;
+    updated = {
+      ...b,
+      managerReply: replyText.trim(),
+      repliedBy: replierName,
+      sendStatus: '已批复',
+    };
+    return updated;
+  });
+  saveChannelWorkspaceState({
+    ...state,
+    briefings: { ...state.briefings, [partnerId]: nextList },
+  });
+  return updated;
+}
+
+export async function toggleChannelFollow(partnerId: string): Promise<boolean> {
+  const state = loadChannelWorkspaceState();
+  const current = new Set(state.followedPartnerIds || []);
+  let nextFollowed = false;
+  if (current.has(partnerId)) {
+    current.delete(partnerId);
+    nextFollowed = false;
+  } else {
+    current.add(partnerId);
+    nextFollowed = true;
+  }
+  saveChannelWorkspaceState({ ...state, followedPartnerIds: Array.from(current) });
+  return nextFollowed;
+}
+
+export async function addChannelContact(
+  partnerId: string,
+  payload: Omit<ChannelContactRecord, 'id'>
+): Promise<ChannelContactRecord> {
+  const state = loadChannelWorkspaceState();
+  const partner = state.partners.find((p) => p.id === partnerId);
+  const existing = state.contacts[partnerId] || (partner
+    ? [
+        {
+          id: `ct-${partner.id}-1`,
+          name: partner.contactName,
+          title: '渠道业务总监',
+          department: '渠道事业部',
+          phone: partner.contactPhone,
+          email: `${partner.code.toLowerCase()}@partner.cn`,
+          roleTag: '高层决策' as const,
+          isPrimary: true,
+        },
+      ]
+    : []);
+  const created: ChannelContactRecord = { ...payload, id: `ct-${Date.now()}` };
+  const nextContacts = payload.isPrimary
+    ? [created, ...existing.map((c) => ({ ...c, isPrimary: false }))]
+    : [created, ...existing];
+  saveChannelWorkspaceState({
+    ...state,
+    contacts: { ...state.contacts, [partnerId]: nextContacts },
+  });
+  return created;
+}
+
+export async function dispatchChannelSupportTicket(
+  partnerId: string,
+  payload: {
+    title: string;
+    customerName: string;
+    brand: string;
+    serviceMode: '远程' | '上门' | '驻场';
+    plannedManDays: number;
+    ownerName: string;
+    operatorName: string;
+  }
+): Promise<ChannelTabItemRecord> {
+  const state = loadChannelWorkspaceState();
+  const today = getTodayStr();
+  const existing = state.supports?.[partnerId] || [];
+  const created: ChannelTabItemRecord = {
+    id: `sup-new-${Date.now()}`,
+    code: `GD-${today.replace(/-/g, '').slice(0, 6)}-${String(existing.length + 5).padStart(2, '0')}`,
+    title: payload.title.trim() || '渠道技术支持协同工单',
+    customerName: payload.customerName.trim() || '重点终端客户',
+    brand: payload.brand || '深信服',
+    amount: 0,
+    stage: '处理中',
+    ownerName: payload.ownerName || '吴思琪',
+    date: today,
+    plannedStart: today,
+    plannedEnd: today,
+    actualStart: today,
+    actualEnd: '-',
+    plannedManDays: Math.max(0.5, Number(payload.plannedManDays) || 1),
+    actualManDays: 0,
+    serviceMode: payload.serviceMode,
+    sourcePlatform: 'MSP平台联动',
+    extra: `${payload.serviceMode}支持 · 计划 ${payload.plannedManDays} 人天`,
+  };
+  const nextPartners = state.partners.map((p) =>
+    p.id === partnerId
+      ? {
+          ...p,
+          lastFollowAt: today,
+          overdueFollowDays: 0,
+          followLogs: [
+            {
+              id: `fl-sup-${Date.now()}`,
+              date: today,
+              operator: payload.operatorName,
+              content: `已派发渠道技术支持工单「${created.title}」（${payload.brand} · ${payload.serviceMode} · 计划 ${created.plannedManDays} 人天），指派 ${created.ownerName} 处理。`,
+            },
+            ...p.followLogs,
+          ],
+        }
+      : p
+  );
+  saveChannelWorkspaceState({
+    ...state,
+    partners: nextPartners,
+    supports: { ...(state.supports || {}), [partnerId]: [created, ...existing] },
+  });
+  return created;
+}
+
+export async function pushChannelRenewalMail(
+  partnerId: string,
+  itemId: string,
+  operatorName = '当前用户'
+): Promise<void> {
+  const state = loadChannelWorkspaceState();
+  const today = getTodayStr();
+  const partner = state.partners.find((p) => p.id === partnerId);
+  if (!partner) return;
+  const custom = state.renewals[partnerId] || [];
+  const nextCustom = custom.map((r) =>
+    r.id === itemId ? { ...r, mailSent: true, extra: `${r.extra ? `${r.extra} · ` : ''}已邮件推送` } : r
+  );
+  const nextPartners = state.partners.map((p) =>
+    p.id === partnerId
+      ? {
+          ...p,
+          lastFollowAt: today,
+          overdueFollowDays: 0,
+          followLogs: [
+            {
+              id: `fl-mail-${Date.now()}`,
+              date: today,
+              operator: operatorName,
+              content: `已向渠道接口人发送维保到期续费清单提醒邮件。`,
+            },
+            ...p.followLogs,
+          ],
+        }
+      : p
+  );
+  saveChannelWorkspaceState({
+    ...state,
+    partners: nextPartners,
+    renewals: { ...state.renewals, [partnerId]: nextCustom },
+  });
+}
+
+export async function autoLinkChannelCustomers(partnerId: string): Promise<number> {
+  const state = loadChannelWorkspaceState();
+  const partner = state.partners.find((p) => p.id === partnerId);
+  if (!partner) return 0;
+  const contracts = getPartnerContractsFromState(state, partner);
+  const existingIds = new Set([
+    ...contracts.map((c) => c.customerId),
+    ...(state.extraCustomerLinks[partnerId] || []).map((x) => x.customerId),
+  ]);
+  const candidates = AVAILABLE_CUSTOMERS_POOL.filter((c) => !existingIds.has(c.customerId)).slice(0, 2);
+  if (candidates.length === 0) return 0;
+  const nextLinks = [...(state.extraCustomerLinks[partnerId] || []), ...candidates];
+  saveChannelWorkspaceState({
+    ...state,
+    extraCustomerLinks: { ...state.extraCustomerLinks, [partnerId]: nextLinks },
+  });
+  return candidates.length;
+}
+
+export async function convertChannelContractToRenewal(
+  partnerId: string,
+  contract: ChannelCustomerContractRecord,
+  operatorName = '当前用户'
+): Promise<ChannelTabItemRecord> {
+  const state = loadChannelWorkspaceState();
+  const partner = state.partners.find((p) => p.id === partnerId);
+  const existing = state.renewals[partnerId] || [];
+  const dup = existing.find((r) => r.extra?.includes(contract.contractNo));
+  if (dup) return dup;
+  const created: ChannelTabItemRecord = {
+    id: `ren-conv-${Date.now()}`,
+    code: `YX-${getTodayStr().slice(0, 4)}-${contract.contractNo.slice(-4)}`,
+    title: `${contract.projectType}（续费转商机）`,
+    customerName: contract.customerName,
+    brand: contract.brand,
+    amount: Math.round(contract.amount * 0.85),
+    stage: '机会推进',
+    ownerName: operatorName,
+    date: contract.serviceEnd,
+    expiryBucket: '90d',
+    mailSent: false,
+    extra: `源自合同 ${contract.contractNo}`,
+  };
+  const hasPartnerContracts = state.contracts.some((c) => c.partnerId === partnerId);
+  const baseContracts = hasPartnerContracts
+    ? state.contracts
+    : partner
+    ? [...state.contracts, ...buildDefaultContractsForPartner(partner)]
+    : state.contracts;
+  const nextContracts = baseContracts.map((c) =>
+    c.id === contract.id ? { ...c, convertedRenewal: true } : c
+  );
+  saveChannelWorkspaceState({
+    ...state,
+    contracts: nextContracts,
+    renewals: { ...state.renewals, [partnerId]: [created, ...existing] },
+  });
+  if (API_MODE === 'remote') {
+    try {
+      await request(`${ASSET_CHANNEL_ENDPOINTS.channelById(partnerId)}/contracts/${encodeURIComponent(contract.id)}/to-renewal`, {
+        method: 'POST',
+        body: JSON.stringify({ contractNo: contract.contractNo, operatorName }),
+      });
+    } catch {
+      // keep local
+    }
+  }
+  return created;
+}
+
+export async function getLifecycleMatrixRules(signal?: AbortSignal): Promise<LifecycleMatrixRule[]> {
+  const local = () => [...loadChannelWorkspaceState().matrixRules].sort((a, b) => a.sortOrder - b.sortOrder);
+  if (API_MODE !== 'remote') return local();
+  try {
+    const res = await request<LifecycleMatrixRule[]>(ASSET_CHANNEL_ENDPOINTS.channelLifecycleRules, {
+      method: 'GET',
+      signal,
+    });
+    if (Array.isArray(res.data) && res.data.length > 0) return res.data;
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+  }
+  return local();
+}
+
+export async function saveLifecycleMatrixRules(
+  rules: LifecycleMatrixRule[]
+): Promise<LifecycleMatrixRule[]> {
+  const state = loadChannelWorkspaceState();
+  const normalized = rules.map((r, idx) => ({ ...r, sortOrder: idx + 1 }));
+  saveChannelWorkspaceState({ ...state, matrixRules: normalized });
+  if (API_MODE === 'remote') {
+    try {
+      await request(ASSET_CHANNEL_ENDPOINTS.channelLifecycleRules, {
+        method: 'PUT',
+        body: JSON.stringify({ rules: normalized }),
+      });
+    } catch {
+      // keep local
+    }
+  }
+  return normalized;
+}
+
+export async function evaluateChannelAiLifecycle(
+  partnerId: string,
+  operatorName = '系统智能诊断',
+  forceRegenerate = false
+): Promise<ChannelAiLifecycleReport | null> {
+  const state = loadChannelWorkspaceState();
+  const partner = state.partners.find((p) => p.id === partnerId);
+  if (!partner) return null;
+
+  if (!forceRegenerate && state.aiReports[partnerId] && API_MODE !== 'remote') {
+    return state.aiReports[partnerId];
+  }
+
+  if (API_MODE === 'remote') {
+    try {
+      const res = await request<ChannelAiLifecycleReport>(
+        ASSET_CHANNEL_ENDPOINTS.channelAiLifecycle(partnerId),
+        { method: 'POST', body: JSON.stringify({ forceRegenerate }) }
+      );
+      if (res.data?.lifecycleStage) return res.data;
+    } catch {
+      // fallback deterministic engine
+    }
+  }
+
+  const contracts = getPartnerContractsFromState(state, partner);
+  const report = computeAiLifecycleReport(partner, state.matrixRules, contracts, operatorName);
+  saveChannelWorkspaceState({
+    ...state,
+    aiReports: { ...state.aiReports, [partnerId]: report },
+  });
+  return report;
+}
+
 export const assetChannelApi = {
   listCustomerGroupedAssets,
   lookupAssetBySn,
   upsertCustomerAsset,
   listChannels,
   createChannel,
+  updateChannelPartner,
   addChannelFollowUp,
   handoverChannels,
   getChannelAnalytics,
+  getChannelTreeFacets,
+  getChannelOperationsBoard,
+  saveChannelTarget,
+  batchChannelAction,
+  getChannelCustomDicts,
+  saveChannelCustomDictItem,
+  deleteChannelCustomDictItem,
+  getChannel360,
+  listChannelRelatedCustomers,
+  listChannelCustomerContracts,
+  listChannelTabRecords,
+  createChannelBriefing,
+  replyChannelBriefing,
+  toggleChannelFollow,
+  addChannelContact,
+  dispatchChannelSupportTicket,
+  pushChannelRenewalMail,
+  autoLinkChannelCustomers,
+  updateChannelCustomerRelation,
+  convertChannelContractToRenewal,
+  evaluateChannelAiLifecycle,
+  getLifecycleMatrixRules,
+  saveLifecycleMatrixRules,
   listSuppliers,
   upsertSupplier,
   listProducts,

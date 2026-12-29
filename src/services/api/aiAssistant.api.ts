@@ -1300,7 +1300,9 @@ export async function searchAiRag(
   }
 }
 
-let mockUsageState: AiUsageSummary = {
+const MOCK_USAGE_STORAGE_KEY = 'zhonganoa_n02_ai_usage_v1';
+
+const DEFAULT_MOCK_USAGE: AiUsageSummary = {
   todayTokensUsed: 386400,
   dailyTokenLimit: 5000000,
   usagePct: 8,
@@ -1309,6 +1311,21 @@ let mockUsageState: AiUsageSummary = {
   adoptionRatePct: 74,
   mcpEndpointPath: '/api/v1/ai/mcp',
 };
+
+let mockUsageState: AiUsageSummary = (() => {
+  try {
+    const raw = localStorage.getItem(MOCK_USAGE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AiUsageSummary>;
+      if (parsed && typeof parsed.todayTokensUsed === 'number') {
+        return { ...DEFAULT_MOCK_USAGE, ...parsed };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { ...DEFAULT_MOCK_USAGE };
+})();
 
 function recalcMockUsage(): AiUsageSummary {
   const usagePct =
@@ -1326,6 +1343,11 @@ function recalcMockUsage(): AiUsageSummary {
         )
       : 0;
   mockUsageState = { ...mockUsageState, usagePct, adoptionRatePct };
+  try {
+    localStorage.setItem(MOCK_USAGE_STORAGE_KEY, JSON.stringify(mockUsageState));
+  } catch {
+    // ignore storage errors
+  }
   return { ...mockUsageState };
 }
 

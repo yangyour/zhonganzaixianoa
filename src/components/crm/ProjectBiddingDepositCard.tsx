@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -17,6 +18,12 @@ import {
 } from 'lucide-react';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import {
+  DEFAULT_VENDOR_BRANDS,
+  MoneyInput,
+  SegmentedSwitch,
+  VendorSelect,
+} from '@/components/ui/OverlayFormKit';
 import { TenderRfpAiAnalyzerModal } from '@/components/crm/TenderRfpAiAnalyzerModal';
 import {
   createBidDeposit,
@@ -445,33 +452,33 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
                       原厂授权函追踪
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <input
-                        value={newAuthBrand}
-                        onChange={(e) => setNewAuthBrand(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleAddAuthLetter();
-                          }
-                        }}
-                        placeholder="原厂品牌"
-                        className="oa-input h-7 w-24 px-2 text-[11px]"
-                      />
-                      <select
+                      <div className="w-[116px]">
+                        <VendorSelect
+                          ariaLabel="授权函原厂品牌"
+                          size="small"
+                          value={newAuthBrand}
+                          brands={DEFAULT_VENDOR_BRANDS}
+                          onChange={setNewAuthBrand}
+                        />
+                      </div>
+                      <Select
+                        aria-label="授权函类型"
+                        size="small"
+                        popupMatchSelectWidth={false}
                         value={newAuthType}
-                        onChange={(e) =>
-                          setNewAuthType(e.target.value as VendorAuthLetterItem['authType'])
-                        }
-                        className="oa-input h-7 w-auto py-0 text-[11px]"
-                      >
-                        <option value="唯一授权函">唯一授权函</option>
-                        <option value="原厂服务承诺函">原厂服务承诺函</option>
-                        <option value="原厂参数确认函">原厂参数确认函</option>
-                      </select>
+                        onChange={(val) => setNewAuthType(val as VendorAuthLetterItem['authType'])}
+                        className="oa-antd-select-xs w-[134px]"
+                        styles={{ popup: { root: { minWidth: 156 } } }}
+                        options={[
+                          { value: '唯一授权函', label: '唯一授权函' },
+                          { value: '原厂服务承诺函', label: '原厂服务承诺函' },
+                          { value: '原厂参数确认函', label: '原厂参数确认函' },
+                        ]}
+                      />
                       <button
                         type="button"
                         onClick={handleAddAuthLetter}
-                        className="oa-btn-ghost h-7 px-2 text-[11px] active:scale-[0.98]"
+                        className="oa-btn-subtle h-[30px] px-2.5 text-[11px] active:scale-[0.98]"
                       >
                         <Plus className="h-3 w-3" />
                         添加
@@ -545,27 +552,29 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
                         transition={{ duration: 0.18, ease: EASE_OUT }}
                         className="overflow-hidden"
                       >
-                        <div className="space-y-2 border-y border-[#EDF2F7] bg-[#F7F9FC] p-3">
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
-                            <label className="block">
-                              <span className="mb-1 block text-[10.5px] text-slate-500">缴纳方式</span>
-                              <select
+                        <div className="space-y-2.5 border-y border-[#EDF2F7] bg-[#F7F9FC] p-3.5">
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-12">
+                            <div className="sm:col-span-2 lg:col-span-4">
+                              <span className="mb-1 block text-[10.5px] font-medium text-slate-500">缴纳方式</span>
+                              <SegmentedSwitch
+                                ariaLabel="缴纳方式"
+                                size="sm"
                                 value={depositDraft.depositType}
-                                onChange={(e) =>
+                                onChange={(val) =>
                                   setDepositDraft((p) => ({
                                     ...p,
-                                    depositType: e.target.value as BidDepositType,
+                                    depositType: val as BidDepositType,
                                   }))
                                 }
-                                className="oa-input h-8 py-0 text-xs"
-                              >
-                                <option value="现金保证金">现金保证金</option>
-                                <option value="银行保函">银行保函</option>
-                                <option value="保险保函">保险保函</option>
-                              </select>
-                            </label>
-                            <label className="block sm:col-span-1 lg:col-span-2">
-                              <span className="mb-1 block text-[10.5px] text-slate-500">收款机构 *</span>
+                                options={[
+                                  { value: '现金保证金', label: '现金保证金' },
+                                  { value: '银行保函', label: '银行保函' },
+                                  { value: '保险保函', label: '保险保函' },
+                                ]}
+                              />
+                            </div>
+                            <label className="block lg:col-span-3">
+                              <span className="mb-1 block text-[10.5px] font-medium text-slate-500">收款机构 *</span>
                               <input
                                 value={depositDraft.payeeAgency}
                                 onChange={(e) => {
@@ -573,25 +582,24 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
                                   if (depositError) setDepositError('');
                                 }}
                                 placeholder="收款代理机构"
-                                className="oa-input h-8 text-xs"
+                                className="oa-input h-8 py-0 text-xs"
                               />
                             </label>
-                            <label className="block">
-                              <span className="mb-1 block text-[10.5px] text-slate-500">金额 (元) *</span>
-                              <input
-                                type="number"
-                                min={0}
+                            <div className="lg:col-span-2">
+                              <span className="mb-1 block text-[10.5px] font-medium text-slate-500">金额 *</span>
+                              <MoneyInput
+                                ariaLabel="保证金金额"
+                                className="!h-8"
                                 value={depositDraft.amount}
-                                onChange={(e) => {
-                                  setDepositDraft((p) => ({ ...p, amount: e.target.value }));
+                                onChange={(raw) => {
+                                  setDepositDraft((p) => ({ ...p, amount: raw }));
                                   if (depositError) setDepositError('');
                                 }}
-                                placeholder="金额"
-                                className="oa-input h-8 text-xs tabular-nums"
+                                placeholder="0.00"
                               />
-                            </label>
-                            <label className="block">
-                              <span className="mb-1 block text-[10.5px] text-slate-500">应退日期</span>
+                            </div>
+                            <label className="block lg:col-span-2">
+                              <span className="mb-1 block text-[10.5px] font-medium text-slate-500">应退日期</span>
                               <input
                                 type="date"
                                 value={depositDraft.expectedRefundDate}
@@ -601,17 +609,17 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
                                     expectedRefundDate: e.target.value,
                                   }))
                                 }
-                                className="oa-input h-8 text-xs tabular-nums"
+                                className="oa-input h-8 py-0 text-xs tabular-nums"
                               />
                             </label>
-                            <div className="flex items-end">
+                            <div className="flex items-end lg:col-span-1">
                               <button
                                 type="button"
                                 disabled={submittingDeposit}
                                 onClick={() => void handleCreateDeposit()}
-                                className="oa-btn-brand h-8 w-full justify-center text-xs active:scale-[0.98]"
+                                className="oa-btn-brand h-8 w-full justify-center px-2 text-xs active:scale-[0.98]"
                               >
-                                {submittingDeposit ? '提交中...' : '确认登记'}
+                                {submittingDeposit ? '提交' : '登记'}
                               </button>
                             </div>
                           </div>

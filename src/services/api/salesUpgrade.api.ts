@@ -1,5 +1,8 @@
 import { API_MODE, downloadBlob, request } from '@/services/http';
-import { INITIAL_PROJECTS } from '@/mock/businessData';
+import { INITIAL_CUSTOMERS, INITIAL_PROJECTS } from '@/mock/businessData';
+import { INITIAL_LEADS } from '@/mock/hubSeedData';
+import { getCustomerCreditCode } from '@/services/api/customer.api';
+import { dailyReportApi } from '@/services/api/dailyReport.api';
 import { getTodayStr } from '@/utils/date';
 import type { EquipmentLineItem, ProjectRecord } from '@/types/oa';
 
@@ -1161,7 +1164,7 @@ export async function getWeeklyPipelineDelta(
     ...extra,
   });
 
-  const stageOrder = ['需求挖掘', '需求确认', '方案验证', '招投标', '商务谈判', '项目中标', '合同签约'];
+  const stageOrder = ['需求挖掘', '项目立项', '方案评估', '采购准备', '采购执行', '项目中标', '合同签约'];
 
   const newProjects = active.slice(0, 3).map((p) => toItem(p));
   const stageAdvanced = active.slice(1, 5).map((p) => {
@@ -1449,6 +1452,37 @@ export async function ingestWinCase(
 
 export async function checkLeadCollision(companyName: string, creditCode: string, signal: AbortSignal) {
   type Match = { id: string; type: string; companyName: string; ownerName: string; matchBy: string };
+  if (API_MODE !== 'remote') {
+    const q = companyName.trim().toLowerCase();
+    const normCredit = creditCode.trim().toUpperCase();
+    if (!q && normCredit.length < 6) return [] as Match[];
+    const matches: Match[] = [];
+    for (const c of INITIAL_CUSTOMERS) {
+      const nameHit = Boolean(q && (c.name.toLowerCase().includes(q) || (c.shortName || '').toLowerCase().includes(q)));
+      const creditHit = Boolean(normCredit && getCustomerCreditCode(c).toUpperCase() === normCredit);
+      if (nameHit || creditHit) {
+        matches.push({
+          id: c.id,
+          type: 'customer',
+          companyName: c.name,
+          ownerName: c.salesOwner || '未分配',
+          matchBy: creditHit ? 'creditCode' : 'companyName',
+        });
+      }
+    }
+    for (const ld of INITIAL_LEADS) {
+      if (q && ld.customer.toLowerCase().includes(q)) {
+        matches.push({
+          id: ld.id,
+          type: 'lead',
+          companyName: ld.customer,
+          ownerName: ld.owner || '未分配',
+          matchBy: 'companyName',
+        });
+      }
+    }
+    return matches.slice(0, 6);
+  }
   const res = await request<{ hasCollision: boolean; matches: Match[] }>('/sales/leads/collision-check', {
     method: 'POST', body: JSON.stringify({ companyName, creditCode }), signal,
   });
@@ -1526,7 +1560,77 @@ export interface SaveRfpReviewPayload {
   confirm?: boolean;
 }
 
+const MOCK_RFP_STORAGE_KEY = 'zhonganoa_n03_rfp_reviews_v1';
 const mockRfpReviewsStore = new Map<string, RfpReviewRecord>();
+let mockRfpSeeded = false;
+
+function readMockRfpMap(): Record<string, RfpReviewRecord> {
+  try {
+    const raw = localStorage.getItem(MOCK_RFP_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed as Record<string, RfpReviewRecord>;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {};
+}
+
+function writeMockRfpRecord(projectId: string, record: RfpReviewRecord): void {
+  mockRfpReviewsStore.set(projectId, record);
+  try {
+    const map = readMockRfpMap();
+    map[projectId] = record;
+    localStorage.setItem(MOCK_RFP_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function ensureMockRfpSeeded(): void {
+  if (mockRfpSeeded) return;
+  mockRfpSeeded = true;
+  const saved = readMockRfpMap();
+  Object.entries(saved).forEach(([pid, rec]) => {
+    if (rec && rec.id) mockRfpReviewsStore.set(pid, rec);
+  });
+  const seedConfigs: Array<{ projectId: string; fileName: string; rawText: string; fallbackBrand: string; confirmed?: boolean }> = [
+    {
+      projectId: 'prj-02',
+      fileName: '迈瑞医疗全球研发网零信任接入二期_招标文件技术卷.docx',
+      rawText: '须提供深信服零信任网关原厂唯一授权函，要求项目经理持有 PMP 与 CISP 认证，满足双机热备及网端联动隔离规范。',
+      fallbackBrand: '深信服',
+      confirmed: true,
+    },
+    {
+      projectId: 'prj-03',
+      fileName: '比亚迪精密制造研发防泄密终端加密项目_招标规范书.pdf',
+      rawText: '须满足 AutoCAD/UG 透明加密及离线外发审批，提供 IP-guard 原厂唯一授权函，拟派核心实施工程师须具备 CCIE 或同级专家认证。',
+      fallbackBrand: 'IP-guard',
+    },
+    {
+      projectId: 'prj-04',
+      fileName: '思乐数据海南福彩核心网安全加固与MSP托管_采购技术需求.docx',
+      rawText: '边界防火墙吞吐 ≥ 20Gbps，支持深信服 AF/EDR 联动及 7×24 现场巡检，提供原厂唯一授权函。',
+      fallbackBrand: '深信服',
+    },
+  ];
+  for (const cfg of seedConfigs) {
+    if (!mockRfpReviewsStore.has(cfg.projectId)) {
+      const built = buildMockRfpReview(cfg.projectId, {
+        fileName: cfg.fileName,
+        rawText: cfg.rawText,
+        fallbackBrand: cfg.fallbackBrand,
+      });
+      if (cfg.confirmed) {
+        built.confirmedBy = '李嘉豪';
+        built.confirmedAt = '2026-12-22 16:30';
+      }
+      mockRfpReviewsStore.set(cfg.projectId, built);
+    }
+  }
+}
 
 function escapeHtml(raw: string): string {
   return raw
@@ -1835,8 +1939,9 @@ export async function analyzeProjectRfp(
   if (!payload.file && !(payload.rawText || '').trim()) {
     throw new Error('请上传招标文件或粘贴技术要求正文');
   }
+  ensureMockRfpSeeded();
   const created = buildMockRfpReview(projectId, payload);
-  mockRfpReviewsStore.set(projectId, created);
+  writeMockRfpRecord(projectId, created);
   return normalizeRfpReview(created);
 }
 
@@ -1855,6 +1960,7 @@ export async function getLatestRfpReview(
       return null;
     }
   }
+  ensureMockRfpSeeded();
   const existing = mockRfpReviewsStore.get(projectId);
   if (!existing) return null;
   return normalizeRfpReview({
@@ -1884,6 +1990,7 @@ export async function saveRfpReview(
     return normalizeRfpReview(res.data);
   }
 
+  ensureMockRfpSeeded();
   const existing = mockRfpReviewsStore.get(projectId);
   if (!existing || existing.id !== reviewId) {
     throw new Error('未找到对应的拆标记录，请重新拆标');
@@ -1935,7 +2042,7 @@ export async function saveRfpReview(
     confirmedBy: payload.confirm ? '当前用户' : existing.confirmedBy,
     confirmedAt: payload.confirm ? nowStr : existing.confirmedAt,
   };
-  mockRfpReviewsStore.set(projectId, updated);
+  writeMockRfpRecord(projectId, updated);
   return normalizeRfpReview(updated);
 }
 
@@ -2018,7 +2125,26 @@ export interface SubmitProjectCoachReviewResult {
   reviewedAt: string;
 }
 
-const mockCoachDismissalsStore = new Set<string>();
+const MOCK_COACH_DISMISSALS_KEY = 'zhonganoa_n07_coach_dismissals_v1';
+const mockCoachDismissalsStore = new Set<string>(
+  (() => {
+    try {
+      const raw = localStorage.getItem(MOCK_COACH_DISMISSALS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? (parsed as string[]) : [];
+    } catch {
+      return [];
+    }
+  })()
+);
+
+function persistCoachDismissals(): void {
+  try {
+    localStorage.setItem(MOCK_COACH_DISMISSALS_KEY, JSON.stringify(Array.from(mockCoachDismissalsStore)));
+  } catch {
+    // ignore
+  }
+}
 
 function buildMockTruthAuditForProject(project: ProjectRecord): DealTruthAuditItem {
   const seed = hashSeed(`${project.id}|${project.code}|${project.brand}`);
@@ -2064,7 +2190,7 @@ function buildMockTruthAuditForProject(project: ProjectRecord): DealTruthAuditIt
   }
 
   if (
-    ['招投标', '方案验证'].includes(project.stage) &&
+    ['招投标', '方案验证', '方案评估', '采购准备', '采购执行'].includes(project.stage) &&
     seed % 3 === 1 &&
     !isDismissed('MISSING_AUTH')
   ) {
@@ -2190,10 +2316,24 @@ export async function submitProjectCoachReview(
 
   if (payload.dismissSignalCode) {
     mockCoachDismissalsStore.add(`${projectId}::${payload.dismissSignalCode}`);
+    persistCoachDismissals();
+  }
+  let createdPlanId: string | undefined;
+  if (payload.actionTitle?.trim()) {
+    const matchedProj = INITIAL_PROJECTS.find((p) => p.id === projectId);
+    const targetMonth = (payload.dueDate || getTodayStr()).slice(0, 7);
+    const created = await dailyReportApi.createWorkPlan({
+      title: `[赢单整改] ${payload.actionTitle.trim()}`,
+      owner: matchedProj?.salesOwner || '王海洋',
+      dept: '销售一部（政企与制造）',
+      progress: 10,
+      targetMonth,
+    });
+    createdPlanId = created.data.id;
   }
   return {
     projectId,
-    planId: payload.actionTitle ? `plan-${Date.now()}` : undefined,
+    planId: createdPlanId,
     dismissedSignalCode: payload.dismissSignalCode,
     reviewedAt: `${getTodayStr()} ${new Date().toTimeString().slice(0, 5)}`,
   };

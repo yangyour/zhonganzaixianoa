@@ -1,3 +1,5 @@
+import { INITIAL_CUSTOMER_ASSETS, INITIAL_MSP_TICKETS } from '@/mock/enhancedSeedData';
+import { INITIAL_HUB_DATA } from '@/mock/hubSeedData';
 import { API_MODE, request } from '@/services/http';
 
 /* ============================================================================
@@ -150,24 +152,6 @@ function buildSpaceUrl(token: string): string {
   return `${origin}/client-space/${encodeURIComponent(token)}`;
 }
 
-function readMockGrants(): StoredMockGrant[] {
-  try {
-    const raw = localStorage.getItem(MOCK_GRANTS_KEY);
-    const parsed = raw ? (JSON.parse(raw) as StoredMockGrant[]) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeMockGrants(list: StoredMockGrant[]): void {
-  try {
-    localStorage.setItem(MOCK_GRANTS_KEY, JSON.stringify(list));
-  } catch {
-    // ignore storage errors
-  }
-}
-
 const DEMO_KA_GRANT: StoredMockGrant = {
   grantId: 'grant-demo-ka',
   customerId: 'cust-demo-ka',
@@ -181,6 +165,74 @@ const DEMO_KA_GRANT: StoredMockGrant = {
   revoked: false,
   createdAt: '2026-12-01T09:00:00.000Z',
 };
+
+const DEFAULT_MOCK_GRANTS: StoredMockGrant[] = [
+  {
+    grantId: 'grant-hqzz-01',
+    customerId: 'cus-01',
+    customerName: '深圳华强智造集团有限公司',
+    token: 'hqzz-ka-2026',
+    url: buildSpaceUrl('hqzz-ka-2026'),
+    accessPin: '618290',
+    contactPhoneTail: '9012',
+    contactName: '梁振东',
+    expiresAt: addDaysIso(90),
+    revoked: false,
+    lastAccessedAt: '2026-12-26T14:20:00.000Z',
+    createdAt: '2026-12-10T09:30:00.000Z',
+  },
+  {
+    grantId: 'grant-mindray-01',
+    customerId: 'cus-02',
+    customerName: '深圳迈瑞生物医疗电子股份有限公司',
+    token: 'mindray-ka-2026',
+    url: buildSpaceUrl('mindray-ka-2026'),
+    accessPin: '739514',
+    contactPhoneTail: '4412',
+    contactName: '许明哲',
+    expiresAt: addDaysIso(90),
+    revoked: false,
+    lastAccessedAt: '2026-12-25T16:45:00.000Z',
+    createdAt: '2026-12-08T11:00:00.000Z',
+  },
+  {
+    grantId: 'grant-sile-01',
+    customerId: 'cus-03',
+    customerName: '深圳市思乐数据技术有限公司',
+    token: 'sile-ka-2026',
+    url: buildSpaceUrl('sile-ka-2026'),
+    accessPin: '542816',
+    contactPhoneTail: '8899',
+    contactName: '郑家豪',
+    expiresAt: addDaysIso(90),
+    revoked: false,
+    lastAccessedAt: '2026-12-26T10:15:00.000Z',
+    createdAt: '2026-12-12T10:00:00.000Z',
+  },
+];
+
+function readMockGrants(): StoredMockGrant[] {
+  try {
+    const raw = localStorage.getItem(MOCK_GRANTS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as StoredMockGrant[];
+      if (Array.isArray(parsed)) {
+        return parsed.map((g) => ({ ...g, url: g.token ? buildSpaceUrl(g.token) : g.url }));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_MOCK_GRANTS.map((g) => ({ ...g, url: buildSpaceUrl(g.token) }));
+}
+
+function writeMockGrants(list: StoredMockGrant[]): void {
+  try {
+    localStorage.setItem(MOCK_GRANTS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function sanitizeOverview(raw: Partial<ClientSpaceOverview>): ClientSpaceOverview {
   const activeDeliveries = Array.isArray(raw.activeDeliveries)
@@ -257,7 +309,61 @@ function sanitizeOverview(raw: Partial<ClientSpaceOverview>): ClientSpaceOvervie
 }
 
 function buildMockOverview(customerName: string): ClientSpaceOverview {
-  return sanitizeOverview({
+  const matchedDeliveries: ClientSpaceDeliveryItem[] = (INITIAL_HUB_DATA.projectDelivery || [])
+    .filter((d) => d.customer === customerName)
+    .map((d) => ({
+      id: d.id,
+      projectName: d.title,
+      vendor: d.brand || '华为',
+      currentStage: d.status === '评价' ? '试运行与终验签收' : d.status === '执行' ? '现场实施与联调' : d.status,
+      progressPct: d.progress ?? 60,
+      projectManagerName: d.owner || '赵建国',
+      targetDate: d.date,
+      milestones: [
+        { label: '启动会与方案确认', completedAt: '2026-11-18', done: Boolean(d.pmpChecks?.kickoffMeeting ?? true) },
+        { label: '核心设备上架与环境就绪', completedAt: '2026-12-02', done: Boolean(d.pmpChecks?.hardwareArrived ?? true) },
+        { label: '策略基线与割接验证', completedAt: d.pmpChecks?.cutoverVerified ? '2026-12-16' : undefined, done: Boolean(d.pmpChecks?.cutoverVerified) },
+        { label: '竣工移交与终验签收', done: Boolean(d.pmpChecks?.acceptanceSigned) },
+      ],
+    }));
+
+  const matchedAssets: ClientSpaceAssetItem[] = INITIAL_CUSTOMER_ASSETS
+    .filter((a) => a.customerName === customerName)
+    .map((a) => ({
+      id: a.id,
+      name: a.productName,
+      brand: a.brand,
+      model: a.spec,
+      snCode: a.snCode,
+      location: a.contractName || '核心机房',
+      warrantyEndDate: a.serviceEnd,
+      status: a.status === '即将过保' ? '临期' : a.status === '已过保' ? '已过保' : '在保',
+    }));
+
+  const matchedTickets: ClientSpaceTicketItem[] = [
+    ...INITIAL_MSP_TICKETS.filter((t) => t.customerName === customerName).map((t) => ({
+      id: t.id,
+      ticketNo: t.mspTicketNo,
+      title: t.title,
+      severity: (t.severity === '高危' ? '紧急' : '常规') as ClientSpaceTicketItem['severity'],
+      status: t.status === '已闭环' ? '已完成' : '处理中',
+      engineerName: t.engineer,
+      updatedAt: t.resolvedAt || t.createdAt,
+    })),
+    ...(INITIAL_HUB_DATA.serviceManage || [])
+      .filter((t) => t.customer === customerName && t.subGroup !== '客户巡检')
+      .map((t) => ({
+        id: t.id,
+        ticketNo: t.code,
+        title: t.title,
+        severity: (/紧急|高危|中断|异常|故障/.test(`${t.title} ${t.extra || ''}`) ? '紧急' : '常规') as ClientSpaceTicketItem['severity'],
+        status: t.status === '完成' ? '已完成' : '处理中',
+        engineerName: t.owner,
+        updatedAt: `${t.date} 15:30`,
+      })),
+  ];
+
+  const fallbackOverview = sanitizeOverview({
     customerName,
     serviceManagerName: '陈建国',
     activeDeliveries: [
@@ -395,6 +501,19 @@ function buildMockOverview(customerName: string): ClientSpaceOverview {
         updatedAt: '2026-12-10 17:50',
       },
     ],
+  });
+
+  if (matchedDeliveries.length === 0 && matchedAssets.length === 0 && matchedTickets.length === 0) {
+    return fallbackOverview;
+  }
+
+  return sanitizeOverview({
+    customerName,
+    serviceManagerName: matchedDeliveries[0]?.projectManagerName || '赵建国',
+    activeDeliveries: matchedDeliveries.length > 0 ? matchedDeliveries : fallbackOverview.activeDeliveries.slice(0, 1),
+    coveredAssets: matchedAssets.length > 0 ? matchedAssets : fallbackOverview.coveredAssets,
+    entitlements: fallbackOverview.entitlements,
+    recentTickets: matchedTickets.length > 0 ? matchedTickets : fallbackOverview.recentTickets,
   });
 }
 
