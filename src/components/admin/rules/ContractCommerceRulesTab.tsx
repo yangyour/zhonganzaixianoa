@@ -131,7 +131,7 @@ export const ContractCommerceRulesTab: React.FC<{
   const [draft, setDraft] = useState<UpsertContractTemplatePayload>(createBlankTemplateDraft);
   const [submittingTpl, setSubmittingTpl] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (keepRuleDraft = false) => {
     setLoading(true);
     try {
       const [tplList, ruleData, dicts] = await Promise.all([
@@ -140,8 +140,10 @@ export const ContractCommerceRulesTab: React.FC<{
         listDictionaries({ keyword: 'com_reject_reason' }).catch(() => []),
       ]);
       setTemplates(tplList);
-      setCommerceRule(ruleData);
-      setSavedCommerceSnapshot(ruleData);
+      if (!keepRuleDraft) {
+        setCommerceRule(ruleData);
+        setSavedCommerceSnapshot(ruleData);
+      }
       const rejectDict = dicts.find((d) => d.code === 'com_reject_reason');
       if (rejectDict) setRejectReasons(rejectDict.entries);
     } catch (err) {
@@ -270,7 +272,7 @@ export const ContractCommerceRulesTab: React.FC<{
         paymentMilestones: tpl.paymentMilestones,
         clauses: tpl.clauses,
       });
-      await loadAll();
+      await loadAll(isCommerceDirty);
       pushToast(`已将「${tpl.name}」设为默认模板`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '设置默认模板失败', 'error');
@@ -318,6 +320,7 @@ export const ContractCommerceRulesTab: React.FC<{
   };
 
   const handleSaveTemplate = async () => {
+    if (submittingTpl) return;
     if (!draft.name.trim()) {
       pushToast('请填写模板名称', 'warning');
       return;
@@ -371,7 +374,7 @@ export const ContractCommerceRulesTab: React.FC<{
         await createContractTemplate(payload);
         pushToast('已新建合同模板', 'success');
       }
-      await loadAll();
+      await loadAll(isCommerceDirty);
       setDrawerOpen(false);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '保存合同模板失败', 'error');
@@ -542,7 +545,8 @@ export const ContractCommerceRulesTab: React.FC<{
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => void loadAll()}
+              disabled={loading || submittingTpl || savingCommerce}
+              onClick={() => void loadAll(isCommerceDirty)}
               className="oa-btn-ghost h-8 px-2.5 text-xs"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -679,7 +683,7 @@ export const ContractCommerceRulesTab: React.FC<{
                             okText="删除"
                             cancelText="取消"
                             okButtonProps={{ danger: true }}
-                            onConfirm={() => void handleDeleteTemplate(tpl)}
+                            onConfirm={() => handleDeleteTemplate(tpl)}
                           >
                             <button
                               type="button"
@@ -989,7 +993,7 @@ export const ContractCommerceRulesTab: React.FC<{
                     value={newWarehouse}
                     onChange={(e) => setNewWarehouse(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      if (!e.nativeEvent.isComposing && e.key === 'Enter') {
                         e.preventDefault();
                         handleAddWarehouse();
                       }
@@ -1042,7 +1046,7 @@ export const ContractCommerceRulesTab: React.FC<{
                     value={newWarrantyYear}
                     onChange={(e) => setNewWarrantyYear(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      if (!e.nativeEvent.isComposing && e.key === 'Enter') {
                         e.preventDefault();
                         handleAddWarrantyYear();
                       }
@@ -1120,7 +1124,7 @@ export const ContractCommerceRulesTab: React.FC<{
                       value={newAbnormalType}
                       onChange={(e) => setNewAbnormalType(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && newAbnormalType.trim()) {
+                        if (!e.nativeEvent.isComposing && e.key === 'Enter' && newAbnormalType.trim()) {
                           e.preventDefault();
                           const next = newAbnormalType.trim();
                           setCommerceRule((prev) => {
@@ -1183,7 +1187,7 @@ export const ContractCommerceRulesTab: React.FC<{
                     value={newRejectReason}
                     onChange={(e) => setNewRejectReason(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      if (!e.nativeEvent.isComposing && e.key === 'Enter') {
                         e.preventDefault();
                         void handleAddRejectReason();
                       }
@@ -1257,7 +1261,7 @@ export const ContractCommerceRulesTab: React.FC<{
                 <span className="text-xs font-medium text-slate-700">模板名称</span>
                 <input
                   type="text"
-                  value={draft.name}
+                  aria-label="模板名称" value={draft.name}
                   onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))}
                   placeholder="如 网络安全产品购销及技术服务合同"
                   className="h-9 w-full rounded-lg border border-[#D2DCE9] bg-white px-3 text-xs text-slate-900 outline-none focus:border-[#2356D8] focus:ring-2 focus:ring-[#2356D8]/12"
@@ -1269,7 +1273,7 @@ export const ContractCommerceRulesTab: React.FC<{
                   <span className="text-xs font-medium text-slate-700">模板编码</span>
                   <input
                     type="text"
-                    value={draft.code}
+                    aria-label="模板编码" value={draft.code}
                     onChange={(e) => setDraft((p) => ({ ...p, code: e.target.value }))}
                     placeholder="sales / service"
                     className="h-9 w-full rounded-lg border border-[#D2DCE9] bg-white px-3 font-mono text-xs text-slate-900 outline-none focus:border-[#2356D8]"
@@ -1279,7 +1283,7 @@ export const ContractCommerceRulesTab: React.FC<{
                 <label className="block space-y-1">
                   <span className="text-xs font-medium text-slate-700">模板类型</span>
                   <select
-                    value={draft.templateType}
+                    aria-label="模板类型" value={draft.templateType}
                     onChange={(e) =>
                       setDraft((p) => ({
                         ...p,
@@ -1299,7 +1303,7 @@ export const ContractCommerceRulesTab: React.FC<{
                 <span className="text-xs font-medium text-slate-700">我方签约主体</span>
                 <input
                   type="text"
-                  value={draft.companyName}
+                  aria-label="签约主体" value={draft.companyName}
                   onChange={(e) => setDraft((p) => ({ ...p, companyName: e.target.value }))}
                   placeholder="公司法定全称"
                   className="h-9 w-full rounded-lg border border-[#D2DCE9] bg-white px-3 text-xs text-slate-900 outline-none focus:border-[#2356D8]"
@@ -1310,7 +1314,7 @@ export const ContractCommerceRulesTab: React.FC<{
                 <span className="text-xs font-medium text-slate-700">统一社会信用代码 / 税号</span>
                 <input
                   type="text"
-                  value={draft.taxNo}
+                  aria-label="纳税人识别号" value={draft.taxNo}
                   onChange={(e) => setDraft((p) => ({ ...p, taxNo: e.target.value }))}
                   placeholder="18 位信用代码"
                   className="h-9 w-full rounded-lg border border-[#D2DCE9] bg-white px-3 font-mono text-xs text-slate-900 outline-none focus:border-[#2356D8]"
@@ -1321,7 +1325,7 @@ export const ContractCommerceRulesTab: React.FC<{
                 <span className="text-xs font-medium text-slate-700">开户银行</span>
                 <input
                   type="text"
-                  value={draft.bankName}
+                  aria-label="开户行" value={draft.bankName}
                   onChange={(e) => setDraft((p) => ({ ...p, bankName: e.target.value }))}
                   placeholder="如 招商银行深圳高新园支行"
                   className="h-9 w-full rounded-lg border border-[#D2DCE9] bg-white px-3 text-xs text-slate-900 outline-none focus:border-[#2356D8]"
@@ -1332,7 +1336,7 @@ export const ContractCommerceRulesTab: React.FC<{
                 <span className="text-xs font-medium text-slate-700">银行账号</span>
                 <input
                   type="text"
-                  value={draft.bankAccount}
+                  aria-label="银行账号" value={draft.bankAccount}
                   onChange={(e) => setDraft((p) => ({ ...p, bankAccount: e.target.value }))}
                   placeholder="对公结算账号"
                   className="h-9 w-full rounded-lg border border-[#D2DCE9] bg-white px-3 font-mono text-xs text-slate-900 outline-none focus:border-[#2356D8]"
@@ -1343,7 +1347,7 @@ export const ContractCommerceRulesTab: React.FC<{
                 <span className="text-xs font-medium text-slate-700">电子印章文字</span>
                 <input
                   type="text"
-                  value={draft.sealText}
+                  aria-label="印章文字" value={draft.sealText}
                   onChange={(e) => setDraft((p) => ({ ...p, sealText: e.target.value }))}
                   placeholder="如 合同专用章"
                   className="h-9 w-full rounded-lg border border-[#D2DCE9] bg-white px-3 text-xs text-slate-900 outline-none focus:border-[#2356D8]"
@@ -1354,7 +1358,7 @@ export const ContractCommerceRulesTab: React.FC<{
                 <span className="text-xs font-medium text-slate-700">印章防伪编码</span>
                 <input
                   type="text"
-                  value={draft.sealCode}
+                  aria-label="印章编码" value={draft.sealCode}
                   onChange={(e) => setDraft((p) => ({ ...p, sealCode: e.target.value }))}
                   placeholder="如 4403052026008912"
                   className="h-9 w-full rounded-lg border border-[#D2DCE9] bg-white px-3 font-mono text-xs text-slate-900 outline-none focus:border-[#2356D8]"

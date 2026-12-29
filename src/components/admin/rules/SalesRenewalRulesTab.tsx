@@ -81,7 +81,7 @@ const InlineTagRow: React.FC<InlineTagRowProps> = ({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (!e.nativeEvent.isComposing && e.key === 'Enter') {
                 e.preventDefault();
                 submit();
               }
@@ -92,7 +92,7 @@ const InlineTagRow: React.FC<InlineTagRowProps> = ({
           <button
             type="button"
             disabled={!draft.trim()}
-            onClick={submit}
+            aria-label="添加选项" onClick={submit}
             className="oa-btn-ghost h-7 px-2 text-xs active:scale-[0.98] disabled:opacity-40"
           >
             <Plus className="h-3 w-3" />
@@ -115,6 +115,7 @@ export const SalesRenewalRulesTab: React.FC<{
   const [saving, setSaving] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
 
+  const [loadFailed, setLoadFailed] = useState(false);
   const loadRules = useCallback(async () => {
     setLoading(true);
     try {
@@ -124,7 +125,9 @@ export const SalesRenewalRulesTab: React.FC<{
       );
       setRule(data);
       setSavedSnap(data);
+      setLoadFailed(false);
     } catch (err) {
+      setLoadFailed(true);
       pushToast(err instanceof Error ? err.message : '加载规则失败', 'error');
     } finally {
       setLoading(false);
@@ -176,6 +179,15 @@ export const SalesRenewalRulesTab: React.FC<{
       prev[field].length <= 1 ? prev : { ...prev, [field]: prev[field].filter((x) => x !== val) }
     );
   };
+
+  if (loadFailed && !loading) {
+    return (
+      <div role="alert" className="flex flex-col items-center gap-4 py-14 text-sm text-slate-600">
+        商机与续费规则加载失败
+        <button type="button" className="oa-btn-ghost h-8 px-3 text-xs" onClick={() => void loadRules()}>重新加载</button>
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -252,7 +264,7 @@ export const SalesRenewalRulesTab: React.FC<{
               </button>
               <button
                 type="button"
-                disabled={saving || (!isDirty && !savedFlash)}
+                disabled={saving || !isDirty}
                 onClick={() => void handleSave()}
                 className={`h-8 px-3.5 text-xs active:scale-[0.98] ${
                   savedFlash

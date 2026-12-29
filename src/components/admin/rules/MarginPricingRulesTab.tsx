@@ -123,7 +123,7 @@ const TagEditorRow: React.FC<TagEditorRowProps> = ({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (!e.nativeEvent.isComposing && e.key === 'Enter') {
                 e.preventDefault();
                 handleCommit();
               }
@@ -347,6 +347,7 @@ export const MarginPricingRulesTab: React.FC<{
   };
 
   const handleSubmitDrawer = async () => {
+    if (submitting) return;
     if (
       !Number.isFinite(formState.minMarginPct) ||
       formState.minMarginPct < 0 ||
@@ -689,7 +690,14 @@ export const MarginPricingRulesTab: React.FC<{
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => void loadAll()}
+              disabled={loading || savingLabor || savingRule}
+              onClick={() => {
+                if (isPricingDirty || isLaborDirty) {
+                  pushToast('请先保存报价参数和成本表的修改', 'warning');
+                  return;
+                }
+                void loadAll();
+              }}
               className="oa-btn-ghost h-8 px-2.5 text-xs"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -818,7 +826,7 @@ export const MarginPricingRulesTab: React.FC<{
                           okText="删除"
                           cancelText="取消"
                           okButtonProps={{ danger: true }}
-                          onConfirm={() => void handleDeleteRedline(row)}
+                          onConfirm={() => handleDeleteRedline(row)}
                         >
                           <button
                             type="button"
@@ -901,7 +909,7 @@ export const MarginPricingRulesTab: React.FC<{
                       okText="删除"
                       cancelText="取消"
                       okButtonProps={{ danger: true }}
-                      onConfirm={() => void handleDeleteRedline(row)}
+                      onConfirm={() => handleDeleteRedline(row)}
                     >
                       <button
                         type="button"
@@ -949,7 +957,7 @@ export const MarginPricingRulesTab: React.FC<{
           }
         >
         <div className="hidden overflow-x-auto md:block">
-          <table className="w-full border-collapse text-left text-xs">
+          <table aria-label="岗位成本表" className="w-full min-w-[810px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[#EDF2F7] text-[11px] font-medium text-slate-500">
                 <th className="py-2 pr-3">岗位序列</th>
@@ -1217,7 +1225,7 @@ export const MarginPricingRulesTab: React.FC<{
                 <label className="text-xs font-medium text-slate-700">产品线</label>
                 <input
                   type="text"
-                  value={formState.productLine}
+                  aria-label="产品线" value={formState.productLine}
                   onChange={(e) =>
                     setFormState((prev) => ({ ...prev, productLine: e.target.value }))
                   }
@@ -1229,7 +1237,7 @@ export const MarginPricingRulesTab: React.FC<{
                     <button
                       key={pl}
                       type="button"
-                      onClick={() => setFormState((prev) => ({ ...prev, productLine: pl }))}
+                      aria-pressed={formState.productLine === pl} onClick={() => setFormState((prev) => ({ ...prev, productLine: pl }))}
                       className={`rounded-md px-2 py-0.5 text-[11px] transition ${
                         formState.productLine === pl
                           ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
@@ -1246,7 +1254,7 @@ export const MarginPricingRulesTab: React.FC<{
                 <label className="text-xs font-medium text-slate-700">原厂品牌</label>
                 <div className="flex items-center gap-2">
                   <select
-                    value={formState.vendorBrand}
+                    aria-label="原厂品牌" value={formState.vendorBrand}
                     onChange={(e) =>
                       setFormState((prev) => ({ ...prev, vendorBrand: e.target.value }))
                     }
@@ -1274,7 +1282,7 @@ export const MarginPricingRulesTab: React.FC<{
                       min={0}
                       max={100}
                       step={0.5}
-                      value={formState.minMarginPct}
+                      aria-label="毛利红线百分比" value={formState.minMarginPct}
                       onChange={(e) =>
                         setFormState((prev) => ({
                           ...prev,
@@ -1308,7 +1316,7 @@ export const MarginPricingRulesTab: React.FC<{
                 <label className="text-xs font-medium text-slate-700">备注</label>
                 <input
                   type="text"
-                  value={formState.remark}
+                  aria-label="备注" value={formState.remark}
                   onChange={(e) => setFormState((prev) => ({ ...prev, remark: e.target.value }))}
                   placeholder="选填"
                   className="h-9 w-full rounded-lg border border-[#D2DCE9] bg-white px-3 text-xs text-slate-900 outline-none transition focus:border-[#2356D8] focus:ring-2 focus:ring-[#2356D8]/12"
