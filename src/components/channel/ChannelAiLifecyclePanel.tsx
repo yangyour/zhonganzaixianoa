@@ -215,7 +215,7 @@ export const ChannelAiLifecyclePanel: React.FC<ChannelAiLifecyclePanelProps> = (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-3">
           <div className="flex flex-wrap items-center gap-2">
             <Sparkles className="h-4 w-4 text-[#2356D8]" />
-            <span className="text-[13.5px] font-bold text-slate-900">AI 渠道生命周期评估报表</span>
+            <span className="text-[13.5px] font-bold text-slate-900">渠道生命周期评估</span>
             <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${STAGE_STYLE[report.lifecycleStage]}`}>
               {report.lifecycleStage}
             </span>

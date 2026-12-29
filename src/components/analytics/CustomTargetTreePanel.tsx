@@ -81,6 +81,7 @@ export const CustomTargetTreePanel: React.FC<CustomTargetTreePanelProps> = ({
         if (!controller.signal.aborted) {
           setTreeData(res.data);
           const root = res.data.roots?.[0];
+          if (root) setExpandedIds((prev) => prev[root.id] === undefined ? { ...prev, [root.id]: true } : prev);
           if (root && onSummaryChange) {
             onSummaryChange({
               totalTarget: root.totalTarget,

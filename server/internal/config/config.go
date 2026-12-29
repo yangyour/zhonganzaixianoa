@@ -8,7 +8,10 @@ import (
 )
 
 type Config struct {
+	LicensePublicKey   string
+	AppVersion         string
 	AppEnv             string
+	ProductLine        string
 	ListenAddr         string
 	JWTSecret          string
 	PGHost             string
@@ -65,6 +68,9 @@ func Load() *Config {
 	LoadEnvFile(".env")
 	redisDB, _ := strconv.Atoi(envOr("REDIS_DB", "6"))
 	return &Config{
+		LicensePublicKey:   os.Getenv("LICENSE_PUBLIC_KEY"),
+		AppVersion:         envOr("APP_VERSION", "未标注"),
+		ProductLine:        strings.ToLower(envOr("PRODUCT_LINE", "dmp")),
 		AppEnv:             envOr("APP_ENV", "development"),
 		ListenAddr:         envOr("APP_LISTEN_ADDR", "0.0.0.0:18050"),
 		JWTSecret:          envOr("JWT_SECRET", "zhonganoa-dev-secret-change-in-env"),

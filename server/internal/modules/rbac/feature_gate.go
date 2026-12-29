@@ -39,17 +39,17 @@ var presets = func() map[string]map[string]bool {
 	return out
 }()
 
-func closedFeature(key string) bool {
+func distributorFeature(key string) bool {
 	return key == "commerce.loan" || key == "basics.channel"
 }
 
-func (cfg *EditionConfig) enforceLimits() {
-	if cfg.EnabledFeatures == nil {
-		cfg.EnabledFeatures = map[string]bool{}
-	}
-	for key := range cfg.EnabledFeatures {
-		if closedFeature(key) {
-			cfg.EnabledFeatures[key] = false
+// Never write a request-specific feature mask into the shared edition cache.
+func (cfg *EditionConfig) forSession(ctx context.Context) {
+	if !shared.Distributor(ctx) || cfg.EditionID != "enterprise" {
+		cfg.EnabledFeatures = maps.Clone(cfg.EnabledFeatures)
+		if cfg.EnabledFeatures != nil {
+			cfg.EnabledFeatures["commerce.loan"] = false
+			cfg.EnabledFeatures["basics.channel"] = false
 		}
 	}
 }
@@ -64,7 +64,6 @@ func (m *Module) activeEdition(ctx context.Context) (EditionConfig, error) {
 	if m.deps.Redis != nil {
 		raw, err := m.deps.Redis.Get(ctx, m.deps.RedisKey("edition:active")).Bytes()
 		if err == nil && json.Unmarshal(raw, &cfg) == nil && presets[cfg.EditionID] != nil && len(cfg.EnabledFeatures) == len(presets["enterprise"]) {
-			cfg.enforceLimits()
 			return cfg, nil
 		}
 	}
@@ -72,7 +71,7 @@ func (m *Module) activeEdition(ctx context.Context) (EditionConfig, error) {
 	if err := m.deps.DB.WithContext(ctx).First(&cfg, 1).Error; err != nil {
 		return cfg, err
 	}
-	cfg.enforceLimits()
+
 	m.cacheEdition(ctx, cfg)
 	return cfg, nil
 }
@@ -86,11 +85,11 @@ func (m *Module) cacheEdition(ctx context.Context, cfg EditionConfig) {
 
 // 可选流程用 IsEnabled 判断是否跳过，独立路由用 RequireFeature 拦截。
 func (m *Module) IsEnabled(ctx context.Context, key string) bool {
-	if _, ok := presets["enterprise"][key]; !ok {
+	if _, ok := presets["enterprise"][key]; !ok || (distributorFeature(key) && !shared.Distributor(ctx)) {
 		return false
 	}
 	cfg, err := m.activeEdition(ctx)
-	return err == nil && cfg.EnabledFeatures[key]
+	return err == nil && cfg.EnabledFeatures[key] && (!distributorFeature(key) || cfg.EditionID == "enterprise")
 }
 
 func (m *Module) RequireFeature(key string) gin.HandlerFunc {
@@ -114,7 +113,10 @@ func (m *Module) changeEdition(ctx context.Context, actor *shared.AuthUser, ip, 
 		}
 		before := cfg
 		before.EnabledFeatures = maps.Clone(cfg.EnabledFeatures)
-		cfg.enforceLimits()
+
+		if cfg.EnabledFeatures == nil {
+			cfg.EnabledFeatures = map[string]bool{}
+		}
 		change(&cfg)
 		cfg.UpdatedBy = actor.ID
 		if err := tx.Save(&cfg).Error; err != nil {
@@ -126,6 +128,22 @@ func (m *Module) changeEdition(ctx context.Context, actor *shared.AuthUser, ip, 
 	})
 	if err == nil {
 		m.cacheEdition(ctx, cfg)
+		cfg.forSession(ctx)
 	}
 	return cfg, err
+}
+
+// License activation uses the same feature list as the edition editor.
+func LicensedFeatures(edition string, line string, allowed map[string]bool) map[string]bool {
+	if edition == "distributor" {
+		edition = "enterprise"
+	}
+	features := maps.Clone(presets[edition])
+	for k, v := range features {
+		if distributorFeature(k) {
+			v = line == "dmp" && edition == "enterprise"
+		}
+		features[k] = v && (allowed == nil || allowed[k])
+	}
+	return features
 }

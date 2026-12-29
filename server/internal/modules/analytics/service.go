@@ -14,6 +14,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
+	"zhonganoa-server/internal/modules/org"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -26,6 +27,12 @@ func (m module) enabled(ctx context.Context, key string) bool {
 // 同一负责人范围用于聚合、目标写入、派发和校准，避免从汇总行绕过组织权限。
 func (m module) people(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
 	q := db.Table("sys_users AS u").Select("u.id,u.name,u.dept_id,u.dept_name,u.manager_id")
+	if u.ActiveOrgMode != "" && db.Migrator().HasTable("sys_org_secondary_postings") {
+		q = db.Table("("+org.PostingRows+") AS u").Select("u.id,u.name,u.dept_id,u.dept_name,u.manager_id").Where("u.org_mode=?", u.ActiveOrgMode)
+		if u.OrgSharingPolicy["enableDualOrg"] != true {
+			q = q.Where("NOT u.is_concurrent_posting")
+		}
+	}
 	if m.deps.Perm == nil {
 		if !u.IsAdmin {
 			q = q.Where("u.id=?", u.ID)
@@ -661,7 +668,7 @@ func (m module) cached(c *gin.Context, b report, name string) (string, bool) {
 	if cache != nil && m.deps.Cfg != nil && shared.CurrentUser(c).IsAdmin {
 		version, err := cache.Get(ctx, m.deps.RedisKey("bi_cache:revision")).Result()
 		if err == nil || err == redis.Nil {
-			key = m.deps.RedisKey(fmt.Sprintf("bi_cache:%s:%s:%s:%s:%g:%t:%t:%q:%q", name, version, b.Start.Format(time.DateOnly), b.Period, b.Factor, b.Contracts, b.Targets, b.Brand, b.Dept))
+			key = m.deps.RedisKeyForTenant(shared.TenantOf(c), shared.OrgMode(c)+":"+fmt.Sprintf("bi_cache:%s:%s:%s:%s:%g:%t:%t:%q:%q", name, version, b.Start.Format(time.DateOnly), b.Period, b.Factor, b.Contracts, b.Targets, b.Brand, b.Dept))
 			if raw, err := cache.Get(ctx, key).Bytes(); err == nil && json.Valid(raw) {
 				c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
 				return key, true

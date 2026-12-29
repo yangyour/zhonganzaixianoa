@@ -9,7 +9,7 @@ import { getActiveOrgMode, setGlobalLicenseStage } from '@/utils/orgModeStore';
 export const API_MODE = (import.meta.env.VITE_API_MODE as 'mock' | 'remote') || 'mock';
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string) || '/api/v1';
 
-const TOKEN_KEY = 'zhonganoa_jwt_token';
+const TOKEN_KEY = IS_ECP ? 'zhonganoa_ecp_jwt_token' : 'zhonganoa_jwt_token';
 
 export function getAuthToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -56,6 +56,8 @@ export async function request<T>(
       signal: controller.signal,
     });
 
+    // A late response for the previous account must never sign out or populate the next account.
+    if (!skipAuth && getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
     const licenseStageHeader = response.headers.get('X-License-Stage');
     if (licenseStageHeader !== null) {
       const parsedStage = Number(licenseStageHeader);
@@ -70,8 +72,6 @@ export async function request<T>(
       }
     }
 
-    // A late response for the previous account must never sign out or populate the next account.
-    if (!skipAuth && getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
     if (response.status === 401) {
       if (skipAuth) {
         let message = '';
@@ -134,9 +134,11 @@ export async function downloadBlob(path: string, filename: string): Promise<void
   const response = await fetch(`${API_BASE_URL}${path}`, {
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      'X-Org-Mode': getActiveOrgMode(),
+      'X-Product-Line': PRODUCT_LINE,
+      'X-Org-Mode': IS_ECP ? 'reseller' : getActiveOrgMode(),
     },
   });
+  if (getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
   const licenseStageHeader = response.headers.get('X-License-Stage');
   if (licenseStageHeader !== null) {
     const parsedStage = Number(licenseStageHeader);

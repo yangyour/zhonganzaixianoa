@@ -316,6 +316,7 @@ func TestOperationPostgres(t *testing.T) {
 	exec(migration(t, "038"))
 	exec(migration(t, "039"))
 	exec(migration(t, "039"))
+	exec(migration(t, "074"))
 	cfg.RedisKeyPrefix = "zhonganoa:" + schema + ":"
 	client, err := infra.ConnectRedis(cfg)
 	if err != nil {
@@ -366,7 +367,11 @@ func TestOperationPostgres(t *testing.T) {
 	call := func(method, path, body string, want int) map[string]any {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(method, "/operations-test/operations"+path, strings.NewReader(body))
+		base := "/operations-test/operations"
+		if strings.HasPrefix(path, "/operation/") {
+			base = "/operations-test"
+		}
+		req := httptest.NewRequest(method, base+path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		r.ServeHTTP(rec, req)
 		if rec.Code != want {
@@ -399,6 +404,42 @@ func TestOperationPostgres(t *testing.T) {
 	if n, err := GenerateRenewals(ctx, deps); err != nil || n != 0 {
 		t.Fatalf("重复派生 %d %v", n, err)
 	}
+	exec("SAVEPOINT marketing_actions")
+	exec(`CREATE TABLE srv_inspections(id text,customer_id text,customer_name text,sn_code text,scheduled_date date,engineer_name text,title text,status text);
+ CREATE TABLE srv_msp_synced_tickets(id text,external_ticket_id text,customer_id text,customer_name text,synced_at timestamptz,engineer_name text,work_hours numeric,title text,status text);`)
+	exec(migration(t, "077"))
+	exec(`INSERT INTO srv_msp_synced_tickets(id,external_ticket_id,customer_id,customer_name,contract_no,actual_man_days,service_mode,title,status,synced_at)
+ VALUES('m1','M1','c','客户','HT',0.5,'远程','技术支持','已闭环',now()),('m2','M2','other','其他','HT',1,'上门','其他客户','已闭环',now())`)
+	list := call("GET", "/operation/renewals", "", 200)["items"].([]any)
+	if len(list) != 6 {
+		t.Fatal("续费营销列表未按权限返回")
+	}
+	keyID := list[0].(map[string]any)["id"].(string)
+	prefix := "/operation/renewals/" + keyID
+	if list[0].(map[string]any)["serviceCount"] != float64(1) || len(call("GET", prefix+"/detail-tabs", "", 200)["serviceRecords"].([]any)) != 1 {
+		t.Fatal("服务次数与客户范围不符")
+	}
+	for range 2 {
+		if call("POST", prefix+"/sub-step", `{"stepKey":"bomSynced","checked":true}`, 200)["coverageCount"] != float64(1) {
+			t.Fatal("清单重复计数")
+		}
+	}
+	call("POST", prefix+"/sub-step", `{"stepKey":"contractSigned","checked":true}`, 400)
+	call("POST", prefix+"/sub-step", `{"action":"mark_lost","lostType":"价格偏高","lostContactName":"李","lostRemark":"预算不足"}`, 200)
+	call("POST", prefix+"/sub-step", `{"action":"reactivate"}`, 200)
+	if len(call("GET", prefix+"/detail-tabs", "", 200)["followLogs"].([]any)) < 3 {
+		t.Fatal("缺少跟进日志")
+	}
+	exec(`CREATE TABLE sal_price_approvals(id text,approval_no text,project_id text,created_at timestamptz,owner_id text,status text,sales_total numeric);
+ CREATE TABLE sal_price_approval_items(approval_id text,quantity int,list_price numeric);
+ INSERT INTO sal_price_approvals VALUES('price1','P1','p',now(),'u','approved',90);
+ INSERT INTO sal_price_approval_items VALUES('price1',2,50);
+ UPDATE op_renewal_projects SET orig_contract_no='S' WHERE customer_id='c'`)
+	prices := call("GET", prefix+"/detail-tabs", "", 200)["priceApprovals"].([]any)
+	if len(prices) != 1 || prices[0].(map[string]any)["discountRate"] != "90.0%" {
+		t.Fatal("价格审批未关联")
+	}
+	exec("ROLLBACK TO SAVEPOINT marketing_actions")
 	exec("SAVEPOINT long_notice")
 	exec(`CREATE TABLE sys_configs(config_key text PRIMARY KEY,config_value text);
  INSERT INTO sys_configs VALUES ('operation.renewal.notice_days','120')`)

@@ -65,7 +65,10 @@ func filterList[T any](q *gorm.DB, c *gin.Context) *gorm.DB {
 		columns = append(columns, "group_name", "channel_name")
 		status = ""
 	case mspTicket:
-		columns = append(columns, "id", "external_ticket_id", "customer_id", "engineer_name", "title", "event_type")
+		columns = append(columns, "id", "external_ticket_id", "customer_id", "engineer_name", "title", "event_type", "contract_no", "asset_sn", "product_line")
+		if mode := c.Query("serviceMode"); mode != "" && mode != "全部" {
+			q = q.Where("service_mode=?", mode)
+		}
 		switch status {
 		case "已闭环":
 			q = q.Where("status IN ?", []string{"已闭环", "已完成", "已关闭"})

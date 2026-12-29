@@ -1178,41 +1178,15 @@ export async function listDictionaries(params?: {
 }): Promise<SystemDictionary[]> {
   if (API_MODE === 'remote') {
     const qs = new URLSearchParams();
-    if (params?.category) qs.set('category', params.category);
+    if (params?.category && params.category !== '全部') qs.set('category', params.category);
     if (params?.keyword) qs.set('keyword', params.keyword);
     if (params?.status) qs.set('status', params.status);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    try {
-      const res = await request<Record<string, unknown>[] | { items: Record<string, unknown>[] }>(
-        `/admin/system/dictionaries${suffix}`
-      );
-      const list = Array.isArray(res.data) ? res.data : res.data?.items || [];
-      const normalized = list.map((item) => normalizeDictionary(item));
-      const existingCodes = new Set(normalized.map((d) => d.code));
-      const supplemental = mockDictionaries.filter(
-        (d) =>
-          ['chn_coop_stage', 'chn_coop_level', 'chn_ops_tier', 'com_reject_reason', 'sal_biz_mode', 'op_renewal_lost_type'].includes(d.code) &&
-          !existingCodes.has(d.code)
-      );
-      return [...supplemental, ...normalized]
-        .filter(isDictVisibleInProductLine)
-        .filter((d) => {
-          if (params?.category && params.category !== '全部' && d.category !== params.category) return false;
-          if (params?.status && d.status !== params.status) return false;
-          if (params?.keyword?.trim()) {
-            const kw = params.keyword.trim().toLowerCase();
-            return (
-              d.code.toLowerCase().includes(kw) ||
-              d.name.toLowerCase().includes(kw) ||
-              d.category.toLowerCase().includes(kw) ||
-              d.entries.some((e) => e.code.toLowerCase().includes(kw) || e.label.toLowerCase().includes(kw))
-            );
-          }
-          return true;
-        });
-    } catch {
-      // fallback to local persisted dictionaries when backend is offline
-    }
+    const res = await request<Record<string, unknown>[] | { items: Record<string, unknown>[] }>(
+      `/admin/system/dictionaries${suffix}`
+    );
+    const list = Array.isArray(res.data) ? res.data : res.data?.items || [];
+    return list.map((item) => normalizeDictionary(item)).filter(isDictVisibleInProductLine);
   }
 
   return mockDictionaries

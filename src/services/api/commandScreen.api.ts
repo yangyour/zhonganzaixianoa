@@ -1891,22 +1891,16 @@ export async function getDistributorSalesScreen(
   params: DistributorSalesScreenParams = {},
   signal?: AbortSignal
 ): Promise<AnalyticsApiResult<DistributorSalesScreenData>> {
-  const local = buildLocalDistributorSalesScreen(params);
-  if (API_MODE !== 'remote') return { data: local, source: 'mock' };
-  try {
-    const sp = new URLSearchParams();
-    Object.entries(params).forEach(([k, v]) => {
-      if (v !== undefined && v !== '' && v !== '全部') sp.set(k, String(v));
-    });
-    const qs = sp.toString() ? `?${sp.toString()}` : '';
-    const res = await request<DistributorSalesScreenData>(
-      `/analytics/distributor-sales-screen${qs}`,
-      { method: 'GET', signal }
-    );
-    if (res.data?.summary) return { data: res.data, source: 'remote' };
-    return { data: local, source: 'fallback' };
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') throw err;
-    return { data: local, source: 'fallback', fallbackReason: err instanceof Error ? err.message : 'fallback' };
-  }
+  if (API_MODE !== 'remote') return { data: buildLocalDistributorSalesScreen(params), source: 'mock' };
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== '' && v !== '全部') sp.set(k, String(v));
+  });
+  const qs = sp.toString() ? `?${sp.toString()}` : '';
+  const res = await request<DistributorSalesScreenData>(
+    `/analytics/distributor-sales-screen${qs}`,
+    { method: 'GET', signal }
+  );
+  if (res.data?.summary) return { data: res.data, source: 'remote' };
+  throw new Error('经营数据不完整');
 }

@@ -28,6 +28,7 @@ import (
 // 同一笔业务从新立项开始。全部单据、审批和阶段变更都经应用入口，数据库仅用于隔离、登录夹具与独立核对。
 func TestSalesToFulfillment(t *testing.T) {
 	cfg := config.Load()
+	cfg.ProductLine = "dmp"
 	if cfg.PGDatabase != "zhonganoa" || cfg.PGUser != "zhonganoa_app" || cfg.PGHost != "127.0.0.1" || cfg.PGPort != "12060" ||
 		cfg.RedisDB != 6 || cfg.RedisAddr != "127.0.0.1:12070" || cfg.RedisKeyPrefix != "zhonganoa:" ||
 		cfg.MinioEndpoint != "127.0.0.1:19000" || cfg.MinioBucket != "zhonganoa-files" {
@@ -148,6 +149,27 @@ func TestSalesToFulfillment(t *testing.T) {
 	const sales = "user:wanghy"
 	login(owner)
 	call("PUT", "/admin/rbac/edition", `{"editionId":"enterprise"}`, 200)
+	// Exercise the same authenticated router across both organizations. The edition
+	// cache is shared, while the two channel features are specific to the session.
+	for _, mode := range []string{"distributor", "reseller", "distributor", "reseller"} {
+		post("/auth/switch-org-mode", fmt.Sprintf(`{"orgMode":%q}`, mode))
+		var view struct{ Features map[string]bool }
+		check(json.Unmarshal(call("GET", "/admin/rbac/edition", "", 200), &view))
+		want := 403
+		if mode == "distributor" {
+			want = 200
+		}
+		if view.Features["commerce.loan"] != (want == 200) || view.Features["basics.channel"] != (want == 200) {
+			t.Fatalf("features for %s", mode)
+		}
+		call("POST", "/channels/chn-001/ai-lifecycle-evaluate", "{}", want)
+		for _, path := range []string{"/channels", "/channels/tree-facets", "/channels/operations-board?year=2026", "/commerce/loans", "/analytics/distributor-sales-screen?year=2026"} {
+			call("GET", path, "", want)
+		}
+		for _, path := range []string{"/analytics/target-tree?year=2026", "/analytics/staff-business-reports?reportType=sales_perf&year=2026", "/analytics/kpi/graded-evaluations", "/delivery/test-workorders", "/commerce/analytics-board", "/auth/license/status", "/admin/local-update/status"} {
+			call("GET", path, "", 200)
+		}
+	}
 	approve := func(instance string, count int) {
 		t.Helper()
 		for i := 0; i < count; i++ {

@@ -73,7 +73,8 @@ func (m *Module) startSession(ctx context.Context, a account, entry loginLog) (s
 	}
 	now := time.Now().Truncate(time.Second)
 	s := session{
-		TenantID: a.TenantID, ID: hex.EncodeToString(id[:]), UserID: a.ID, Username: a.Username, DisplayName: a.Name,
+		ProductLine: shared.ContextProductLine(ctx),
+		TenantID:    a.TenantID, ID: hex.EncodeToString(id[:]), UserID: a.ID, Username: a.Username, DisplayName: a.Name,
 		RoleName: a.RoleName, AuthMethod: "账号密码", IP: entry.IP, Device: entry.UserAgent,
 		CreatedAt: now, ExpiresAt: now.Add(lifetime),
 	}
@@ -138,7 +139,7 @@ func (m *Module) blacklist(ctx context.Context, s session) error {
 		if ttl := time.Until(s.ExpiresAt); ttl > 0 {
 			pipe.Set(ctx, d.RedisKeyForTenant(database.ContextTenant(ctx), "blacklist:"+s.ID), "1", ttl)
 		}
-		pipe.Del(ctx, d.RedisKeyForTenant(database.ContextTenant(ctx), "session:"+s.ID))
+		pipe.Del(ctx, d.RedisKeyForTenant(database.ContextTenant(ctx), "session:"+s.ID), d.RedisKeyForTenant(database.ContextTenant(ctx), "posting:"+s.ID))
 		return nil
 	})
 	return err

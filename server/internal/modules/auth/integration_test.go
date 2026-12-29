@@ -97,11 +97,13 @@ func TestAuthIntegration(t *testing.T) {
 	m := NewModule(deps)
 	r := gin.New()
 	m.RegisterRoutes(r.Group("/api/v1"), r.Group("/api/v1", m.AuthMiddleware()))
+	product := ""
 	request := func(method, path, token, body string, status int) string {
 		t.Helper()
 		req := httptest.NewRequest(method, "/api/v1/auth/"+path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("User-Agent", "BE-1 integration")
+		req.Header.Set("X-Product-Line", product)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 		if w.Code != status {
@@ -140,7 +142,7 @@ func TestAuthIntegration(t *testing.T) {
 		if d.SessionID == "" || d.Token == "" || d.User.SessionID != d.SessionID || d.User.Username != name || strings.Contains(raw, "$2a$") {
 			t.Fatal("invalid login response")
 		}
-		keys = append(keys, deps.RedisKey("session:"+d.SessionID), deps.RedisKey("blacklist:"+d.SessionID))
+		keys = append(keys, deps.RedisKey("session:"+d.SessionID), deps.RedisKey("posting:"+d.SessionID), deps.RedisKey("blacklist:"+d.SessionID))
 		return d.Token, d.SessionID
 	}
 	request("POST", "login", "", `{"username":"admin","password":"wrong"}`, 401)
@@ -310,7 +312,7 @@ func TestAuthIntegration(t *testing.T) {
 		if e := json.Unmarshal([]byte(raw), &v); e != nil {
 			return e
 		}
-		keys = append(keys, deps.RedisKeyForTenant("second", "session:"+v.Data.SessionID))
+		keys = append(keys, deps.RedisKeyForTenant("second", "session:"+v.Data.SessionID), deps.RedisKeyForTenant("second", "posting:"+v.Data.SessionID))
 		if v.Data.User.ID != "second-admin" || v.Data.User.TenantID != "second" || v.Data.User.TenantName != "乙企业" {
 			t.Fatal("wrong identity")
 		}
@@ -321,5 +323,66 @@ func TestAuthIntegration(t *testing.T) {
 	})
 	if e != nil {
 		t.Fatal(e)
+	}
+
+	cfg.ProductLine = "dmp"
+	exec(`CREATE TABLE sys_business_rule_sets(rule_key text primary key,rule_name text,payload jsonb);
+ CREATE TABLE wf_templates(code text primary key,name text,category text,description text,sla_hours int,nodes_json jsonb,is_hot bool,sort_order int,feature_key text);`)
+	for _, file := range []string{"002_edition_rbac", "071_product_permissions", "072_org_postings_and_admin", "076_license_and_local_updates"} {
+		raw, err := os.ReadFile("../../../migrations/" + file + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(raw))
+		exec(string(raw))
+	}
+	exec(`INSERT INTO sys_depts(id,ancestors_path,name,code,org_mode) VALUES ('dist','/0/dist/','总代','dist','distributor')`)
+	request("POST", "switch-org-mode", member, `{"orgMode":"distributor"}`, 403)
+	exec(`INSERT INTO sys_org_secondary_postings(user_id,dept_id,role_ids,data_scope) VALUES('user:fangm','dist','["role:delivery"]','SELF_ONLY')`)
+	request("POST", "switch-org-mode", member, `{"orgMode":"distributor","deptId":"other"}`, 403)
+	request("POST", "switch-org-mode", member, `{"orgMode":"distributor","deptId":"dist"}`, 200)
+	if !strings.Contains(request("GET", "me", member, "", 200), `"activeOrgMode":"distributor"`) {
+		t.Fatal("switch lost")
+	}
+	exec("DELETE FROM sys_org_secondary_postings")
+	if strings.Contains(request("GET", "me", member, "", 200), `"activeOrgMode":"distributor"`) {
+		t.Fatal("revocation ignored")
+	}
+	cfg.ProductLine = "ecp"
+	request("POST", "switch-org-mode", member, `{"orgMode":"distributor"}`, 403)
+	cfg.ProductLine = "dmp"
+	product = "ecp"
+	direct, _ := login("admin", "123")
+	request("POST", "switch-org-mode", direct, `{"orgMode":"distributor"}`, 403)
+	product = "dmp"
+	request("GET", "me", direct, "", 403)
+	product = ""
+	request("POST", "switch-org-mode", direct, `{"orgMode":"distributor"}`, 403)
+	root, _ := login("admin", "123")
+	var before struct{ Data licenseView }
+	if err := json.Unmarshal([]byte(request("GET", "license/status", root, "", 200)), &before); err != nil || before.Data.InstanceFingerprint == "" {
+		t.Fatal("missing fingerprint", err)
+	}
+	pub, token := signedTestLicense(t, before.Data.InstanceFingerprint)
+	cfg.LicensePublicKey = pub
+	body := fmt.Sprintf(`{"licenseToken":%q}`, token)
+	request("POST", "license/activate", member, body, 403)
+	request("POST", "license/activate", root, `{"licenseToken":"ZAOA-DISTRIBUTOR-2027"}`, 400)
+	request("POST", "license/activate", root, body, 200)
+	if !strings.Contains(request("GET", "license/status", root, "", 200), `"signatureValid":true`) {
+		t.Fatal("missing activation")
+	}
+	request("POST", "license/activate", root, body, 400)
+	cfg.AppVersion = "test-1"
+	exec("INSERT INTO sys_local_releases(product_line,edition,version,size_mb) VALUES('dmp','distributor','test-2',5)")
+	for _, key := range []string{"job1", "job1", "job2"} {
+		req := httptest.NewRequest("POST", "/api/v1/admin/local-update/trigger", strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer "+root)
+		req.Header.Set("Idempotency-Key", key)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if key == "job1" && w.Code != 200 || key == "job2" && w.Code != 409 {
+			t.Fatalf("queue %s: %d", key, w.Code)
+		}
 	}
 }

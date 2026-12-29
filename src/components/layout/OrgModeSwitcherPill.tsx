@@ -18,7 +18,7 @@ function toShortLabel(fullLabel: string, fallback: string): string {
 }
 
 export const OrgModeSwitcherPill: React.FC = () => {
-  const { user, editionConfig, syncEditionConfig, applyActiveUserPatch, pushToast } = useOAStore();
+  const { user, editionConfig, syncEditionConfig, refreshEditionConfig, applyActiveUserPatch, pushToast } = useOAStore();
   const { orgMode, policy } = useActiveOrgMode();
   const [postings, setPostings] = useState<UserOrgPosting[]>([]);
   const [switchingMode, setSwitchingMode] = useState<OrgMode | null>(null);
@@ -91,6 +91,7 @@ export const OrgModeSwitcherPill: React.FC = () => {
       if (res.data.user) {
         applyActiveUserPatch({
           activeOrgMode: nextMode,
+          permissions: res.data.user.permissions,
           department: res.data.user.department,
           role: res.data.user.role,
           dataScope: res.data.user.dataScope,
@@ -98,20 +99,13 @@ export const OrgModeSwitcherPill: React.FC = () => {
           availablePostings: res.data.user.availablePostings,
         });
       }
-      if (nextMode === 'distributor' && res.data.featureFlags) {
-        const needUnlock =
-          !editionConfig.features['basics.channel'] || !editionConfig.features['commerce.loan'];
-        if (needUnlock && editionConfig.editionId !== 'basic' && editionConfig.editionId !== 'elite') {
-          syncEditionConfig({
-            ...editionConfig,
-            features: {
-              ...editionConfig.features,
-              'basics.channel': true,
-              'commerce.loan': true,
-            },
-          });
-        }
+      if (res.data.featureFlags) {
+        syncEditionConfig({
+          ...editionConfig,
+          features: { ...editionConfig.features, ...res.data.featureFlags },
+        });
       }
+      await refreshEditionConfig();
       const label = getOrgModeDisplayLabel(nextMode, policy);
       const deptHint = res.data.activePosting?.deptName
         ? `（${res.data.activePosting.deptName}）`

@@ -165,6 +165,12 @@ func (s service) createProject(db *gorm.DB, u *shared.AuthUser, in projectInput,
 		WinStatus: first(in.WinStatus, "参与"), Stage: "1-1", StageEnteredAt: time.Now(), StageActive: true,
 		RiskType: first(in.RiskType), StrategyPlan: first(in.StrategyPlan), NextPlan: first(in.NextPlan), IsKeyProject: in.IsKeyProject, IsIronTriangle: in.IsIronTriangle}
 	p.ProjectType, p.FollowMode, p.Source = first(in.ProjectType, "自产"), first(in.FollowMode, "主导项目"), first(in.Source, "主动拓展")
+	p.ChannelFields = in.ChannelFields
+	p.SourceMode = first(in.SourceMode, "选型")
+	p.BizMode = first(in.BizMode, p.ProjectType)
+	if p.BizMode != "自产" && p.BizMode != "支撑" && p.BizMode != "过单" || p.SourceMode != "选型" && p.SourceMode != "替换" && p.SourceMode != "协同" {
+		return p, invalid("请选择业务类型和项目来源")
+	}
 	if p.IsIronTriangle {
 		if !s.deps.Features.IsEnabled(db.Statement.Context, "sales.ironTriangle") {
 			return p, invalid("未开通铁三角")
@@ -233,6 +239,10 @@ func (s service) createProject(db *gorm.DB, u *shared.AuthUser, in projectInput,
 			if err := s.bindProjectCustomer(tx, u, &p); err != nil {
 				return err
 			}
+		}
+		p.ChannelName, p.ChannelLevel, err = s.channel(tx, u, p.ChannelID)
+		if err != nil {
+			return err
 		}
 		if err := tx.Create(&p).Error; err != nil {
 			return err
@@ -517,11 +527,17 @@ func filtered(db *gorm.DB, q url.Values, now time.Time, limits stageLimits, incl
 	for key, column := range map[string]string{
 		"deptId": "dept_id", "ownerId": "owner_id", "customerId": "customer_id",
 		"dept": "dept_name", "owner": "owner_name", "customer": "customer_name",
-		"winStatus": "win_status",
+		"winStatus": "win_status", "bizMode": "biz_mode", "productLine": "product_line",
 	} {
 		if v := first(q.Get(key)); v != "" && v != "全部" {
 			db = db.Where(column+" = ?", v)
 		}
+	}
+	if v := first(q.Get("channelId")); v != "" && v != "全部" {
+		if v == "__direct__" {
+			v = ""
+		}
+		db = db.Where("channel_id=?", v)
 	}
 	if v := first(q.Get("stage")); v != "" && v != "全部" {
 		db = db.Where("stage = ?", normalizeStageParam(v))

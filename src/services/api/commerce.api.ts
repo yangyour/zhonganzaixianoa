@@ -2835,57 +2835,42 @@ export async function listSalesContractItems(
     return { data: buildLocal(source), source: 'mock' };
   }
 
-  try {
-    const qs = buildQueryString({
-      tab: 'items',
-      channelId: params.channelId,
-      keyword: params.keyword,
-      isAbnormal: params.onlyAbnormal ? 'true' : undefined,
-    });
-    const res = await request<{ items?: SalesContractProductItem[] }>(
-      `${COMMERCE_API_ENDPOINTS.salesContracts}${qs}`,
-      { signal }
-    );
-    if (Array.isArray(res.data?.items)) {
-      return { data: res.data.items, source: 'remote' };
-    }
-    return { data: buildLocal(fallbackContracts), source: 'fallback' };
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') throw err;
-    return {
-      data: buildLocal(fallbackContracts.length > 0 ? fallbackContracts : INITIAL_HUB_DATA.salesContracts),
-      source: 'fallback',
-      fallbackReason: err instanceof Error ? err.message : 'fallback',
-    };
-  }
+  const qs = buildQueryString({
+    tab: 'items',
+    channelId: params.channelId,
+    keyword: params.keyword,
+    isAbnormal: params.onlyAbnormal ? 'true' : undefined,
+  });
+  const res = await request<{ items?: SalesContractProductItem[] }>(
+    `${COMMERCE_API_ENDPOINTS.salesContracts}${qs}`,
+    { signal }
+  );
+  if (!Array.isArray(res.data?.items)) throw new Error('未收到合同商品明细');
+  return { data: res.data.items, source: 'remote' };
+}
+
+export async function changeContractAddress(contractId: string, address: string): Promise<void> {
+  const res = await request<{ id: string }>(
+    `${COMMERCE_API_ENDPOINTS.salesContracts}/${encodeURIComponent(contractId)}/address`,
+    { method: 'PUT', body: JSON.stringify({ address }) }
+  );
+  if (!res.data?.id) throw new Error('未收到地址变更记录');
 }
 
 export async function listSalesContractReturns(
   contractId: string,
   signal?: AbortSignal
 ): Promise<ApiCallResult<SalesContractReturnRecord[]>> {
-  const localMap = readReturnRecordsMap();
-  const localItems = localMap[contractId] || [];
-
   if (API_MODE !== 'remote') {
-    return { data: localItems, source: 'mock' };
+    return { data: readReturnRecordsMap()[contractId] || [], source: 'mock' };
   }
-
-  try {
-    const res = await request<{ items?: SalesContractReturnRecord[] } | SalesContractReturnRecord[]>(
-      COMMERCE_API_ENDPOINTS.salesContractReturns(contractId),
-      { signal }
-    );
-    const items = Array.isArray(res.data)
-      ? res.data
-      : Array.isArray(res.data?.items)
-      ? res.data.items
-      : [];
-    return { data: items, source: 'remote' };
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') throw err;
-    return { data: localItems, source: 'fallback' };
-  }
+  const res = await request<{ items?: SalesContractReturnRecord[] } | SalesContractReturnRecord[]>(
+    COMMERCE_API_ENDPOINTS.salesContractReturns(contractId),
+    { signal }
+  );
+  const items = Array.isArray(res.data) ? res.data : res.data?.items;
+  if (!Array.isArray(items)) throw new Error('未收到退货明细');
+  return { data: items, source: 'remote' };
 }
 
 export async function createSalesContractReturn(
@@ -2924,7 +2909,8 @@ export async function createSalesContractReturn(
       body: JSON.stringify(payload),
     }
   );
-  return { data: res.data || localRecord, source: 'remote' };
+  if (!res.data?.id) throw new Error('未收到退货记录');
+  return { data: res.data, source: 'remote' };
 }
 
 export async function submitContractReviewDecision(
@@ -2990,16 +2976,8 @@ export async function submitContractReviewDecision(
       body: JSON.stringify(payload),
     }
   );
-  return {
-    data: res.data || {
-      contractId: payload.contractId,
-      decision: payload.decision,
-      nextStageNode,
-      rejectionLog,
-      reviewedAt,
-    },
-    source: 'remote',
-  };
+  if (!res.data?.nextStageNode) throw new Error('未收到审核结果');
+  return { data: res.data, source: 'remote' };
 }
 
 export async function getCommerceAnalyticsBoard(
@@ -3253,29 +3231,18 @@ export async function getCommerceAnalyticsBoard(
     return { data: buildLocal(), source: 'mock' };
   }
 
-  try {
-    const qs = buildQueryString({
-      granularity: params.granularity,
-      startDate: params.startDate,
-      endDate: params.endDate,
-      handlerId: params.handlerId,
-      channelId: params.channelId,
-      customerId: params.customerId,
-    });
-    const res = await request<CommerceAnalyticsBoardData>(
-      `${COMMERCE_API_ENDPOINTS.commerceAnalyticsBoard}${qs}`,
-      { signal }
-    );
-    if (res.data?.kpis) {
-      return { data: res.data, source: 'remote' };
-    }
-    return { data: buildLocal(), source: 'fallback' };
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') throw err;
-    return {
-      data: buildLocal(),
-      source: 'fallback',
-      fallbackReason: err instanceof Error ? err.message : 'fallback',
-    };
-  }
+  const qs = buildQueryString({
+    granularity: params.granularity,
+    startDate: params.startDate,
+    endDate: params.endDate,
+    handlerId: params.handlerId,
+    channelId: params.channelId,
+    customerId: params.customerId,
+  });
+  const res = await request<CommerceAnalyticsBoardData>(
+    `${COMMERCE_API_ENDPOINTS.commerceAnalyticsBoard}${qs}`,
+    { signal }
+  );
+  if (!res.data?.kpis) throw new Error('未收到商务看板数据');
+  return { data: res.data, source: 'remote' };
 }

@@ -195,6 +195,7 @@ func (s service) addProject(c *gin.Context) {
 	if failed(c, err) {
 		return
 	}
+	p.maskChannels(c)
 	p.describe(time.Now(), stageLimits{14, 30})
 	if leadID != "" {
 		s.saved(c, "lead.convert", leadID, gin.H{"leadId": leadID, "projectId": p.ID, "projectCode": p.ProjectNo, "projectName": p.Name, "customerName": p.CustomerName, "expectedAmount": p.ExpectedAmount, "project": p})
@@ -215,6 +216,7 @@ func (s service) quickStrategy(c *gin.Context) {
 	}
 	p, err := s.updateStrategy(s.db(c), shared.CurrentUser(c), c.Param("id"), patch)
 	if !failed(c, err) {
+		p.maskChannels(c)
 		p.describe(time.Now(), limits)
 		s.saved(c, "project.strategy", p.ID, p)
 	}
@@ -291,6 +293,7 @@ func (s service) board(c *gin.Context) {
 	var current, week, month, signed Metric
 	risk := map[string]*Metric{"高风险": {}, "冲刺": {}, "其他": {}}
 	for _, p := range rows {
+		p.maskChannels(c)
 		p.describe(now, limits)
 		group := pools[p.WinStatus]
 		group.Rows = append(group.Rows, p)
@@ -348,6 +351,7 @@ func (s service) warnings(c *gin.Context) {
 	alerts := map[string][]project{"meeting14": {}, "platform30": {}}
 	brands := map[string]Metric{}
 	for _, p := range rows {
+		p.maskChannels(c)
 		p.describe(now, limits)
 		if p.EscalationLevel != "none" {
 			alerts[p.EscalationLevel] = append(alerts[p.EscalationLevel], p)

@@ -310,8 +310,9 @@ func postgresTx(t *testing.T) *gorm.DB {
 }
 
 func TestPostgresRoutes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
 	tx := postgresTx(t)
-	for _, name := range []string{"011_consign_pmp_delivery", "061_delivery_risk_details"} {
+	for _, name := range []string{"011_consign_pmp_delivery", "061_delivery_risk_details", "074_channel_operations"} {
 		migration, err := os.ReadFile("../../../migrations/" + name + ".sql")
 		if err != nil {
 			t.Fatal(err)
@@ -389,6 +390,24 @@ func TestPostgresRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 		return string(out.Data)
+	}
+	u.TenantID = "company-a"
+	tpl := `{"serviceType":"渠道服务","stages":[{"code":"启动","label":"项目启动","checks":["通知"]}]}`
+	call("PUT", "/stage-templates", tpl, 403)
+	u.IsAdmin = true
+	call("PUT", "/stage-templates", tpl, 200)
+	call("PUT", "/stage-templates", tpl, 200)
+	if !strings.Contains(call("GET", "/stage-templates", "", 200), "项目启动") {
+		t.Fatal("未能回读阶段模板")
+	}
+	u.TenantID = "company-b"
+	if call("GET", "/stage-templates", "", 200) != "[]" {
+		t.Fatal("跨租户读取模板")
+	}
+	u.IsAdmin = false
+	u.TenantID = ""
+	if !strings.Contains(call("GET", "/portal-overview", "", 200), `"detailSummaryRows":[]`) {
+		t.Fatal("交付门户范围错误")
 	}
 	if call("GET", "/orders", "", 200) != "[]" {
 		t.Fatal("unexpected seed access")

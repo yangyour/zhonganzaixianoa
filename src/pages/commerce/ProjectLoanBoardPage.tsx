@@ -62,7 +62,7 @@ export const ProjectLoanBoardPage: React.FC = () => {
   const [activeLoanId, setActiveLoanId] = useState<string | null>(() => searchParams.get('open'));
   const [createOpen, setCreateOpen] = useState(false);
 
-  const canApprove = Boolean(user?.isAdmin || hasPermission('workflow:batchApprove'));
+  const canApprove = Boolean(user?.isAdmin || user?.permissions?.some((p: string) => p === 'commerce.loan:approve') || hasPermission('workflow:batchApprove'));
 
   useEffect(() => {
     const q = searchParams.get('q');
@@ -403,7 +403,7 @@ export const ProjectLoanBoardPage: React.FC = () => {
                         </td>
                         <td className="sticky right-0 z-[1] whitespace-nowrap bg-white py-3 pl-3 pr-5 text-right shadow-[inset_1px_0_0_#E2E8F0,-8px_0_10px_-9px_rgba(15,23,42,0.16)] group-hover:bg-[#F7FAFF]">
                           <div className="inline-flex items-center gap-1.5">
-                            {loan.stage !== '完成' && (
+                            {loan.approvalStatus === '已通过' && loan.stage !== '完成' && (
                               <ActionPill
                                 variant="neutral"
                                 disabled={Boolean(advancingId)}

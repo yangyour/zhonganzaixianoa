@@ -70,6 +70,12 @@ func list[T any](s service, order string) gin.HandlerFunc {
 			fail(c, err)
 			return
 		}
+		if msp, ok := any(rows).([]mspTicket); ok && !shared.Distributor(c.Request.Context()) {
+			for i := range msp {
+				msp[i].ChannelID = ""
+				msp[i].ChannelName = ""
+			}
+		}
 		if tickets, ok := any(rows).([]Ticket); ok && len(tickets) > 0 {
 			ids := make([]string, 0, len(tickets))
 			chatSet := make(map[string]struct{})
@@ -566,6 +572,31 @@ func (s service) msp(c *gin.Context, u *shared.AuthUser) {
 		return
 	}
 	t := in.mspTicket
+	if !validHours(t.PlannedManDays) || !validHours(t.ActualManDays) || (t.ServiceMode != "" && t.ServiceMode != "驻场" && t.ServiceMode != "远程" && t.ServiceMode != "上门") {
+		response.BadRequest(c, "请核对服务方式和投入人天")
+		return
+	}
+	if u != nil {
+		t.ChannelName = ""
+		if t.ChannelID != "" {
+			if !shared.Distributor(c.Request.Context()) || !s.deps.Features.IsEnabled(c.Request.Context(), "basics.channel") {
+				response.Forbidden(c, "未开通渠道")
+				return
+			}
+			var channel struct{ Name string }
+			q := s.deps.Perm.ApplyDataScope(s.db(c).Table("chn_partners"), u, shared.ScopeColumns{OwnerCol: "owner_id", DeptCol: "dept_id", SalesCol: "owner_id", CollabArrayCol: "collaborators"})
+			if err := q.Select("name").Where("id=?", t.ChannelID).Take(&channel).Error; err != nil {
+				fail(c, err)
+				return
+			}
+			t.ChannelName = channel.Name
+		}
+		t.SourcePlatform = "zhonganzaixian_mop"
+	}
+	if u == nil && in.WorkHours != nil && t.ActualManDays == nil {
+		days := math.Round(*in.WorkHours*100/8) / 100
+		t.ActualManDays = &days
+	}
 	if in.WorkHours != nil {
 		t.WorkHours = *in.WorkHours
 	}

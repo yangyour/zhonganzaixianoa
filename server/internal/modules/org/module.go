@@ -78,8 +78,12 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) error {
 	m.registerPosts(admin)
 	m.registerConfigs(admin)
 	org := admin.Group("/org")
-	org.GET("/depts", m.read(func(db *gorm.DB, c *gin.Context) (any, error) { return listDepts(db) }))
+	org.GET("/depts", m.read(func(db *gorm.DB, c *gin.Context) (any, error) { return listDepts(db, c) }))
 	org.GET("/users", m.read(listUsers))
+	org.GET("/users/:id/postings", m.read(getPostings))
+	org.PUT("/users/:id/postings", m.write("users", "postings", savePostings))
+	org.GET("/sharing-policy", m.read(getSharingPolicy))
+	org.PUT("/sharing-policy", m.write("sharing-policy", "update", saveSharingPolicy))
 	org.GET("/roles", m.read(func(db *gorm.DB, c *gin.Context) (any, error) { return listRoles(db) }))
 	for _, route := range []struct {
 		path string
@@ -105,7 +109,7 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) error {
 		if status := c.Query("status"); status != "" {
 			db = db.Where("status=?", status)
 		}
-		return listDictionaries(db, c.Query("code"), c.Query("category"))
+		return listDictionaries(visibleDictionaries(db, c), c.Query("code"), c.Query("category"))
 	}))
 	sys.POST("/dictionaries", m.write("dictionaries", "create", createDictionary))
 	sys.PUT("/dictionaries/:code", m.write("dictionaries", "update", updateDictionary))

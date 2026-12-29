@@ -1087,17 +1087,11 @@ export async function getRuleSet<T>(key: BusinessRuleKey | string, fallback?: T)
     const stored = readMockStorage<T>(`set_${key}`, resolvedFallback);
     return unwrapRulePayload<T>(stored, resolvedFallback);
   }
-  try {
-    const res = await request<T | { payload: T }>(BUSINESS_RULES_ENDPOINTS.adminRuleSet(key), {
-      method: 'GET',
-    });
-    const parsed = unwrapRulePayload<T>(res.data, resolvedFallback);
-    writeMockStorage(`set_${key}`, parsed);
-    return parsed;
-  } catch {
-    const stored = readMockStorage<T>(`set_${key}`, resolvedFallback);
-    return unwrapRulePayload<T>(stored, resolvedFallback);
-  }
+  const res = await request<T | { payload: T }>(BUSINESS_RULES_ENDPOINTS.adminRuleSet(key), {
+    method: 'GET',
+  });
+  const parsed = unwrapRulePayload<T>(res.data, resolvedFallback);
+  return parsed;
 }
 
 export async function saveRuleSet<T>(key: BusinessRuleKey | string, payload: T): Promise<T> {
@@ -1107,22 +1101,14 @@ export async function saveRuleSet<T>(key: BusinessRuleKey | string, payload: T):
     notifyRuleUpdated(key);
     return structuredCloneFallback(payload);
   }
-  try {
-    const res = await request<T | { payload: T }>(BUSINESS_RULES_ENDPOINTS.adminRuleSet(key), {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
-    const saved = unwrapRulePayload<T>(res.data, payload);
-    writeMockStorage(`set_${key}`, saved);
-    invalidateBusinessRulesCache(key);
-    notifyRuleUpdated(key);
-    return saved;
-  } catch {
-    writeMockStorage(`set_${key}`, payload);
-    invalidateBusinessRulesCache(key);
-    notifyRuleUpdated(key);
-    return structuredCloneFallback(payload);
-  }
+  const res = await request<T | { payload: T }>(BUSINESS_RULES_ENDPOINTS.adminRuleSet(key), {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+  const saved = unwrapRulePayload<T>(res.data, payload);
+  invalidateBusinessRulesCache(key);
+  notifyRuleUpdated(key);
+  return saved;
 }
 
 export async function getPublicRuleSet<T>(

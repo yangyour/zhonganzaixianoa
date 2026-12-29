@@ -195,7 +195,7 @@ func (p *partner) prepare() error {
 	if strings.TrimSpace(p.Code) == "" || strings.TrimSpace(p.Name) == "" || strings.TrimSpace(p.Region) == "" {
 		return inputError("请填写渠道编码、名称和大区")
 	}
-	if p.Level != "金牌总代" && p.Level != "核心银牌" && p.Level != "认证伙伴" {
+	if strings.TrimSpace(p.Level) == "" || len([]rune(p.Level)) > 64 {
 		return inputError("渠道级别有误")
 	}
 	if !validMoney(p.CreditLimit) || !validMoney(p.AnnualOutput) {

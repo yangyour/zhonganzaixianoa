@@ -21,6 +21,16 @@ func bindDocument(tx *gorm.DB, u *shared.AuthUser, r *StartRequest) error {
 	}
 	var q *gorm.DB
 	switch r.RelatedBizType {
+	case "channelChange":
+		if r.TemplateCode != "wf_channel_change" {
+			return errInvalid
+		}
+		return bindChannelChange(tx, u, r)
+	case "projectLoan":
+		if r.TemplateCode != "wf_project_loan" {
+			return errInvalid
+		}
+		q = tx.Table("com_project_loans").Where("approval_status='审批中' AND workflow_id='' AND deposit_required=?", r.Amount)
 	case "project":
 		return nil
 	case "delivery":
@@ -107,6 +117,17 @@ func (s *Service) finishDocument(tx *gorm.DB, i *Instance) error {
 	}
 	var result *gorm.DB
 	switch {
+	case i.TemplateCode == "wf_channel_change" && i.RelatedBizType == "channelChange":
+		if approved && !enabled("basics.channel") {
+			return errForbidden
+		}
+		return finishChannelChange(tx, i)
+	case i.TemplateCode == "wf_project_loan" && i.RelatedBizType == "projectLoan":
+		if approved && !enabled("commerce.loan") {
+			return errForbidden
+		}
+		status := map[string]string{"APPROVED": "已通过", "REJECTED": "已驳回", "WITHDRAWN": "草稿", "CANCELLED": "草稿"}[i.Status]
+		result = tx.Table("com_project_loans").Where("id=? AND owner_id IN ? AND workflow_id=? AND approval_status='审批中' AND deposit_required=?", i.RelatedBizID, idAliases(i.InitiatorID), i.ID, i.Amount).Updates(map[string]any{"approval_status": status, "updated_at": gorm.Expr("CURRENT_TIMESTAMP")})
 	case i.TemplateCode == "wf_price_approval" && i.RelatedBizType == "priceApproval":
 		if approved && !enabled("sales.priceApproval") {
 			return errForbidden

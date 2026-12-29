@@ -64,6 +64,7 @@ type Template struct {
 func (Template) TableName() string { return "wf_templates" }
 
 type Instance struct {
+	OrgMode          string          `json:"orgMode,omitempty" gorm:"->;-:migration"`
 	ID               string          `json:"id"`
 	InstanceNo       string          `json:"instanceNo"`
 	TemplateCode     string          `json:"templateCode"`

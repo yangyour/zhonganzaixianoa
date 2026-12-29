@@ -1,3 +1,4 @@
+import { useProjectChannels } from '@/hooks/useProjectChannels';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Select } from 'antd';
 import { useSearchParams } from 'react-router-dom';
@@ -56,7 +57,6 @@ import {
 } from '@/services/api/methodology.api';
 import {
   classifyEscalationLevel,
-  CHANNEL_PARTNER_OPTIONS,
   computeProjectsBoardSnapshot,
   getProjectStageStayDays,
   normalizeStageKey,
@@ -133,6 +133,7 @@ export const SalesProjectBoardPage: React.FC = () => {
     hasPermission,
     pushToast,
   } = useOAStore();
+  const projectChannels = useProjectChannels();
 
   const [methodologyConfig, setMethodologyConfig] = useState(storedConfig);
   useEffect(() => {
@@ -236,7 +237,7 @@ export const SalesProjectBoardPage: React.FC = () => {
       if (ch === '全部' || ch === '__direct__') {
         setChannelFilter(ch);
       } else {
-        const matchedCh = CHANNEL_PARTNER_OPTIONS.find((c) => c.id === ch || c.name === ch);
+        const matchedCh = projectChannels.find((c) => c.id === ch || c.name === ch);
         setChannelFilter(matchedCh ? matchedCh.id : '全部');
       }
     }
@@ -1788,7 +1789,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 options={[
                   { value: '全部', label: '全部渠道' },
                   { value: '__direct__', label: '直客' },
-                  ...CHANNEL_PARTNER_OPTIONS.map((c) => ({
+                  ...projectChannels.map((c) => ({
                     value: c.id,
                     label: `${c.name} · ${c.tier}`,
                   })),
@@ -1901,7 +1902,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                     options={[
                       { value: '全部', label: '渠道：全部' },
                       { value: '__direct__', label: '渠道：直客' },
-                      ...CHANNEL_PARTNER_OPTIONS.map((c) => ({
+                      ...projectChannels.map((c) => ({
                         value: c.id,
                         label: `${c.name} · ${c.tier}`,
                       })),

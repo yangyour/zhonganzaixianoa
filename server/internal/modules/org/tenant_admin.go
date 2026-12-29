@@ -179,7 +179,7 @@ func (m *Module) createTenant(c *gin.Context) {
 		if err := tx.Table("sys_tenants").Create(fields).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&dept).Error; err != nil {
+		if err := tx.Omit("OrgMode").Create(&dept).Error; err != nil {
 			return err
 		}
 		if err := tx.Create(&admin).Error; err != nil {

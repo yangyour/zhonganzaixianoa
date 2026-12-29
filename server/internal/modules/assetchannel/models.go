@@ -65,6 +65,20 @@ type customerGroup struct {
 }
 
 type partner struct {
+	Contacts       []partnerContact      `json:"-" gorm:"serializer:json;type:jsonb"`
+	Followers      map[string]bool       `json:"-" gorm:"serializer:json;type:jsonb"`
+	QActuals       map[string]float64    `json:"qActuals,omitempty" gorm:"-"`
+	MonthlyActuals [12]float64           `json:"monthlyActuals" gorm:"-"`
+	Relations      map[string]relation   `json:"-" gorm:"serializer:json;type:jsonb"`
+	Briefings      []briefing            `json:"-" gorm:"serializer:json;type:jsonb"`
+	CoopStage      string                `json:"coopStage"`
+	TierGroup      string                `json:"tierGroup"`
+	Specialist     string                `json:"serviceSpecialistName"`
+	Profile        partnerProfile        `gorm:"serializer:json;type:jsonb" json:"-"`
+	Targets        map[int]channelTarget `gorm:"serializer:json;type:jsonb" json:"-"`
+	ReportYear     int                   `gorm:"-" json:"-"`
+	OwnerName      string                `gorm:"->" json:"owner"`
+	Logs           []followLog           `gorm:"foreignKey:PartnerID" json:"followLogs"`
 	Record
 	Code         string      `json:"code"`
 	Name         string      `json:"name"`

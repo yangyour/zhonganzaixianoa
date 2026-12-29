@@ -33,6 +33,7 @@ import (
 )
 
 type Dept struct {
+	OrgMode           string    `json:"orgMode" gorm:"default:reseller"`
 	ID                string    `json:"id"`
 	ParentID          *string   `json:"parentId"`
 	AncestorsPath     string    `json:"ancestorsPath"`
@@ -52,26 +53,29 @@ type Dept struct {
 func (Dept) TableName() string { return "sys_depts" }
 
 type User struct {
-	ID           string               `json:"id"`
-	Username     string               `json:"username"`
-	PasswordHash string               `json:"-"`
-	Name         string               `json:"name"`
-	Phone        string               `json:"phone"`
-	Email        string               `json:"email"`
-	Department   string               `json:"deptName" gorm:"column:dept_name"`
-	DeptID       string               `json:"deptId"`
-	Role         string               `json:"primaryRole" gorm:"column:role_name"`
-	RoleNames    []string             `json:"roleNames" gorm:"-"`
-	ManagerName  string               `json:"managerName" gorm:"->;-:migration"`
-	RoleIDs      []string             `json:"roleIds" gorm:"serializer:json;type:jsonb"`
-	ManagerID    string               `json:"managerId"`
-	IsDeptLeader bool                 `json:"isDeptLead" gorm:"column:is_dept_lead"`
-	IsAdmin      bool                 `json:"isAdmin" gorm:"<-:create"`
-	DataScope    shared.DataScopeMode `json:"dataScope"`
-	Title        string               `json:"title"`
-	EmployeeNo   string               `json:"employeeNo"`
-	Status       string               `json:"status"`
-	UpdatedAt    time.Time            `json:"updatedAt"`
+	OrgMode             string               `json:"orgMode,omitempty" gorm:"->;-:migration"`
+	IsConcurrentPosting bool                 `json:"isConcurrentPosting" gorm:"->;-:migration"`
+	ConcurrentOrgModes  []string             `json:"concurrentOrgModes,omitempty" gorm:"serializer:json;->;-:migration"`
+	ID                  string               `json:"id"`
+	Username            string               `json:"username"`
+	PasswordHash        string               `json:"-"`
+	Name                string               `json:"name"`
+	Phone               string               `json:"phone"`
+	Email               string               `json:"email"`
+	Department          string               `json:"deptName" gorm:"column:dept_name"`
+	DeptID              string               `json:"deptId"`
+	Role                string               `json:"primaryRole" gorm:"column:role_name"`
+	RoleNames           []string             `json:"roleNames" gorm:"-"`
+	ManagerName         string               `json:"managerName" gorm:"->;-:migration"`
+	RoleIDs             []string             `json:"roleIds" gorm:"serializer:json;type:jsonb"`
+	ManagerID           string               `json:"managerId"`
+	IsDeptLeader        bool                 `json:"isDeptLead" gorm:"column:is_dept_lead"`
+	IsAdmin             bool                 `json:"isAdmin" gorm:"<-:create"`
+	DataScope           shared.DataScopeMode `json:"dataScope"`
+	Title               string               `json:"title"`
+	EmployeeNo          string               `json:"employeeNo"`
+	Status              string               `json:"status"`
+	UpdatedAt           time.Time            `json:"updatedAt"`
 }
 
 func (User) TableName() string { return "sys_users" }

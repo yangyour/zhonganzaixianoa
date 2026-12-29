@@ -157,7 +157,7 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
       const res = await advanceRenewalSubStep(item, { quoteFileName: fileName, operator: user?.name || item.owner });
       setLocalTick((n) => n + 1);
       onMutated();
-      pushToast(`已上传「${fileName}」，推进至「${res.data.autoStage} ${res.data.stagePct}%」`, 'success');
+      pushToast(`已登记「${fileName}」，推进至「${res.data.autoStage} ${res.data.stagePct}%」`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '上传报价清单失败', 'error');
     } finally {
@@ -173,7 +173,7 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
       setLocalTick((n) => n + 1);
       onMutated();
       pushToast(
-        channelEnabled
+        res.data.mailLog.sendStatus === '投递中' ? '提醒邮件已排队' : channelEnabled
           ? `已向渠道接口人 ${res.data.mailLog.recipientName} 推送到期清单邮件（已覆盖 ${res.data.coverageCount} 次）`
           : `已向客户接口人 ${res.data.mailLog.recipientName} 推送到期提醒邮件（已覆盖 ${res.data.coverageCount} 次）`,
         'success'
@@ -234,32 +234,32 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
     );
   };
 
-  const handleSubmitCollab = () => {
+  const recordFollow = async (content: string) => {
+    try {
+      await addRenewalFollowLog(item.id, content, user?.name || item.owner, `${item.autoStage} ${item.stagePct}%`);
+      setLocalTick((n) => n + 1);
+      onMutated();
+      pushToast('已登记销售跟进记录', 'success');
+      return true;
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '跟进保存失败', 'error');
+      return false;
+    }
+  };
+
+  const handleSubmitCollab = async () => {
     const content = collabNote.trim();
     if (!content) {
       pushToast('请输入需要协同配合的具体事项', 'warning');
       return;
     }
-    addRenewalFollowLog(
-      item.id,
-      `[@${item.serviceSpecialistName} / 售前协同] ${content}`,
-      user?.name || item.owner,
-      `${item.autoStage} ${item.stagePct}%`
-    );
+    if (!await recordFollow(`[售前协同] ${content}`)) return;
     setCollabNote('');
     setCollabOpen(false);
     setActiveTab('follow');
-    setLocalTick((n) => n + 1);
-    onMutated();
-    pushToast(`已向 ${item.serviceSpecialistName} 发送协同请求并写入跟进记录`, 'success');
   };
 
-  const handleAddFollow = (text: string) => {
-    addRenewalFollowLog(item.id, text, user?.name || item.owner, `${item.autoStage} ${item.stagePct}%`);
-    setLocalTick((n) => n + 1);
-    onMutated();
-    pushToast('已登记销售跟进记录', 'success');
-  };
+  const handleAddFollow = (text: string) => { void recordFollow(text); };
 
   return (
     <>
@@ -284,10 +284,7 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
                 if (onConvertToOpportunity) {
                   onConvertToOpportunity(item);
                 } else {
-                  addRenewalFollowLog(item.id, '发起续费扩容转商机跟进', user?.name || item.owner, `${item.autoStage} ${item.stagePct}%`);
-                  setLocalTick((n) => n + 1);
-                  onMutated();
-                  pushToast(`已登记「${item.customer}」转商机记录`, 'success');
+                  void recordFollow('发起续费扩容转商机跟进');
                 }
               }}
               className="oa-btn-ghost h-7 px-2.5 text-[11px]"
@@ -344,10 +341,7 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
                 if (onConvertToOpportunity) {
                   onConvertToOpportunity(item);
                 } else {
-                  addRenewalFollowLog(item.id, '发起续费扩容转商机跟进', user?.name || item.owner, `${item.autoStage} ${item.stagePct}%`);
-                  setLocalTick((n) => n + 1);
-                  onMutated();
-                  pushToast(`已登记「${item.customer}」转商机记录`, 'success');
+                  void recordFollow('发起续费扩容转商机跟进');
                 }
               }}
               className="oa-btn-ghost h-7 px-2.5 text-[11px]"

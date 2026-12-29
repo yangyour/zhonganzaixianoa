@@ -172,9 +172,14 @@ func testExternal(tx *gorm.DB, r *mutation) (any, error) {
 }
 func checkExternal(tx *gorm.DB, r *mutation, probe func(context.Context, string) error) (any, error) {
 	var v externalConfig
-	if err := tx.First(&v, "id=?", r.id).Error; err != nil {
+	q := tx.Where("id=?", r.id)
+	if r.id == "mop_zhonganzaixian" {
+		q = tx.Where("service_type=? AND code IN ?", "MSP 派单", []string{"mop_zhonganzaixian", "mop_online_service"}).Order("CASE WHEN code='mop_zhonganzaixian' THEN 0 ELSE 1 END")
+	}
+	if err := q.First(&v).Error; err != nil {
 		return nil, err
 	}
+	r.id = v.ID
 	start := time.Now()
 	if err := probe(tx.Statement.Context, v.Endpoint); err != nil {
 		return nil, err
@@ -191,5 +196,5 @@ func checkExternal(tx *gorm.DB, r *mutation, probe func(context.Context, string)
 	}
 	v.mask()
 	r.detail = gin.H{"summary": "测试外部服务", "latencyMs": v.LatencyMs}
-	return gin.H{"item": v, "ok": true, "latencyMs": v.LatencyMs}, nil
+	return gin.H{"item": v, "ok": true, "latencyMs": v.LatencyMs, "message": "服务地址可访问"}, nil
 }

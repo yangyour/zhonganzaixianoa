@@ -76,6 +76,12 @@ type comment struct {
 func (comment) TableName() string { return "sal_lead_comments" }
 
 type project struct {
+	ChannelFields
+	ChannelName   string          `json:"channelName,omitempty"`
+	ChannelLevel  string          `json:"channelLevel,omitempty"`
+	UrgeCount     int             `json:"urgeCount"`
+	LastUrgedAt   *time.Time      `json:"lastUrgedAt,omitempty"`
+	ChannelChange json.RawMessage `json:"pendingChange,omitempty" gorm:"type:jsonb"`
 	ProjectType   string          `json:"projectType"`
 	FollowMode    string          `json:"followMode"`
 	Source        string          `json:"source"`
@@ -169,6 +175,7 @@ type productInput struct {
 }
 
 type projectInput struct {
+	ChannelFields
 	ExpectedAmount   *money         `json:"expectedAmount"`
 	ProjectType      string         `json:"projectType"`
 	FollowMode       string         `json:"followMode"`

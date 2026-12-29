@@ -208,7 +208,7 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
           } else {
             updateHubRow('renewProject', it.id, { status: batchPool });
           }
-          addRenewalFollowLog(it.id, `批量调整把握度为「${batchPool}」`, op, `${it.autoStage} ${it.stagePct}%`);
+          await addRenewalFollowLog(it.id, `批量调整把握度为「${batchPool}」`, op, `${it.autoStage} ${it.stagePct}%`);
           savedCount += 1;
         })
       );

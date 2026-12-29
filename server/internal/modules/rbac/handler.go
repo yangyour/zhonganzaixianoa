@@ -28,6 +28,7 @@ func respond(c *gin.Context, data any, err error) {
 
 func (m *Module) getEdition(c *gin.Context) {
 	cfg, err := m.activeEdition(c.Request.Context())
+	cfg.forSession(c.Request.Context())
 	// 套餐由全公司共用，个人菜单只能在响应时附加，不写入套餐缓存。
 	user := shared.CurrentUser(c)
 	denied := []string{}
@@ -58,6 +59,10 @@ func (m *Module) putEdition(c *gin.Context) {
 	cfg, err := m.changeEdition(c.Request.Context(), shared.CurrentUser(c), c.ClientIP(), "edition", func(cfg *EditionConfig) {
 		cfg.EditionID = req.EditionID
 		cfg.EnabledFeatures = maps.Clone(presets[req.EditionID])
+		if req.EditionID == "enterprise" && shared.ProductLine(c) == "dmp" {
+			cfg.EnabledFeatures["basics.channel"] = true
+			cfg.EnabledFeatures["commerce.loan"] = true
+		}
 	})
 	respond(c, cfg, err)
 }
@@ -75,9 +80,16 @@ func (m *Module) putFeature(c *gin.Context) {
 		response.BadRequest(c, "功能不存在")
 		return
 	}
-	if closedFeature(req.Key) && *req.Enabled {
-		response.BadRequest(c, "此功能暂不开放")
-		return
+	if distributorFeature(req.Key) && *req.Enabled {
+		current, err := m.activeEdition(c.Request.Context())
+		if err != nil {
+			respond(c, nil, err)
+			return
+		}
+		if !shared.Distributor(c.Request.Context()) || current.EditionID != "enterprise" {
+			response.BadRequest(c, "请先开通总代旗舰版")
+			return
+		}
 	}
 	cfg, err := m.changeEdition(c.Request.Context(), shared.CurrentUser(c), c.ClientIP(), req.Key, func(cfg *EditionConfig) {
 		cfg.EnabledFeatures[req.Key] = *req.Enabled
@@ -97,6 +109,7 @@ func (m *Module) matrix(c *gin.Context) {
 		return
 	}
 	edition, err := m.activeEdition(c.Request.Context())
+	edition.forSession(c.Request.Context())
 	scopes := make(map[string]shared.DataScopeMode)
 	menus := make(map[string][]string)
 	for _, role := range roles {

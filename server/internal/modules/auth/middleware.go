@@ -20,6 +20,7 @@ const (
 )
 
 type tenantClaims struct {
+	ProductLine string `json:"product_line,omitempty"`
 	jwt.RegisteredClaims
 	TenantID string `json:"tenant_id"`
 }
@@ -29,7 +30,7 @@ func (m *Module) signToken(s session) (string, error) {
 	if secret == "" {
 		return "", errors.New("missing JWT signing key")
 	}
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, tenantClaims{TenantID: shared.TenantID(s.TenantID), RegisteredClaims: jwt.RegisteredClaims{
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, tenantClaims{ProductLine: s.ProductLine, TenantID: shared.TenantID(s.TenantID), RegisteredClaims: jwt.RegisteredClaims{
 		Issuer: tokenIssuer, Subject: s.UserID, ID: s.ID,
 		IssuedAt: jwt.NewNumericDate(s.CreatedAt), ExpiresAt: jwt.NewNumericDate(s.ExpiresAt),
 	}}).SignedString([]byte(secret))
@@ -73,7 +74,7 @@ func (m *Module) AuthMiddleware() gin.HandlerFunc {
 			unavailable(c)
 			return
 		}
-		keys, err := d.Redis.MGet(ctx, d.RedisKeyForTenant(claims.TenantID, "blacklist:"+claims.ID), d.RedisKeyForTenant(claims.TenantID, "session:"+claims.ID)).Result()
+		keys, err := d.Redis.MGet(ctx, d.RedisKeyForTenant(claims.TenantID, "blacklist:"+claims.ID), d.RedisKeyForTenant(claims.TenantID, "session:"+claims.ID), d.RedisKeyForTenant(claims.TenantID, "posting:"+claims.ID)).Result()
 		if err != nil {
 			unavailable(c)
 			return
@@ -110,7 +111,13 @@ func (m *Module) AuthMiddleware() gin.HandlerFunc {
 		}
 		a.TenantID, a.TenantName = tenant.ID, tenant.Name
 		u := a.user(claims.ID)
+		preferred, _ := keys[2].(string)
+		if !m.loadOrganization(c, db, u, preferred, claims.ProductLine) {
+			return
+		}
+		ctx = c.Request.Context()
 		m.fillPermissions(ctx, u)
+		c.Set("sessionExpiry", claims.ExpiresAt.Time)
 		// 个人禁止后台访问时，所有管理路由共用此限制。套餐读取供登录后的导航使用。
 		path := c.FullPath()
 		// 全局配置与授权策略仍由平台管理，企业管理员仅管理本企业组织和用量。
@@ -129,6 +136,9 @@ func (m *Module) AuthMiddleware() gin.HandlerFunc {
 			return
 		}
 		c.Set(shared.ContextUserKey, u)
+		if !m.licenseGate(c) {
+			return
+		}
 		c.Next()
 	}
 }

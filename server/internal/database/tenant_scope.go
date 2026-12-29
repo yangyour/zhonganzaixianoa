@@ -73,7 +73,13 @@ func (c *tenantConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver
 	if err != nil {
 		return nil, err
 	}
-	if id := ContextTenant(ctx); id != "default" {
+	mode, id := shared.ContextOrgMode(ctx), ContextTenant(ctx)
+	if mode != "" {
+		if _, err = c.Conn.Conn().Exec(ctx, "SELECT set_config('app.current_tenant_id', $1, true), set_config('app.current_org_mode', $2, true)", id, mode); err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
+	} else if id != "default" {
 		if _, err = c.Conn.Conn().Exec(ctx, "SELECT set_config('app.current_tenant_id', $1, true)", id); err != nil {
 			_ = tx.Rollback()
 			return nil, err
@@ -82,7 +88,7 @@ func (c *tenantConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver
 	return tx, nil
 }
 func (c *tenantConn) standalone(ctx context.Context) bool {
-	return ContextTenant(ctx) != "default" && c.Conn.Conn().PgConn().TxStatus() == 'I'
+	return (ContextTenant(ctx) != "default" || shared.ContextOrgMode(ctx) != "") && c.Conn.Conn().PgConn().TxStatus() == 'I'
 }
 func (c *tenantConn) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
 	if !c.standalone(ctx) {

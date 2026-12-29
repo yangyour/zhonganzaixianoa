@@ -36,8 +36,14 @@ func finish(c *gin.Context, data any, err error) {
 func (m *Module) db(c *gin.Context) *gorm.DB {
 	return m.service.deps.DB.WithContext(c.Request.Context())
 }
+func visibleTemplates(db *gorm.DB, c *gin.Context) *gorm.DB {
+	if u := shared.CurrentUser(c); u != nil && u.ActiveOrgMode != "" && shared.ProductLine(c) == "ecp" {
+		return db.Where("feature_key NOT IN ?", []string{"commerce.loan", "basics.channel"})
+	}
+	return db
+}
 func (m *Module) templates(c *gin.Context) {
-	list, err := templates(m.db(c))
+	list, err := templates(visibleTemplates(m.db(c), c))
 	finish(c, list, err)
 }
 
@@ -54,6 +60,11 @@ func (m *Module) start(c *gin.Context) {
 		return
 	}
 	r := payload.StartRequest
+	// 必须从业务单据发起，避免产生没有关联单据的空审批。
+	if r.TemplateCode == "wf_channel_change" || r.TemplateCode == "wf_project_loan" || r.RelatedBizType == "channelChange" || r.RelatedBizType == "projectLoan" {
+		finish(c, nil, errForbidden)
+		return
+	}
 	// 发起抽屉将抄送人放在顶层。统一到表单后再交给合同入口和幂等校验。
 	if len(payload.CCUserIDs) > 0 {
 		form := map[string]json.RawMessage{}

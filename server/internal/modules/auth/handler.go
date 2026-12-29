@@ -90,7 +90,12 @@ func (m *Module) login(c *gin.Context) {
 		unavailable(c)
 		return
 	}
-	s, token, err := m.startSession(ctx, a, entry)
+	u := a.user("")
+	c.Request = c.Request.WithContext(ctx)
+	if !m.loadOrganization(c, db, u, c.GetHeader("X-Org-Mode"), c.GetHeader("X-Product-Line")) {
+		return
+	}
+	s, token, err := m.startSession(c.Request.Context(), a, entry)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		response.Unauthorized(c, entry.Message)
 		return
@@ -99,8 +104,12 @@ func (m *Module) login(c *gin.Context) {
 		unavailable(c)
 		return
 	}
-	u := a.user(s.ID)
-	m.fillPermissions(ctx, u)
+	u.SessionID = s.ID
+	if !m.rememberPosting(c, u, s.ExpiresAt) {
+		_ = m.revoke(ctx, s.ID, nil, c.ClientIP())
+		return
+	}
+	m.fillPermissions(c.Request.Context(), u)
 	response.OK(c, gin.H{"token": token, "user": userView{u, enabled}, "sessionId": s.ID, "watermarkEnabled": enabled})
 }
 

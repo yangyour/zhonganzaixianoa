@@ -611,6 +611,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       config?.editionId && EDITION_PACKAGES[config.editionId] ? config.editionId : 'enterprise';
     const normalized: EditionStateConfig = {
       editionId,
+      deniedMenuKeys: config.deniedMenuKeys,
       features: applyProductLineFeatureLocks({
         ...EDITION_PACKAGES[editionId].features,
         ...(config?.features || {}),

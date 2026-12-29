@@ -113,6 +113,10 @@ func (w *saleResponse) Write(b []byte) (int, error) { return w.body.Write(b) }
 
 func (m module) saleView(detail bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if !detail && c.Query("tab") == "items" {
+			m.sales(c)
+			return
+		}
 		original := c.Writer
 		buf := &saleResponse{ResponseWriter: original}
 		var envelope map[string]any

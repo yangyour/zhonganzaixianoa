@@ -29,7 +29,7 @@ type WorkflowTemplateAdminDTO struct {
 
 func (m *Module) adminTemplates(c *gin.Context) {
 	var rows []WorkflowTemplateAdminDTO
-	err := m.db(c).Table("wf_templates AS w").Select(`w.*,coalesce(s.total,0) AS instance_count,coalesce(s.running,0) AS running_count`).
+	err := visibleTemplates(m.db(c), c).Table("wf_templates AS w").Select(`w.*,coalesce(s.total,0) AS instance_count,coalesce(s.running,0) AS running_count`).
 		Joins(`LEFT JOIN (SELECT template_code,count(*) AS total,count(*) FILTER (WHERE status='RUNNING') AS running
  FROM wf_instances GROUP BY template_code) s ON s.template_code=w.code`).Order("w.sort_order,w.code").Find(&rows).Error
 	finish(c, rows, err)
@@ -95,7 +95,7 @@ func (m *Module) saveTemplate(action string) gin.HandlerFunc {
 		code := c.Param("code")
 		err := m.db(c).Transaction(func(tx *gorm.DB) error {
 			if action != "create" {
-				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&t, "code=?", code).Error; err != nil {
+				if err := visibleTemplates(tx, c).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&t, "code=?", code).Error; err != nil {
 					return err
 				}
 			}

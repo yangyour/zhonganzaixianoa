@@ -67,10 +67,10 @@ func (m *Module) read(fn func(*gorm.DB, *gin.Context) (any, error)) gin.HandlerF
 }
 
 type mutation struct {
-	id, code, actorID string
-	create, remove    bool
-	body              []byte
-	detail            map[string]any
+	id, code, actorID   string
+	create, remove, ecp bool
+	body                []byte
+	detail              map[string]any
 }
 
 func (r *mutation) decode(v any) error {
@@ -95,7 +95,7 @@ func (m *Module) write(module, action string, fn writeFunc) gin.HandlerFunc {
 		if module == "users" || module == "oauth-clients" || module == "settings" {
 			c.Header("Cache-Control", "no-store")
 		}
-		r := mutation{id: c.Param("id"), code: c.Param("code"), create: action == "create", remove: action == "delete"}
+		r := mutation{ecp: shared.ProductLine(c) == "ecp", id: c.Param("id"), code: c.Param("code"), create: action == "create", remove: action == "delete"}
 		if user := shared.CurrentUser(c); user != nil {
 			r.actorID = user.ID
 		}
@@ -115,7 +115,7 @@ func (m *Module) write(module, action string, fn writeFunc) gin.HandlerFunc {
 		}
 		if r.create {
 			r.id = uuid.NewString()
-		} else if module == "settings" {
+		} else if module == "settings" || module == "sharing-policy" {
 			r.id = "1"
 		} else if r.id == "" {
 			r.id = in.ID

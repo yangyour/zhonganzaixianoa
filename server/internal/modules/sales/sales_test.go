@@ -249,7 +249,7 @@ func salesDB(t *testing.T) *gorm.DB {
 	if err := db.Raw("SELECT current_schema()").Scan(&current).Error; err != nil || current != schema {
 		t.Fatal("invalid schema", err)
 	}
-	for _, file := range []string{"002_edition_rbac.sql", "006_crm_customers_360.sql", "008_sales_leads_projects.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "028_price_details.sql", "030_project_equipment.sql", "030_project_equipment.sql", "042_project_records.sql", "042_project_records.sql"} {
+	for _, file := range []string{"002_edition_rbac.sql", "006_crm_customers_360.sql", "008_sales_leads_projects.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "028_price_details.sql", "030_project_equipment.sql", "030_project_equipment.sql", "042_project_records.sql", "042_project_records.sql", "074_channel_operations.sql"} {
 		raw, err := os.ReadFile("../../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -296,6 +296,25 @@ func TestPostgresSales(t *testing.T) {
 		return w.Body.String()
 	}
 
+	t.Run("ProjectReporting", func(t *testing.T) {
+		if err := db.Exec("CREATE TABLE sys_notifications(id text,user_id text,title text,content text,biz_type text,biz_id text)").Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Exec("UPDATE sal_projects SET channel_id='secret-id',channel_name='secret-value' WHERE id='sal-p-1'").Error; err != nil {
+			t.Fatal(err)
+		}
+		check(t, "wanghy", "GET", "projects/board?channelId=secret-id", "", 403)
+		if strings.Contains(check(t, "wanghy", "GET", "projects/board", "", 200), "secret-") {
+			t.Fatal("渠道字段泄漏")
+		}
+		check(t, "wanghy", "POST", "projects/sal-p-1/urge", "", 200)
+		check(t, "fangm", "POST", "projects/sal-p-1/urge", "", 404)
+		body := check(t, "wanghy", "GET", "project-report-overview", "", 200)
+		if !strings.Contains(body, `"urgeCount":1`) || strings.Contains(body, "方明") || strings.Contains(body, "secret-") {
+			t.Fatal("催办记录或项目范围不正确")
+		}
+		check(t, "wanghy", "POST", "projects/sal-p-1/channel-change", `{"toChannelId":"a","reason":"调整"}`, 403)
+	})
 	t.Run("SevenStageWeightedFunnel", func(t *testing.T) {
 		dbq, err := filtered(db.Model(&project{}), nil, time.Now(), stageLimits{14, 30}, false)
 		if err != nil {

@@ -409,20 +409,11 @@ function validateNodes(nodes: WorkflowNodeConfig[]) {
 
 export async function listAdminWorkflowTemplates(): Promise<WorkflowTemplateAdminDTO[]> {
   if (API_MODE === 'remote') {
-    try {
-      const res = await request<WorkflowTemplateAdminDTO[]>(WORKFLOW_CONFIG_ENDPOINTS.templates);
-      const list = Array.isArray(res.data) ? res.data : [];
-      const normalized = list.map(normalizeTemplateDTO);
-      const existing = new Set(normalized.map((t) => t.code));
-      const supplemental = listMockWorkflowTemplatesSync().filter(
-        (t) => ['wf_project_loan', 'wf_channel_change'].includes(t.code) && !existing.has(t.code)
-      );
-      return [...normalized, ...supplemental]
-        .filter((t) => !t.featureKey || isFeatureAllowedByProductLine(t.featureKey))
-        .sort((a, b) => a.sortOrder - b.sortOrder);
-    } catch {
-      // fallback to local templates if remote is unreachable
-    }
+    const res = await request<WorkflowTemplateAdminDTO[]>(WORKFLOW_CONFIG_ENDPOINTS.templates);
+    const list = Array.isArray(res.data) ? res.data : [];
+    return list.map(normalizeTemplateDTO)
+      .filter((t) => !t.featureKey || isFeatureAllowedByProductLine(t.featureKey))
+      .sort((a, b) => a.sortOrder - b.sortOrder);
   }
   return listMockWorkflowTemplatesSync()
     .filter((t) => !t.featureKey || isFeatureAllowedByProductLine(t.featureKey))

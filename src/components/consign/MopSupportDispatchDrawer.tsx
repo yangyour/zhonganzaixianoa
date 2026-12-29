@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Select } from 'antd';
 import { Cloud, Loader2, Send } from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
+import { API_MODE } from '@/services/http';
+import { useActiveOrgMode } from '@/utils/orgModeStore';
 import { IS_DMP } from '@/config/productLine';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { listChannels } from '@/services/api/assetChannel.api';
@@ -60,9 +62,11 @@ export const MopSupportDispatchDrawer: React.FC<Props> = ({
   onDispatched,
   onNotify,
 }) => {
-  const [channelOptions, setChannelOptions] = useState<{ id: string; name: string }[]>(FALLBACK_CHANNELS);
+  const { orgMode } = useActiveOrgMode();
+  const withChannels = IS_DMP && orgMode === 'distributor';
+  const [channelOptions, setChannelOptions] = useState<{ id: string; name: string }[]>(API_MODE === 'remote' ? [] : FALLBACK_CHANNELS);
   const [customerName, setCustomerName] = useState(customers[0]?.name || '');
-  const [channelId, setChannelId] = useState(FALLBACK_CHANNELS[0].id);
+  const [channelId, setChannelId] = useState(API_MODE === 'remote' ? '' : FALLBACK_CHANNELS[0].id);
   const [contractNo, setContractNo] = useState('');
   const [assetSn, setAssetSn] = useState('');
   const [productLine, setProductLine] = useState(PRODUCT_LINE_OPTIONS[0].value);
@@ -76,18 +80,22 @@ export const MopSupportDispatchDrawer: React.FC<Props> = ({
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !withChannels) return;
+    if (API_MODE === 'remote') {
+      setChannelOptions([]);
+      setChannelId('');
+    }
     let alive = true;
     void listChannels({ pageSize: 200 })
       .then((res) => {
         if (!alive || res.items.length === 0) return;
         const mapped = res.items.map((c) => ({ id: c.id, name: c.name }));
         setChannelOptions(mapped);
-        setChannelId((prev) => (mapped.some((m) => m.id === prev) ? prev : mapped[0].id));
+        setChannelId((prev) => (mapped.some((m) => m.id === prev) ? prev : API_MODE === 'remote' ? '' : mapped[0].id));
       })
       .catch(() => {});
     return () => { alive = false; };
-  }, [open]);
+  }, [open, withChannels]);
 
   useEffect(() => {
     if (!open) return;
@@ -127,7 +135,7 @@ export const MopSupportDispatchDrawer: React.FC<Props> = ({
     setSubmitting(true);
     try {
       const targetCus = customers.find((c) => c.name === customerName);
-      const targetChannel = IS_DMP ? channelOptions.find((c) => c.id === channelId) : undefined;
+      const targetChannel = withChannels ? channelOptions.find((c) => c.id === channelId) : undefined;
       const res = await dispatchMspSupportTicket({
         customerId: targetCus?.id,
         customerName: customerName.trim(),
@@ -181,12 +189,13 @@ export const MopSupportDispatchDrawer: React.FC<Props> = ({
       }
     >
       <fieldset disabled={submitting} className="space-y-4 text-xs disabled:opacity-75">
-        <DrawerSection title={IS_DMP ? '渠道与资产归属' : '客户与资产归属'} icon={<Cloud className="h-3.5 w-3.5" />} tone="cyan">
+        <DrawerSection title={withChannels ? '渠道与资产归属' : '客户与资产归属'} icon={<Cloud className="h-3.5 w-3.5" />} tone="cyan">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {IS_DMP && (
+            {withChannels && (
               <div className="sm:col-span-2">
                 <label className="mb-1 block font-medium text-slate-700">关联渠道 *</label>
                 <select aria-label="关联渠道" value={channelId} onChange={(e) => setChannelId(e.target.value)} className="oa-input">
+                  <option value="">不关联渠道</option>
                   {channelOptions.map((ch) => (
                     <option key={ch.id} value={ch.id}>{ch.name}</option>
                   ))}
@@ -194,8 +203,8 @@ export const MopSupportDispatchDrawer: React.FC<Props> = ({
               </div>
             )}
             <div className="sm:col-span-2">
-              <label className="mb-1 block font-medium text-slate-700">{IS_DMP ? '最终客户 *' : '客户名称 *'}</label>
-              <select aria-label={IS_DMP ? '最终客户' : '客户名称'} value={customerName} onChange={(e) => setCustomerName(e.target.value)} className="oa-input">
+              <label className="mb-1 block font-medium text-slate-700">{withChannels ? '最终客户 *' : '客户名称 *'}</label>
+              <select aria-label={withChannels ? '最终客户' : '客户名称'} value={customerName} onChange={(e) => setCustomerName(e.target.value)} className="oa-input">
                 {!customers.length && <option value="">暂无可选客户</option>}
                 {customers.map((c) => (
                   <option key={c.id} value={c.name}>{c.name}</option>

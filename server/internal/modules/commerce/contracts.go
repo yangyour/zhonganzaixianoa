@@ -14,6 +14,8 @@ import (
 )
 
 type lineDetails struct {
+	ProductLine    string  `json:"productLine"`
+	ServiceMode    string  `json:"serviceMode"`
 	Brand          string  `json:"brand"`
 	ProductID      string  `json:"productId"`
 	Model          string  `json:"model"`
@@ -26,6 +28,7 @@ type lineDetails struct {
 }
 
 type salesInput struct {
+	SalesTerms
 	FulfillmentMode, ContractTemplateMode, ClausePreset, DraftFileKey, CollectionOwnerID                                          string
 	Details                                                                                                                       []lineDetails `json:"-"`
 	Title, Customer, CustomerName, CustomerID, LinkedProjectID, ProjectID, Brand, BusinessType, ContractMode, ExpiryDate, DueDate string
@@ -69,7 +72,13 @@ func (m module) saveSale(c *gin.Context) {
 		} else if active {
 			return badRequest("审批中的合同不能修改")
 		}
-		in := salesInput{Title: old.Title, Customer: old.CustomerName, CustomerID: old.CustomerID, LinkedProjectID: old.ProjectID, Brand: old.Brand, BusinessType: old.ContractMode, PaymentTermDays: old.PaymentTermDays, Amount: old.TotalAmount, ExpiryDate: old.DueDate}
+		in := salesInput{SalesTerms: old.SalesTerms, Title: old.Title, Customer: old.CustomerName, CustomerID: old.CustomerID, LinkedProjectID: old.ProjectID, Brand: old.Brand, BusinessType: old.ContractMode, PaymentTermDays: old.PaymentTermDays, Amount: old.TotalAmount, ExpiryDate: old.DueDate}
+		if len(in.ServiceStartDate) > 10 {
+			in.ServiceStartDate = in.ServiceStartDate[:10]
+		}
+		if len(in.ServiceEndDate) > 10 {
+			in.ServiceEndDate = in.ServiceEndDate[:10]
+		}
 		if len(in.ExpiryDate) > 10 {
 			in.ExpiryDate = in.ExpiryDate[:10]
 		}
@@ -98,6 +107,9 @@ func (m module) saveSale(c *gin.Context) {
 }
 
 func (in *salesInput) normalize() error {
+	if err := in.SalesTerms.normalize(); err != nil {
+		return err
+	}
 	if in.CustomerName != "" {
 		in.Customer = in.CustomerName
 	}
@@ -177,6 +189,11 @@ func (m module) writeSale(tx *gorm.DB, u *shared.AuthUser, id string, old contra
 		due = time.Now().In(beijing).AddDate(0, 0, in.PaymentTermDays).Format(time.DateOnly)
 	}
 	data := map[string]any{"title": in.Title, "project_id": in.LinkedProjectID, "customer_id": party.CustomerID, "customer_name": party.CustomerName, "brand": in.Brand, "contract_mode": in.BusinessType, "total_amount": in.Amount, "payment_term_days": in.PaymentTermDays, "due_date": due}
+	if in.SalesTerms != (SalesTerms{}) {
+		if err := m.bindSalesTerms(tx, u, in.SalesTerms, data); err != nil {
+			return err
+		}
+	}
 	for key, value := range map[string]string{"fulfillment_mode": in.FulfillmentMode, "contract_template_mode": in.ContractTemplateMode, "clause_preset": in.ClausePreset, "draft_file_key": in.DraftFileKey, "collection_owner_id": in.CollectionOwnerID} {
 		if value != "" {
 			data[key] = value
@@ -249,6 +266,9 @@ func (m module) writeSale(tx *gorm.DB, u *shared.AuthUser, id string, old contra
 			if d.TaxRate < 0 || d.TaxRate > 100 || d.WarrantyMonths < 0 {
 				return badRequest("请检查税率和维保期限")
 			}
+			if d.ProductLine != "" || d.ServiceMode != "" {
+				row["product_line"], row["service_mode"] = d.ProductLine, d.ServiceMode
+			}
 			row["brand"], row["product_id"], row["model"], row["spec"], row["unit"] = d.Brand, d.ProductID, d.Model, d.Spec, d.Unit
 			row["cost_price"], row["tax_rate"], row["is_strategic"], row["warranty_months"] = d.CostPrice, d.TaxRate, d.IsStrategic, d.WarrantyMonths
 		}
@@ -275,6 +295,10 @@ func validateLines(lines []item, total money) error {
 func (m module) addReturn(c *gin.Context) {
 	var in struct {
 		ContractID, PurchaseOrderID, Kind, Remark string
+		ProductName, Reason                       string
+		Quantity                                  int
+		RefundAmount                              *money
+		SNCodes                                   []string
 		Amount                                    money
 	}
 	if !bind(c, &in) {
@@ -284,7 +308,21 @@ func (m module) addReturn(c *gin.Context) {
 		in.PurchaseOrderID = c.Param("id")
 	} else if c.Param("id") != "" {
 		in.ContractID = c.Param("id")
+		if in.PurchaseOrderID != "" {
+			response.BadRequest(c, "请选择销售退还")
+			return
+		}
 	}
+	if in.RefundAmount != nil {
+		in.ProductName = strings.TrimSpace(in.ProductName)
+		in.Reason = strings.TrimSpace(in.Reason)
+		if in.PurchaseOrderID != "" || in.Quantity <= 0 || in.ProductName == "" || in.Reason == "" || len(in.SNCodes) > in.Quantity || in.Amount != 0 && in.Amount != *in.RefundAmount {
+			response.BadRequest(c, "请检查退货商品、数量和金额")
+			return
+		}
+		in.Amount, in.Remark = *in.RefundAmount, in.Reason
+	}
+	var result gin.H
 	if in.Kind == "" {
 		in.Kind = "销售退还"
 		if in.PurchaseOrderID != "" {
@@ -341,7 +379,56 @@ func (m module) addReturn(c *gin.Context) {
 		if err = checkAmount(total, used, in.Amount, in.Kind); err != nil {
 			return err
 		}
+		if in.RefundAmount != nil {
+			codes, err := cleanSerials(in.SNCodes)
+			if err != nil {
+				return err
+			}
+			var qty int
+			if err = tx.Table("com_sales_contract_items").Select("coalesce(sum(quantity),0)").Where("contract_id=? AND product_name=?", s.ID, in.ProductName).Row().Scan(&qty); err != nil {
+				return err
+			}
+			if qty == 0 && in.ProductName == s.Title {
+				var names []string
+				if err = tx.Table("com_sales_contract_items").Where("contract_id=?", s.ID).Distinct("product_name").Pluck("product_name", &names).Error; err != nil {
+					return err
+				}
+				if len(names) == 1 {
+					in.ProductName = names[0]
+					if err = tx.Table("com_sales_contract_items").Select("coalesce(sum(quantity),0)").Where("contract_id=?", s.ID).Row().Scan(&qty); err != nil {
+						return err
+					}
+				}
+			}
+			var returned int
+			if err = tx.Table("com_contract_returns").Where("contract_id=? AND kind='销售退还' AND product_name=?", s.ID, in.ProductName).Select("coalesce(sum(quantity),0)").Row().Scan(&returned); err != nil {
+				return err
+			}
+			if in.Quantity > qty-returned {
+				return badRequest("请核对合同商品与可退数量")
+			}
+			if len(codes) > 0 {
+				var dup int64
+				if err = tx.Table("com_contract_returns").Where("contract_id=? AND kind='销售退还' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(sn_codes) AS sn WHERE sn IN ?)", s.ID, codes).Count(&dup).Error; err != nil {
+					return err
+				}
+				if dup > 0 {
+					return badRequest("该设备已登记退还")
+				}
+			}
+			raw, err := json.Marshal(codes)
+			if err != nil {
+				return err
+			}
+			now := time.Now()
+			row["product_name"], row["quantity"], row["sn_codes"], row["operator_name"], row["created_at"] = in.ProductName, in.Quantity, string(raw), u.Name, now
+			result = salesReturn{ID: id, ContractID: s.ID, ProductName: in.ProductName, Quantity: in.Quantity, Amount: in.Amount, SNCodes: raw, Remark: in.Remark, OperatorID: u.ID, OperatorName: u.Name, CreatedAt: now}.view(s)
+		}
 		return tx.Table("com_contract_returns").Create(row).Error
 	})
+	if result != nil {
+		reply(c, result, err)
+		return
+	}
 	reply(c, gin.H{"id": id, "code": id, "kind": "return", "type": in.Kind, "amount": in.Amount, "remark": in.Remark, "operator": u.Name, "date": time.Now().In(beijing).Format(time.DateOnly)}, err)
 }

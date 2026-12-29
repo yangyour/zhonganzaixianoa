@@ -113,8 +113,9 @@ function buildLoanQuery(params: ListProjectLoansParams): string {
 }
 
 export async function listProjectLoans(params: ListProjectLoansParams = {}) {
+  // 页签计数基于当前账号可见的全量数据，筛选只影响展示行。
   const all = API_MODE === 'remote'
-    ? ((await request<ProjectLoanRecord[]>(`${ENDPOINTS.loans}${buildLoanQuery(params)}`, { method: 'GET' })).data ?? [])
+    ? ((await request<ProjectLoanRecord[]>(ENDPOINTS.loans, { method: 'GET' })).data ?? [])
     : readLoans();
   const stageCounts: Record<string, number> = { 全部: all.length };
   PROJECT_LOAN_STAGES.forEach((s) => { stageCounts[s] = all.filter((r) => r.stage === s).length; });
@@ -385,11 +386,9 @@ export async function createProjectLoanLedger(loanId: string, payload: { ledgerT
 
 export async function listTestWorkorders(params: { stage?: TestWorkorderStage | '全部'; loanId?: string; keyword?: string; onlyOverdue?: boolean } = {}) {
   const qs = new URLSearchParams();
-  if (params.stage && params.stage !== '全部') qs.set('stage', params.stage);
   if (params.loanId) qs.set('loanId', params.loanId);
-  if (params.onlyOverdue) qs.set('onlyOverdue', '1');
-  if (params.keyword?.trim()) qs.set('keyword', params.keyword.trim());
   const qStr = qs.toString();
+  // 页签计数基于当前账号可见的全量数据，筛选只影响展示行。
   const all = API_MODE === 'remote'
     ? ((await request<TechTestWorkorder[]>(`${ENDPOINTS.testWorkorders}${qStr ? `?${qStr}` : ''}`, { method: 'GET' })).data ?? [])
     : readWorkorders();

@@ -1717,7 +1717,7 @@ export interface RenewalMailLogItem {
   recipientEmail: string;
   subject: string;
   bomCount: number;
-  sendStatus: '已发送' | '投递中';
+  sendStatus: '已发送' | '投递中' | '发送失败';
   triggeredMode: 'auto' | 'manual';
   sentAt: string;
   bomSummary: string;
@@ -2033,7 +2033,15 @@ export function buildServiceMarketingSnapshot(
     enrichRenewalRow(r, assets, salesContracts, context.referenceDateStr)
   );
 
-  const channels = INITIAL_CHANNELS.map((c) => ({ id: c.id, name: c.name, level: c.tier }));
+  return summarizeMarketingRows(params, allEnriched, INITIAL_CHANNELS.map((c) => ({ id: c.id, name: c.name, level: c.tier })), 220);
+}
+
+function summarizeMarketingRows(
+  params: ListRenewalBoardParams,
+  allEnriched: RenewalItemView[],
+  channels: ServiceMarketingSnapshot['channels'],
+  quarterTargetWan: number,
+): ServiceMarketingSnapshot {
   const kw = (params.keyword || '').trim().toLowerCase();
   const targetBrand = params.brand && params.brand !== '全部' ? normalizeUpstreamBrand(params.brand) : '';
 
@@ -2123,7 +2131,7 @@ export function buildServiceMarketingSnapshot(
   const totalAmountWan = Number((rawActiveAmt / 10000).toFixed(1));
   const totalWeightedWan = Number(holdingRows.reduce((s, r) => s + r.weightedWan, 0).toFixed(1));
 
-  const quarterTargetWan = 220;
+
   const wonAmountWan = Number(
     (advFiltered.filter((i) => i.autoStage === '合同签约').reduce((s, i) => s + i.amount, 0) / 10000).toFixed(1)
   );
@@ -2207,9 +2215,8 @@ export async function listServiceMarketingRenewals(
   context: RenewalBoardFallbackContext = {},
   signal?: AbortSignal
 ): Promise<OperationApiResult<ServiceMarketingSnapshot>> {
-  const local = buildServiceMarketingSnapshot(params, context);
   if (API_MODE !== 'remote') {
-    return { data: local, source: 'mock' };
+    return { data: buildServiceMarketingSnapshot(params, context), source: 'mock' };
   }
   try {
     const qs = buildQueryString({
@@ -2228,26 +2235,16 @@ export async function listServiceMarketingRenewals(
       `${OPERATION_API_ENDPOINTS.renewalsV2}${qs}`,
       { method: 'GET', signal }
     );
-    const rd = res.data;
-    if (rd && Array.isArray(rd.items)) {
-      return {
-        data: {
-          ...local,
-          ...rd,
-          items: rd.items,
-          windowCounts: rd.windowCounts || local.windowCounts,
-          channels: rd.channels?.length ? rd.channels : local.channels,
-          weightedHoldings: rd.weightedHoldings || local.weightedHoldings,
-          weightedForecast: rd.weightedForecast || local.weightedForecast,
-          coverageAnalysis: rd.coverageAnalysis || local.coverageAnalysis,
-        },
-        source: 'remote',
-      };
+    if (!Array.isArray(res.data?.items)) throw new Error('续费清单加载失败');
+    const rows = res.data.items.map((item) => ({ ...item, expiryBucket: classifyExpiryBucket(item.daysToExpiry) }));
+    const channels = new Map<string, ServiceMarketingSnapshot['channels'][number]>();
+    for (const row of rows) {
+      if (row.channelId) channels.set(row.channelId, { id: row.channelId, name: row.channelName, level: row.channelLevel });
     }
-    return { data: local, source: 'fallback', fallbackReason: '服务端返回数据为空' };
+    return { data: summarizeMarketingRows(params, rows, [...channels.values()], res.data.weightedForecast?.quarterTargetWan ?? 0), source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
+    return { data: summarizeMarketingRows(params, [], [], 0), source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
@@ -2358,20 +2355,11 @@ export async function advanceRenewalSubStep(
     return { data: localResult, source: 'mock' };
   }
 
-  try {
-    const res = await request<Partial<AdvanceRenewalSubStepResult>>(
-      OPERATION_API_ENDPOINTS.renewalSubStep(item.id),
-      { method: 'POST', body: JSON.stringify(payload) }
-    );
-    persistLocal();
-    return {
-      data: { ...localResult, ...(res.data || {}), id: item.id },
-      source: 'remote',
-    };
-  } catch (err) {
-    persistLocal();
-    return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const res = await request<AdvanceRenewalSubStepResult>(
+    OPERATION_API_ENDPOINTS.renewalSubStep(item.id),
+    { method: 'POST', body: JSON.stringify(payload) }
+  );
+  return { data: res.data, source: 'remote' };
 }
 
 /**
@@ -2448,20 +2436,11 @@ export async function pushRenewalChannelMail(
     return { data: localResult, source: 'mock' };
   }
 
-  try {
-    const res = await request<Partial<PushRenewalMailResult>>(
-      OPERATION_API_ENDPOINTS.renewalPushMail(item.id),
-      { method: 'POST', body: JSON.stringify({ recipientName, recipientEmail, subject }) }
-    );
-    persistLocal();
-    return {
-      data: { ...localResult, ...(res.data || {}), id: item.id },
-      source: 'remote',
-    };
-  } catch (err) {
-    persistLocal();
-    return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const res = await request<PushRenewalMailResult>(
+    OPERATION_API_ENDPOINTS.renewalPushMail(item.id),
+    { method: 'POST', body: JSON.stringify(payload) }
+  );
+  return { data: res.data, source: 'remote' };
 }
 
 function appendLocalRenewalFollowLog(renewalId: string, log: RenewalFollowLogItem): void {
@@ -2470,12 +2449,18 @@ function appendLocalRenewalFollowLog(renewalId: string, log: RenewalFollowLogIte
   writeD07Storage(D07_RENEWAL_FOLLOW_KEY, all);
 }
 
-export function addRenewalFollowLog(
+export async function addRenewalFollowLog(
   renewalId: string,
   content: string,
   operator: string,
   stageLabel: string
-): RenewalFollowLogItem {
+): Promise<void> {
+  if (API_MODE === 'remote') {
+    await request(OPERATION_API_ENDPOINTS.renewalSubStep(renewalId), {
+      method: 'POST', body: JSON.stringify({ action: 'follow', content }),
+    });
+    return;
+  }
   const today = getTodayStr();
   const log: RenewalFollowLogItem = {
     id: `rfl-${Date.now()}`,
@@ -2488,7 +2473,7 @@ export function addRenewalFollowLog(
   const savedMap = readD07Storage<Record<string, RenewalD07PersistedPatch>>(D07_RENEWAL_STATE_KEY, {});
   savedMap[renewalId] = { ...(savedMap[renewalId] || {}), staleDays: 0, lastFollowAt: today };
   writeD07Storage(D07_RENEWAL_STATE_KEY, savedMap);
-  return log;
+
 }
 
 /**
@@ -2524,17 +2509,10 @@ export async function claimRenewalPublicSea(
     applyLocal();
     return { data: localResult, source: 'mock' };
   }
-  try {
-    await request<unknown>(OPERATION_API_ENDPOINTS.renewalClaimPublicSea(id), {
-      method: 'POST',
-      body: JSON.stringify({ claimantName }),
-    });
-    applyLocal();
-    return { data: localResult, source: 'remote' };
-  } catch (err) {
-    applyLocal();
-    return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const res = await request<typeof localResult>(OPERATION_API_ENDPOINTS.renewalClaimPublicSea(id), {
+    method: 'POST', body: '{}',
+  });
+  return { data: res.data, source: 'remote' };
 }
 
 function buildLocalRenewalDetailTabs(item: RenewalItemView): RenewalDetailTabsData {
@@ -2709,7 +2687,7 @@ export async function getRenewalDetailTabs(
   item: RenewalItemView,
   signal?: AbortSignal
 ): Promise<OperationApiResult<RenewalDetailTabsData>> {
-  const localData = buildLocalRenewalDetailTabs(item);
+  const localData = API_MODE === 'remote' ? { originalContracts: [], serviceRecords: [], followLogs: [], priceApprovals: [], mailLogs: [] } : buildLocalRenewalDetailTabs(item);
   if (API_MODE !== 'remote') {
     return { data: localData, source: 'mock' };
   }

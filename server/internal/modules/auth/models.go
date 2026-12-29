@@ -24,6 +24,7 @@ type account struct {
 }
 
 type session struct {
+	ProductLine string    `gorm:"-" json:"-"`
 	TenantID    string    `gorm:"-" json:"-"`
 	ID          string    `json:"id"`
 	UserID      string    `json:"userId"`

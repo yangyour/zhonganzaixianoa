@@ -133,9 +133,16 @@ func (m module) submitDocument(c *gin.Context, in documentInput, template string
 	form := drawer
 	if form == nil {
 		var err error
-		form, err = json.Marshal(gin.H{"customerId": in.CustomerID, "customerName": in.Customer, "linkedProjectId": in.LinkedProjectID, "brand": in.Brand,
+		payload := gin.H{"customerId": in.CustomerID, "customerName": in.Customer, "linkedProjectId": in.LinkedProjectID, "brand": in.Brand,
 			"businessType": in.BusinessType, "paymentTermDays": in.PaymentTermDays, "expiryDate": in.ExpiryDate, "contractId": in.ContractID,
-			"linkedContractCode": in.LinkedContractCode, "supplierName": in.SupplierName, "items": in.Items, "remark": in.Remark, "urgency": in.Urgency})
+			"linkedContractCode": in.LinkedContractCode, "supplierName": in.SupplierName, "items": in.Items, "remark": in.Remark, "urgency": in.Urgency}
+		if !isPurchase && in.SalesTerms != (SalesTerms{}) {
+			payload["overallDiscountPct"], payload["discountBelowPct"], payload["isAbnormal"] = in.OverallDiscountPct, in.OverallDiscountPct, in.IsAbnormal
+			payload["channelId"], payload["priceApprovalNo"], payload["abnormalType"], payload["abnormalNote"] = in.ChannelID, in.PriceApprovalNo, in.AbnormalType, in.AbnormalNote
+			payload["trainingFee"], payload["fundingInterest"], payload["serviceStartDate"], payload["serviceEndDate"] = in.TrainingFee, in.FundingInterest, in.ServiceStartDate, in.ServiceEndDate
+			payload["lineDetails"] = in.Details
+		}
+		form, err = json.Marshal(payload)
 		if err != nil {
 			reply(c, nil, err)
 			return

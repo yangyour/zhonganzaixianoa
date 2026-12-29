@@ -180,5 +180,5 @@ func salesItems(tx *gorm.DB, id string, unmask bool) ([]json.RawMessage, error) 
 	if unmask {
 		cost = ",'costPrice',cost_price"
 	}
-	return records(tx.Table("com_sales_contract_items").Where("contract_id=?", id).Order("id"), `jsonb_build_object('id',id,'brand',brand,'productName',product_name,'productId',product_id,'model',model,'spec',spec,'unit',unit,'qty',quantity,'quantity',quantity,'unitPrice',unit_price,'taxRate',tax_rate,'isStrategic',is_strategic,'warrantyMonths',warranty_months,'purchasedQty',purchased_qty,'deliveredQty',delivered_qty`+cost+")")
+	return records(tx.Table("com_sales_contract_items").Where("contract_id=?", id).Order("id"), `jsonb_build_object('id',id,'brand',brand,'productLine',to_jsonb(com_sales_contract_items)->>'product_line','serviceMode',to_jsonb(com_sales_contract_items)->>'service_mode','productName',product_name,'productId',product_id,'model',model,'spec',spec,'unit',unit,'qty',quantity,'quantity',quantity,'unitPrice',unit_price,'taxRate',tax_rate,'isStrategic',is_strategic,'warrantyMonths',warranty_months,'purchasedQty',purchased_qty,'deliveredQty',delivered_qty`+cost+")")
 }

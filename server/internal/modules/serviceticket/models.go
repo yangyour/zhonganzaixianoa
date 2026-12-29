@@ -138,8 +138,17 @@ type inspection struct {
 func (inspection) TableName() string { return "srv_inspections" }
 
 type mspTicket struct {
-	ID               string `json:"id"`
-	ExternalTicketID string `json:"externalTicketId" gorm:"uniqueIndex"`
+	ChannelID        string   `json:"channelId,omitempty"`
+	ChannelName      string   `json:"channelName,omitempty"`
+	ContractNo       string   `json:"contractNo,omitempty"`
+	AssetSN          string   `json:"assetSn,omitempty"`
+	ProductLine      string   `json:"productLine,omitempty"`
+	ServiceMode      string   `json:"serviceMode,omitempty"`
+	PlannedManDays   *float64 `json:"plannedManDays,omitempty"`
+	ActualManDays    *float64 `json:"actualManDays,omitempty"`
+	SourcePlatform   string   `json:"sourcePlatform,omitempty"`
+	ID               string   `json:"id"`
+	ExternalTicketID string   `json:"externalTicketId" gorm:"uniqueIndex"`
 	Customer
 	Title        string    `json:"title"`
 	EventType    string    `json:"eventType"`

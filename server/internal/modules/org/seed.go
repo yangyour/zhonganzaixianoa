@@ -206,7 +206,7 @@ func SeedFromLegacyJSON(db *gorm.DB, legacyDir string) error {
 			if depts, err = a.depts(); err != nil {
 				return err
 			}
-			if err = tx.Create(&depts).Error; err != nil {
+			if err = tx.Omit("OrgMode").Create(&depts).Error; err != nil {
 				return err
 			}
 		}
@@ -245,7 +245,7 @@ func SeedFromLegacyJSON(db *gorm.DB, legacyDir string) error {
 			return err
 		}
 		var count int64
-		if err := tx.Model(&Dictionary{}).Count(&count).Error; err != nil {
+		if err := tx.Model(&Dictionary{}).Where("code NOT IN ?", []string{"chn_coop_stage", "chn_coop_level", "chn_ops_tier", "com_reject_reason", "sal_biz_mode", "op_renewal_lost_type"}).Count(&count).Error; err != nil {
 			return err
 		}
 		if count == 0 {
@@ -294,7 +294,7 @@ func seedDemoUsers(tx *gorm.DB, depts []Dept, roles []Role) error {
 	ids := map[string]string{}
 	for _, u := range demo {
 		var found User
-		q := tx.Omit("PasswordHash", "ManagerName").Where("id=? OR username=?", u.ID, u.Username).Limit(1).Find(&found)
+		q := tx.Omit("PasswordHash", "ManagerName", "OrgMode", "IsConcurrentPosting", "ConcurrentOrgModes").Where("id=? OR username=?", u.ID, u.Username).Limit(1).Find(&found)
 		if q.Error != nil {
 			return q.Error
 		}
@@ -324,7 +324,7 @@ func seedDemoUsers(tx *gorm.DB, depts []Dept, roles []Role) error {
 	// canonical dept & role names) on accounts seeded earlier by 001_auth_sessions.sql,
 	// without ever touching passwords or user-customized values.
 	var existing []User
-	if err := tx.Omit("PasswordHash", "ManagerName").Find(&existing).Error; err != nil {
+	if err := tx.Omit("PasswordHash", "ManagerName", "OrgMode", "IsConcurrentPosting", "ConcurrentOrgModes").Find(&existing).Error; err != nil {
 		return err
 	}
 	userByID := map[string]User{}

@@ -90,6 +90,7 @@ import {
   getPersistedSealSnapshot,
   getSalesContractFulfillment,
   getVisibleContractTabs,
+  changeContractAddress,
   listSalesContractItems,
   listSalesContractReturns,
   listSalesContracts,
@@ -376,11 +377,14 @@ export const SalesContractBoardPage: React.FC<{
     if (!activeId || detailTab !== 'return') return;
     const controller = new AbortController();
     setReturnsLoading(true);
+    setContractReturns([]);
     void listSalesContractReturns(activeId, controller.signal)
       .then((res) => {
         if (!controller.signal.aborted) setContractReturns(res.data);
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (!controller.signal.aborted) pushToast('退货明细加载失败', 'error');
+      })
       .finally(() => {
         if (!controller.signal.aborted) setReturnsLoading(false);
       });
@@ -421,7 +425,7 @@ export const SalesContractBoardPage: React.FC<{
       try {
         const res = await listSalesContracts(
           {
-            tab: boardView,
+            tab: boardView === 'items' ? 'orders' : boardView,
             channelId: channelFilter !== '全部' ? channelFilter : undefined,
             isAbnormal: boardView === 'abnormal' ? true : undefined,
             subGroup: topTab,
@@ -2612,7 +2616,7 @@ export const SalesContractBoardPage: React.FC<{
             (r) =>
               !contractReturns.some(
                 (cr) =>
-                  cr.returnNo === r.code ||
+                  cr.id === r.id || cr.returnNo === r.code ||
                   (cr.refundAmount === r.amount && r.remark?.includes(cr.productName))
               )
           );
@@ -3016,7 +3020,7 @@ export const SalesContractBoardPage: React.FC<{
                                 label: '商务经办人',
                                 value: (
                                   <AvatarChip
-                                    name={activeContract.commerceHandlerName || '孙晓梅'}
+                                    name={activeContract.commerceHandlerName || activeContract.owner || '未分配'}
                                     showName
                                     size="sm"
                                   />
@@ -3987,7 +3991,7 @@ export const SalesContractBoardPage: React.FC<{
                                           {ret.returnNo}
                                         </span>
                                         <span className="font-semibold text-slate-800">
-                                          {ret.productName} × {ret.quantity}
+                                          {ret.productName ? `${ret.productName} × ${ret.quantity}` : '销售退还'}
                                         </span>
                                         <StatusBadge value={ret.status} />
                                       </div>
@@ -4072,7 +4076,7 @@ export const SalesContractBoardPage: React.FC<{
                                 aria-label="新收货地址与签收联系人"
                                 value={addressDraft}
                                 onChange={(e) => setAddressDraft(e.target.value)}
-                                disabled={lockedAddr}
+                                disabled={lockedAddr || saving}
                                 placeholder={
                                   lockedAddr ? '进入采购后不可修改收货地址' : '输入新收货地址与签收联系人'
                                 }
@@ -4080,8 +4084,22 @@ export const SalesContractBoardPage: React.FC<{
                               />
                               <button
                                 type="button"
-                                disabled={lockedAddr || !addressDraft.trim()}
-                                onClick={() => {
+                                disabled={lockedAddr || saving || !addressDraft.trim()}
+                                onClick={async () => {
+                                  if (API_MODE === 'remote') {
+                                    setSaving(true);
+                                    try {
+                                      await changeContractAddress(activeContract.id, addressDraft.trim());
+                                      setReloadSeq((n) => n + 1);
+                                      pushToast('收货地址已保存', 'success');
+                                      setAddressDraft('');
+                                    } catch (err) {
+                                      pushToast(err instanceof Error ? err.message : '收货地址保存失败', 'error');
+                                    } finally {
+                                      setSaving(false);
+                                    }
+                                    return;
+                                  }
                                   addContractExecRecord('salesContracts', activeContract.id, {
                                     kind: 'address',
                                     code: `ADDR-${Date.now().toString().slice(-5)}`,

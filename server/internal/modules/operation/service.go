@@ -63,6 +63,15 @@ func (s service) generate(ctx context.Context, u *shared.AuthUser) (int64, error
 	if u != nil {
 		assets = s.assets(db, u)
 	}
+	return generateFromAssets(db, assets)
+}
+
+// GenerateContractRenewals 仅处理已鉴权合同对应且当前用户可见的维保设备。
+func GenerateContractRenewals(db *gorm.DB, deps *shared.Deps, u *shared.AuthUser, customerID, contractNo string) (int64, error) {
+	return generateFromAssets(db, service{deps}.assets(db, u).Where("customer_id=? AND contract_no=?", customerID, contractNo))
+}
+
+func generateFromAssets(db, assets *gorm.DB) (int64, error) {
 	// 目标年度取到期年份。同一设备跨年反复扫描，也只生成一个续费单。
 	days, err := RenewalNoticeDays(db)
 	if err != nil {

@@ -4778,7 +4778,8 @@ export const ServiceTicketHubPage: React.FC = () => {
               setMspStatusFilter('全部');
               setMspServiceModeFilter('全部');
               setViewTab('msp');
-              pushToast(`已派发技术支持工单 ${ticket.mspTicketNo}`, 'success');
+              if (ticket.status === '待派发') pushToast('已保存，等待 MSP 派发', 'info');
+              else pushToast(`已派发技术支持工单 ${ticket.mspTicketNo}`, 'success');
             }}
             onNotify={pushToast}
           />

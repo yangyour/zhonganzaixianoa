@@ -45,5 +45,8 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	g.PATCH("/orders/:id/tech-lead", h.assign)
 	g.POST("/orders/:id/reviews", h.reviews)
 	g.POST("/orders/:id/review", h.reviews)
+	g.GET("/portal-overview", h.portalOverview)
+	g.GET("/stage-templates", h.templates)
+	g.PUT("/stage-templates", h.templates)
 	g.GET("/analytics", h.stats)
 }

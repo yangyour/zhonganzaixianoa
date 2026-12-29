@@ -136,6 +136,10 @@ func listDictionaries(db *gorm.DB, code, category string) (any, error) {
 	return list, nil
 }
 
+func dmpDictionary(code, category string) bool {
+	return strings.HasPrefix(code, "chn_") || strings.HasPrefix(code, "channel") || category == "渠道档案" || category == "渠道申请" || category == "销售借测"
+}
+
 func createDictionary(tx *gorm.DB, r *mutation) (any, error) {
 	now := time.Now()
 	d := Dictionary{Status: "有效", DictType: "简单键值", CreatedAt: now, UpdatedAt: now, Items: []DictionaryItem{}}
@@ -154,6 +158,9 @@ func createDictionary(tx *gorm.DB, r *mutation) (any, error) {
 	}
 	if input.Entries != nil {
 		d.Items = input.Entries
+	}
+	if r.ecp && dmpDictionary(d.Code, d.Category) {
+		return nil, bad("字典不适用于当前产品")
 	}
 	d.ID = r.id
 	if strings.TrimSpace(d.Code) == "" || strings.TrimSpace(d.Name) == "" || strings.Contains(d.Code, "/") {
@@ -197,6 +204,9 @@ func updateDictionary(tx *gorm.DB, r *mutation) (any, error) {
 	if err := r.decode(&input); err != nil {
 		return nil, err
 	}
+	if r.ecp && (dmpDictionary(d.Code, d.Category) || dmpDictionary(d.Code, input.Category)) {
+		return nil, gorm.ErrRecordNotFound
+	}
 	if strings.TrimSpace(input.Name) != "" {
 		d.Name = strings.TrimSpace(input.Name)
 	}
@@ -237,6 +247,15 @@ func updateDictionary(tx *gorm.DB, r *mutation) (any, error) {
 }
 
 func saveItem(tx *gorm.DB, r *mutation) (any, error) {
+	if r.ecp {
+		var d Dictionary
+		if err := tx.Select("category").Take(&d, "code=?", r.code).Error; err != nil {
+			return nil, err
+		}
+		if dmpDictionary(r.code, d.Category) {
+			return nil, gorm.ErrRecordNotFound
+		}
+	}
 	item := DictionaryItem{Status: "有效"}
 	var before map[string]any
 	if !r.create {

@@ -1,6 +1,7 @@
 import { normalizeVendorName } from '@/components/common/VendorLogo';
 import {
   AVAILABLE_CUSTOMERS_POOL,
+  DEFAULT_LIFECYCLE_MATRIX_RULES,
   buildDefaultContractsForPartner,
   computeAiLifecycleReport,
   CUSTOMER_INDUSTRY_MAP,
@@ -740,7 +741,7 @@ export function normalizeRemoteChannelPartner(raw: unknown): AdaptedChannelPartn
     TIER_DEFAULT_TARGET[tier],
     actualAmount > 0 ? Math.round((actualAmount * 1.12) / 10) * 10 : TIER_DEFAULT_TARGET[tier]
   );
-  const annualTarget = explicitTarget !== null && explicitTarget > 0 ? explicitTarget : derivedTarget;
+  const annualTarget = explicitTarget !== null && explicitTarget >= 0 ? explicitTarget : derivedTarget;
 
   const rawCreditLevel = typeof r.creditLevel === 'string' ? r.creditLevel.trim().toUpperCase() : '';
   const creditLevel: ChannelPartnerRecord['creditLevel'] =
@@ -838,7 +839,10 @@ export function normalizeRemoteChannelPartner(raw: unknown): AdaptedChannelPartn
     oppCount: Math.max(0, Math.round(toFiniteNum(r.oppCount) ?? 0)),
     renewalOppCount: Math.max(0, Math.round(toFiniteNum(r.renewalOppCount) ?? 0)),
     oppTarget: toFiniteNum(r.oppTarget) ?? Math.round(annualTarget * 1.3),
-    oppActual: toFiniteNum(r.oppActual) ?? Math.round(actualAmount * 1.2),
+    oppActual: toFiniteNum(r.oppActual) ?? 0,
+    qTargets: r.qTargets as AdaptedChannelPartnerRecord['qTargets'],
+    qActuals: (r.qActuals as AdaptedChannelPartnerRecord['qActuals']) ?? { Q1: 0, Q2: 0, Q3: 0, Q4: 0 },
+    monthlyActuals: r.monthlyActuals as number[] | undefined,
     newSignTarget: toFiniteNum(r.newSignTarget) ?? Math.round(annualTarget * 0.3),
     devGoalNote: typeof r.devGoalNote === 'string' ? r.devGoalNote : undefined,
     workPlanNote: typeof r.workPlanNote === 'string' ? r.workPlanNote : undefined,
@@ -1403,6 +1407,7 @@ export async function listChannels(
   try {
     const qs = buildQueryString({
       mode: params.mode,
+      opsPool: params.opsPool,
       tier: params.tier,
       level: params.level,
       coopStage: params.coopStage,
@@ -1445,8 +1450,7 @@ export async function listChannels(
     };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    const items = filterLocal(base);
-    return { items, total: items.length, source: 'fallback', fallbackReason: getErrReason(err) };
+    return { items: [], total: 0, source: 'fallback', fallbackReason: getErrReason(err) };
   }
 }
 
@@ -1456,8 +1460,6 @@ export async function listChannels(
  */
 export async function createChannel(payload: CreateChannelPayload): Promise<AdaptedChannelPartnerRecord> {
   const today = getTodayStr();
-  const state = loadChannelWorkspaceState();
-  const seq = String(state.partners.length + 1).padStart(3, '0');
   const resolvedLevel = normalizeCustomChannelLevel(payload.level ?? payload.tier ?? '核心银牌');
   const resolvedTier = payload.tier ?? normalizeChannelTier(resolvedLevel);
   const resolvedStage = payload.coopStage?.trim() || '合作孵化';
@@ -1472,6 +1474,15 @@ export async function createChannel(payload: CreateChannelPayload): Promise<Adap
       : 600;
   const actualAmount = Math.max(0, Number(payload.actualAmount) || 0);
 
+  if (API_MODE === 'remote') {
+    const res = await request<unknown>(ASSET_CHANNEL_ENDPOINTS.channels, {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, level: resolvedLevel, coopStage: resolvedStage, tierGroup: resolvedTierGroup }),
+    });
+    return normalizeRemoteChannelPartner(res.data);
+  }
+  const state = loadChannelWorkspaceState();
+  const seq = String(state.partners.length + 1).padStart(3, '0');
   const created: ChannelPartnerExtRecord = {
     id: `ch-${Date.now()}`,
     code: `QD-${today.slice(0, 4)}-${seq}`,
@@ -1541,18 +1552,6 @@ export async function createChannel(payload: CreateChannelPayload): Promise<Adap
       },
     ],
   };
-
-  if (API_MODE === 'remote') {
-    try {
-      const res = await request<unknown>(ASSET_CHANNEL_ENDPOINTS.channels, {
-        method: 'POST',
-        body: JSON.stringify({ ...created, creditLimitWan: payload.creditLimitWan }),
-      });
-      if (res.data) return normalizeRemoteChannelPartner(res.data);
-    } catch {
-      // fallback to local
-    }
-  }
 
   saveChannelWorkspaceState({
     ...state,
@@ -2584,16 +2583,12 @@ export async function getChannelTreeFacets(
   };
 
   if (API_MODE !== 'remote') return computeLocal();
-  try {
-    const res = await request<Omit<ChannelTreeFacetsResult, 'source'>>(
-      ASSET_CHANNEL_ENDPOINTS.channelTreeFacets,
-      { method: 'GET', signal }
-    );
-    if (res.data) return { ...res.data, source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-  }
-  return { ...computeLocal(), source: 'fallback' };
+  const res = await request<Omit<ChannelTreeFacetsResult, 'source'>>(
+    ASSET_CHANNEL_ENDPOINTS.channelTreeFacets,
+    { method: 'GET', signal }
+  );
+  if (res.data) return { ...res.data, source: 'remote' };
+  throw new Error('渠道数据加载失败');
 }
 
 export interface ChannelOperationsBoardParams {
@@ -2762,17 +2757,13 @@ export async function getChannelOperationsBoard(
   };
 
   if (API_MODE !== 'remote') return computeLocal();
-  try {
-    const qs = buildQueryString({ year, period, month: params.month ?? undefined, pool });
-    const res = await request<Omit<ChannelOperationsBoardResult, 'source'>>(
-      `${ASSET_CHANNEL_ENDPOINTS.channelOperationsBoard}${qs}`,
-      { method: 'GET', signal }
-    );
-    if (res.data) return { ...res.data, source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-  }
-  return { ...computeLocal(), source: 'fallback' };
+  const qs = buildQueryString({ year, period, month: params.month ?? undefined, pool });
+  const res = await request<Omit<ChannelOperationsBoardResult, 'source'>>(
+    `${ASSET_CHANNEL_ENDPOINTS.channelOperationsBoard}${qs}`,
+    { method: 'GET', signal }
+  );
+  if (res.data) return { ...res.data, source: 'remote' };
+  throw new Error('渠道数据加载失败');
 }
 
 export interface SaveChannelTargetPayload {
@@ -2817,14 +2808,11 @@ export async function saveChannelTarget(
   };
 
   if (API_MODE === 'remote') {
-    try {
-      await request(ASSET_CHANNEL_ENDPOINTS.channelTargets(partnerId), {
-        method: 'PUT',
-        body: JSON.stringify(payload),
-      });
-    } catch {
-      // fallback local
-    }
+    const res = await request<unknown>(ASSET_CHANNEL_ENDPOINTS.channelTargets(partnerId), {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    return normalizeRemoteChannelPartner(res.data);
   }
   return applyLocal();
 }
@@ -2946,21 +2934,22 @@ export async function batchChannelAction(
   if (API_MODE !== 'remote') {
     return { updatedCount: applyLocal(), source: 'mock' };
   }
-  try {
-    await request(ASSET_CHANNEL_ENDPOINTS.channelBatchAction, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    return { updatedCount: applyLocal(), source: 'remote' };
-  } catch {
-    return { updatedCount: applyLocal(), source: 'fallback' };
-  }
+  const res = await request<{ updatedCount: number }>(ASSET_CHANNEL_ENDPOINTS.channelBatchAction, {
+    method: 'POST', body: JSON.stringify(payload),
+  });
+  return { updatedCount: res.data.updatedCount, source: 'remote' };
 }
 
 export async function updateChannelPartner(
   partnerId: string,
   patch: Partial<ChannelPartnerExtRecord>
 ): Promise<AdaptedChannelPartnerRecord | null> {
+  if (API_MODE === 'remote') {
+    const res = await request<unknown>(ASSET_CHANNEL_ENDPOINTS.channelById(partnerId), {
+      method: 'PUT', body: JSON.stringify(patch),
+    });
+    return normalizeRemoteChannelPartner(res.data);
+  }
   const state = loadChannelWorkspaceState();
   let updated: ChannelPartnerExtRecord | null = null;
   const nextPartners = state.partners.map((p) => {
@@ -2986,16 +2975,6 @@ export async function updateChannelPartner(
     return updated;
   });
   saveChannelWorkspaceState({ ...state, partners: nextPartners });
-  if (API_MODE === 'remote') {
-    try {
-      await request(ASSET_CHANNEL_ENDPOINTS.channelById(partnerId), {
-        method: 'PUT',
-        body: JSON.stringify(patch),
-      });
-    } catch {
-      // ignore fallback
-    }
-  }
   return updated;
 }
 
@@ -3009,16 +2988,12 @@ export async function getChannelCustomDicts(signal?: AbortSignal): Promise<Chann
     };
   };
   if (API_MODE !== 'remote') return local();
-  try {
-    const res = await request<ChannelCustomDictBundle>(ASSET_CHANNEL_ENDPOINTS.channelCustomDicts, {
-      method: 'GET',
-      signal,
-    });
-    if (res.data?.coopStages) return res.data;
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-  }
-  return local();
+  const res = await request<ChannelCustomDictBundle>(ASSET_CHANNEL_ENDPOINTS.channelCustomDicts, {
+    method: 'GET',
+    signal,
+  });
+  if (res.data?.coopStages) return res.data;
+  throw new Error('渠道数据加载失败');
 }
 
 export async function saveChannelCustomDictItem(payload: {
@@ -3027,6 +3002,12 @@ export async function saveChannelCustomDictItem(payload: {
   name: string;
   sortOrder?: number;
 }): Promise<ChannelCustomDictBundle> {
+  if (API_MODE === 'remote') {
+    const res = await request<ChannelCustomDictBundle>(ASSET_CHANNEL_ENDPOINTS.channelCustomDicts, {
+      method: payload.id ? 'PUT' : 'POST', body: JSON.stringify(payload),
+    });
+    return res.data;
+  }
   const state = loadChannelWorkspaceState();
   const key =
     payload.dictionaryCode === 'chn_coop_stage'
@@ -3072,16 +3053,6 @@ export async function saveChannelCustomDictItem(payload: {
     });
   }
 
-  if (API_MODE === 'remote') {
-    try {
-      await request(ASSET_CHANNEL_ENDPOINTS.channelCustomDicts, {
-        method: payload.id ? 'PUT' : 'POST',
-        body: JSON.stringify(payload),
-      });
-    } catch {
-      // keep local
-    }
-  }
   return getChannelCustomDicts();
 }
 
@@ -3089,6 +3060,10 @@ export async function deleteChannelCustomDictItem(
   dictionaryCode: ChannelCustomDictItem['dictionaryCode'],
   id: string
 ): Promise<ChannelCustomDictBundle> {
+  if (API_MODE === 'remote') {
+    const res = await request<ChannelCustomDictBundle>(ASSET_CHANNEL_ENDPOINTS.channelCustomDictById(id), { method: 'DELETE' });
+    return res.data;
+  }
   const state = loadChannelWorkspaceState();
   const key =
     dictionaryCode === 'chn_coop_stage'
@@ -3114,13 +3089,6 @@ export async function deleteChannelCustomDictItem(
     partners: nextPartners,
     dicts: { ...state.dicts, [key]: nextList },
   });
-  if (API_MODE === 'remote') {
-    try {
-      await request(ASSET_CHANNEL_ENDPOINTS.channelCustomDictById(id), { method: 'DELETE' });
-    } catch {
-      // keep local
-    }
-  }
   return getChannelCustomDicts();
 }
 
@@ -3269,18 +3237,13 @@ export async function getChannel360(
   };
 
   if (API_MODE !== 'remote') return buildLocal();
-  try {
-    const qs = buildQueryString({ periodType, year: params.year ?? 2026 });
-    const res = await request<Omit<Channel360DetailResult, 'source'>>(
-      `${ASSET_CHANNEL_ENDPOINTS.channel360(partnerId)}${qs}`,
-      { method: 'GET', signal }
-    );
-    if (res.data?.partner) return { ...res.data, source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-  }
-  const fallback = buildLocal();
-  return fallback ? { ...fallback, source: 'fallback' } : null;
+  const qs = buildQueryString({ periodType, year: params.year ?? 2026 });
+  const res = await request<Omit<Channel360DetailResult, 'source'>>(
+    `${ASSET_CHANNEL_ENDPOINTS.channel360(partnerId)}${qs}`,
+    { method: 'GET', signal }
+  );
+  if (res.data?.partner) return { ...res.data, partner: normalizeRemoteChannelPartner(res.data.partner) as ChannelPartnerExtRecord, source: 'remote' };
+  throw new Error('渠道数据加载失败');
 }
 
 export async function listChannelRelatedCustomers(
@@ -3363,7 +3326,7 @@ export async function listChannelRelatedCustomers(
     return { items, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { items: buildLocal(), source: 'fallback' };
+    return { items: [], source: 'fallback' };
   }
 }
 
@@ -3391,7 +3354,7 @@ export async function listChannelCustomerContracts(
     return { items, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { items: buildLocal(), source: 'fallback' };
+    return { items: [], source: 'fallback' };
   }
 }
 
@@ -3408,6 +3371,12 @@ export async function updateChannelCustomerRelation(
     remark?: string;
   }
 ): Promise<{ ok: boolean }> {
+  if (API_MODE === 'remote') {
+    const res = await request<{ ok: boolean }>(ASSET_CHANNEL_ENDPOINTS.channelCustomerRelation(partnerId), {
+      method: 'PUT', body: JSON.stringify(payload),
+    });
+    return res.data;
+  }
   const state = loadChannelWorkspaceState();
   const nextRel = {
     ...state.customerRelations,
@@ -3439,16 +3408,6 @@ export async function updateChannelCustomerRelation(
     customerRelations: nextRel,
     extraCustomerLinks: nextLinks,
   });
-  if (API_MODE === 'remote') {
-    try {
-      await request(ASSET_CHANNEL_ENDPOINTS.channelCustomerRelation(partnerId), {
-        method: 'PUT',
-        body: JSON.stringify(payload),
-      });
-    } catch {
-      // keep local
-    }
-  }
   return { ok: true };
 }
 
@@ -3568,20 +3527,16 @@ export async function listChannelTabRecords(
   };
 
   if (API_MODE !== 'remote') return buildLocal();
-  try {
-    const res = await request<{
-      briefings?: ChannelBriefingRecord[];
-      contracts?: ChannelCustomerContractRecord[];
-      items?: ChannelTabItemRecord[];
-    }>(`${ASSET_CHANNEL_ENDPOINTS.channelTabRecords(partnerId)}?tab=${encodeURIComponent(tab)}`, {
-      method: 'GET',
-      signal,
-    });
-    if (res.data) return { ...res.data, source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-  }
-  return { ...buildLocal(), source: 'fallback' };
+  const res = await request<{
+    briefings?: ChannelBriefingRecord[];
+    contracts?: ChannelCustomerContractRecord[];
+    items?: ChannelTabItemRecord[];
+  }>(`${ASSET_CHANNEL_ENDPOINTS.channelTabRecords(partnerId)}?tab=${encodeURIComponent(tab)}`, {
+    method: 'GET',
+    signal,
+  });
+  if (res.data) return { ...res.data, source: 'remote' };
+  throw new Error('渠道数据加载失败');
 }
 
 export async function createChannelBriefing(
@@ -3598,6 +3553,12 @@ export async function createChannelBriefing(
     managerReply?: string;
   }
 ): Promise<ChannelBriefingRecord> {
+  if (API_MODE === 'remote') {
+    const res = await request<ChannelBriefingRecord>(ASSET_CHANNEL_ENDPOINTS.channelBriefings(partnerId), {
+      method: 'POST', body: JSON.stringify(payload),
+    });
+    return res.data;
+  }
   const state = loadChannelWorkspaceState();
   const partner = state.partners.find((p) => p.id === partnerId);
   const existingList =
@@ -3645,16 +3606,6 @@ export async function createChannelBriefing(
     ...state,
     briefings: { ...state.briefings, [partnerId]: [created, ...existingList] },
   });
-  if (API_MODE === 'remote') {
-    try {
-      await request(ASSET_CHANNEL_ENDPOINTS.channelBriefings(partnerId), {
-        method: 'POST',
-        body: JSON.stringify(created),
-      });
-    } catch {
-      // keep local
-    }
-  }
   return created;
 }
 
@@ -3664,6 +3615,12 @@ export async function replyChannelBriefing(
   replyText: string,
   replierName: string
 ): Promise<ChannelBriefingRecord | null> {
+  if (API_MODE === 'remote') {
+    const res = await request<ChannelBriefingRecord>(`${ASSET_CHANNEL_ENDPOINTS.channelBriefings(partnerId)}/${encodeURIComponent(briefingId)}`, {
+      method: 'PUT', body: JSON.stringify({ managerReply: replyText.trim() }),
+    });
+    return res.data;
+  }
   const state = loadChannelWorkspaceState();
   const partner = state.partners.find((p) => p.id === partnerId);
   const baseList =
@@ -3709,6 +3666,9 @@ export async function replyChannelBriefing(
 }
 
 export async function toggleChannelFollow(partnerId: string): Promise<boolean> {
+  if (API_MODE === 'remote') {
+    return (await request<boolean>(`${ASSET_CHANNEL_ENDPOINTS.channelById(partnerId)}/follow`, { method: 'POST' })).data;
+  }
   const state = loadChannelWorkspaceState();
   const current = new Set(state.followedPartnerIds || []);
   let nextFollowed = false;
@@ -3727,6 +3687,9 @@ export async function addChannelContact(
   partnerId: string,
   payload: Omit<ChannelContactRecord, 'id'>
 ): Promise<ChannelContactRecord> {
+  if (API_MODE === 'remote') {
+    return (await request<ChannelContactRecord>(`${ASSET_CHANNEL_ENDPOINTS.channelById(partnerId)}/contacts`, { method: 'POST', body: JSON.stringify(payload) })).data;
+  }
   const state = loadChannelWorkspaceState();
   const partner = state.partners.find((p) => p.id === partnerId);
   const existing = state.contacts[partnerId] || (partner
@@ -3820,6 +3783,10 @@ export async function pushChannelRenewalMail(
   itemId: string,
   operatorName = '当前用户'
 ): Promise<void> {
+  if (API_MODE === 'remote') {
+    await request(`/operation/renewals/${encodeURIComponent(itemId)}/push-channel-mail`, { method: 'POST', body: '{}' });
+    return;
+  }
   const state = loadChannelWorkspaceState();
   const today = getTodayStr();
   const partner = state.partners.find((p) => p.id === partnerId);
@@ -3877,6 +3844,13 @@ export async function convertChannelContractToRenewal(
   contract: ChannelCustomerContractRecord,
   operatorName = '当前用户'
 ): Promise<ChannelTabItemRecord> {
+  if (API_MODE === 'remote') {
+    const res = await request<ChannelTabItemRecord>(
+      `${ASSET_CHANNEL_ENDPOINTS.channelById(partnerId)}/contracts/${encodeURIComponent(contract.id)}/to-renewal`,
+      { method: 'POST', body: '{}' }
+    );
+    return res.data;
+  }
   const state = loadChannelWorkspaceState();
   const partner = state.partners.find((p) => p.id === partnerId);
   const existing = state.renewals[partnerId] || [];
@@ -3910,50 +3884,29 @@ export async function convertChannelContractToRenewal(
     contracts: nextContracts,
     renewals: { ...state.renewals, [partnerId]: [created, ...existing] },
   });
-  if (API_MODE === 'remote') {
-    try {
-      await request(`${ASSET_CHANNEL_ENDPOINTS.channelById(partnerId)}/contracts/${encodeURIComponent(contract.id)}/to-renewal`, {
-        method: 'POST',
-        body: JSON.stringify({ contractNo: contract.contractNo, operatorName }),
-      });
-    } catch {
-      // keep local
-    }
-  }
   return created;
 }
 
 export async function getLifecycleMatrixRules(signal?: AbortSignal): Promise<LifecycleMatrixRule[]> {
   const local = () => [...loadChannelWorkspaceState().matrixRules].sort((a, b) => a.sortOrder - b.sortOrder);
   if (API_MODE !== 'remote') return local();
-  try {
-    const res = await request<LifecycleMatrixRule[]>(ASSET_CHANNEL_ENDPOINTS.channelLifecycleRules, {
-      method: 'GET',
-      signal,
-    });
-    if (Array.isArray(res.data) && res.data.length > 0) return res.data;
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-  }
-  return local();
+  const res = await request<LifecycleMatrixRule[]>(ASSET_CHANNEL_ENDPOINTS.channelLifecycleRules, {
+    method: 'GET', signal,
+  });
+  return res.data.length ? res.data : DEFAULT_LIFECYCLE_MATRIX_RULES;
 }
 
 export async function saveLifecycleMatrixRules(
   rules: LifecycleMatrixRule[]
 ): Promise<LifecycleMatrixRule[]> {
-  const state = loadChannelWorkspaceState();
   const normalized = rules.map((r, idx) => ({ ...r, sortOrder: idx + 1 }));
-  saveChannelWorkspaceState({ ...state, matrixRules: normalized });
   if (API_MODE === 'remote') {
-    try {
-      await request(ASSET_CHANNEL_ENDPOINTS.channelLifecycleRules, {
-        method: 'PUT',
-        body: JSON.stringify({ rules: normalized }),
-      });
-    } catch {
-      // keep local
-    }
+    const res = await request<LifecycleMatrixRule[]>(ASSET_CHANNEL_ENDPOINTS.channelLifecycleRules, {
+      method: 'PUT', body: JSON.stringify({ rules: normalized }),
+    });
+    return res.data;
   }
+  saveChannelWorkspaceState({ ...loadChannelWorkspaceState(), matrixRules: normalized });
   return normalized;
 }
 
@@ -3962,25 +3915,18 @@ export async function evaluateChannelAiLifecycle(
   operatorName = '系统智能诊断',
   forceRegenerate = false
 ): Promise<ChannelAiLifecycleReport | null> {
+  if (API_MODE === 'remote') {
+    const res = await request<ChannelAiLifecycleReport>(
+      ASSET_CHANNEL_ENDPOINTS.channelAiLifecycle(partnerId),
+      { method: 'POST', body: JSON.stringify({ forceRegenerate }) }
+    );
+    if (!res.data?.lifecycleStage) throw new Error('评估结果不完整');
+    return res.data;
+  }
   const state = loadChannelWorkspaceState();
   const partner = state.partners.find((p) => p.id === partnerId);
   if (!partner) return null;
-
-  if (!forceRegenerate && state.aiReports[partnerId] && API_MODE !== 'remote') {
-    return state.aiReports[partnerId];
-  }
-
-  if (API_MODE === 'remote') {
-    try {
-      const res = await request<ChannelAiLifecycleReport>(
-        ASSET_CHANNEL_ENDPOINTS.channelAiLifecycle(partnerId),
-        { method: 'POST', body: JSON.stringify({ forceRegenerate }) }
-      );
-      if (res.data?.lifecycleStage) return res.data;
-    } catch {
-      // fallback deterministic engine
-    }
-  }
+  if (!forceRegenerate && state.aiReports[partnerId]) return state.aiReports[partnerId];
 
   const contracts = getPartnerContractsFromState(state, partner);
   const report = computeAiLifecycleReport(partner, state.matrixRules, contracts, operatorName);

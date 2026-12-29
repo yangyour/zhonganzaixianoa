@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"zhonganoa-server/internal/modules/rbac"
+	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -25,6 +26,10 @@ func reply(c *gin.Context, data any, err error) {
 	switch {
 	case err == nil:
 		response.OK(c, data)
+	case errors.Is(err, workflow.ErrReviewForbidden):
+		response.Forbidden(c, err.Error())
+	case errors.Is(err, workflow.ErrReviewClosed):
+		response.Fail(c, http.StatusConflict, 40901, err.Error())
 	case errors.Is(err, errApplicant):
 		response.Forbidden(c, "请由关联销售合同负责人发起采购审批")
 	case errors.Is(err, errReplay):
@@ -94,7 +99,7 @@ func (m module) sales(c *gin.Context) {
 	if mode != "" && mode != "全部" {
 		q = q.Where("c.contract_mode=?", mode)
 	}
-	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
+	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" && c.Query("tab") != "items" {
 		pattern := "%" + kw + "%"
 		filter := "concat_ws(' ',c.title,c.contract_no,c.customer_name,c.brand) ILIKE ?"
 		if showPurchase {
@@ -130,13 +135,21 @@ func (m module) sales(c *gin.Context) {
 		reply(c, nil, err)
 		return
 	}
+	showChannel := m.deps.Features.IsEnabled(c.Request.Context(), "basics.channel")
 	list := []contract{}
 	for _, s := range rows {
 		s.advance(f)
+		if !showChannel {
+			s.ChannelID, s.ChannelName, s.ChannelCategory = "", "", ""
+		}
 		if !showPurchase {
 			s.LinkedPurchaseCode, s.PurchaseAmount = "", nil
 		}
 		s.warn(now, rules.OverdueWarningDays)
+		s.IsAbnormal = s.IsAbnormal || s.Warning != ""
+		if !matchQuery(c, "channelId", s.ChannelID) || ((c.Query("isAbnormal") == "1" || c.Query("isAbnormal") == "true" || c.Query("tab") == "abnormal") && !s.IsAbnormal) {
+			continue
+		}
 		switch c.Query("subGroup") {
 		case "账期合同":
 			if s.PaymentTermDays == 0 {
@@ -162,6 +175,10 @@ func (m module) sales(c *gin.Context) {
 		if s.ERPSynced && s.FinanceSynced {
 			synced++
 		}
+	}
+	if c.Query("tab") == "items" {
+		m.contractItemList(c, list)
+		return
 	}
 	items, meta := pageRows(c, list)
 	metrics := gin.H{"totalSales": total, "totalReceived": received, "unreceived": total - received, "invoicedTotal": invoiced, "syncedCount": synced, "collectionRate": rate(received, total)}
@@ -519,6 +536,9 @@ func (m module) fulfillment(c *gin.Context) {
 			return err
 		}
 		s.advance(f)
+		if !m.deps.Features.IsEnabled(c.Request.Context(), "basics.channel") {
+			s.ChannelID, s.ChannelName, s.ChannelCategory = "", "", ""
+		}
 		if !showPurchase {
 			s.LinkedPurchaseCode, s.PurchaseAmount = "", nil
 		}
@@ -644,7 +664,8 @@ func (m module) fulfillment(c *gin.Context) {
 	tab("outbound", "出库单", showPurchase, len(orders) > 0 && s.PendingOutbound == 0)
 	tab("invoice", "开票信息", f.finance, s.InvoicedAmount == s.TotalAmount)
 	tab("return", "销售退还", showPurchase, len(returns) > 0)
-	tab("files", "附件与变更", true, s.Sealed || len(s.Attachments) > 2 || len(s.AddressRecords) > 2)
+	tab("files", "附件与签章", true, s.Sealed || len(s.Attachments) > 2)
+	tabs = append(tabs, gin.H{"id": "address", "label": "地址变更"})
 	if f.delivery {
 		checks = append(checks, gin.H{"key": "delivery", "label": "交付签收", "done": s.DeliveredAt != nil, "owner": s.OwnerName})
 	}

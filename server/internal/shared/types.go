@@ -23,21 +23,25 @@ const (
 )
 
 type AuthUser struct {
-	TenantID    string        `json:"tenantId"`
-	TenantName  string        `json:"tenantName"`
-	ID          string        `json:"id"`
-	Username    string        `json:"username"`
-	Name        string        `json:"name"`
-	Department  string        `json:"department"`
-	DeptID      string        `json:"deptId"`
-	Role        string        `json:"role"`
-	RoleIDs     []string      `json:"roleIds"`
-	IsAdmin     bool          `json:"isAdmin"`
-	IsDeptLead  bool          `json:"isDeptLead"`
-	ManagerID   string        `json:"managerId"`
-	DataScope   DataScopeMode `json:"dataScope"`
-	Permissions []string      `json:"permissions"`
-	SessionID   string        `json:"sessionId"`
+	TenantID          string           `json:"tenantId"`
+	TenantName        string           `json:"tenantName"`
+	ID                string           `json:"id"`
+	Username          string           `json:"username"`
+	Name              string           `json:"name"`
+	Department        string           `json:"department"`
+	DeptID            string           `json:"deptId"`
+	Role              string           `json:"role"`
+	RoleIDs           []string         `json:"roleIds"`
+	IsAdmin           bool             `json:"isAdmin"`
+	IsDeptLead        bool             `json:"isDeptLead"`
+	ManagerID         string           `json:"managerId"`
+	DataScope         DataScopeMode    `json:"dataScope"`
+	Permissions       []string         `json:"permissions"`
+	ActiveOrgMode     string           `json:"activeOrgMode,omitempty"`
+	AvailablePostings []map[string]any `json:"availablePostings,omitempty"`
+	OrgSharingPolicy  map[string]any   `json:"orgSharingPolicy,omitempty"`
+	ManagerName       string           `json:"managerName,omitempty"`
+	SessionID         string           `json:"sessionId"`
 }
 
 func CurrentUser(c *gin.Context) *AuthUser {

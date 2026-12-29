@@ -363,4 +363,8 @@ func TestUpgradePostgres(t *testing.T) {
 		}
 	}
 	testNextGenCommerce(t, deps, exec, apply, check)
+	// 刷新前序迁移前的 SELECT * 预编译缓存。
+	pool.SetMaxIdleConns(0)
+	pool.SetMaxIdleConns(2)
+	testLoanAndReviewPostgres(t, actor, f, exec, apply, check, call)
 }

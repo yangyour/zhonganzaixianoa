@@ -3,7 +3,9 @@ package org
 import (
 	"strings"
 
+	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"zhonganoa-server/internal/shared"
 )
 
 // go-admin SetDeptPage/deptPageCall: bucket by parent once, retaining SQL sort order.
@@ -35,10 +37,28 @@ func buildDeptTree(list []Dept) []Dept {
 	return deptPageCall("")
 }
 
-func listDepts(db *gorm.DB) (any, error) {
+func listDepts(db *gorm.DB, c *gin.Context) (any, error) {
+	mode := c.Query("orgMode")
+	memberTable := "sys_users"
+	if db.Migrator().HasTable("sys_org_secondary_postings") {
+		if shared.ProductLine(c) == "ecp" {
+			if mode == "distributor" {
+				return []Dept{}, nil
+			}
+			mode = "reseller"
+		} else {
+			memberTable = "(" + PostingRows + ")"
+		}
+		if mode != "" {
+			if !validOrgMode(mode) {
+				return nil, bad("组织类型无效")
+			}
+			db = db.Where("sys_depts.org_mode=?", mode)
+		}
+	}
 	var list []Dept
 	err := db.Model(&Dept{}).Select("sys_depts.*, count(u.id) AS member_count").
-		Joins("LEFT JOIN sys_users u ON u.dept_id=sys_depts.id AND u.status='active'").
+		Joins("LEFT JOIN " + memberTable + " u ON u.dept_id=sys_depts.id AND u.status='active'").
 		Group("sys_depts.id").Order("sort_order, sys_depts.id").Find(&list).Error
 	return buildDeptTree(list), err
 }
@@ -64,6 +84,10 @@ func saveDept(tx *gorm.DB, r *mutation) (any, error) {
 			return nil, err
 		}
 	}
+	if !r.create && r.ecp && d.OrgMode == "distributor" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	oldMode := d.OrgMode
 	if r.remove {
 		var n int64
 		if err := tx.Model(&User{}).Where("dept_id = ?", r.id).Count(&n).Error; err != nil {
@@ -91,9 +115,21 @@ func saveDept(tx *gorm.DB, r *mutation) (any, error) {
 		if err := tx.First(&p, "id = ?", *d.ParentID).Error; err != nil {
 			return nil, err
 		}
+		if d.OrgMode == "" {
+			d.OrgMode = p.OrgMode
+		}
+		if p.OrgMode != d.OrgMode {
+			return nil, bad("上级部门必须属于同一组织")
+		}
 		parentPath = p.AncestorsPath
 	} else {
 		d.ParentID = nil
+	}
+	if d.OrgMode == "" {
+		d.OrgMode = "reseller"
+	}
+	if !validOrgMode(d.OrgMode) || (oldMode != "" && d.OrgMode != oldMode) || (r.ecp && d.OrgMode != "reseller") {
+		return nil, bad("部门所属组织无效")
 	}
 	path, err := deptPath(d.ID, parentPath)
 	if err != nil {
@@ -108,9 +144,12 @@ func saveDept(tx *gorm.DB, r *mutation) (any, error) {
 		d.LeaderName = leader.Name
 	}
 	if r.create {
+		if !tx.Migrator().HasTable("sys_org_secondary_postings") {
+			return &d, tx.Omit("OrgMode").Create(&d).Error
+		}
 		return &d, tx.Create(&d).Error
 	}
-	if err := tx.Model(&d).Select("*").Omit("id", "created_at").Updates(&d).Error; err != nil {
+	if err := tx.Model(&d).Select("*").Omit("id", "created_at", "OrgMode").Updates(&d).Error; err != nil {
 		return nil, err
 	}
 	if oldPath != path {

@@ -1,3 +1,4 @@
+import { API_MODE } from '@/services/http';
 import React, { useEffect, useState } from 'react';
 import { Select } from 'antd';
 import { ArrowRight, CheckCircle2, Clock, GitCompareArrows, XCircle } from 'lucide-react';
@@ -6,7 +7,7 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { assetChannelApi } from '@/services/api/assetChannel.api';
 import {
   CHANNEL_PARTNER_OPTIONS,
-  listProjectChannelChanges,
+  loadProjectChannelChanges,
   requestProjectChannelChange,
   reviewProjectChannelChange,
   type ProjectChannelChangeRecord,
@@ -57,12 +58,17 @@ export const ChannelChangeModal: React.FC<ChannelChangeModalProps> = ({
       name: target.fromChannelName || '直客',
       level: target.fromChannelLevel,
     });
-    setRecords(listProjectChannelChanges(target.projectId));
+    let active = true;
+    setRecords([]);
+    if (API_MODE === 'remote') setLiveChannels([]);
+    void loadProjectChannelChanges(target.projectId)
+      .then((items) => { if (active) setRecords(items); })
+      .catch(() => { if (active) pushToast('渠道变更记录加载失败', 'error'); });
     void assetChannelApi
       .listChannels({ mode: 'archive' })
       .then((res) => {
-        if (res.items.length > 0) {
-          const merged = new Map(CHANNEL_PARTNER_OPTIONS.map((c) => [c.id, c]));
+        if (active && res.items.length > 0) {
+          const merged = new Map((API_MODE === 'remote' ? [] : CHANNEL_PARTNER_OPTIONS).map((c) => [c.id, c]));
           res.items.forEach((p) => {
             if (!p.isPublicSea) {
               merged.set(p.id, {
@@ -81,6 +87,7 @@ export const ChannelChangeModal: React.FC<ChannelChangeModalProps> = ({
         }
       })
       .catch(() => {});
+    return () => { active = false; };
   }, [open, target?.projectId, target?.fromChannelId, target?.fromChannelName, target?.fromChannelLevel]);
 
   const hasPendingChange = records.some((r) => r.status === 'PENDING');
@@ -122,7 +129,7 @@ export const ChannelChangeModal: React.FC<ChannelChangeModalProps> = ({
         reason: reason.trim(),
         applicantName: user?.name || '陈志远',
       });
-      setRecords(listProjectChannelChanges(target.projectId));
+      setRecords((list) => [res.data, ...list]);
       setToChannelId('');
       setReason('');
       onChanged();
@@ -142,7 +149,12 @@ export const ChannelChangeModal: React.FC<ChannelChangeModalProps> = ({
     setReviewingId(changeId);
     try {
       const targetRec = records.find((r) => r.id === changeId);
-      await reviewProjectChannelChange(changeId, decision, user?.name || '销售总监');
+      const result = await reviewProjectChannelChange(changeId, decision, user?.name || '销售总监');
+      if (result.data?.status === 'PENDING') {
+        pushToast('已提交，等待下一步审批', 'success');
+        onChanged();
+        return;
+      }
       if (decision === 'APPROVED' && targetRec) {
         setCurrentDisplayChannel({
           id: targetRec.toChannelId,
@@ -150,7 +162,7 @@ export const ChannelChangeModal: React.FC<ChannelChangeModalProps> = ({
           level: targetRec.toChannelLevel,
         });
       }
-      setRecords(listProjectChannelChanges(target.projectId));
+      setRecords(await loadProjectChannelChanges(target.projectId));
       onChanged();
       pushToast(decision === 'APPROVED' ? '已审批通过，项目关联渠道已更新' : '已驳回渠道变更申请', decision === 'APPROVED' ? 'success' : 'info');
     } catch (err) {

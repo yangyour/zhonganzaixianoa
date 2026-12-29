@@ -346,6 +346,8 @@ export const ContractApprovalModal: React.FC<Props> = ({
       templateMode,
       clausePreset,
       normalizedItems,
+      channelId, overallDiscountPct, priceApprovalNo, isAbnormal, abnormalNote,
+      trainingFee, fundingInterest, serviceStartDate, serviceEndDate,
     ]);
     if (attempt.current.body !== body) {
       attempt.current = { body, key: generateIdempotencyKey('contract') };
@@ -426,7 +428,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
     setReviewBusy(true);
     setReviewError('');
     try {
-      await submitContractReviewDecision({
+      const { data } = await submitContractReviewDecision({
         contractId: enrichedReviewContract.id,
         contractCode: enrichedReviewContract.code,
         contractTitle: enrichedReviewContract.title,
@@ -441,7 +443,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
       });
       pushToast(
         reviewDecision === 'approve'
-          ? '合同审核通过，已流转至待采购'
+          ? data.nextStageNode === '待审批' ? '已同意，等待后续审批' : `已通过，当前阶段为${data.nextStageNode}`
           : `已驳回（${majorCategory} · ${detailReason}），已记入商务看板`,
         reviewDecision === 'approve' ? 'success' : 'info'
       );

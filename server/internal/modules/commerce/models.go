@@ -78,6 +78,10 @@ func defaultPurchaseOwner(names ...string) string {
 }
 
 type contract struct {
+	DeliveryAddress string `json:"deliveryAddress,omitempty" gorm:"-"`
+	SalesTerms
+	CommerceHandlerID      string          `json:"commerceHandlerId"`
+	CommerceHandlerName    string          `json:"commerceHandlerName"`
 	WorkflowID             string          `json:"workflowId,omitempty" gorm:"->"`
 	ID                     string          `json:"id"`
 	ContractNo             string          `json:"code"`
@@ -127,6 +131,12 @@ func (s contract) MarshalJSON() ([]byte, error) {
 	a := alias(s)
 	if len(a.DueDate) >= 10 {
 		a.DueDate = a.DueDate[:10]
+	}
+	var addresses []struct{ Address string }
+	if len(s.AddressRecords) > 0 {
+		if err := json.Unmarshal(s.AddressRecords, &addresses); err == nil && len(addresses) > 0 {
+			a.DeliveryAddress = addresses[0].Address
+		}
 	}
 	var sealedAt, deliveredAt *string
 	if v := formatDateTime(s.SealedAt); v != "" {

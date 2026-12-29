@@ -29,7 +29,12 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	require := deps.Features.RequireFeature
 	action := deps.Perm.RequireAction
 	sales := authed.Group("/commerce/sales-contracts", require("commerce.salesContract"))
+	m.loanRoutes(authed)
 	sales.GET("", m.saleView(false))
+	sales.GET("/:id/returns", require("commerce.purchase"), m.salesReturns)
+	sales.POST("/:id/review-decision", m.reviewSale)
+	sales.PUT("/:id/address", action("commerce.salesContract", "edit"), m.changeAddress)
+	authed.GET("/commerce/analytics-board", require("commerce.salesContract"), m.commerceBoard)
 	sales.POST("", action("commerce.salesContract", "edit"), m.createDocument("wf_sales_contract"))
 	sales.PUT("/:id", action("commerce.salesContract", "edit"), m.saveSale)
 	sales.GET("/:id/pdf", deps.Perm.RequireAction("data", "download"), m.pdf)

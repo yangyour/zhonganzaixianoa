@@ -149,6 +149,16 @@ func StartInTx(db *gorm.DB, deps *shared.Deps, u *shared.AuthUser, r StartReques
 		if err := bindDocument(tx, u, &r); err != nil {
 			return err
 		}
+		// 已绑定的销售合同以锁定后的记录为准，不能由发起表单自行跳过风控。
+		if r.RelatedBizType == "salesContract" && tx.Migrator().HasColumn("com_sales_contracts", "overall_discount_pct") {
+			var pct string
+			var abnormal bool
+			if err := tx.Table("com_sales_contracts").Select("round(overall_discount_pct,2)::text,is_abnormal").Where("id=?", r.RelatedBizID).Row().Scan(&pct, &abnormal); err != nil {
+				return err
+			}
+			input.DiscountBelowPct = json.Number(pct)
+			input.IsAbnormal, _ = json.Marshal(abnormal)
+		}
 		nodes, err := prepareRoute(t, Person{uid, u.Name}, input)
 		if err != nil {
 			return err
@@ -166,12 +176,22 @@ func StartInTx(db *gorm.DB, deps *shared.Deps, u *shared.AuthUser, r StartReques
 			}
 		}
 		now := time.Now()
-		i = Instance{ID: uuid.NewString(), InstanceNo: "WF-" + now.Format("20060102") + "-" + uuid.NewString()[:12],
+		i = Instance{OrgMode: shared.ContextOrgMode(tx.Statement.Context), ID: uuid.NewString(), InstanceNo: "WF-" + now.Format("20060102") + "-" + uuid.NewString()[:12],
 			TemplateCode: t.Code, TemplateName: t.Name, Title: r.Title, InitiatorID: uid, InitiatorName: u.Name, DeptName: u.Department,
 			Status: "RUNNING", CurrentNodeIndex: 2, Nodes: nodes, FormData: r.FormData, Amount: r.Amount, RelatedBizType: r.RelatedBizType,
 			RelatedBizID: r.RelatedBizID, SLADeadline: now.Add(time.Duration(hours) * time.Hour), Version: 1}
 		if err := tx.Create(&i).Error; err != nil {
 			return err
+		}
+		if i.RelatedBizType == "projectLoan" {
+			// 即使管理员配置的条件全部跳过，终审回写也必须匹配当前实例。
+			linked := tx.Table("com_project_loans").Where("id=? AND workflow_id='' AND approval_status='审批中'", i.RelatedBizID).Update("workflow_id", i.ID)
+			if linked.Error != nil {
+				return linked.Error
+			}
+			if linked.RowsAffected != 1 {
+				return errConflict
+			}
 		}
 		if i.RelatedBizType == "delivery" {
 			if err := startDeliveryApproval(tx, deps, u, &i); err != nil {
@@ -289,7 +309,7 @@ func dispatch(tx *gorm.DB, i *Instance) error {
 			i.Status = next
 			return nil
 		}
-		input := routeInput{InitiatorID: i.InitiatorID}
+		input := routeInput{InitiatorID: i.InitiatorID, OrgMode: i.OrgMode}
 		if n.AssigneeType == "INITIATOR_SELECT" {
 			var form struct {
 				SelectedApprovers json.RawMessage `json:"selectedApprovers"`

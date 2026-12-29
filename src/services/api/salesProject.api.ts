@@ -88,6 +88,7 @@ export interface ProjectChannelExtension {
 }
 
 export interface NormalizedProjectRecord extends ProjectRecord, ProjectChannelExtension {
+  pendingChange?: ProjectChannelChangeRecord;
   customerId?: string;
   ownerId?: string;
   deptId?: string;
@@ -791,6 +792,7 @@ export function normalizeProjectDto(raw: unknown): NormalizedProjectRecord {
       obj.closingSummary && typeof obj.closingSummary === 'object'
         ? (obj.closingSummary as ProjectRecord['closingSummary'])
         : undefined,
+    pendingChange: obj.pendingChange as ProjectChannelChangeRecord | undefined,
     channelId: String(obj.channelId ?? ''),
     channelName: String(obj.channelName ?? ''),
     channelLevel: String(obj.channelLevel ?? ''),
@@ -1795,6 +1797,7 @@ export async function queryProjectsBoard(
   try {
     const qs = buildQueryString({
       dept: params.dept,
+      channelId: params.channelId,
       owner: params.owner,
       customer: params.customer,
       brand: params.brand,
@@ -2688,6 +2691,15 @@ function buildDefaultProjectChannelMeta(project: ProjectRecord): Required<Projec
 
 export function getProjectChannelMeta(project: ProjectRecord): Required<ProjectChannelExtension> {
   const defaults = buildDefaultProjectChannelMeta(project);
+  if (API_MODE === 'remote') {
+    const row = project as NormalizedProjectRecord;
+    return {
+      ...defaults,
+      channelId: row.channelId || '', channelName: row.channelName || '', channelLevel: row.channelLevel || '',
+      demandScenario: row.demandScenario || row.driver || '', sourceMode: row.sourceMode || '选型',
+      lastUrgedAt: row.lastUrgedAt || '', urgeCount: row.urgeCount || 0,
+    };
+  }
   const store = safeReadStorage<Record<string, ProjectChannelExtension>>(
     D05_PROJECT_META_STORAGE_KEY,
     {}
@@ -2707,7 +2719,7 @@ export function saveProjectChannelMeta(
   projectId: string,
   patch: ProjectChannelExtension
 ): void {
-  if (!projectId) return;
+  if (!projectId || API_MODE === 'remote') return;
   const store = safeReadStorage<Record<string, ProjectChannelExtension>>(
     D05_PROJECT_META_STORAGE_KEY,
     {}
@@ -2719,7 +2731,14 @@ export function saveProjectChannelMeta(
   safeWriteStorage(D05_PROJECT_META_STORAGE_KEY, store);
 }
 
+export async function loadProjectChannelChanges(projectId: string): Promise<ProjectChannelChangeRecord[]> {
+  if (API_MODE !== 'remote') return listProjectChannelChanges(projectId);
+  const res = await request<ProjectChannelChangeRecord[]>(SALES_PROJECT_ENDPOINTS.projectChannelChange(projectId));
+  return res.data;
+}
+
 export function listProjectChannelChanges(projectId?: string): ProjectChannelChangeRecord[] {
+  if (API_MODE === 'remote') return [];
   const list = safeReadStorage<ProjectChannelChangeRecord[]>(D05_CHANNEL_CHANGES_STORAGE_KEY, []);
   if (!projectId) return list;
   return list.filter((item) => item.projectId === projectId);
@@ -2728,7 +2747,8 @@ export function listProjectChannelChanges(projectId?: string): ProjectChannelCha
 function buildLocalProjectReportOverview(
   params: ProjectReportOverviewParams,
   projects: ProjectRecord[],
-  targets: SalesTargetRecord[]
+  targets: SalesTargetRecord[],
+  remoteTarget?: number
 ): ProjectReportOverviewData {
   const kw = (params.keyword || '').trim().toLowerCase();
   const changes = listProjectChannelChanges();
@@ -2762,7 +2782,7 @@ function buildLocalProjectReportOverview(
       isOverdueWarn,
       overdueDays,
       testStatus: meta.testStatus,
-      pendingChange: pendingByProject.get(project.id),
+      pendingChange: (project as NormalizedProjectRecord).pendingChange || pendingByProject.get(project.id),
     };
   });
 
@@ -2852,7 +2872,7 @@ function buildLocalProjectReportOverview(
     { pool: '线索', weightPct: opsWeights.lead },
   ];
 
-  const leadPoolItems = INITIAL_LEADS.filter((l) => {
+  const leadPoolItems = (API_MODE === 'remote' ? [] : INITIAL_LEADS).filter((l) => {
     if (l.status === '已转项目') return false;
     if (params.channelId && params.channelId !== '全部' && params.channelId !== '__direct__') {
       return false;
@@ -2927,7 +2947,7 @@ function buildLocalProjectReportOverview(
     0
   );
   const quarterTargetWan = Number(
-    (annualTargetWan > 0 ? annualTargetWan / 4 : 680).toFixed(1)
+    (remoteTarget !== undefined ? remoteTarget / 4 : annualTargetWan > 0 ? annualTargetWan / 4 : 680).toFixed(1)
   );
   const completedAmountWan = Number(
     (
@@ -2988,10 +3008,10 @@ export async function getProjectReportOverview(
 ): Promise<SalesApiResult<ProjectReportOverviewData>> {
   const projects = fallbackContext?.projects ?? INITIAL_PROJECTS;
   const targets = fallbackContext?.targets ?? [];
-  const localData = buildLocalProjectReportOverview(params, projects, targets);
+
 
   if (API_MODE !== 'remote') {
-    return { data: localData, source: 'mock' };
+    return { data: buildLocalProjectReportOverview(params, projects, targets), source: 'mock' };
   }
 
   try {
@@ -3005,39 +3025,18 @@ export async function getProjectReportOverview(
       ownerId: params.ownerId && params.ownerId !== '全部' ? params.ownerId : undefined,
       keyword: params.keyword?.trim(),
     });
-    const res = await request<Partial<ProjectReportOverviewData>>(
+    const res = await request<{ projects: unknown[]; annualTargetWan: number }>(
       `${SALES_PROJECT_ENDPOINTS.projectReportOverview}${qs}`,
       { method: 'GET', signal }
     );
-    const rd = res.data;
-    if (rd && rd.weightedHoldings && rd.weightedForecast) {
-      return {
-        data: {
-          ...localData,
-          tabCounts: rd.tabCounts ? { ...localData.tabCounts, ...rd.tabCounts } : localData.tabCounts,
-          productLineDistribution: Array.isArray(rd.productLineDistribution) && rd.productLineDistribution.length > 0
-            ? rd.productLineDistribution
-            : localData.productLineDistribution,
-          weightedHoldings: {
-            ...localData.weightedHoldings,
-            ...rd.weightedHoldings,
-          },
-          weightedForecast: {
-            ...localData.weightedForecast,
-            ...rd.weightedForecast,
-          },
-          stageFunnel: Array.isArray(rd.stageFunnel) && rd.stageFunnel.length > 0
-            ? rd.stageFunnel
-            : localData.stageFunnel,
-          rows: Array.isArray(rd.rows) ? rd.rows : localData.rows,
-        },
-        source: 'remote',
-      };
-    }
-    return { data: localData, source: 'fallback', fallbackReason: '返回数据结构不完整' };
+    const rows = res.data.projects.map(normalizeProjectDto);
+    return {
+      data: buildLocalProjectReportOverview({ ...params, ownerId: undefined }, rows, [], res.data.annualTargetWan),
+      source: 'remote',
+    };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { data: localData, source: 'fallback', fallbackReason: getErrorMessage(err) };
+    return { data: buildLocalProjectReportOverview(params, [], [], 0), source: 'fallback', fallbackReason: getErrorMessage(err) };
   }
 }
 
@@ -3068,25 +3067,20 @@ export async function urgeProject(
     return { data: localResult, source: 'mock' };
   }
 
-  try {
-    const res = await request<Partial<UrgeProjectResult>>(
-      SALES_PROJECT_ENDPOINTS.projectUrge(projectId),
-      { method: 'POST' }
-    );
-    const result: UrgeProjectResult = {
-      projectId,
-      urgeCount: toNonNegInt(res.data?.urgeCount, nextCount),
-      lastUrgedAt: formatIsoDateOnly(res.data?.lastUrgedAt, nowStr),
-    };
-    saveProjectChannelMeta(projectId, {
-      urgeCount: result.urgeCount,
-      lastUrgedAt: result.lastUrgedAt,
-    });
-    return { data: result, source: 'remote' };
-  } catch (err) {
-    saveProjectChannelMeta(projectId, { urgeCount: nextCount, lastUrgedAt: nowStr });
-    return { data: localResult, source: 'fallback', fallbackReason: getErrorMessage(err) };
-  }
+  const res = await request<Partial<UrgeProjectResult>>(
+    SALES_PROJECT_ENDPOINTS.projectUrge(projectId),
+    { method: 'POST' }
+  );
+  const result: UrgeProjectResult = {
+    projectId,
+    urgeCount: toNonNegInt(res.data?.urgeCount, nextCount),
+    lastUrgedAt: formatIsoDateOnly(res.data?.lastUrgedAt, nowStr),
+  };
+  saveProjectChannelMeta(projectId, {
+    urgeCount: result.urgeCount,
+    lastUrgedAt: result.lastUrgedAt,
+  });
+  return { data: result, source: 'remote' };
 }
 
 /**
@@ -3118,32 +3112,11 @@ export async function requestProjectChannelChange(
     return { data: record, source: 'mock' };
   }
 
-  try {
-    const res = await request<Partial<ProjectChannelChangeRecord>>(
-      SALES_PROJECT_ENDPOINTS.projectChannelChange(projectId),
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          toChannelId: payload.toChannelId,
-          toChannelName: payload.toChannelName,
-          reason: payload.reason.trim(),
-        }),
-      }
-    );
-    const merged: ProjectChannelChangeRecord = {
-      ...record,
-      ...(res.data || {}),
-      id: res.data?.id || record.id,
-      status: (res.data?.status as ProjectChannelChangeRecord['status']) || 'PENDING',
-    };
-    const list = listProjectChannelChanges();
-    safeWriteStorage(D05_CHANNEL_CHANGES_STORAGE_KEY, [merged, ...list]);
-    return { data: merged, source: 'remote' };
-  } catch (err) {
-    const list = listProjectChannelChanges();
-    safeWriteStorage(D05_CHANNEL_CHANGES_STORAGE_KEY, [record, ...list]);
-    return { data: record, source: 'fallback', fallbackReason: getErrorMessage(err) };
-  }
+  const res = await request<ProjectChannelChangeRecord>(SALES_PROJECT_ENDPOINTS.projectChannelChange(projectId), {
+    method: 'POST',
+    body: JSON.stringify({ toChannelId: payload.toChannelId, reason: payload.reason.trim() }),
+  });
+  return { data: res.data, source: 'remote' };
 }
 
 /**
@@ -3154,7 +3127,7 @@ export async function reviewProjectChannelChange(
   changeId: string,
   decision: 'APPROVED' | 'REJECTED',
   reviewer = '销售总监'
-): Promise<SalesApiResult<ProjectChannelChangeRecord | null>> {
+): Promise<SalesApiResult<Pick<ProjectChannelChangeRecord, 'id' | 'status'> | null>> {
   const list = listProjectChannelChanges();
   const target = list.find((c) => c.id === changeId);
   const nowStr = getTodayStr();
@@ -3183,15 +3156,11 @@ export async function reviewProjectChannelChange(
     return { data: applyLocal(), source: 'mock' };
   }
 
-  try {
-    await request<unknown>(SALES_PROJECT_ENDPOINTS.reviewChannelChange(changeId), {
-      method: 'POST',
-      body: JSON.stringify({ status: decision, reviewer }),
-    });
-    return { data: applyLocal(), source: 'remote' };
-  } catch (err) {
-    return { data: applyLocal(), source: 'fallback', fallbackReason: getErrorMessage(err) };
-  }
+  const res = await request<Pick<ProjectChannelChangeRecord, 'id' | 'status'>>(SALES_PROJECT_ENDPOINTS.reviewChannelChange(changeId), {
+    method: 'POST',
+    body: JSON.stringify({ status: decision }),
+  });
+  return { data: res.data, source: 'remote' };
 }
 
 export const salesProjectApi = {

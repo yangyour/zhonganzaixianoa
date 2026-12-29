@@ -3608,29 +3608,23 @@ function writeTargetEditsLocal(map: Record<string, Record<string, number>>): voi
 export async function listCustomTargetProductLines(
   signal?: AbortSignal
 ): Promise<AnalyticsApiResult<CustomTargetProductLine[]>> {
-  const local = readCustomProductLinesLocal();
-  if (API_MODE !== 'remote') return { data: local, source: 'mock' };
-  try {
-    const res = await request<{ items?: CustomTargetProductLine[] } | CustomTargetProductLine[]>(
-      '/analytics/target-product-lines',
-      { method: 'GET', signal }
-    );
-    const items = Array.isArray(res.data)
-      ? res.data
-      : Array.isArray(res.data?.items)
-      ? res.data.items
-      : local;
-    return { data: items.sort((a, b) => a.sortOrder - b.sortOrder), source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  if (API_MODE !== 'remote') return { data: readCustomProductLinesLocal(), source: 'mock' };
+  const res = await request<{ items?: CustomTargetProductLine[] } | CustomTargetProductLine[]>(
+    '/analytics/target-product-lines',
+    { method: 'GET', signal }
+  );
+  const items = Array.isArray(res.data)
+    ? res.data
+    : Array.isArray(res.data?.items)
+    ? res.data.items
+    : [];
+  return { data: items.sort((a, b) => a.sortOrder - b.sortOrder), source: 'remote' };
 }
 
 export async function saveCustomTargetProductLine(
   payload: Partial<CustomTargetProductLine> & { code: string; name: string }
 ): Promise<AnalyticsApiResult<CustomTargetProductLine>> {
-  const current = readCustomProductLinesLocal();
+  const current = API_MODE === 'remote' ? [] : readCustomProductLinesLocal();
   const existingIdx = current.findIndex(
     (x) => (payload.id && x.id === payload.id) || x.code.toUpperCase() === payload.code.trim().toUpperCase()
   );
@@ -3646,44 +3640,42 @@ export async function saveCustomTargetProductLine(
     existingIdx >= 0
       ? current.map((x, idx) => (idx === existingIdx ? nextItem : x))
       : [...current, nextItem];
-  writeCustomProductLinesLocal(updatedLocal.sort((a, b) => a.sortOrder - b.sortOrder));
   if (API_MODE !== 'remote') {
+    writeCustomProductLinesLocal(updatedLocal.sort((a, b) => a.sortOrder - b.sortOrder));
     return { data: nextItem, source: 'mock' };
   }
   const method = payload.id ? 'PUT' : 'POST';
   const url = payload.id
     ? `/analytics/target-product-lines/${encodeURIComponent(payload.id)}`
     : '/analytics/target-product-lines';
-  try {
-    const res = await request<CustomTargetProductLine>(url, {
-      method,
-      body: JSON.stringify(nextItem),
-    });
-    return { data: res.data || nextItem, source: 'remote' };
-  } catch (err) {
-    return { data: nextItem, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const res = await request<CustomTargetProductLine>(url, {
+    method,
+    body: JSON.stringify(nextItem),
+  });
+  return { data: res.data, source: 'remote' };
 }
 
 export async function deleteCustomTargetProductLine(id: string): Promise<AnalyticsApiResult<boolean>> {
-  const next = readCustomProductLinesLocal().filter((x) => x.id !== id);
-  writeCustomProductLinesLocal(next);
   if (API_MODE !== 'remote') {
+    const next = readCustomProductLinesLocal().filter((x) => x.id !== id);
+    writeCustomProductLinesLocal(next);
     return { data: true, source: 'mock' };
   }
-  try {
-    await request<unknown>(`/analytics/target-product-lines/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
-    return { data: true, source: 'remote' };
-  } catch (err) {
-    return { data: true, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  await request<unknown>(`/analytics/target-product-lines/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  return { data: true, source: 'remote' };
 }
 
 export async function reorderCustomTargetProductLines(
   orderedIds: string[]
 ): Promise<AnalyticsApiResult<CustomTargetProductLine[]>> {
+  if (API_MODE === 'remote') {
+    const res = await request<CustomTargetProductLine[]>('/analytics/target-product-lines', {
+      method: 'PUT', body: JSON.stringify(orderedIds),
+    });
+    return { data: res.data, source: 'remote' };
+  }
   const current = readCustomProductLinesLocal();
   const map = new Map(current.map((x) => [x.id, x]));
   const reordered = orderedIds
@@ -3697,19 +3689,9 @@ export async function reorderCustomTargetProductLines(
       reordered.push({ ...x, sortOrder: reordered.length + 1 });
     }
   });
-  if (API_MODE !== 'remote') {
-    writeCustomProductLinesLocal(reordered);
-    return { data: reordered, source: 'mock' };
-  }
-  await Promise.all(
-    reordered.map((line) =>
-      request<unknown>(`/analytics/target-product-lines/${encodeURIComponent(line.id)}`, {
-        method: 'PUT',
-        body: JSON.stringify(line),
-      })
-    )
-  );
-  return { data: reordered, source: 'remote' };
+  writeCustomProductLinesLocal(reordered);
+  return { data: reordered, source: 'mock' };
+
 }
 
 interface SeedPersonTargetDef {
@@ -3920,25 +3902,19 @@ export async function getCustomTargetTree(
   params: { year: number; orgMode?: string; deptId?: string; ownerId?: string },
   signal?: AbortSignal
 ): Promise<AnalyticsApiResult<CustomTargetTreeData>> {
-  const local = buildLocalTargetTree(params.year, params.deptId);
-  if (API_MODE !== 'remote') return { data: local, source: 'mock' };
-  try {
-    const qs = buildQueryString({
-      year: params.year,
-      orgMode: params.orgMode || 'distributor',
-      deptId: params.deptId,
-      ownerId: params.ownerId,
-    });
-    const res = await request<CustomTargetTreeData>(`/analytics/target-tree${qs}`, {
-      method: 'GET',
-      signal,
-    });
-    if (res.data?.roots) return { data: res.data, source: 'remote' };
-    return { data: local, source: 'fallback' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  if (API_MODE !== 'remote') return { data: buildLocalTargetTree(params.year, params.deptId), source: 'mock' };
+  const qs = buildQueryString({
+    year: params.year,
+    orgMode: params.orgMode,
+    deptId: params.deptId,
+    ownerId: params.ownerId,
+  });
+  const res = await request<CustomTargetTreeData>(`/analytics/target-tree${qs}`, {
+    method: 'GET',
+    signal,
+  });
+  if (res.data?.roots) return { data: res.data, source: 'remote' };
+  throw new Error('响应数据不完整');
 }
 
 export async function saveCustomTargetRow(payload: {
@@ -3947,19 +3923,18 @@ export async function saveCustomTargetRow(payload: {
   deptId?: string;
   lineTargets: Record<string, number>;
 }): Promise<AnalyticsApiResult<CustomTargetTreeData>> {
-  const edits = readTargetEditsLocal();
-  const key = `${payload.year}:${payload.nodeId}`;
-  edits[key] = { ...(edits[key] || {}), ...payload.lineTargets };
-  writeTargetEditsLocal(edits);
-
   if (API_MODE !== 'remote') {
+    const edits = readTargetEditsLocal();
+    const key = `${payload.year}:${payload.nodeId}`;
+    edits[key] = { ...(edits[key] || {}), ...payload.lineTargets };
+    writeTargetEditsLocal(edits);
     return { data: buildLocalTargetTree(payload.year, payload.deptId), source: 'mock' };
   }
   const res = await request<CustomTargetTreeData>('/analytics/target-tree', {
     method: 'PUT',
     body: JSON.stringify(payload),
   });
-  return { data: res.data || buildLocalTargetTree(payload.year, payload.deptId), source: 'remote' };
+  return { data: res.data, source: 'remote' };
 }
 
 // --- D10 多岗位 × 初/中/高级 自定义 KPI 指标库与考核排名 ---
@@ -4054,7 +4029,7 @@ const DEFAULT_D10_KPI_METRICS: CustomKpiMetricItem[] = [
 function rankGradedEvaluations(rows: GradedKpiEvaluationRow[]): GradedKpiEvaluationRow[] {
   const grouped = new Map<string, GradedKpiEvaluationRow[]>();
   rows.forEach((r) => {
-    const key = `${r.postCategory}::${r.periodType}`;
+    const key = `${r.postCategory}::${r.periodType}::${r.periodValue}`;
     const list = grouped.get(key) || [];
     list.push(r);
     grouped.set(key, list);
@@ -4140,30 +4115,24 @@ export async function listCustomKpiMetrics(
       ? list
       : list.filter((m) => m.postCategory === postCategory || m.postCategory === '通用');
 
-  const local = filterFn(readD10KpiMetricsLocal());
-  if (API_MODE !== 'remote') return { data: local, source: 'mock' };
-  try {
-    const qs = buildQueryString({ postCategory });
-    const res = await request<{ items?: CustomKpiMetricItem[] } | CustomKpiMetricItem[]>(
-      `/analytics/kpi/metrics${qs}`,
-      { method: 'GET', signal }
-    );
-    const items = Array.isArray(res.data)
-      ? res.data
-      : Array.isArray(res.data?.items)
-      ? res.data.items
-      : local;
-    return { data: filterFn(items), source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  if (API_MODE !== 'remote') return { data: filterFn(readD10KpiMetricsLocal()), source: 'mock' };
+  const qs = buildQueryString({ postCategory });
+  const res = await request<{ items?: CustomKpiMetricItem[] } | CustomKpiMetricItem[]>(
+    `/analytics/kpi/metrics${qs}`,
+    { method: 'GET', signal }
+  );
+  const items = Array.isArray(res.data)
+    ? res.data
+    : Array.isArray(res.data?.items)
+    ? res.data.items
+    : [];
+  return { data: filterFn(items), source: 'remote' };
 }
 
 export async function saveKpiMetric(
   payload: Omit<CustomKpiMetricItem, 'id'> & { id?: string }
 ): Promise<AnalyticsApiResult<CustomKpiMetricItem>> {
-  const current = readD10KpiMetricsLocal();
+  const current = API_MODE === 'remote' ? [] : readD10KpiMetricsLocal();
   const next: CustomKpiMetricItem = {
     ...payload,
     id: payload.id || `km-custom-${Date.now()}`,
@@ -4172,33 +4141,25 @@ export async function saveKpiMetric(
   };
   const exists = current.some((x) => x.id === next.id);
   const updatedLocal = exists ? current.map((x) => (x.id === next.id ? next : x)) : [next, ...current];
-  writeD10KpiMetricsLocal(updatedLocal);
   if (API_MODE !== 'remote') {
+    writeD10KpiMetricsLocal(updatedLocal);
     return { data: next, source: 'mock' };
   }
   const url = payload.id ? `/analytics/kpi/metrics/${encodeURIComponent(payload.id)}` : '/analytics/kpi/metrics';
-  try {
-    const res = await request<CustomKpiMetricItem>(url, {
-      method: payload.id ? 'PUT' : 'POST',
-      body: JSON.stringify(next),
-    });
-    return { data: res.data || next, source: 'remote' };
-  } catch (err) {
-    return { data: next, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const res = await request<CustomKpiMetricItem>(url, {
+    method: payload.id ? 'PUT' : 'POST',
+    body: JSON.stringify(next),
+  });
+  return { data: res.data, source: 'remote' };
 }
 
 export async function deleteCustomKpiMetric(id: string): Promise<AnalyticsApiResult<boolean>> {
-  writeD10KpiMetricsLocal(readD10KpiMetricsLocal().filter((x) => x.id !== id));
   if (API_MODE !== 'remote') {
+    writeD10KpiMetricsLocal(readD10KpiMetricsLocal().filter((x) => x.id !== id));
     return { data: true, source: 'mock' };
   }
-  try {
-    await request<unknown>(`/analytics/kpi/metrics/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    return { data: true, source: 'remote' };
-  } catch (err) {
-    return { data: true, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  await request<unknown>(`/analytics/kpi/metrics/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return { data: true, source: 'remote' };
 }
 
 export async function listGradedKpiEvaluations(
@@ -4226,24 +4187,18 @@ export async function listGradedKpiEvaluations(
       })
     );
 
-  const local = filterFn(readD10GradedEvalsLocal());
-  if (API_MODE !== 'remote') return { data: local, source: 'mock' };
-  try {
-    const qs = buildQueryString(params);
-    const res = await request<{ items?: GradedKpiEvaluationRow[] } | GradedKpiEvaluationRow[]>(
-      `/analytics/kpi/graded-evaluations${qs}`,
-      { method: 'GET', signal }
-    );
-    const items = Array.isArray(res.data)
-      ? res.data
-      : Array.isArray(res.data?.items)
-      ? res.data.items
-      : local;
-    return { data: filterFn(items), source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  if (API_MODE !== 'remote') return { data: filterFn(readD10GradedEvalsLocal()), source: 'mock' };
+  const qs = buildQueryString(params);
+  const res = await request<{ items?: GradedKpiEvaluationRow[] } | GradedKpiEvaluationRow[]>(
+    `/analytics/kpi/graded-evaluations${qs}`,
+    { method: 'GET', signal }
+  );
+  const items = Array.isArray(res.data)
+    ? res.data
+    : Array.isArray(res.data?.items)
+    ? res.data.items
+    : [];
+  return { data: filterFn(items), source: 'remote' };
 }
 
 export async function createGradedKpiEvaluation(payload: {
@@ -4297,7 +4252,7 @@ export async function createGradedKpiEvaluation(payload: {
     method: 'POST',
     body: JSON.stringify(created),
   });
-  return { data: res.data || created, source: 'remote' };
+  return { data: res.data, source: 'remote' };
 }
 
 // --- D10 人员业务分析 9 表统一查询引擎 ---
@@ -4582,18 +4537,12 @@ export async function getStaffBusinessReport(
   },
   signal?: AbortSignal
 ): Promise<AnalyticsApiResult<StaffBusinessReportData>> {
-  const local = buildLocalStaffBusinessReport(params);
-  if (API_MODE !== 'remote') return { data: local, source: 'mock' };
-  try {
-    const qs = buildQueryString(params);
-    const res = await request<StaffBusinessReportData>(`/analytics/staff-business-reports${qs}`, {
-      method: 'GET',
-      signal,
-    });
-    if (res.data?.rows) return { data: res.data, source: 'remote' };
-    return { data: local, source: 'fallback' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  if (API_MODE !== 'remote') return { data: buildLocalStaffBusinessReport(params), source: 'mock' };
+  const qs = buildQueryString(params);
+  const res = await request<StaffBusinessReportData>(`/analytics/staff-business-reports${qs}`, {
+    method: 'GET',
+    signal,
+  });
+  if (res.data?.rows) return { data: res.data, source: 'remote' };
+  throw new Error('响应数据不完整');
 }

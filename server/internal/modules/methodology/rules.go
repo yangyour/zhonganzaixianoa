@@ -49,6 +49,7 @@ func quoteRules(tx *gorm.DB, items []PriceItem) (pricingRules, json.Number, erro
 }
 
 var ruleNames = map[string]string{
+	"sales_renewal_ops": "销售与续费", "custom_fields": "自定义字段",
 	"pricing": "报价规则", "commerce": "商务财务", "crm": "客户与渠道", "delivery": "交付管理",
 	"serviceticket": "服务工单", "calendar": "工作日历", "hr": "人事管理", "kpi": "绩效考核",
 }
@@ -67,6 +68,10 @@ func validPercent(v json.Number) bool {
 
 func validRule(key string, raw []byte) bool {
 	switch key {
+	case "sales_renewal_ops":
+		return validOpsRules(raw)
+	case "custom_fields":
+		return validCustomFields(raw)
 	case "pricing":
 		var p pricingRules
 		if json.Unmarshal(raw, &p) != nil {
@@ -79,14 +84,16 @@ func validRule(key string, raw []byte) bool {
 		}
 	case "commerce":
 		var r struct {
-			OverdueWarningDays, PurchaseOverdueWarningDays int
-			DefaultInvoiceType                             string
-			InvoiceTypeOptions                             []struct {
+			OverdueWarningDays, PurchaseOverdueWarningDays  int
+			DiscountAlertThresholdPct                       float64
+			AbnormalContractTypes, ContractRejectCategories []string
+			DefaultInvoiceType                              string
+			InvoiceTypeOptions                              []struct {
 				Label   string
 				TaxRate float64
 			}
 		}
-		if json.Unmarshal(raw, &r) != nil || r.OverdueWarningDays < 0 || r.PurchaseOverdueWarningDays < 0 {
+		if json.Unmarshal(raw, &r) != nil || r.OverdueWarningDays < 0 || r.PurchaseOverdueWarningDays < 0 || r.DiscountAlertThresholdPct < 0 || r.DiscountAlertThresholdPct > 100 {
 			return false
 		}
 		for _, o := range r.InvoiceTypeOptions {
@@ -112,9 +119,17 @@ func validRule(key string, raw []byte) bool {
 			}
 		}
 	case "delivery":
-		var r struct{ KcpRequiredGrades []string }
+		var r struct {
+			KcpRequiredGrades      []string
+			OverdueRiskBucketsDays []int
+		}
 		if json.Unmarshal(raw, &r) != nil {
 			return false
+		}
+		for _, day := range r.OverdueRiskBucketsDays {
+			if day <= 0 {
+				return false
+			}
 		}
 	}
 	return true
@@ -127,12 +142,22 @@ func (s service) ruleSet(c *gin.Context) {
 		return
 	}
 	db := s.deps.DB.WithContext(c.Request.Context())
+	storageKey := key
+	if tenant := shared.TenantOf(c); tenant != "default" && (key == "sales_renewal_ops" || key == "custom_fields") {
+		storageKey += ":" + tenant
+	}
 	var payload json.RawMessage
 	if c.Request.Method == http.MethodGet {
 		var row struct {
 			Payload json.RawMessage `gorm:"type:jsonb"`
 		}
-		err := db.Table("sys_business_rule_sets").Select("payload").Where("rule_key=?", key).Take(&row).Error
+		query := db.Table("sys_business_rule_sets").Select("payload")
+		if storageKey != key {
+			query = query.Where("rule_key IN ?", []string{storageKey, key + "_seed"}).Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN rule_key=? THEN 0 ELSE 1 END", Vars: []any{storageKey}}})
+		} else {
+			query = query.Where("rule_key=?", key)
+		}
+		err := query.Take(&row).Error
 		commerce.RuleResult(c, row.Payload, err)
 		return
 	}
@@ -154,10 +179,15 @@ func (s service) ruleSet(c *gin.Context) {
 	}
 	actor := shared.CurrentUser(c).ID
 	err := db.Transaction(func(tx *gorm.DB) error {
+		if storageKey != key {
+			if err := tx.Exec("INSERT INTO sys_business_rule_sets(rule_key,rule_name,payload) SELECT ?,rule_name,payload FROM sys_business_rule_sets WHERE rule_key=? ON CONFLICT DO NOTHING", storageKey, key+"_seed").Error; err != nil {
+				return err
+			}
+		}
 		var existing struct {
 			Payload json.RawMessage `gorm:"type:jsonb"`
 		}
-		if err := tx.Table("sys_business_rule_sets").Clauses(clause.Locking{Strength: "UPDATE"}).Where("rule_key=?", key).Limit(1).Find(&existing).Error; err != nil {
+		if err := tx.Table("sys_business_rule_sets").Clauses(clause.Locking{Strength: "UPDATE"}).Where("rule_key=?", storageKey).Limit(1).Find(&existing).Error; err != nil {
 			return err
 		}
 		merged := map[string]json.RawMessage{}
@@ -179,7 +209,7 @@ func (s service) ruleSet(c *gin.Context) {
 		payload = raw
 		if err := tx.Exec(`INSERT INTO sys_business_rule_sets(rule_key,rule_name,payload,updated_by)
     VALUES (?,?,?::jsonb,?) ON CONFLICT(rule_key) DO UPDATE SET payload=EXCLUDED.payload,
-    version=sys_business_rule_sets.version+1,updated_by=EXCLUDED.updated_by,updated_at=now()`, key, name, string(raw), actor).Error; err != nil {
+    version=sys_business_rule_sets.version+1,updated_by=EXCLUDED.updated_by,updated_at=now()`, storageKey, name, string(raw), actor).Error; err != nil {
 			return err
 		}
 		binding := map[string][2]string{

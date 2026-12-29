@@ -1,6 +1,7 @@
 package org
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -36,6 +37,29 @@ func listUsers(db *gorm.DB, c *gin.Context) (any, error) {
 	for _, v := range roles {
 		names[v.ID] = v.Name
 	}
+	extra := ""
+	mode := c.Query("orgMode")
+	if mode != "" && !validOrgMode(mode) {
+		return nil, bad("组织类型无效")
+	}
+	if db.Migrator().HasTable("sys_org_secondary_postings") {
+		db = db.Table("(" + PostingRows + ") AS sys_users")
+		extra = ",org_mode,is_concurrent_posting"
+		if shared.ProductLine(c) == "ecp" {
+			if mode == "distributor" {
+				return []User{}, nil
+			}
+			db = db.Where("org_mode='reseller' AND NOT is_concurrent_posting")
+		} else {
+			if mode == "" {
+				db = db.Where("NOT is_concurrent_posting")
+			} else {
+				db = db.Where("org_mode=?", mode)
+			}
+			extra += `,CASE WHEN EXISTS (SELECT FROM sys_org_secondary_postings p WHERE p.user_id=sys_users.id)
+         THEN '["reseller","distributor"]'::jsonb ELSE jsonb_build_array(org_mode) END AS concurrent_org_modes`
+		}
+	}
 	if dept := c.Query("deptId"); dept != "" {
 		if c.Query("includeSub") == "true" {
 			db = db.Where("dept_id IN (SELECT id FROM sys_depts WHERE ? = ANY(string_to_array(ancestors_path,'/')))", dept)
@@ -59,7 +83,7 @@ func listUsers(db *gorm.DB, c *gin.Context) (any, error) {
 	err := db.Select(`id, username, name, phone, email, dept_id,
 		COALESCE(NULLIF((SELECT d.name FROM sys_depts d WHERE d.id=sys_users.dept_id),''), sys_users.dept_name) AS dept_name,
 		manager_id, role_ids, role_name, is_admin, is_dept_lead, data_scope, title, employee_no, status, updated_at,
-		COALESCE((SELECT m.name FROM sys_users m WHERE m.id=sys_users.manager_id),'') AS manager_name`).
+		COALESCE((SELECT m.name FROM sys_users m WHERE m.id=sys_users.manager_id),'') AS manager_name` + extra).
 		Order("name, id").Find(&users).Error
 	for i := range users {
 		u := &users[i]
@@ -79,10 +103,31 @@ func listUsers(db *gorm.DB, c *gin.Context) (any, error) {
 }
 
 func saveUser(tx *gorm.DB, r *mutation) (any, error) {
+	var input struct{ Postings []postingInput }
+	if err := r.decode(&input); err != nil {
+		return nil, err
+	}
+	original := r.body
+	result, err := saveUserRecord(tx, r)
+	if err != nil || input.Postings == nil {
+		return result, err
+	}
+	r.body = original
+	detail := r.detail
+	rows, err := savePostings(tx, r)
+	if err != nil {
+		return nil, err
+	}
+	detail["postings"] = rows
+	r.detail = detail
+	return result, nil
+}
+
+func saveUserRecord(tx *gorm.DB, r *mutation) (any, error) {
 	u := User{Status: "active", DataScope: shared.ScopeSelfOnly, RoleIDs: []string{}}
 	var before map[string]any
 	if !r.create {
-		if err := locked(tx).Omit("PasswordHash", "ManagerName").First(&u, "id=?", r.id).Error; err != nil {
+		if err := locked(tx).Omit("PasswordHash", "ManagerName", "OrgMode", "IsConcurrentPosting", "ConcurrentOrgModes").First(&u, "id=?", r.id).Error; err != nil {
 			return nil, err
 		}
 		before = map[string]any{
@@ -94,6 +139,31 @@ func saveUser(tx *gorm.DB, r *mutation) (any, error) {
 			"roleIds":   u.RoleIDs,
 			"status":    u.Status,
 		}
+	}
+	var target struct{ OrgMode string }
+	if err := r.decode(&target); err != nil {
+		return nil, err
+	}
+	if target.OrgMode != "" {
+		if !validOrgMode(target.OrgMode) || (r.ecp && target.OrgMode != "reseller") {
+			return nil, bad("组织类型无效")
+		}
+		if !r.create {
+			secondary, err := editSecondary(tx, r, &u, target.OrgMode)
+			if err != nil {
+				return nil, err
+			}
+			if secondary {
+				target.OrgMode = ""
+			}
+		}
+	}
+	var patch map[string]json.RawMessage
+	if err := r.decode(&patch); err != nil {
+		return nil, err
+	}
+	if string(patch["managerId"]) == "null" {
+		u.ManagerID = ""
 	}
 	wasActive := !r.create && u.Status == "active"
 	admin, hadRoles := u.IsAdmin, len(u.RoleIDs) > 0
@@ -137,6 +207,18 @@ func saveUser(tx *gorm.DB, r *mutation) (any, error) {
 	var dept Dept
 	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&dept, "id=?", u.DeptID).Error; err != nil {
 		return nil, err
+	}
+	if (r.ecp && dept.OrgMode == "distributor") || (target.OrgMode != "" && target.OrgMode != dept.OrgMode) {
+		return nil, bad("部门所属组织无效")
+	}
+	if !r.create && u.DeptID != before["deptId"] && dept.OrgMode != "" {
+		var old Dept
+		if err := tx.Take(&old, "id=?", before["deptId"]).Error; err != nil {
+			return nil, err
+		}
+		if old.OrgMode != dept.OrgMode {
+			return nil, bad("请通过任职设置变更主岗组织")
+		}
 	}
 	u.Department = dept.Name
 	u.RoleNames = []string{}

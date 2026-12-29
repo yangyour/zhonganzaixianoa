@@ -309,6 +309,17 @@ func (s service) syncMSP(db *gorm.DB, u *shared.AuthUser, t *mspTicket, key stri
 		return err
 	}
 	columns := []string{"customer_name", "direction"}
+	for col, val := range map[string]string{"channel_id": t.ChannelID, "channel_name": t.ChannelName, "contract_no": t.ContractNo, "asset_sn": t.AssetSN, "product_line": t.ProductLine, "service_mode": t.ServiceMode, "source_platform": t.SourcePlatform} {
+		if val != "" {
+			columns = append(columns, col)
+		}
+	}
+	if t.ActualManDays != nil {
+		columns = append(columns, "actual_man_days")
+	}
+	if t.PlannedManDays != nil {
+		columns = append(columns, "planned_man_days")
+	}
 	if t.EventType != "" {
 		columns = append(columns, "event_type")
 	} else {

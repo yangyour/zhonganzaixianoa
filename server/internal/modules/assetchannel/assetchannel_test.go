@@ -220,7 +220,7 @@ func TestPostgres(t *testing.T) {
 	schema := fmt.Sprintf("be7_test_%d", time.Now().UnixNano())
 	exec("CREATE SCHEMA " + schema)
 	exec("SET LOCAL search_path TO " + schema)
-	for _, name := range []string{"001_auth_sessions", "002_edition_rbac", "003_org_dict_audit", "006_crm_customers_360", "007_assets_channels_master", "007_assets_channels_master", "020_asset_details", "020_asset_details", "035_product_invoice_name", "035_product_invoice_name"} {
+	for _, name := range []string{"001_auth_sessions", "002_edition_rbac", "003_org_dict_audit", "006_crm_customers_360", "007_assets_channels_master", "007_assets_channels_master", "020_asset_details", "020_asset_details", "035_product_invoice_name", "035_product_invoice_name", "074_channel_operations"} {
 		raw, err := os.ReadFile("../../../migrations/" + name + ".sql")
 		if err != nil {
 			t.Fatal(err)
@@ -358,6 +358,30 @@ func TestPostgres(t *testing.T) {
 	u.RoleIDs = []string{"role:director"}
 	u.IsDeptLead = true
 	check(get("/channels/export"), "13800001001")
+	t.Run("ChannelWorkspace", func(t *testing.T) {
+		exec("SAVEPOINT channel_workspace")
+		defer exec("ROLLBACK TO SAVEPOINT channel_workspace")
+		check(request(t, r, "PUT", "/channels/chn-001/targets", `{"year":2026,"annualTarget":100,"oppTarget":13,"newSignTarget":30}`, 200), `"annualTarget":100`, `"Q4":30`)
+		request(t, r, "PUT", "/channels/chn-001/targets", `{"annualTarget":-1}`, 400)
+		request(t, r, "POST", "/channels/batch-action", `{"action":"batch_update","channelIds":["chn-001","missing"],"level":"原厂-钻石"}`, 404)
+		if strings.Contains(get("/channels?keyword=QD-001"), "原厂-钻石") {
+			t.Fatal("批量更新未回滚")
+		}
+		request(t, r, "POST", "/channels/batch-action", `{"action":"batch_update","channelIds":["chn-001"],"level":"原厂-钻石","tierGroup":"高价值渠道"}`, 200)
+		check(get("/channels?level=原厂-钻石"), "高价值渠道")
+		check(get("/channels/tree-facets"), "原厂-钻石")
+		exec(`CREATE TABLE sal_projects(id text,channel_id text,expected_amount numeric,created_at timestamptz,owner_id text,dept_id text,pre_sales_owner_id text,delivery_owner_id text,collaborators jsonb);
+        INSERT INTO sal_projects VALUES('test','chn-001',90000,'2026-01-01','user:chenzy','dept:sales-1','','','[]');
+        CREATE TABLE com_sales_contracts(project_id text, total_amount numeric,created_at timestamptz,sealed_at timestamptz,status text,owner_id text,dept_id text,collaborators jsonb);
+        INSERT INTO com_sales_contracts VALUES('test',100000,'2026-02-01',null,'已完成','user:chenzy','dept:sales-1','[]');
+        CREATE TABLE com_project_loans(id text,tenant_id text,payload jsonb,owner_id text,collaborators jsonb);
+        CREATE TABLE del_pmp_orders(project_id text,owner_id text,dept_id text,tech_lead_id text,collaborators jsonb);`)
+		check(get("/channels/operations-board?year=2026&period=Q1"), `"revenueTarget":20`)
+		request(t, r, "POST", "/channels/chn-001/briefings", `{"senderName":"陈工","targetAmount":350}`, 200)
+		request(t, r, "PUT", "/channels/chn-001/customer-relation", `{"customerId":"nonexistent","opsStatus":"在营","relationStrength":"常规合作"}`, 404)
+		request(t, r, "POST", "/channels/batch-action", `{"action":"to_sea","channelIds":["chn-001"],"reason":"暂停"}`, 200)
+		check(get("/channels?viewScope=public_sea"), "暂停", `"isPublicSea":true`)
+	})
 	request(t, r, "POST", "/channels/handover", `{"channelIds":["chn-001","missing"],"toOwnerId":"user:fangm"}`, 404)
 	check(get("/channels?keyword=QD-001"), "user:wanghy")
 	if slices.Contains(audits, "channel.handover") {

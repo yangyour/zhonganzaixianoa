@@ -119,6 +119,10 @@ func fixture(t *testing.T) *shared.Deps {
 		must(t, e)
 		exec(string(source))
 		exec(string(source))
+		details, e := os.ReadFile("../../../migrations/077_msp_support_details.sql")
+		must(t, e)
+		exec(string(details))
+		exec(string(details))
 		sla, e := os.ReadFile("../../../migrations/055_delivery_sla_crm_rules.sql")
 		must(t, e)
 		exec(string(sla))
@@ -552,7 +556,7 @@ func TestPendingMSP(t *testing.T) {
 	t.Setenv("MSP_DISPATCH_URL", "")
 	key := uuid.NewString()
 	create := func() mspTicket {
-		req := httptest.NewRequest("POST", "/service-tickets/msp/dispatch", strings.NewReader(`{"customerId":"crm:002082","eventType":"漏洞修复","title":"核查补丁"}`))
+		req := httptest.NewRequest("POST", "/service-tickets/msp/dispatch", strings.NewReader(`{"customerId":"crm:002082","eventType":"漏洞修复","title":"核查补丁","plannedManDays":0.5,"actualManDays":0.25,"assetSn":"SN12","serviceMode":"驻场","contractNo":"c1"}`))
 		req.Header.Set("Idempotency-Key", key)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
@@ -563,7 +567,7 @@ func TestPendingMSP(t *testing.T) {
 		t.Fatal(first)
 	}
 	rows := result[[]mspTicket](t, request(r, "GET", "/msp?keyword=核查&customerName=思乐数据", "", ""))
-	if len(rows) != 1 || rows[0].ID != first.ID {
+	if len(rows) != 1 || rows[0].ID != first.ID || rows[0].AssetSN != "SN12" || rows[0].ServiceMode != "驻场" || rows[0].ContractNo != "c1" || rows[0].PlannedManDays == nil || *rows[0].PlannedManDays != 0.5 {
 		t.Fatal(rows)
 	}
 }

@@ -14,6 +14,7 @@ import {
 } from '@ant-design/icons';
 import { copyTextToClipboard } from '@/utils/clipboard';
 import { BRAND_CONFIG } from '@/config/brand';
+import { API_MODE } from '@/services/http';
 import { IS_DMP } from '@/config/productLine';
 import { AdminSidebar } from '@/components/layout/AdminSidebar';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
@@ -516,7 +517,8 @@ export const AdminOrgPage: React.FC = () => {
         })
         .catch(() => {
           if (reqSeq !== postingReqSeqRef.current) return;
-          setLoadedPostingsPrimaryMode(orgMode);
+          setLoadedPostingsPrimaryMode(null);
+          pushToast('读取任职信息失败，请重新打开成员资料', 'warning');
         })
         .finally(() => {
           if (reqSeq !== postingReqSeqRef.current) return;
@@ -570,39 +572,16 @@ export const AdminOrgPage: React.FC = () => {
       pushToast(IS_DMP ? '请选择跨组织兼岗部门' : '请检查成员任职信息', 'warning');
       return;
     }
+    if (editingUser && !loadingPostings && !loadedPostingsPrimaryMode) {
+      pushToast('请重新打开成员资料后再保存', 'warning');
+      return;
+    }
     if (loadingPostings) {
       pushToast(IS_DMP && sharingPolicy.enableDualOrg ? '正在读取兼岗配置，请稍候保存' : '正在读取成员信息，请稍候保存', 'info');
       return;
     }
     setSavingUser(true);
     try {
-      let savedUser: OrgUserItem;
-      if (editingUser) {
-        savedUser = await updateOrgUser(editingUser.id, {
-          name: uName.trim(),
-          phone: uPhone.trim(),
-          email: uEmail.trim(),
-          deptId: uDeptId,
-          title: uTitle.trim() || '职员',
-          managerId: uManagerId,
-          roleIds: uRoleIds,
-          status: uStatus,
-          orgMode,
-        });
-      } else {
-        savedUser = await createOrgUser({
-          name: uName.trim(),
-          username: uUsername.trim(),
-          phone: uPhone.trim(),
-          email: uEmail.trim(),
-          deptId: uDeptId,
-          title: uTitle.trim() || '职员',
-          managerId: uManagerId,
-          roleIds: uRoleIds,
-          status: uStatus,
-        });
-      }
-
       const primaryDept = findDeptById(depts, uDeptId);
       const primaryRole = roles.find((r) => r.id === uRoleIds[0]);
       const primaryMode = loadedPostingsPrimaryMode || orgMode;
@@ -621,12 +600,12 @@ export const AdminOrgPage: React.FC = () => {
         {
           orgMode,
           deptId: uDeptId,
-          deptName: primaryDept?.name || savedUser.deptName,
-          postTitle: uTitle.trim() || savedUser.title || '职员',
+          deptName: primaryDept?.name || '',
+          postTitle: uTitle.trim() || '职员',
           roleIds: uRoleIds,
-          roleName: primaryRole?.name || savedUser.primaryRole,
+          roleName: primaryRole?.name || '普通成员',
           managerId: uManagerId,
-          dataScope: primaryRole?.dataScope || savedUser.dataScope,
+          dataScope: primaryRole?.dataScope || 'SELF_ONLY',
           isPrimary: primaryMode === orgMode || !dualPostingEnabled,
           status: 'active',
         },
@@ -647,7 +626,36 @@ export const AdminOrgPage: React.FC = () => {
           status: 'active',
         });
       }
-      await saveUserPostings(savedUser.id, nextPostings);
+      let savedUser: OrgUserItem;
+      if (editingUser) {
+        savedUser = await updateOrgUser(editingUser.id, {
+          postings: nextPostings,
+          name: uName.trim(),
+          phone: uPhone.trim(),
+          email: uEmail.trim(),
+          deptId: uDeptId,
+          title: uTitle.trim() || '职员',
+          managerId: uManagerId,
+          roleIds: uRoleIds,
+          status: uStatus,
+          orgMode,
+        });
+      } else {
+        savedUser = await createOrgUser({
+          postings: nextPostings,
+          name: uName.trim(),
+          username: uUsername.trim(),
+          phone: uPhone.trim(),
+          email: uEmail.trim(),
+          deptId: uDeptId,
+          title: uTitle.trim() || '职员',
+          managerId: uManagerId,
+          roleIds: uRoleIds,
+          status: uStatus,
+        });
+      }
+
+      if (API_MODE !== 'remote') await saveUserPostings(savedUser.id, nextPostings);
       pushToast(
         editingUser
           ? `已保存 ${uName.trim()} 的${IS_DMP && sharingPolicy.enableDualOrg ? '岗位与兼岗信息' : '成员信息'}`

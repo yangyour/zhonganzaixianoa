@@ -97,6 +97,7 @@ export interface OrgUserListResult {
 }
 
 export interface CreateOrgUserPayload {
+  postings?: Parameters<typeof saveUserPostings>[1];
   name: string;
   username: string;
   phone: string;
@@ -110,6 +111,7 @@ export interface CreateOrgUserPayload {
 }
 
 export interface UpdateOrgUserPayload {
+  postings?: Parameters<typeof saveUserPostings>[1];
   name?: string;
   phone?: string;
   email?: string;
@@ -1052,6 +1054,9 @@ function normalizeOrgUser(raw: Partial<OrgUserItem> & Record<string, unknown>): 
   const rawManagerId = raw.managerId ? String(raw.managerId).trim() : '';
 
   return {
+    orgMode: raw.orgMode,
+    isConcurrentPosting: raw.isConcurrentPosting === true,
+    concurrentOrgModes: Array.isArray(raw.concurrentOrgModes) ? raw.concurrentOrgModes : [],
     id: String(raw.id || ''),
     name: String(raw.name || ''),
     username: String(raw.username || ''),

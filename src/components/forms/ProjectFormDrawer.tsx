@@ -1,3 +1,4 @@
+import { useProjectChannels } from '@/hooks/useProjectChannels';
 import { API_MODE } from '@/services/http';
 import { listScopedCustomers } from '@/services/api/customer.api';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -33,7 +34,6 @@ import { useOrgDirectory } from '@/hooks/useOrgDirectory';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
 import {
-  CHANNEL_PARTNER_OPTIONS,
   DEMAND_SCENARIO_PRESETS,
   PRODUCT_LINE_OPTIONS,
   calculateEquipmentTotal,
@@ -318,6 +318,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
     pushToast,
     user,
   } = useOAStore();
+  const projectChannels = useProjectChannels(open);
   const { employees, attendanceList } = useHRStore();
   const { salesStaff, preSalesStaff, deliveryStaff } = useOrgDirectory();
   const deliveries = useMemo(() => getVisibleHubRows('projectDelivery'), [getVisibleHubRows]);
@@ -725,7 +726,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
         ? `ZD-${today.slice(0, 4)}-${String(Math.floor(Math.random() * 800 + 110))}`
         : undefined;
 
-    const selectedChannel = CHANNEL_PARTNER_OPTIONS.find((c) => c.id === channelId);
+    const selectedChannel = projectChannels.find((c) => c.id === channelId);
     const channelExt = {
       channelId: selectedChannel?.id || '',
       channelName: selectedChannel?.name || '',
@@ -1172,7 +1173,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                     setChannelId(val || '');
                   }}
                   className="w-full"
-                  options={CHANNEL_PARTNER_OPTIONS.map((c) => ({
+                  options={projectChannels.map((c) => ({
                     value: c.id,
                     label: `${c.name} · ${c.tier}`,
                   }))}

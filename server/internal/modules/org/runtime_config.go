@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"zhonganoa-server/internal/shared"
 )
 
 type StaffOptionItem struct {
@@ -26,7 +27,11 @@ func staffOptions(db *gorm.DB, c *gin.Context) (any, error) {
 	if err != nil {
 		return nil, bad("在职筛选无效")
 	}
-	q := db.Table("sys_users u").Joins("LEFT JOIN sys_depts d ON d.id=u.dept_id").
+	q := db.Table("sys_users u")
+	if shared.ProductLine(c) == "dmp" && db.Migrator().HasTable("sys_org_secondary_postings") {
+		q = db.Table("("+PostingRows+") u").Where("u.org_mode=?", shared.OrgMode(c))
+	}
+	q = q.Joins("LEFT JOIN sys_depts d ON d.id=u.dept_id").
 		Joins("LEFT JOIN sys_roles r ON r.id=u.role_ids->>0").
 		Select(`u.id,u.username,u.name,u.dept_id,coalesce(nullif(d.name,''),u.dept_name) dept_name,
  u.title,coalesce(r.name,u.role_name) role_name,u.is_dept_lead,u.status='active' AS active`)
@@ -51,7 +56,15 @@ type RuntimeDictItem struct {
 	SortOrder int    `json:"sortOrder"`
 }
 
+func visibleDictionaries(db *gorm.DB, c *gin.Context) *gorm.DB {
+	if shared.ProductLine(c) == "ecp" {
+		return db.Where("category NOT IN ? AND left(code,4)<>'chn_' AND left(code,7)<>'channel'", []string{"渠道档案", "渠道申请", "销售借测"})
+	}
+	return db
+}
+
 func runtimeDictionaries(db *gorm.DB, c *gin.Context) (any, error) {
+	db = visibleDictionaries(db, c)
 	q := db.Where("status IN ('有效','active','enabled')")
 	codes := strings.FieldsFunc(c.Query("codes"), func(r rune) bool { return r == ',' || r == ' ' })
 	if len(codes) > 0 {

@@ -2389,20 +2389,17 @@ export async function getDeliveryPortalOverview(
       signal,
     });
     if (res.data?.byServiceType && res.data?.overdueRiskBuckets) {
-      const local = buildLocalDeliveryPortalOverview(params);
-      return {
-        ...local,
-        ...res.data,
-        detailSummaryRows: Array.isArray(res.data.detailSummaryRows) ? res.data.detailSummaryRows : [],
-        regions: Array.isArray(res.data.regions) && res.data.regions.length > 0 ? res.data.regions : local.regions,
-        owners: Array.isArray(res.data.owners) && res.data.owners.length > 0 ? res.data.owners : local.owners,
-        source: 'remote',
-      };
+      return { ...res.data, source: 'remote' };
     }
-    return { ...buildLocalDeliveryPortalOverview(params), source: 'fallback' };
+    throw new Error('交付数据不完整');
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { ...buildLocalDeliveryPortalOverview(params), source: 'fallback' };
+    return {
+      byServiceType: [], unfinishedDistributorCount: 0, distributorTotalCount: 0,
+      byStage: [], byProjectCategory: [], escalatedVendorCount: 0, escalatedVendorPct: 0,
+      byProductLine: [], overdueRiskBuckets: [], top5Engineers: [], detailSummaryRows: [],
+      regions: [], owners: [], source: 'fallback',
+    };
   }
 }
 
@@ -2412,7 +2409,8 @@ export async function getDeliveryStageTemplates(signal?: AbortSignal): Promise<D
       method: 'GET',
       signal,
     });
-    if (Array.isArray(res.data) && res.data.length > 0) return res.data;
+    const saved = new Map(res.data.map((row) => [row.serviceType, row]));
+    return DEFAULT_DELIVERY_STAGE_TEMPLATES.map((row) => saved.get(row.serviceType) || row);
   }
   try {
     const raw = localStorage.getItem(STAGE_TEMPLATES_STORAGE_KEY);

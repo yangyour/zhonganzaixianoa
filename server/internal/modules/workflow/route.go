@@ -9,10 +9,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"zhonganoa-server/internal/modules/org"
 	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
 )
 
 type routeInput struct {
+	OrgMode            string          `json:"-"`
+	DiscountBelowPct   json.Number     `json:"discountBelowPct"`
+	IsAbnormal         json.RawMessage `json:"isAbnormal"`
 	InitiatorID        string          `json:"initiatorId"`
 	Amount             json.Number     `json:"amount"`
 	MarginBelowRedline json.RawMessage `json:"marginBelowRedline"`
@@ -38,8 +43,14 @@ func matches(cond *NodeCondition, in routeInput) (bool, error) {
 	}
 	var cmp int
 	switch cond.Field {
-	case "amount":
+	case "amount", "discountBelowPct":
 		amount := in.Amount.String()
+		if cond.Field == "discountBelowPct" {
+			amount = in.DiscountBelowPct.String()
+			if amount == "" {
+				amount = "100"
+			}
+		}
 		if amount == "" {
 			amount = "0"
 		}
@@ -50,10 +61,18 @@ func matches(cond *NodeCondition, in routeInput) (bool, error) {
 		// 使用十进制精确比较，避免大额单据在分位上丢失精度。
 		a, _ := new(big.Rat).SetString(amount)
 		b, _ := new(big.Rat).SetString(threshold)
+		if cond.Field == "discountBelowPct" && (a.Sign() < 0 || b.Sign() < 0 || a.Cmp(big.NewRat(100, 1)) > 0 || b.Cmp(big.NewRat(100, 1)) > 0) {
+			return false, errInvalid
+		}
 		cmp = a.Cmp(b)
-	case "marginBelowRedline", "urgent":
+	case "marginBelowRedline", "urgent", "isAbnormal":
 		raw := in.Urgent
-		if cond.Field == "marginBelowRedline" {
+		if cond.Field == "isAbnormal" {
+			if cond.Operator != "==" {
+				return false, errInvalid
+			}
+			raw = in.IsAbnormal
+		} else if cond.Field == "marginBelowRedline" {
 			raw = in.MarginBelowRedline
 		} else if len(raw) == 0 && (in.Urgency == "加急" || in.Urgency == "特急") {
 			raw = []byte("true")
@@ -145,6 +164,15 @@ func peopleByID(db *gorm.DB, ids []string) ([]Person, error) {
 
 func dynamicPeople(db *gorm.DB, n Node, index int, in routeInput) ([]Person, error) {
 	q := db.Table("sys_users u")
+	initiator := "sys_users a"
+	usePostings := in.OrgMode != "" && db.Migrator().HasTable("sys_org_secondary_postings")
+	if usePostings {
+		q = db.Table("("+org.PostingRows+") u").Where("u.org_mode=?", in.OrgMode)
+		initiator = "(" + org.PostingRows + ") a"
+		if n.AssigneeType == "DIRECT_MANAGER" || n.AssigneeType == "DEPT_LEAD" {
+			q = q.Where("a.org_mode=?", in.OrgMode)
+		}
+	}
 	switch n.AssigneeType {
 	case "ROLE":
 		if len(n.RoleIDs) == 0 {
@@ -154,7 +182,7 @@ func dynamicPeople(db *gorm.DB, n Node, index int, in routeInput) ([]Person, err
 		if err := db.Raw("SELECT to_regclass('sys_user_roles') IS NOT NULL").Scan(&linked).Error; err != nil {
 			return nil, err
 		}
-		if linked {
+		if linked && !usePostings {
 			q = q.Where("EXISTS (SELECT 1 FROM sys_user_roles r WHERE r.user_id=u.id AND r.role_id IN ?)", n.RoleIDs)
 		} else {
 			// 001 / 003 组织库使用用户行上的 JSONB 角色列表。
@@ -163,10 +191,10 @@ func dynamicPeople(db *gorm.DB, n Node, index int, in routeInput) ([]Person, err
 	case "POST":
 		q = q.Where("u.title<>'' AND u.title IN ?", n.PostNames)
 	case "DIRECT_MANAGER":
-		q = q.Joins("JOIN sys_users a ON a.id IN ?", idAliases(in.InitiatorID)).
+		q = q.Joins("JOIN "+initiator+" ON a.id IN ?", idAliases(in.InitiatorID)).
 			Where("a.manager_id<>'' AND (u.id=a.manager_id OR u.id='user:'||a.manager_id OR 'user:'||u.id=a.manager_id)")
 	case "DEPT_LEAD":
-		q = q.Joins("JOIN sys_users a ON a.id IN ? LEFT JOIN sys_depts d ON d.id=a.dept_id", idAliases(in.InitiatorID))
+		q = q.Joins("JOIN "+initiator+" ON a.id IN ? LEFT JOIN sys_depts d ON d.id=a.dept_id", idAliases(in.InitiatorID))
 		const leader = "(u.id=d.leader_id OR u.id='user:'||d.leader_id OR 'user:'||u.id=d.leader_id)"
 		q = q.Where("a.dept_id<>'' AND (" + leader + " OR (u.dept_id=a.dept_id AND u.is_dept_lead))").
 			Order("CASE WHEN " + leader + " THEN 0 ELSE 1 END").Limit(1)
@@ -239,7 +267,7 @@ func (m *Module) previewRoute(c *gin.Context) {
 	}
 	db := m.db(c)
 	var t Template
-	if err := db.Take(&t, "code=?", c.Param("code")).Error; err != nil {
+	if err := visibleTemplates(db, c).Take(&t, "code=?", c.Param("code")).Error; err != nil {
 		finish(c, nil, err)
 		return
 	}
@@ -249,6 +277,7 @@ func (m *Module) previewRoute(c *gin.Context) {
 		return
 	}
 	input.InitiatorID = initiator.ID
+	input.OrgMode = shared.ContextOrgMode(c.Request.Context())
 	nodes, err := prepareRoute(t, initiator, input)
 	if err != nil {
 		finish(c, nil, err)

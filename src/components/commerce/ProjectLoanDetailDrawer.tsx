@@ -95,6 +95,7 @@ export const ProjectLoanDetailDrawer: React.FC<Props> = ({
     return <Drawer open={false} onClose={onClose} title="" children={null} />;
   }
 
+  const approved = loan.approvalStatus === '已通过';
   const isClosedLoan = loan.stage === '完成' || loan.stage === '已作废';
   const depositPendingRefund = Math.max(0, loan.depositReceived - loan.depositRefunded);
   const nextStageLabel = (() => {
@@ -158,6 +159,7 @@ export const ProjectLoanDetailDrawer: React.FC<Props> = ({
 
   const handleDispatchTestWorkorder = async () => {
     if (busy) return;
+    if (!approved) return onNotify('请先完成借测审批', 'warning');
     setBusy('wo');
     try {
       const created = await createTestWorkorder({
@@ -187,6 +189,7 @@ export const ProjectLoanDetailDrawer: React.FC<Props> = ({
   };
 
   const openLedgerPreset = (preset: ProjectLoanLedgerType) => {
+    if (!approved) return onNotify('请先完成借测审批', 'warning');
     setLedgerType(preset);
     if (preset === '押金收款核销') setLedgerAmount(String(Math.max(0, loan.depositRequired - loan.depositReceived)));
     else if (preset === '押金退还核销') setLedgerAmount(String(depositPendingRefund));
@@ -228,13 +231,13 @@ export const ProjectLoanDetailDrawer: React.FC<Props> = ({
             <span>财务：{loan.financeOwner}</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {!isClosedLoan && (
+            {!isClosedLoan && approved && (
               <button type="button" onClick={() => void handleDispatchTestWorkorder()} disabled={Boolean(busy)} className="oa-btn-subtle h-8 whitespace-nowrap text-xs disabled:opacity-55">
                 <FlaskConical className="h-3.5 w-3.5 text-[#2356D8]" />
                 {busy === 'wo' ? '派发中...' : '派发测试工单'}
               </button>
             )}
-            {nextStageLabel && (
+            {approved && nextStageLabel && (
               <button
                 type="button"
                 disabled={Boolean(busy)}
@@ -253,15 +256,15 @@ export const ProjectLoanDetailDrawer: React.FC<Props> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={Boolean(busy) || loan.sealed || isClosedLoan || loan.approvalStatus === '草稿'}
-            title={loan.approvalStatus === '草稿' ? '请先提交审批后再盖章' : undefined}
+            disabled={Boolean(busy) || loan.sealed || isClosedLoan || !approved}
+            title={!approved ? '请先完成借测审批' : undefined}
             onClick={() => void runAction('seal', () => sealProjectLoan(loan.id), '电子盖章已完成')}
             className="oa-btn-seal min-h-9 whitespace-nowrap px-2.5 text-xs disabled:opacity-55"
           >
             <Stamp className="h-3.5 w-3.5" />
             {busy === 'seal' ? '盖章中...' : loan.sealed ? '已盖章' : '电子盖章'}
           </button>
-          {!isClosedLoan && (
+          {!isClosedLoan && approved && (
             <button type="button" disabled={Boolean(busy)} onClick={() => void runAction('urge', () => urgeProjectLoan(loan.id), '已发送归还催办提醒')} className="oa-btn-urge min-h-9 whitespace-nowrap px-2.5 text-xs disabled:opacity-55">
               <Bell className="h-3.5 w-3.5" />
               {busy === 'urge' ? '催办中...' : '催办'}
@@ -278,7 +281,7 @@ export const ProjectLoanDetailDrawer: React.FC<Props> = ({
               <button
                 type="button"
                 disabled={Boolean(busy)}
-                onClick={() => void runAction('approve', () => reviewProjectLoanApproval(loan.id, 'APPROVED', undefined, operatorName), '借测审批已通过')}
+                onClick={() => void runAction('approve', () => reviewProjectLoanApproval(loan.id, 'APPROVED', undefined, operatorName), (updated) => updated.approvalStatus === '已通过' ? '借测审批已通过' : '已同意，等待后续审批')}
                 className="oa-btn-approve min-h-9 whitespace-nowrap px-2.5 text-xs disabled:opacity-55"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
@@ -296,7 +299,7 @@ export const ProjectLoanDetailDrawer: React.FC<Props> = ({
               </button>
             </>
           )}
-          {!isClosedLoan && (
+          {!isClosedLoan && approved && (
             <button type="button" disabled={Boolean(busy)} onClick={() => openLedgerPreset(depositPendingRefund > 0 && loan.stage === '退还阶段' ? '押金退还核销' : '押金收款核销')} className="oa-btn-brand min-h-9 whitespace-nowrap px-2.5 text-xs disabled:opacity-55">
               <Plus className="h-3.5 w-3.5" />
               登记流水

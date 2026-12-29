@@ -191,6 +191,9 @@ func (s service) save(c *gin.Context, kind string, row interface{ prepare() erro
 		switch v := row.(type) {
 		case *partner:
 			phone = &v.ContactPhone
+			if !update {
+				v.Code = "QD-" + strings.ToUpper(meta.ID[:8])
+			}
 		case *supplier:
 			phone = &v.ContactPhone
 		}
@@ -240,6 +243,12 @@ func (s service) save(c *gin.Context, kind string, row interface{ prepare() erro
 				return err
 			}
 		}
+		if p, ok := row.(*partner); ok {
+			p.Logs = nil
+			if err := p.applyFields(raw, u, update); err != nil {
+				return err
+			}
+		}
 		if err := row.prepare(); err != nil {
 			return err
 		}
@@ -274,7 +283,7 @@ func (s service) partnerView(u *shared.AuthUser, p partner) partner {
 }
 
 func (s service) savePartner(c *gin.Context) {
-	p := partner{Status: "合作中", CreditLimit: "0", AnnualOutput: "0"}
+	p := partner{Contacts: []partnerContact{}, Followers: map[string]bool{}, Briefings: []briefing{}, Relations: map[string]relation{}, Targets: map[int]channelTarget{}, CoopStage: "合作运营", TierGroup: "普通渠道", Status: "合作中", CreditLimit: "0", AnnualOutput: "0"}
 	if s.save(c, "channel", &p, &p.Record) {
 		response.OK(c, s.partnerView(shared.CurrentUser(c), p))
 	}
@@ -292,7 +301,7 @@ func (s service) channelRules(c *gin.Context) (operation.CRMRule, error) {
 }
 
 func (s service) channelQuery(c *gin.Context) *gorm.DB {
-	q := s.query(c).Model(&partner{})
+	q := s.partnerQuery(c)
 	if v := c.DefaultQuery("level", c.Query("tier")); v != "" {
 		q = q.Where("level = ?", v)
 	}
@@ -321,7 +330,7 @@ func (s service) channelQuery(c *gin.Context) *gorm.DB {
 
 func (s service) channels(c *gin.Context) ([]partner, error) {
 	var rows []partner
-	if err := s.channelQuery(c).Order("code").Find(&rows).Error; err != nil {
+	if err := s.channelQuery(c).Select("chn_partners.*, (SELECT name FROM sys_users WHERE id=chn_partners.owner_id) AS owner_name").Preload("Logs", func(q *gorm.DB) *gorm.DB { return q.Order("created_at desc") }).Order("code").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	for i := range rows {

@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { API_MODE } from '@/services/http';
 import { SlidersHorizontal } from 'lucide-react';
 import { SpringSwitch } from '@/components/admin/AdminCraftKit';
 import {
   getCustomFieldsForEntitySync,
+  getPublicRuleSet,
+  type CustomFieldSchemaRuleSet,
   type CustomFieldDefinition,
   type CustomFieldEntityKey,
 } from '@/services/api/businessRules.api';
@@ -21,14 +24,28 @@ export const DynamicCustomFieldsSection: React.FC<DynamicCustomFieldsSectionProp
   title = '扩展信息',
 }) => {
   const [fields, setFields] = useState<CustomFieldDefinition[]>(() =>
-    getCustomFieldsForEntitySync(entity)
+    API_MODE === 'remote' ? [] : getCustomFieldsForEntitySync(entity)
   );
 
   useEffect(() => {
-    const sync = () => setFields(getCustomFieldsForEntitySync(entity));
+    let version = 0;
+    const sync = () => {
+      if (API_MODE !== 'remote') {
+        setFields(getCustomFieldsForEntitySync(entity));
+        return;
+      }
+      const request = ++version;
+      void getPublicRuleSet<CustomFieldSchemaRuleSet>('custom_fields', { forceRefresh: true }).then((rule) => {
+        if (request !== version) return;
+        setFields((rule.entities[entity] || []).filter((f) => f.enabled).sort((a, b) => a.sortOrder - b.sortOrder));
+      });
+    };
     sync();
     window.addEventListener('zhonganoa:rules-updated', sync);
-    return () => window.removeEventListener('zhonganoa:rules-updated', sync);
+    return () => {
+      version++;
+      window.removeEventListener('zhonganoa:rules-updated', sync);
+    };
   }, [entity]);
 
   if (fields.length === 0) return null;

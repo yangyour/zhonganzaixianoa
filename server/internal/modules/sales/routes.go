@@ -2,6 +2,7 @@ package sales
 
 import (
 	"github.com/gin-gonic/gin"
+	"strings"
 	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
@@ -22,7 +23,16 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 			c.Abort()
 		}
 	}
-	sales := r.Group("/sales", auth)
+	sales := r.Group("/sales", auth, func(c *gin.Context) {
+		if !deps.Features.IsEnabled(c.Request.Context(), "basics.channel") {
+			c.Set("hideProjectChannels", true)
+			if v := c.Query("channelId"); v != "" && v != "全部" || c.FullPath() != "" && c.Query("region") != "" && c.Query("region") != "全部" && strings.HasSuffix(c.FullPath(), "/project-report-overview") {
+				response.Forbidden(c, "无权查看渠道")
+				c.Abort()
+				return
+			}
+		}
+	})
 	access := func(feature, action string) gin.HandlerFunc {
 		return func(c *gin.Context) {
 			if !deps.Features.IsEnabled(c.Request.Context(), feature) || !deps.Perm.HasAction(c.Request.Context(), shared.CurrentUser(c), feature, action) {
@@ -41,6 +51,11 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	projects := sales.Group("/projects", rbac.RequireMenu(deps, "sales", "sales-core", "projectManage"))
 	s.registerUpgradeRoutes(r, leads, projects, auth, access)
 	s.registerNextgenRoutes(projects, access)
+	sales.GET("/project-report-overview", rbac.RequireMenu(deps, "sales", "sales-core", "projectManage"), access("sales.projects", "view"), s.projectReport)
+	projects.GET("/:id/channel-change", access("sales.projects", "view"), deps.Features.RequireFeature("basics.channel"), s.channelHistory)
+	projects.POST("/:id/urge", access("sales.projects", "update"), s.urge)
+	projects.POST("/:id/channel-change", access("sales.projects", "update"), deps.Features.RequireFeature("basics.channel"), s.changeChannel)
+	sales.POST("/channel-changes/:changeId/review", access("sales.projects", "view"), deps.Features.RequireFeature("basics.channel"), s.reviewChannel)
 	projects.GET("/board", access("sales.projects", "view"), s.board)
 	projects.POST("", access("sales.projects", "create"), s.addProject)
 	projects.PATCH("/:id/quick-strategy", access("sales.projects", "update"), s.quickStrategy)
