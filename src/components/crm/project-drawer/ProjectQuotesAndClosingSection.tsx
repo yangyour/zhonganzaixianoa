@@ -97,8 +97,8 @@ export const ProjectQuotesAndClosingSection: React.FC<ProjectQuotesAndClosingSec
           <div className="flex flex-wrap items-center gap-2">
             <SearchPillInput value={quoteSearch} onChange={onChangeQuoteSearch} placeholder="请输入报价单号" widthClass="w-36 sm:w-44" />
             {(project.items || []).length > 0 && (
-              <button type="button" onClick={onToggleQuoteItems} className="oa-btn-ghost h-8 px-2.5 text-[11px] sm:h-7">
-                设备明细（{(project.items || []).length}）
+              <button type="button" aria-expanded={showQuoteItems} onClick={onToggleQuoteItems} className="oa-btn-ghost h-8 px-2.5 text-[11px] sm:h-7">
+                {showQuoteItems ? '收起明细' : `设备明细（${(project.items || []).length}）`}
               </button>
             )}
             <button type="button" onClick={onLaunchPriceApproval} disabled={isClosed || project.stage === '合同签约'} className="oa-btn-brand h-8 px-2.5 text-[11px] sm:h-7">
@@ -150,7 +150,7 @@ export const ProjectQuotesAndClosingSection: React.FC<ProjectQuotesAndClosingSec
 
         <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7] md:hidden">
           {filteredQuotes.length === 0 ? (
-            <div className="px-3 py-6 text-center text-slate-400">暂无关联报价审批单 · 点击「发起报价 / 价审」提交</div>
+            <div className="px-3 py-6 text-center text-slate-500">{quoteSearch.trim() ? '未找到匹配的报价单' : '暂无关联报价审批单'}</div>
           ) : (
             filteredQuotes.map((r) => (
               <div key={r.id} className="space-y-1.5 px-3 py-3">
@@ -187,7 +187,7 @@ export const ProjectQuotesAndClosingSection: React.FC<ProjectQuotesAndClosingSec
             </thead>
             <tbody>
               {filteredQuotes.length === 0 ? (
-                <tr><td colSpan={6} className="py-6 text-center text-slate-400">暂无关联报价审批单，点击右上角「发起报价 / 价审」提交</td></tr>
+                <tr><td colSpan={6} className="py-6 text-center text-slate-500">{quoteSearch.trim() ? '未找到匹配的报价单' : '暂无关联报价审批单'}</td></tr>
               ) : (
                 filteredQuotes.map((r) => (
                   <tr key={r.id} className="oa-row">
@@ -342,6 +342,7 @@ export const ProjectQuotesAndClosingSection: React.FC<ProjectQuotesAndClosingSec
             </FormField>
             <FormField label="实际签约日期" required className="sm:col-span-3">
               <input
+                aria-label="实际签约日期"
                 type="date"
                 disabled={savingClosing || Boolean(project.closingSummary)}
                 value={closingDraft.actualSignDate || ''}
@@ -370,7 +371,7 @@ export const ProjectQuotesAndClosingSection: React.FC<ProjectQuotesAndClosingSec
             <label className="font-medium text-slate-600">说明</label>
             <span className="text-[11px] tabular-nums text-slate-400">{(closingDraft.remark || '').length} / 1000</span>
           </div>
-          <textarea rows={3} maxLength={1000} value={closingDraft.remark || ''} onChange={(e) => onChangeClosingDraft((p) => ({ ...p, remark: e.target.value }))} placeholder="请输入赢单关键经验或丢单复盘说明..." className="oa-input bg-white" />
+          <textarea aria-label="结项总结" rows={3} maxLength={1000} value={closingDraft.remark || ''} onChange={(e) => onChangeClosingDraft((p) => ({ ...p, remark: e.target.value }))} placeholder="请输入赢单关键经验或丢单复盘说明..." className="oa-input bg-white" />
         </div>
         {closingDraft.result === 'win' && (
           <div className="pt-1">

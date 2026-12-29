@@ -208,6 +208,7 @@ export const ChannelChangeModal: React.FC<ChannelChangeModalProps> = ({
               目标渠道伙伴 <span className="text-[#DC2626]">*</span>
             </label>
             <Select
+              aria-label="目标渠道伙伴" disabled={busy || hasPendingChange}
               showSearch
               optionFilterProp="label"
               placeholder="选择变更后的渠道伙伴或转为直客"
@@ -229,14 +230,16 @@ export const ChannelChangeModal: React.FC<ChannelChangeModalProps> = ({
               变更原因 <span className="text-[#DC2626]">*</span>
             </label>
             <textarea
+              aria-label="变更原因" disabled={busy || hasPendingChange}
               rows={3}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="填写渠道调整原因，例如客户指定总集成商变更、区域授权调整或转为直客"
+              placeholder="填写变更原因"
               className="oa-input w-full resize-none text-xs leading-relaxed"
             />
           </div>
 
+          {hasPendingChange && <div role="status" className="text-xs text-[#B45309]">已有渠道变更申请待审批</div>}
           {records.length > 0 && (
             <div className="border-t border-[#EDF2F7] pt-3">
               <div className="mb-2 flex items-center justify-between text-[11.5px] font-semibold text-slate-700">

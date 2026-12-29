@@ -73,7 +73,7 @@ export const ProjectPriceApprovalModal: React.FC<ProjectPriceApprovalModalProps>
   return (
     <PriceApprovalCreateModal
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!priceSubmitting) onClose(); }}
       onSubmit={onSubmit}
       submitting={priceSubmitting}
       submitError={priceSubmitError}

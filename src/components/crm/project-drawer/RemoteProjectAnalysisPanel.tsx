@@ -224,8 +224,10 @@ export const RemoteProjectAnalysisPanel: React.FC<RemoteProjectAnalysisPanelProp
                 <div
                   role="button"
                   tabIndex={0}
+                  aria-expanded={isOpen}
                   onClick={() => setMobileOpenIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
                   onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       setMobileOpenIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }));
@@ -312,6 +314,7 @@ export const RemoteProjectAnalysisPanel: React.FC<RemoteProjectAnalysisPanelProp
                             onUpdateEntries(nextEntries, extra);
                           }}
                           onBlur={() => void persistToBackend(entries)}
+                          aria-label={`${item.factorName}分析依据`}
                           placeholder={item.placeholder || '请录入分析依据...'}
                           className="oa-input min-h-[76px] resize-y bg-white py-1.5 text-xs"
                         />
@@ -385,6 +388,7 @@ export const RemoteProjectAnalysisPanel: React.FC<RemoteProjectAnalysisPanelProp
                           onUpdateEntries(nextEntries, extra);
                         }}
                         onBlur={() => void persistToBackend(entries)}
+                        aria-label={`${item.factorName}分析依据`}
                         placeholder={item.placeholder || '请录入分析依据...'}
                         className="oa-input min-h-[76px] resize-y bg-[#FAFBFD] py-1.5 text-xs focus:bg-white"
                       />
@@ -431,9 +435,9 @@ export const RemoteProjectAnalysisPanel: React.FC<RemoteProjectAnalysisPanelProp
             <span className="font-mono text-xs font-bold tabular-nums text-[#2356D8]">{scoreStats.scoreLabel}</span>
             <span className="text-[11px] tabular-nums text-slate-400">已达成 {scoreStats.totalDone}/{scoreStats.totalCount}</span>
             {saveFailed && !saving && (
-              <button type="button" className="text-xs text-red-600" onClick={() => void persistToBackend(entries)}>重新保存分析</button>
+              <button type="button" className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs text-[#DC2626]" onClick={() => void persistToBackend(entries)}>重新保存分析</button>
             )}
-            {saving && <span className="text-[11px] text-[#2356D8]">保存中...</span>}
+            {saving && <span role="status" className="text-[11px] text-[#2356D8]">保存中...</span>}
           </div>
           <div className="flex items-center gap-2">
             <span className={`inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${scoreStats.riskClass.badgeClass}`}>{scoreStats.riskClass.tagLabel}</span>

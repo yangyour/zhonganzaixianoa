@@ -122,6 +122,18 @@ interface ProjectLifecycleDrawerProps {
 
 type TopDetailTab = 'info' | 'analysis' | 'reports' | 'history' | 'linkage';
 
+function moveTabFocus(event: React.KeyboardEvent<HTMLDivElement>) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+  const index = buttons.findIndex((button) => button === event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+    : (index + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
+  buttons[next].focus({ preventScroll: true });
+  buttons[next].click();
+}
+
 export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   projectId,
   projectOverride,
@@ -161,6 +173,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   const methodologyConfig = methodologyOverride ?? storedConfig;
   const { isMobile } = useViewport();
   const stageRailRef = useRef<HTMLDivElement | null>(null);
+  const mobileStageRail = useRef<HTMLDivElement>(null);
+  const tabRail = useRef<HTMLDivElement>(null);
   const [railCanScrollRight, setRailCanScrollRight] = useState(false);
   const [viewingId, setViewingId] = useState<string | null>(projectId);
   const [localOverrides, setLocalOverrides] = useState<Record<string, Partial<ProjectRecord>>>({});
@@ -196,11 +210,14 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   }, [baseProject, localOverrides]);
 
   const [analysisReady, setAnalysisReady] = useState('');
+  const [analysisFailed, setAnalysisFailed] = useState(false);
+  const [analysisRetry, setAnalysisRetry] = useState(0);
   // 远程项目打开时拉取真实 C631S 三环分析数据（GET /api/v1/sales/projects/:id/analysis）
   useEffect(() => {
     if (API_MODE !== 'remote' || !baseProject?.id) return;
     const ctrl = new AbortController();
     setAnalysisReady('');
+    setAnalysisFailed(false);
     void getProjectAnalysis(baseProject.id, ctrl.signal).then((res) => {
       if (ctrl.signal.aborted) return;
       if (res.source === 'remote') {
@@ -213,11 +230,11 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
           },
         }));
       } else {
-        pushToast('项目分析加载失败，请重新打开', 'warning');
+        setAnalysisFailed(true);
       }
-    }).catch(() => {});
+    }).catch(() => { if (!ctrl.signal.aborted) setAnalysisFailed(true); });
     return () => ctrl.abort();
-  }, [baseProject?.id]);
+  }, [baseProject?.id, analysisRetry]);
 
   useEffect(() => {
     if (!baseProject?.id) {
@@ -366,15 +383,19 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   const writes = useRef(Promise.resolve());
   const [failedFields, setFailedFields] = useState<Partial<ProjectRecord>>({});
   const [savingFields, setSavingFields] = useState(false);
+  const [reportState, setReportState] = useState<'loading' | 'ready' | 'error'>('ready');
 
   useEffect(() => {
     setReports([]);
     if (API_MODE !== 'remote' || !baseProject?.id || !dailyEnabled) return;
+    setReportState('loading');
     const controller = new AbortController();
     void listProjectReports(baseProject.id, controller.signal).then((rows) => {
-      if (!controller.signal.aborted) setReports(rows);
+      if (controller.signal.aborted) return;
+      setReports(rows);
+      setReportState('ready');
     }).catch(() => {
-      if (!controller.signal.aborted) pushToast('日报读取失败，请重试', 'warning');
+      if (!controller.signal.aborted) setReportState('error');
     });
     return () => controller.abort();
   }, [baseProject?.id, dailyEnabled, reportRefresh, pushToast]);
@@ -443,7 +464,16 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     );
   }, [project?.id]);
 
-  // 自动将当前选中/所处阶段平滑滚动至七步进度轨可视中心（平板端零半截裁切）
+  // 横向定位当前栏目和阶段，不带动抽屉正文上下滚动。
+  useEffect(() => {
+    const rail = tabRail.current;
+    const tab = rail?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!tab || !rail || rail.scrollWidth <= rail.clientWidth) return;
+    rail.scrollBy({
+      left: tab.getBoundingClientRect().left - rail.getBoundingClientRect().left + (tab.offsetWidth - rail.clientWidth) / 2,
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
+  }, [topTab, project?.id]);
   useEffect(() => {
     if (!project || topTab !== 'info') return;
     const syncScrollHint = () => {
@@ -452,18 +482,30 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       setRailCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
     };
     const timer = window.setTimeout(() => {
-      const container = stageRailRef.current;
+      const container = isMobile ? mobileStageRail.current : stageRailRef.current;
       const activeBtn = container?.querySelector<HTMLElement>('[data-active-stage="true"]');
-      if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
-        activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      if (container && activeBtn) {
+        container.scrollBy({
+          left: activeBtn.getBoundingClientRect().left - container.getBoundingClientRect().left + (activeBtn.offsetWidth - container.clientWidth) / 2,
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        });
       }
-      window.setTimeout(syncScrollHint, 280);
+      syncScrollHint();
     }, 120);
     syncScrollHint();
     return () => window.clearTimeout(timer);
-  }, [project?.id, inspectStage, project?.stage, topTab]);
+  }, [project?.id, inspectStage, project?.stage, topTab, isMobile]);
 
-  if (!project) return null;
+  const channelMeta = useMemo(
+    () => project ? getProjectChannelMeta(project) : null,
+    [project, channelMetaVersion]
+  );
+  const pendingChannelChange = useMemo(
+    () => project ? listProjectChannelChanges(project.id).find((c) => c.status === 'PENDING') : undefined,
+    [project?.id, channelMetaVersion]
+  );
+
+  if (!project || !channelMeta) return null;
 
   const paused = project.stageSwitchOpen === false && project.stage !== '丢单/取消';
   const isClosed = paused || project.stage === '丢单/取消';
@@ -1362,15 +1404,6 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     nextStage
   );
 
-  const channelMeta = useMemo(
-    () => getProjectChannelMeta(project),
-    [project, channelMetaVersion]
-  );
-  const pendingChannelChange = useMemo(
-    () => listProjectChannelChanges(project.id).find((c) => c.status === 'PENDING'),
-    [project.id, channelMetaVersion]
-  );
-
   return (
     <>
       <Drawer
@@ -1381,7 +1414,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
         badge={<StatusBadge value={project.winStatus} />}
         tone={isClosed ? 'rose' : project.isKeyProject || project.operationMode === 'ironTriangle' ? 'indigo' : 'brand'}
         widthClass="max-w-6xl"
-        bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
+        bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5 [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]"
         footer={
           <div className="flex w-full flex-col gap-2 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-slate-500">
@@ -1644,7 +1677,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
           {/* 顶部一级核心页签（手机/平板单行横滑 + 柔和右缘渐隐，桌面端同行对齐） */}
           <div className="flex flex-col gap-2 border-b border-[#E2E8F0] pb-2.5 lg:flex-row lg:items-center lg:justify-between">
             <div className="relative min-w-0">
-              <div className="no-scrollbar -mx-1 flex flex-nowrap items-center gap-1 overflow-x-auto pl-1 pr-10 lg:pr-1">
+              <div role="group" aria-label="项目栏目" ref={tabRail} onKeyDown={moveTabFocus} className="no-scrollbar -mx-1 flex flex-nowrap items-center gap-1 overflow-x-auto pl-1 pr-10 lg:pr-1">
                 {(
                   [
                     { key: 'info', label: '项目信息' },
@@ -1661,6 +1694,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     <button
                       key={t.key}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setTopTab(t.key)}
                       className={`relative inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:min-h-0 sm:px-3.5 sm:py-2 ${
                         active
@@ -1668,7 +1702,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                           : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                       }`}
                     >
-                      <span>{t.label}</span>
+                      <span className="max-w-[15rem] truncate" title={t.label}>{t.label}</span>
                       {t.badge && (
                         <span className="rounded-full bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#2356D8] ring-1 ring-[#C7D8FE]">
                           {t.badge}
@@ -1737,6 +1771,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       <input
                         type="date"
                         disabled={isClosed}
+                        aria-label="预计签约日"
                         value={project.expectedSignDate}
                         onChange={(e) => void persistFields({ expectedSignDate: e.target.value })}
                         className="oa-input h-7 w-[124px] py-0.5 text-xs tabular-nums"
@@ -1894,6 +1929,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             rows={3}
                             disabled={isClosed}
                             {...editText('background')}
+                            aria-label="项目背景"
                             placeholder="请输入项目背景"
                             className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs leading-relaxed focus:bg-white"
                           />
@@ -1946,7 +1982,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 )}
 
                 {/* 手机端七步横滑一键切换胶囊轨道 */}
-                <div className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1 md:hidden">
+                <div ref={mobileStageRail} role="group" aria-label="项目阶段" onKeyDown={moveTabFocus} className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1 md:hidden">
                   {methodologyConfig.stages.map((st, idx) => {
                     const isPassed = !isClosed && idx < currentStageIdx;
                     const isCurrent = !isClosed && idx === currentStageIdx;
@@ -1956,6 +1992,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       <button
                         key={st.stageKey}
                         type="button"
+                        aria-pressed={isViewing} data-active-stage={isViewing ? 'true' : undefined}
                         onClick={() => setInspectStage(st.stageKey)}
                         className={`flex min-w-[116px] shrink-0 flex-col gap-1 rounded-xl border px-2.5 py-2 text-left transition ${
                           isViewing
@@ -1997,6 +2034,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 <div className="relative hidden md:block">
                   <div
                     ref={stageRailRef}
+                    role="group" aria-label="项目阶段" onKeyDown={moveTabFocus}
                     onScroll={(e) => {
                       const el = e.currentTarget;
                       setRailCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
@@ -2019,6 +2057,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             key={st.stageKey}
                             type="button"
                             data-active-stage={isViewing ? 'true' : undefined}
+                            aria-pressed={isViewing}
                             onClick={() => setInspectStage(st.stageKey)}
                           className={`group relative flex flex-col px-2 py-2.5 text-left transition-colors ${
                             isViewing
@@ -2251,8 +2290,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 : 'border-[#E2E8F0] bg-[#FAFBFD]'
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex items-start gap-2">
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="flex min-w-0 flex-1 basis-44 items-start gap-2">
                                 <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#EEF3FF] text-[10.5px] font-bold text-[#1D46B8]">
                                   {idx + 1}
                                 </span>
@@ -2265,12 +2304,13 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 </div>
                               </div>
 
-                              <div className="flex shrink-0 items-center gap-1 rounded-lg bg-white p-0.5 ring-1 ring-[#DCE3EE]">
+                              <div role="group" aria-label={cp.title} aria-busy={savingCheckpointKey === cp.id} className="ml-auto flex shrink-0 items-center gap-1 rounded-lg bg-white p-0.5 ring-1 ring-[#DCE3EE]">
                                 <button
                                   type="button"
                                   disabled={isClosed || savingCheckpointKey === cp.id}
+                                  aria-pressed={stateRec.passed}
                                   onClick={() => void handleToggleCheckpoint(cp.id, true)}
-                                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition disabled:opacity-50 ${
+                                  className={`rounded-md min-h-8 px-3 text-xs md:min-h-6 font-semibold transition disabled:opacity-50 ${
                                     stateRec.passed ? 'bg-[#0F8A5F] text-white' : 'text-slate-500 hover:text-slate-800'
                                   }`}
                                 >
@@ -2279,8 +2319,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 <button
                                   type="button"
                                   disabled={isClosed || savingCheckpointKey === cp.id}
+                                  aria-pressed={!stateRec.passed}
                                   onClick={() => void handleToggleCheckpoint(cp.id, false)}
-                                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition disabled:opacity-50 ${
+                                  className={`rounded-md min-h-8 px-3 text-xs md:min-h-6 font-semibold transition disabled:opacity-50 ${
                                     !stateRec.passed ? 'bg-slate-700 text-white' : 'text-slate-500 hover:text-slate-800'
                                   }`}
                                 >
@@ -2473,6 +2514,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                   });
                                 }
                               }}
+                              aria-label="判断依据"
                               placeholder="填写判断依据或关键客户原话..."
                               className="oa-input mt-2 h-8 py-1 text-[11.5px]"
                             />
@@ -2716,6 +2758,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 });
                                 if (isStoreProject) updateProjectReviewGate(project.id, { handoverClientGoal: e.target.value });
                               }}
+                              aria-label="客户核心目标"
                               placeholder="客户核心目标"
                               className="oa-input h-8 bg-white text-[11px]"
                             />
@@ -2735,6 +2778,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 });
                                 if (isStoreProject) updateProjectReviewGate(project.id, { handoverSolutionBoundary: e.target.value });
                               }}
+                              aria-label="方案与实施边界"
                               placeholder="方案与实施边界"
                               className="oa-input h-8 bg-white text-[11px]"
                             />
@@ -2754,6 +2798,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 });
                                 if (isStoreProject) updateProjectReviewGate(project.id, { handoverPocConclusion: e.target.value });
                               }}
+                              aria-label="POC 结论要点"
                               placeholder="POC 结论要点"
                               className="oa-input h-8 bg-white text-[11px]"
                             />
@@ -2867,6 +2912,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                               rows={2}
                               disabled={isClosed}
                               {...editText('riskDetail')}
+                              aria-label="项目风险"
                               placeholder="请输入项目风险"
                               className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
                             />
@@ -2912,6 +2958,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                               rows={2}
                               disabled={isClosed}
                               {...editText('strategyPlan')}
+                              aria-label="打单策略"
                               placeholder="请输入策略"
                               className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
                             />
@@ -2956,6 +3003,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         )}
                         <button
                           type="button"
+                          aria-expanded={planExpanded}
                           onClick={() => setPlanExpanded((v) => !v)}
                           className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#2356D8]"
                         >
@@ -2978,6 +3026,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                               rows={2}
                               disabled={isClosed}
                               {...editText('nextPlan')}
+                              aria-label="下一步计划"
                               placeholder="请输入下一步计划"
                               className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
                             />
@@ -3094,6 +3143,13 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   openMethodConfig('analysis', { analysisSection: section })
                 }
               />
+            ) : analysisFailed ? (
+              <div role="alert" className="flex items-center justify-center gap-3 rounded-xl bg-white p-6 text-xs text-slate-700">
+                项目分析加载失败
+                <button type="button" className="oa-btn-ghost h-8" onClick={() => setAnalysisRetry((n) => n + 1)}>重新加载</button>
+              </div>
+            ) : API_MODE === 'remote' && analysisReady !== project.id ? (
+              <div role="status" className="oa-skeleton h-40 rounded-xl"><span className="sr-only">正在加载项目分析</span></div>
             ) : (
               <RemoteProjectAnalysisPanel
                 key={project.id}
@@ -3115,12 +3171,21 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             ))}
 
           {dailyEnabled && topTab === 'reports' && (
-            <ProjectReportsTab
-              relatedReports={relatedReports}
-              nextPlan={project.nextPlan || ''}
-              isClosed={isClosed}
-              onSyncPlanToDaily={(text) => void handleSyncPlanToDaily(text)}
-            />
+            reportState === 'loading' ? (
+              <div role="status" className="oa-skeleton h-32 rounded-xl"><span className="sr-only">正在加载日报</span></div>
+            ) : reportState === 'error' ? (
+              <div role="alert" className="flex items-center justify-center gap-3 rounded-xl bg-white p-6 text-xs">
+                日报读取失败
+                <button type="button" className="oa-btn-ghost h-8" onClick={() => setReportRefresh((n) => n + 1)}>重新加载</button>
+              </div>
+            ) : (
+              <ProjectReportsTab
+                relatedReports={relatedReports}
+                nextPlan={project.nextPlan || ''}
+                isClosed={isClosed}
+                onSyncPlanToDaily={(text) => void handleSyncPlanToDaily(text)}
+              />
+            )
           )}
 
           {topTab === 'history' && (
@@ -3162,6 +3227,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       </Drawer>
 
       <ProjectActionModals
+        savingFields={savingFields}
         project={project}
         isClosed={isClosed}
         contractEnabled={contractEnabled}
