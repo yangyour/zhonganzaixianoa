@@ -143,6 +143,18 @@ const MSP_SEVERITY_OPTIONS: { value: MspSyncedTicket['severity']; label: string 
   { value: '常规', label: '常规' },
 ];
 
+function moveTabFocus(event: React.KeyboardEvent<HTMLDivElement>) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+  const index = buttons.findIndex((button) => button === event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+    : (index + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
+  buttons[next].focus({ preventScroll: true });
+  buttons[next].click();
+}
+
 export const Customer360Drawer: React.FC<Customer360DrawerProps> = props => {
   const { user } = useOAStore();
   return <CustomerDetail key={`${user?.id}/${props.customerId}`} {...props} />;
@@ -502,22 +514,20 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
     }
   }, [renewalEnabled, projectTrack]);
 
-  // 切换主/子页签时自动平滑滚动并居中聚焦，提升手机与平板横滑手势手感
+  // 只移动标签栏，避免切换时带动抽屉正文跳动。
   useEffect(() => {
-    mainTabRefs.current[mainTab]?.scrollIntoView({
-      behavior: 'smooth',
-      inline: 'center',
-      block: 'nearest',
-    });
-  }, [mainTab]);
-
-  useEffect(() => {
-    subTabRefs.current[mainSubTab]?.scrollIntoView({
-      behavior: 'smooth',
-      inline: 'center',
-      block: 'nearest',
-    });
-  }, [mainSubTab]);
+    const active = mainTabRefs.current[mainTab];
+    const sub = mainTab === 'main' ? subTabRefs.current[mainSubTab] : null;
+    for (const button of [active, sub]) {
+      const rail = button?.parentElement;
+      if (!rail || !button || rail.scrollWidth <= rail.clientWidth) continue;
+      const offset = button.getBoundingClientRect().left - rail.getBoundingClientRect().left;
+      rail.scrollBy({
+        left: offset + (button.offsetWidth - rail.clientWidth) / 2,
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      });
+    }
+  }, [mainTab, mainSubTab, customer?.id]);
 
   const dynamicFeed = useMemo(() => {
     const events: {
@@ -607,20 +617,52 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
     relatedReports,
   ]);
 
+  const [staffState, setStaffState] = useState<'loading' | 'ready' | 'error'>('ready');
+  const [staffRetry, setStaffRetry] = useState(0);
+  const [savingAction, setSavingAction] = useState('');
+  const saveAction = async (action: string, save: () => Promise<void>) => {
+    if (savingAction) return;
+    setSavingAction(action);
+    try {
+      await save();
+    } catch {
+      pushToast('保存失败，请重试', 'warning');
+    } finally {
+      setSavingAction('');
+    }
+  };
   const [staff, setStaff] = useState<CustomerStaff[]>([]);
   useEffect(() => {
     if (!remoteService || !ironModalOpen) return;
     const controller = new AbortController();
-    listCustomerStaff(controller.signal).then(setStaff).catch(() => {
-      if (!controller.signal.aborted) pushToast('人员名单加载失败', 'warning');
+    setStaffState('loading');
+    setStaff([]);
+    listCustomerStaff(controller.signal).then((rows) => {
+      if (controller.signal.aborted) return;
+      setStaff(rows);
+      setStaffState('ready');
+    }).catch(() => {
+      if (!controller.signal.aborted) setStaffState('error');
     });
     return () => controller.abort();
-  }, [ironModalOpen, remoteService]);
+  }, [ironModalOpen, remoteService, staffRetry]);
   const preSalesOptions = (remoteService ? staff : ORG_EMPLOYEES)
     .map(e => ({ value: e.name, label: e.name + ' · ' + e.dept }));
   const afterSalesOptions = preSalesOptions;
 
-  if (!customer) return null;
+  if (!customer) {
+    if (!customerId || !remoteService) return null;
+    return (
+      <Drawer open title={initialCustomer?.name || '客户详情'} onClose={onClose} widthClass="max-w-6xl">
+        <div role="status" aria-busy="true" className="space-y-4">
+          <span className="sr-only">正在加载客户详情</span>
+          <div className="oa-skeleton h-20 rounded-xl" />
+          <div className="oa-skeleton h-10 rounded-xl" />
+          <div className="oa-skeleton h-56 rounded-xl" />
+        </div>
+      </Drawer>
+    );
+  }
 
   const creditCode = getCustomerCreditCode(customer);
   const tierLabel = methodologyConfig.tierLabels?.[customer.tier] || customer.tier;
@@ -1149,7 +1191,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
         }
         tone={customer.isIronTriangle && ironTriangleEnabled ? 'indigo' : 'brand'}
         widthClass="max-w-6xl"
-        bodyClassName="!px-3.5 !py-3 sm:!px-6 sm:!py-3.5"
+        bodyClassName="!px-3.5 !py-3 sm:!px-6 sm:!py-3.5 [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8] [&_table]:min-w-[640px] [&_table]:w-full"
         headerExtra={
           isDesktop ? (
             <div className="flex items-center gap-1.5">
@@ -1213,6 +1255,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               <button
                 type="button"
                 disabled={following}
+                aria-pressed={isFollowed}
                 onClick={handleToggleFollow}
                 className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition ${
                   isFollowed
@@ -1228,6 +1271,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
             <button
               type="button"
               disabled={following}
+              aria-pressed={isFollowed}
               onClick={handleToggleFollow}
               aria-label={isFollowed ? '取消关注' : '关注客户'}
               className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition ${
@@ -1412,6 +1456,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                 {showMetrics && (
                   <Select
                     size="small"
+                    aria-label="统计周期"
                     value={periodFilter}
                     onChange={(v) => setPeriodFilter(v)}
                     className="w-24 sm:w-28"
@@ -1424,6 +1469,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                 )}
                 <button
                   type="button"
+                  aria-expanded={showMetrics}
                   onClick={() => setShowMetrics((v) => !v)}
                   className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-[#2356D8] transition hover:bg-[#EEF3FF]"
                 >
@@ -1488,7 +1534,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
             <div className="min-w-0 space-y-3 lg:col-span-9">
               {/* 一级页签导航（9 签单行丝滑横滑 + 居中聚焦 + 实心钴蓝主层级） */}
               <div className="relative overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                <div className="flex flex-nowrap items-center gap-0.5 overflow-x-auto p-1 pr-7 no-scrollbar scroll-smooth md:gap-0 md:pr-1 xl:gap-0.5">
+                <div role="group" aria-label="客户详情栏目" onKeyDown={moveTabFocus} className="flex flex-nowrap items-center gap-0.5 overflow-x-auto p-1 pr-7 no-scrollbar scroll-smooth md:gap-0 md:pr-1 xl:gap-0.5">
                   {availableTabs.map((t) => {
                     const active = mainTab === t.key;
                     return (
@@ -1498,6 +1544,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                           mainTabRefs.current[t.key] = el;
                         }}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => setMainTab(t.key)}
                         className={`relative inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap transition md:min-h-[30px] md:gap-0.5 md:px-[6px] md:text-[10.5px] xl:gap-1 xl:px-2 xl:text-[11px] ${
                           active
@@ -1536,7 +1583,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               {mainTab === 'main' && (
                 <div className="space-y-3">
                   <div className="relative">
-                    <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 pr-6 no-scrollbar scroll-smooth md:pr-0">
+                    <div role="group" aria-label="客户主信息" onKeyDown={moveTabFocus} className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 pr-6 no-scrollbar scroll-smooth md:pr-0">
                       {availableMainSubTabs.map((s) => (
                         <button
                           key={s.key}
@@ -1544,6 +1591,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                             subTabRefs.current[s.key] = el;
                           }}
                           type="button"
+                          aria-pressed={mainSubTab === s.key}
                           onClick={() => {
                             setMainSubTab(s.key);
                             if (s.key === 'contacts') setShowMetrics(false);
@@ -1989,6 +2037,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                             <button
                               key={st}
                               type="button"
+                              aria-pressed={contactStatusFilter === st}
                               onClick={() => setContactStatusFilter(st)}
                               className={`rounded-md px-2.5 py-1 text-[11px] font-medium tabular-nums transition ${
                                 contactStatusFilter === st
@@ -2008,6 +2057,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                         </div>
                         <button
                           type="button"
+                          aria-expanded={addContactOpen}
                           onClick={() => setAddContactOpen((v) => !v)}
                           className="oa-btn-brand h-7 px-2.5 text-[11px]"
                         >
@@ -2016,51 +2066,60 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                       </div>
 
                       {addContactOpen && (
-                        <div className="grid grid-cols-1 gap-2 rounded-xl border border-[#C7D8FE] bg-[#F8FAFF] p-3 sm:grid-cols-6">
+                        <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#C7D8FE] bg-[#F8FAFF] p-3 sm:grid-cols-6">
                           <Input
+                            aria-label="联系人姓名"
                             size="small"
+                            autoFocus
                             value={ctName}
                             onChange={(e) => setCtName(e.target.value)}
                             placeholder="姓名 *"
                           />
                           <Input
+                            aria-label="部门"
                             size="small"
                             value={ctDept}
                             onChange={(e) => setCtDept(e.target.value)}
                             placeholder="部门"
                           />
                           <Input
+                            aria-label="职务"
                             size="small"
                             value={ctTitle}
                             onChange={(e) => setCtTitle(e.target.value)}
                             placeholder="职务"
                           />
                           <Select
+                            aria-label="决策角色"
                             size="small"
                             value={ctRole}
                             onChange={(v) => setCtRole(v)}
                             options={ROLE_OPTIONS}
                           />
                           <Select
+                            aria-label="立场"
                             size="small"
                             value={ctStance}
                             onChange={(v) => setCtStance(v)}
                             options={STANCE_OPTIONS}
                           />
                           <Input
+                            aria-label="手机号"
                             size="small"
+                            inputMode="tel"
                             value={ctPhone}
                             onChange={(e) => setCtPhone(e.target.value)}
                             placeholder="手机号"
                           />
                           <Select
+                            aria-label="汇报上级"
                             size="small"
                             allowClear
                             showSearch
                             optionFilterProp="label"
                             value={ctParentId || undefined}
                             onChange={(v) => setCtParentId(v || '')}
-                            placeholder="汇报上级（留空为根节点）"
+                            placeholder="选择汇报上级（可选）"
                             className="sm:col-span-4"
                             options={allContacts.map((p) => ({
                               value: p.id,
@@ -2069,7 +2128,8 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                           />
                           <button
                             type="button"
-                            onClick={async () => {
+                            disabled={Boolean(savingAction)}
+                            onClick={() => void saveAction('contact', async () => {
                               if (!ctName.trim()) {
                                 pushToast('请输入联系人姓名', 'warning');
                                 return;
@@ -2088,13 +2148,18 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                               });
                               if (!added) return;
                               setCtName('');
+                              setCtDept('');
+                          setCtTitle('');
+                          setCtRole('选型决策');
+                          setCtStance('支持者');
+                          setContactStatusFilter('全部');
                               setCtPhone('');
                               setCtParentId('');
                               setAddContactOpen(false);
-                            }}
+                            })}
                             className="oa-btn-brand h-9 justify-center sm:col-span-2 sm:h-[30px]"
                           >
-                            保存至决策树
+                            {savingAction === 'contact' ? '保存中…' : '保存至决策树'}
                           </button>
                         </div>
                       )}
@@ -2416,6 +2481,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
+                        aria-pressed={projectTrack === 'sales'}
                         onClick={() => setProjectTrack('sales')}
                         className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-semibold tabular-nums transition sm:min-h-0 ${
                           projectTrack === 'sales'
@@ -2428,6 +2494,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                       {renewalEnabled && (
                         <button
                           type="button"
+                          aria-pressed={projectTrack === 'renewal'}
                           onClick={() => setProjectTrack('renewal')}
                           className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-semibold tabular-nums transition sm:min-h-0 ${
                             projectTrack === 'renewal'
@@ -2446,6 +2513,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                           <button
                             key={st}
                             type="button"
+                            aria-pressed={salesFilter === st}
                             onClick={() => setSalesFilter(st)}
                             className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
                               salesFilter === st
@@ -2463,6 +2531,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                           <button
                             key={ph}
                             type="button"
+                            aria-pressed={renewPhase === ph}
                             onClick={() => setRenewPhase(ph)}
                             className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium ${
                               renewPhase === ph
@@ -2478,6 +2547,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                           <button
                             key={win}
                             type="button"
+                            aria-pressed={renewWindow === win}
                             onClick={() => setRenewWindow(win)}
                             className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium ${
                               renewWindow === win
@@ -2502,6 +2572,13 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                           filteredSalesProjects.map((p) => (
                             <div
                               key={p.id}
+                              role="button"
+                          tabIndex={0}
+                          onKeyDown={(event) => {
+                            if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+                            event.preventDefault();
+                            event.currentTarget.click();
+                          }}
                               onClick={() => handleOpenProject(p.id)}
                               className="cursor-pointer space-y-2 px-3.5 py-3 active:bg-[#F5F8FF]"
                             >
@@ -2569,7 +2646,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                                           iron={p.operationMode === 'ironTriangle'}
                                         />
                                       )}
-                                      <span>{p.name}</span>
+                                      <button type="button" className="break-words rounded text-left hover:underline">{p.name}</button>
                                       <ArrowUpRight className="h-3 w-3 shrink-0 text-slate-300 transition group-hover:text-[#2356D8]" />
                                     </div>
                                   </td>
@@ -2696,6 +2773,13 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                         .map((p) => (
                           <div
                             key={p.id}
+                            role="button"
+                          tabIndex={0}
+                          onKeyDown={(event) => {
+                            if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+                            event.preventDefault();
+                            event.currentTarget.click();
+                          }}
                             onClick={() => handleOpenProject(p.id)}
                             className="cursor-pointer space-y-2 px-3.5 py-3 active:bg-[#F5F8FF]"
                           >
@@ -2758,7 +2842,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                               >
                                 <td className="px-4 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
                                   <span className="inline-flex items-center gap-1">
-                                    <span>{p.name}</span>
+                                    <button type="button" className="break-words rounded text-left hover:underline">{p.name}</button>
                                     <ArrowUpRight className="h-3 w-3 text-slate-300 transition group-hover:text-[#2356D8]" />
                                   </span>
                                 </td>
@@ -3298,6 +3382,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                           <div className="flex flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar sm:flex-wrap">
                             <button
                               type="button"
+                              aria-pressed={assetBrandFilter === '全部'}
                               onClick={() => setAssetBrandFilter('全部')}
                               className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                                 assetBrandFilter === '全部'
@@ -3311,6 +3396,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                               <button
                                 key={b}
                                 type="button"
+                                aria-pressed={assetBrandFilter === b}
                                 onClick={() =>
                                   setAssetBrandFilter((cur) => (cur === b ? '全部' : b))
                                 }
@@ -3461,7 +3547,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                           </div>
                           <span className="tabular-nums text-slate-400">{r.date}</span>
                         </div>
-                        <div className="mt-2 leading-relaxed text-slate-700">{r.result}</div>
+                        <div className="mt-2 whitespace-pre-wrap break-words leading-relaxed text-slate-700">{r.result}</div>
                       </div>
                     ))
                   )}
@@ -3527,7 +3613,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               onClick={() => void submitService('400')}
               className="oa-btn-brand text-xs"
             >
-              确认派发
+              {dispatching ? '派发中…' : '确认派发'}
             </button>
           </>
         }
@@ -3536,6 +3622,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
           <div>
             <label className="mb-1.5 block font-medium text-slate-600">工单标题 *</label>
             <Input
+              aria-label="400 工单标题"
               value={ticket400Title}
               onChange={(e) => setTicket400Title(e.target.value)}
               placeholder="如：核心防火墙策略割接支持"
@@ -3545,6 +3632,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
             <label className="mb-1.5 block font-medium text-slate-600">服务说明</label>
             <Input.TextArea
               rows={3}
+              aria-label="服务说明"
               value={ticket400Note}
               onChange={(e) => setTicket400Note(e.target.value)}
               placeholder="设备 SN 码、期望到场时间或远程接入方式"
@@ -3574,7 +3662,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               onClick={() => void submitService('msp')}
               className="oa-btn-brand text-xs"
             >
-              提交工单
+              {dispatching ? '提交中…' : '提交工单'}
             </button>
           </>
         }
@@ -3583,6 +3671,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
           <div>
             <label className="mb-1.5 block font-medium text-slate-600">工单标题 *</label>
             <Input
+              aria-label="MSP 工单标题"
               value={mspTitle}
               onChange={(e) => setMspTitle(e.target.value)}
               placeholder="如：出口防火墙策略排查与应急封禁"
@@ -3593,6 +3682,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               <label className="mb-1.5 block font-medium text-slate-600">技服分类</label>
               <Select
                 className="w-full"
+                aria-label="技服分类"
                 value={mspCategory}
                 onChange={(v) => setMspCategory(v)}
                 options={MSP_CATEGORY_OPTIONS}
@@ -3602,6 +3692,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               <label className="mb-1.5 block font-medium text-slate-600">紧急级别</label>
               <Select
                 className="w-full"
+                aria-label="紧急级别"
                 value={mspSeverity}
                 onChange={(v) => setMspSeverity(v)}
                 options={MSP_SEVERITY_OPTIONS}
@@ -3614,7 +3705,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
       {/* 铁三角团队配置弹窗 */}
       <Modal
         open={ironModalOpen}
-        onClose={() => setIronModalOpen(false)}
+        onClose={() => { if (!savingAction) setIronModalOpen(false); }}
         title={`铁三角团队 · ${customer.shortName || customer.name}`}
         tone="indigo"
         footer={
@@ -3622,7 +3713,8 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
             {customer.isIronTriangle && (
               <button
                 type="button"
-                onClick={async () => {
+                disabled={Boolean(savingAction)}
+                onClick={() => void saveAction('remove', async () => {
                   if (!saved(await customerApi.updateCustomer(customer.id, { isIronTriangle: false }))) return;
                   setRemote360((prev) =>
                     prev?.customer
@@ -3632,14 +3724,15 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                   if (!remoteService) updateCustomer(customer.id, { isIronTriangle: false });
                   onUpdated?.();
                   setIronModalOpen(false);
-                }}
+                })}
                 className="oa-btn-ghost mr-auto text-xs text-[#DC2626]"
               >
-                移出铁三角
+                {savingAction === 'remove' ? '移出中…' : '移出铁三角'}
               </button>
             )}
             <button
               type="button"
+              disabled={Boolean(savingAction)}
               onClick={() => setIronModalOpen(false)}
               className="oa-btn-ghost text-xs"
             >
@@ -3647,7 +3740,8 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
             </button>
             <button
               type="button"
-              onClick={async () => {
+              disabled={Boolean(savingAction) || staffState !== 'ready'}
+              onClick={() => void saveAction('team', async () => {
                 if (!ironPreSalesDraft || !ironAfterSalesDraft || ironPreSalesDraft === ironAfterSalesDraft) {
                   pushToast('请选择不同的售前与交付负责人', 'warning');
                   return;
@@ -3675,10 +3769,10 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                 if (!remoteService) promoteCustomersToIronTriangle([customer.id], payload);
                 onUpdated?.();
                 setIronModalOpen(false);
-              }}
+              })}
               className="oa-btn-brand text-xs"
             >
-              保存配置
+              {savingAction === 'team' ? '保存中…' : '保存配置'}
             </button>
           </>
         }
@@ -3688,6 +3782,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
             <label className="mb-1.5 block font-medium text-slate-600">准入依据</label>
             <Select
               className="w-full"
+              aria-label="准入依据"
               value={ironNoteDraft}
               onChange={(v) => setIronNoteDraft(v)}
               options={ADMISSION_OPTIONS}
@@ -3700,7 +3795,12 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                 className="w-full"
                 showSearch
                 optionFilterProp="label"
-                value={ironPreSalesDraft}
+                aria-label="售前专家"
+                placeholder="请选择售前专家"
+                value={ironPreSalesDraft || undefined}
+                loading={staffState === 'loading'}
+                disabled={staffState !== 'ready' || Boolean(savingAction)}
+                notFoundContent="未找到人员"
                 onChange={(v) => setIronPreSalesDraft(v)}
                 options={preSalesOptions}
               />
@@ -3711,24 +3811,36 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                 className="w-full"
                 showSearch
                 optionFilterProp="label"
-                value={ironAfterSalesDraft}
+                aria-label="交付或服务经理"
+                placeholder="请选择交付负责人"
+                value={ironAfterSalesDraft || undefined}
+                loading={staffState === 'loading'}
+                disabled={staffState !== 'ready' || Boolean(savingAction)}
+                notFoundContent="未找到人员"
                 onChange={(v) => setIronAfterSalesDraft(v)}
                 options={afterSalesOptions}
               />
             </div>
           </div>
+          {staffState === 'error' && (
+            <div role="alert" className="flex items-center justify-between gap-2 text-[#B45309]">
+              人员名单加载失败
+              <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => setStaffRetry((v) => v + 1)}>重新加载</button>
+            </div>
+          )}
         </div>
       </Modal>
 
       {/* 签发与管理 KA 客户专属服务空间弹窗 */}
       <Modal
         open={spaceModalOpen}
-        onClose={() => setSpaceModalOpen(false)}
+        onClose={() => { if (!spaceIssuing) setSpaceModalOpen(false); }}
         title={`客户服务空间 · ${customer.shortName || customer.name}`}
         maxWidthClass="max-w-xl"
         footer={
           <button
             type="button"
+            disabled={spaceIssuing}
             onClick={() => setSpaceModalOpen(false)}
             className="oa-btn-ghost text-xs"
           >
@@ -3742,6 +3854,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               <div>
                 <label className="mb-1 block font-medium text-slate-600">绑定联系人</label>
                 <Select
+                  aria-label="绑定联系人"
                   className="w-full"
                   placeholder="选择在职联系人"
                   allowClear
@@ -3750,7 +3863,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                     setSpaceContactId(val || '');
                     const picked = (customer.contacts || []).find((c) => c.id === val);
                     const digits = (picked?.phone || '').replace(/\D/g, '');
-                    if (digits.length >= 4) setSpacePhoneTail(digits.slice(-4));
+                    setSpacePhoneTail(digits.length >= 4 ? digits.slice(-4) : '');
                   }}
                   options={(customer.contacts || [])
                     .filter((c) => c.status !== '离职')
@@ -3760,6 +3873,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               <div>
                 <label className="mb-1 block font-medium text-slate-600">核验手机后 4 位 *</label>
                 <Input
+                  aria-label="核验手机后四位" inputMode="numeric"
                   maxLength={4}
                   value={spacePhoneTail}
                   onChange={(e) => setSpacePhoneTail(e.target.value.replace(/\D/g, '').slice(0, 4))}
@@ -3771,6 +3885,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                 <label className="mb-1 block font-medium text-slate-600">有效期</label>
                 <Select
                   className="w-full"
+                  aria-label="有效期"
                   value={spaceExpiresDays}
                   onChange={(v) => setSpaceExpiresDays(v)}
                   options={[
@@ -3784,7 +3899,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
             <div className="flex justify-end">
               <button
                 type="button"
-                disabled={spaceIssuing}
+                disabled={spaceIssuing || spaceLoading}
                 onClick={() => void handleIssueSpaceGrant()}
                 className="oa-btn-brand h-8 px-3.5 text-xs disabled:opacity-60"
               >
@@ -3919,7 +4034,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                           title="确认吊销该访问码？"
                           okText="确认吊销"
                           cancelText="取消"
-                          onConfirm={() => void handleRevokeSpaceGrant(g.grantId)}
+                          onConfirm={() => handleRevokeSpaceGrant(g.grantId)}
                         >
                           <button
                             type="button"
@@ -3941,12 +4056,13 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
       {/* 调整年度产值目标弹窗 */}
       <Modal
         open={targetEditOpen}
-        onClose={() => setTargetEditOpen(false)}
+        onClose={() => { if (!savingAction) setTargetEditOpen(false); }}
         title={`设定年度产值目标 · ${customer.shortName || customer.name}`}
         footer={
           <>
             <button
               type="button"
+              disabled={Boolean(savingAction)}
               onClick={() => setTargetEditOpen(false)}
               className="oa-btn-ghost text-xs"
             >
@@ -3954,9 +4070,13 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
             </button>
             <button
               type="button"
-              onClick={async () => {
+              disabled={Boolean(savingAction)}
+              onClick={() => void saveAction('target', async () => {
                 const val = Number(targetDraft);
-                if (!Number.isFinite(val) || val <= 0) return;
+                if (!Number.isFinite(val) || val <= 0) {
+                  pushToast('请输入大于 0 的年度目标', 'warning');
+                  return;
+                }
                 if (!saved(await customerApi.updateCustomer(customer.id, { annualTargetWan: val }))) return;
                 setRemote360((prev) =>
                   prev?.customer
@@ -3971,10 +4091,10 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                 }
                 onUpdated?.();
                 setTargetEditOpen(false);
-              }}
+              })}
               className="oa-btn-brand text-xs"
             >
-              保存目标
+              {savingAction === 'target' ? '保存中…' : '保存目标'}
             </button>
           </>
         }
@@ -3982,7 +4102,8 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
         <div className="space-y-2 text-xs">
           <label className="block font-medium text-slate-600">年度产值目标（万元）</label>
           <InputNumber
-            className="w-full tabular-nums"
+            aria-label="年度产值目标（万元）"
+            className="!w-full tabular-nums"
             min={1}
             step={50}
             value={targetDraft}
