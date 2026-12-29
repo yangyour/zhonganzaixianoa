@@ -237,15 +237,16 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
             <span>{templateMode === 'standard' ? '我司标准制式' : '甲方非标合同'}</span>
           </span>
         ) : (
-          <div className="inline-flex items-center gap-1 rounded-[9px] bg-[#F3F6FA] p-1">
+          <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-[9px] bg-[#F3F6FA] p-1">
             {modeChoices.map(([val, label, Icon]) => {
               const active = templateMode === val;
               return (
                 <button
                   key={val}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setMode(val)}
-                  className={`relative inline-flex items-center gap-1.5 rounded-[7px] px-3 py-1 text-xs transition-colors active:scale-[0.98] ${
+                  className={`relative inline-flex min-h-8 items-center gap-1.5 rounded-[7px] px-3 py-1 text-xs transition-colors active:scale-[0.98] ${
                     active ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -307,6 +308,7 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
                   key={preset.key}
                   type="button"
                   disabled={remote}
+                  aria-pressed={clausePreset === preset.key}
                   onClick={() => setPreset(preset.key)}
                   className={`rounded-full px-3 py-1 text-xs font-medium transition active:scale-[0.98] ${
                     clausePreset === preset.key
@@ -362,6 +364,7 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    aria-haspopup="dialog"
                     onClick={() => setRedlineOpen(true)}
                     className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#DCE7FE] active:scale-[0.98]"
                   >
@@ -414,6 +417,7 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
                       key={item.key}
                       type="button"
                       disabled={archived}
+                      aria-pressed={checked}
                       onClick={() => toggleLegalItem(item.key)}
                       className={`flex items-start gap-2.5 rounded-lg px-3 py-2.5 text-left text-[11.5px] leading-snug transition active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
                         checked
@@ -435,6 +439,7 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
 
             {/* 双章 PDF 归档文件卡 / 拖拽上传区 */}
             <input
+              aria-label="选择双方盖章定稿 PDF"
               ref={fileInputRef}
               type="file"
               accept="application/pdf,.pdf"
@@ -483,6 +488,8 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
                   </button>
                   <button
                     type="button"
+                    disabled={!canDownload}
+                    title={canDownload ? '下载已归档合同' : '仅支持在线预览'}
                     onClick={handleDownloadPdf}
                     className={`oa-btn-ghost h-8 px-3 text-xs active:scale-[0.98] ${
                       !canDownload ? 'cursor-not-allowed opacity-60' : ''
@@ -538,10 +545,10 @@ export const NonStandardContractPanel: React.FC<NonStandardContractPanelProps> =
                     <div className="text-xs font-semibold text-slate-900">
                       {allLegalChecked ? '上传双方盖章定稿 PDF' : '待完成法务核对'}
                     </div>
-                    <div className="mt-0.5 text-[11px] tabular-nums text-slate-500">
+                    <div role="status" className="mt-0.5 text-[11px] tabular-nums text-slate-500">
                       {allLegalChecked
-                        ? '支持拖拽 PDF 到此处，或点击右侧按钮上传'
-                        : `还需勾选 ${LEGAL_CHECK_ITEMS.length - checkedCount} 项核对后开放上传`}
+                        ? '选择 PDF 或拖到这里'
+                        : `还需勾选 ${LEGAL_CHECK_ITEMS.length - checkedCount} 项才能上传`}
                     </div>
                   </div>
                 </div>

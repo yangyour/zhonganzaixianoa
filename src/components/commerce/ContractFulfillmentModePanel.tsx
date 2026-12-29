@@ -248,7 +248,7 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
           </span>
         ) : (
           <div
-            role="tablist"
+            role="group"
             aria-label="履约形态"
             className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-[9px] bg-[#F3F6FA] p-1"
           >
@@ -259,10 +259,10 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
                 <button
                   key={m}
                   type="button"
-                  role="tab"
-                  aria-selected={active}
+                  aria-pressed={active}
+                  disabled={busy}
                   onClick={() => switchMode(m)}
-                  className={`relative inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-[11.5px] transition-colors active:scale-[0.98] ${
+                  className={`relative inline-flex min-h-8 items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-[11.5px] transition-colors active:scale-[0.98] ${
                     active ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -322,6 +322,7 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
                     关联采购订单
                   </label>
                   <Select
+                    disabled={busy}
                     aria-label="关联采购订单"
                     showSearch
                     optionFilterProp="label"
@@ -349,6 +350,7 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                 <div className="sm:col-span-3">
                   <Select
+                    disabled={busy}
                     aria-label="维保年限"
                     className="w-full tabular-nums"
                     value={warrantyYears}
@@ -359,13 +361,13 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
                     }))}
                   />
                 </div>
-                <input
+                <input aria-label="物流单号"
                   value={logisticsNo}
                   onChange={(e) => setLogisticsNo(e.target.value)}
                   placeholder="物流单号（选填）"
                   className="oa-input h-[34px] py-0 font-mono text-xs sm:col-span-4"
                 />
-                <input
+                <input aria-label="收货人或现场备注"
                   value={warehouseRemark}
                   onChange={(e) => setWarehouseRemark(e.target.value)}
                   placeholder="收货人或现场备注"
@@ -396,12 +398,16 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
 
           {mode === 'direct_ship' && (
             <div className="space-y-3">
+              {API_MODE === 'remote' && approved && !eligibleOrders.length && (
+                <div role="status" className="text-xs text-[#B45309]">暂无可签收的直发采购单</div>
+              )}
               {API_MODE === 'remote' && eligibleOrders.length > 1 && (
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-slate-500">
                     直发采购单
                   </label>
                   <Select
+                    disabled={busy}
                     aria-label="直发采购单"
                     showSearch
                     optionFilterProp="label"
@@ -418,7 +424,7 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
               )}
 
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                <input
+                <input aria-label="原厂或总代送货单号"
                   value={vendorDeliveryNo}
                   onChange={(e) => setVendorDeliveryNo(e.target.value)}
                   placeholder="原厂 / 总代送货单号 *"
@@ -426,6 +432,7 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
                 />
                 <div className="sm:col-span-3">
                   <Select
+                    disabled={busy}
                     aria-label="原厂维保年限"
                     className="w-full tabular-nums"
                     value={directWarrantyYears}
@@ -436,7 +443,7 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
                     }))}
                   />
                 </div>
-                <input
+                <input aria-label="签收人或签收备注"
                   value={directRemark}
                   onChange={(e) => setDirectRemark(e.target.value)}
                   placeholder="签收人 / 签收备注"
@@ -488,19 +495,20 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
                     onChange={setLicBrand}
                   />
                 </div>
-                <input
+                <input aria-label="软件或订阅产品名称"
                   value={licProduct}
                   onChange={(e) => setLicProduct(e.target.value)}
                   placeholder="软件或订阅产品名称 *"
                   className="oa-input h-[34px] py-0 text-xs sm:col-span-8"
                 />
-                <input
+                <input aria-label="授权码"
+                  autoComplete="off" spellCheck={false}
                   value={licenseKey}
                   onChange={(e) => setLicenseKey(e.target.value)}
                   placeholder="授权码 / License Key *"
                   className="oa-input h-[34px] py-0 font-mono text-xs sm:col-span-5"
                 />
-                <input
+                <input aria-label="加密狗号"
                   value={dongleNo}
                   onChange={(e) => setDongleNo(e.target.value)}
                   placeholder="加密狗号（选填）"
@@ -520,6 +528,7 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
                 </div>
                 <div className="sm:col-span-2">
                   <Select
+                    disabled={busy}
                     aria-label="服务年限"
                     className="w-full tabular-nums"
                     value={licYears}
@@ -537,7 +546,7 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
                   onChange={(e) => setServiceStart(e.target.value)}
                   className="oa-input h-[34px] py-0 text-xs tabular-nums sm:col-span-4"
                 />
-                <input
+                <input aria-label="激活账号、交付邮箱或备注"
                   value={licRemark}
                   onChange={(e) => setLicRemark(e.target.value)}
                   placeholder="激活账号、交付邮箱或备注"
@@ -568,10 +577,10 @@ export const ContractFulfillmentModePanel: React.FC<ContractFulfillmentModePanel
                 </span>
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-slate-900">
-                    纯自研技术服务 · 直接进入开票与收款
+                    技术服务
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-500">
-                    无需上游采购与硬件出入库
+                    无需采购和出入库
                   </div>
                 </div>
               </div>

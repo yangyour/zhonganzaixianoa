@@ -236,6 +236,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
   const [templateType, setTemplateType] = useState<'sales' | 'service'>('sales');
   const [includePerforation, setIncludePerforation] = useState(true);
   const [sealSnapshot, setSealSnapshot] = useState<ContractSealSnapshot | null>(null);
+  const [previewRetry, setPreviewRetry] = useState(0);
   const [signing, setSigning] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [zoomMode, setZoomMode] = useState<'fit' | 'actual'>('fit');
@@ -264,7 +265,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
         if (!controller.signal.aborted) setTemplateState('error');
       });
     return () => controller.abort();
-  }, [open]);
+  }, [open, previewRetry]);
 
   const pickPreferredTemplate = (
     list: ContractTemplateItem[],
@@ -318,7 +319,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
         if (!controller.signal.aborted) setLoadFailed(true);
       });
     return () => controller.abort();
-  }, [open, initialContract?.id, remote]);
+  }, [open, initialContract?.id, remote, previewRetry]);
 
   // 动态测量容器可用宽度与 A4 纸张实际未缩放高度，驱动等比自适应缩放（零横向溢出、零底部留白）
   useLayoutEffect(() => {
@@ -369,8 +370,9 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
               <AlertCircle className="h-4 w-4" />
             </span>
             <span className="font-medium">
-              {isErr ? '读取失败，请重新打开合同' : '暂无可用合同模板'}
+              {isErr ? '合同读取失败' : '暂无可用合同模板'}
             </span>
+            <button type="button" onClick={() => setPreviewRetry((v) => v + 1)} className="oa-btn-subtle mt-2 min-h-9 text-xs">重新加载</button>
           </div>
         ) : (
           <div role="status" aria-busy="true" className="mx-auto max-w-[740px] rounded-lg border border-[#D8E0EB] bg-white px-8 py-9 shadow-sm sm:px-11">
@@ -918,6 +920,8 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
             <button
               type="button"
               disabled={signing || (remote && (!saleApproved(contract) || !lineItems.length))}
+              aria-busy={signing}
+              title={remote && contract.contractStageNode === '待审批' ? '合同审批通过后可用印' : undefined}
               onClick={handleToggleSign}
               className={`order-2 min-h-[38px] flex-1 justify-center whitespace-nowrap text-xs active:scale-[0.98] sm:order-1 sm:min-h-0 sm:flex-none ${
                 isStamped
@@ -946,6 +950,8 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           <button
             type="button"
             disabled={!canDownload || downloading || (remote && !isStamped)}
+            aria-busy={downloading}
+            title={remote && !isStamped && canDownload ? '完成用印后可下载' : undefined}
             onClick={handleDownloadPdf}
             className="oa-btn-brand order-3 min-h-[38px] flex-1 justify-center whitespace-nowrap text-xs active:scale-[0.98] sm:min-h-0 sm:flex-none"
           >
@@ -970,7 +976,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
               <span className="text-[10.5px] font-normal text-slate-400">已锁定快照</span>
             </span>
           ) : (
-            <div className="ax-segmented no-scrollbar flex w-full flex-nowrap overflow-x-auto sm:w-auto">
+            <div className="ax-segmented min-w-0 max-w-full flex w-full flex-nowrap overflow-x-auto sm:w-auto">
               {templates.map((tpl) => {
                 const active = activeTemplate.id === tpl.id;
                 return (
@@ -978,11 +984,12 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
                     key={tpl.id}
                     type="button"
                     disabled={signing}
+                    aria-pressed={active}
                     onClick={() => {
                       setSelectedTemplateId(tpl.id);
                       setTemplateType(tpl.templateType === 'service' ? 'service' : 'sales');
                     }}
-                    className={`relative min-h-[30px] flex-1 whitespace-nowrap rounded-[6px] px-2.5 py-1 text-xs transition-colors sm:min-h-0 sm:flex-none ${
+                    className={`relative min-h-[30px] flex-1 whitespace-nowrap rounded-[6px] px-2.5 py-1 text-xs transition-colors sm:min-h-8 sm:flex-none ${
                       active ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -1038,8 +1045,9 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
                   <button
                     key={id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setZoomMode(id)}
-                    className={`relative inline-flex min-h-[30px] items-center gap-1 whitespace-nowrap rounded-[6px] px-2 py-1 text-[11px] transition-colors sm:min-h-0 sm:text-[11.5px] ${
+                    className={`relative inline-flex min-h-[30px] items-center gap-1 whitespace-nowrap rounded-[6px] px-2 py-1 text-[11px] transition-colors sm:min-h-8 sm:text-[11.5px] ${
                       active ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -1098,6 +1106,9 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           ) : needsScaling ? (
             <div
               data-a4-zoom-mode="actual"
+              tabIndex={0}
+              role="region"
+              aria-label="原比例合同预览"
               className="w-full overflow-x-auto overscroll-x-contain rounded-lg pb-1.5"
             >
               {paperDocument}
