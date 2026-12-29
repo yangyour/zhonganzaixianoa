@@ -68,6 +68,8 @@ export const DealTruthCoachPanel: React.FC<DealTruthCoachPanelProps> = ({
   const { projects } = useOAStore();
   const [fetchedAudit, setFetchedAudit] = useState<DealTruthAuditItem | null>(null);
   const [loading, setLoading] = useState(externalAudit === undefined);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [dismissedCodes, setDismissedCodes] = useState<string[]>([]);
   const [dispatchedActions, setDispatchedActions] = useState<string[]>([]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -79,9 +81,12 @@ export const DealTruthCoachPanel: React.FC<DealTruthCoachPanelProps> = ({
     setDismissedCodes([]);
     setDispatchedActions([]);
     setManagerNote('');
+    setShowNoteInput(false);
+    setDueDate(defaultDueDate());
   }, [projectId]);
 
   useEffect(() => {
+    setLoadFailed(false);
     if (externalAudit !== undefined) {
       setLoading(false);
       return;
@@ -90,9 +95,10 @@ export const DealTruthCoachPanel: React.FC<DealTruthCoachPanelProps> = ({
     setLoading(true);
     void getProjectsTruthfulnessAudit({ projects }, ctrl.signal)
       .then((map) => { if (!ctrl.signal.aborted) setFetchedAudit(map[projectId] || null); })
+      .catch(() => { if (!ctrl.signal.aborted) setLoadFailed(true); })
       .finally(() => { if (!ctrl.signal.aborted) setLoading(false); });
     return () => ctrl.abort();
-  }, [externalAudit, projectId, projects]);
+  }, [externalAudit, projectId, projects, retry]);
 
   const rawAudit = externalAudit !== undefined ? externalAudit : fetchedAudit;
   const activeSignals = (rawAudit?.signals || []).filter((s) => !dismissedCodes.includes(s.code));
@@ -157,6 +163,13 @@ export const DealTruthCoachPanel: React.FC<DealTruthCoachPanelProps> = ({
     );
   }
 
+  if (loadFailed) return (
+    <div role="alert" className="flex items-center justify-between gap-2 px-4 py-3 text-xs text-slate-600">
+      商机核实记录读取失败
+      <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => setRetry((v) => v + 1)}>重试</button>
+    </div>
+  );
+
   if (!rawAudit) {
     return (
       <div className={`flex items-center gap-2 text-xs text-slate-500 ${compact ? 'px-3.5 py-2.5 bg-[#F8FAFF]' : 'px-4 py-3 ' + cardShellCls} ${className}`}>
@@ -188,9 +201,9 @@ export const DealTruthCoachPanel: React.FC<DealTruthCoachPanelProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex items-center gap-1 text-[11px] text-slate-500">
             <span>整改截止</span>
-            <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="oa-input h-7 w-[124px] px-2 py-0 text-[11px] tabular-nums" />
+            <input aria-label="整改截止日" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="oa-input h-7 w-[124px] px-2 py-0 text-[11px] tabular-nums" />
           </label>
-          <button type="button" onClick={() => setShowNoteInput((v) => !v)} className="oa-btn-ghost h-7 px-2 text-[11px]">
+          <button type="button" aria-expanded={showNoteInput} onClick={() => setShowNoteInput((v) => !v)} className="oa-btn-ghost h-7 px-2 text-[11px]">
             {showNoteInput ? '收起批注' : '主管批注'}
           </button>
         </div>
@@ -209,7 +222,7 @@ export const DealTruthCoachPanel: React.FC<DealTruthCoachPanelProps> = ({
               <input
                 value={managerNote}
                 onChange={(e) => setManagerNote(e.target.value)}
-                placeholder="填写周例会核实意见或督办要求（派发整改计划或核实忽略时一并带入）"
+                aria-label="核实意见" placeholder="填写核实意见或督办要求"
                 className="oa-input h-8 text-xs"
               />
             </div>

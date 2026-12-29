@@ -141,6 +141,13 @@ const SegmentedRingDiagram: React.FC<{
           return (
             <g
               key={seg.id}
+              role="button" tabIndex={0} aria-pressed={isFocused}
+              aria-label={seg.label}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                onSelectId(seg.id);
+              }}
               onClick={() => onSelectId(seg.id)}
               className="group cursor-pointer transition-opacity hover:opacity-90"
             >
@@ -179,6 +186,13 @@ const SegmentedRingDiagram: React.FC<{
         })}
 
         <g
+          role={centerId ? 'button' : undefined} tabIndex={centerId ? 0 : undefined}
+            aria-label={centerLabel}
+            onKeyDown={(e) => {
+              if (!centerId || (e.key !== 'Enter' && e.key !== ' ')) return;
+              e.preventDefault();
+              onSelectId(centerId);
+            }}
           onClick={() => centerId && onSelectId(centerId)}
           className={centerId ? 'cursor-pointer' : ''}
         >
@@ -480,10 +494,12 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
                 <div
                   role="button"
                   tabIndex={0}
+                  aria-expanded={isOpen}
                   onClick={() =>
                     setMobileOpenIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
                   }
                   onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       setMobileOpenIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }));
@@ -613,6 +629,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
                             }
                           }}
                           onBlur={() => persistAnalysis(entries)}
+                          aria-label={`${item.factorName}分析依据`}
                           placeholder={item.placeholder || '请录入'}
                           className="oa-input min-h-[78px] resize-y bg-white py-2 text-xs leading-relaxed"
                         />
@@ -724,6 +741,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
                             }
                           }}
                           onBlur={() => persistAnalysis(entries)}
+                          aria-label={`${item.factorName}分析依据`}
                           placeholder={item.placeholder || '请录入'}
                           className="oa-input min-h-[88px] resize-y bg-[#FAFBFD] py-2 text-xs leading-relaxed focus:bg-white"
                         />
@@ -792,6 +810,14 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
             </span>
             <button
               type="button"
+              aria-expanded={scoreTipOpen}
+              onBlur={() => setScoreTipOpen(false)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && scoreTipOpen) {
+                  event.stopPropagation();
+                  setScoreTipOpen(false);
+                }
+              }}
               onClick={() => setScoreTipOpen((v) => !v)}
               className="inline-flex items-center gap-1 font-mono text-xs font-bold tabular-nums text-slate-700 hover:text-[#2356D8]"
               title="点击查看得分计算说明"
@@ -803,7 +829,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
               已达成 {scoreStats.totalDone}/{scoreStats.totalCount}
             </span>
             {scoreTipOpen && (
-              <div className="absolute left-0 top-full z-20 mt-2 w-[min(320px,calc(100vw-48px))] rounded-xl border border-[#DCE3EE] bg-white p-3 text-[11px] leading-relaxed text-slate-600 shadow-lg">
+              <div className="z-20 mt-2 w-full basis-full sm:absolute sm:left-0 sm:top-full sm:w-80 rounded-xl border border-[#DCE3EE] bg-white p-3 text-[11px] leading-relaxed text-slate-600 shadow-lg">
                 <div className="font-semibold text-slate-900">赢率得分与风险规则</div>
                 <ul className="mt-1.5 list-disc space-y-1 pl-4">
                   <li>
@@ -987,7 +1013,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
               <div key={att.id} className="flex items-center justify-between gap-3 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
                   <Paperclip className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
-                  <span className="truncate font-medium text-slate-800">{att.name}</span>
+                  <span title={att.name} className="truncate font-medium text-slate-800">{att.name}</span>
                   <span className="shrink-0 text-[11px] tabular-nums text-slate-400">
                     {att.size} · {att.uploadedAt}
                   </span>
@@ -995,6 +1021,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
                 {!isClosed && (
                   <button
                     type="button"
+                    aria-label={`移除附件${att.name}`}
                     onClick={() =>
                       updateProject(project.id, {
                         analysisAttachments: (project.analysisAttachments || []).filter(
