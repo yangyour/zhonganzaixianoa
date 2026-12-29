@@ -30,7 +30,7 @@ import {
 } from '@/components/common/EChart';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
-import { KeyProjectBadge, StarRatingChip } from '@/components/common/VisualBadges';
+import { KeyProjectBadge, MspBadge, StarRatingChip } from '@/components/common/VisualBadges';
 import { Drawer } from '@/components/common/Drawer';
 import {
   CategoryBar,
@@ -45,7 +45,7 @@ import {
   EmptyState,
   MetricBand,
   PageShell,
-  PageSkeleton,
+
   SegmentedTabs,
   SurfaceCard,
 } from '@/components/ui/StripeKit';
@@ -223,6 +223,11 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
   const [period, setPeriod] = useState<'year' | 'quarter' | 'month'>('year');
   const [ownerFilter, setOwnerFilter] = useState<string>('全部可见');
   const [showOverduePop, setShowOverduePop] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    setExpanded(false);
+    setShowOverduePop(false);
+  }, [ownerFilter, period, role, user?.id]);
   const [inspectProject, setInspectProject] = useState<ProjectRecord | null>(null);
   const [inspectCustomer, setInspectCustomer] = useState<CustomerRecord | null>(null);
   const [remoteDashboard, setRemoteDashboard] = useState<RoleDashboardPayload | null>(null);
@@ -1080,9 +1085,49 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       ? remoteDashboard.salesContractCount
       : scopedSalesContracts.length;
 
-  if (API_MODE === 'remote' && (!isRemoteActive)) {
+  const waiting = API_MODE === 'remote' && !isRemoteActive;
+  const filters = (
+    <div className="flex w-full items-center justify-between gap-2 md:w-auto md:justify-start">
+      <SegmentedTabs
+        layoutId={`role-board-period-${role}`}
+        value={period}
+        onChange={(v) => setPeriod(v as 'year' | 'quarter' | 'month')}
+        options={[
+          { value: 'year', label: '本年度' },
+          { value: 'quarter', label: '本季度' },
+          { value: 'month', label: '本月' },
+        ]}
+      />
+      <Select
+        aria-label="看板成员"
+        size={isMobile ? 'middle' : 'small'}
+        showSearch
+        optionFilterProp="label"
+        value={ownerFilter}
+        loading={waiting && !failed}
+        options={waiting ? [{ value: '全部可见', label: '全部成员' }] : ownerOptions}
+        onChange={(val) => setOwnerFilter(val)}
+        style={{ width: isMobile ? 108 : 156, flexShrink: 0 }}
+      />
+    </div>
+  );
+  const listToggle = (total: number, preview: number) => total > preview && (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      onClick={() => setExpanded((value) => !value)}
+      className="flex min-h-10 w-full items-center justify-center border-t border-[#EDF2F7] text-xs font-medium text-[#2356D8] transition-colors hover:bg-[#EEF3FF] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-[#2356D8]"
+    >
+      {expanded ? '收起' : `查看全部 ${total} 项`}
+    </button>
+  );
+
+  if (waiting) {
     return (
       <PageShell>
+        <FilterToolbar className="flex flex-wrap items-center justify-between gap-2 sm:gap-2.5">
+          {filters}
+        </FilterToolbar>
         {failed ? (
           <EmptyState
             icon={<Activity className="h-5 w-5" />}
@@ -1094,7 +1139,13 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
             }
           />
         ) : (
-          <PageSkeleton variant="dashboard" />
+          <div role="status" className="space-y-4 p-4 lg:px-6">
+            <span className="sr-only">正在加载看板</span>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              {[0, 1, 2, 3].map((index) => <div key={index} className="oa-skeleton h-24 rounded-xl" />)}
+            </div>
+            <div className="oa-skeleton h-64 rounded-xl" />
+          </div>
         )}
       </PageShell>
     );
@@ -1104,27 +1155,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
     <PageShell>
       {/* 单行口径与成员筛选栏（全端保持单行紧凑） */}
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-2 sm:gap-2.5">
-        <div className="flex w-full items-center justify-between gap-2 md:w-auto md:justify-start">
-          <SegmentedTabs
-            layoutId={`role-board-period-${role}`}
-            value={period}
-            onChange={(v) => setPeriod(v as 'year' | 'quarter' | 'month')}
-            options={[
-              { value: 'year', label: '本年度' },
-              { value: 'quarter', label: '本季度' },
-              { value: 'month', label: '本月' },
-            ]}
-          />
-          <Select
-            size="small"
-            showSearch
-            optionFilterProp="label"
-            value={ownerFilter}
-            options={ownerOptions}
-            onChange={(val) => setOwnerFilter(val)}
-            style={{ minWidth: isMobile ? 104 : 132, height: 32 }}
-          />
-        </div>
+        {filters}
         <div className="hidden items-center justify-end gap-2 text-xs tabular-nums text-slate-500 md:flex">
           <span className="rounded-full bg-[#F3F6FA] px-2.5 py-0.5 text-[11.5px] font-medium text-slate-600 ring-1 ring-inset ring-[#DCE3EE] sm:text-xs">
             {role === 'sales' ? (
@@ -1179,13 +1210,13 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 open={showOverduePop}
                 onOpenChange={setShowOverduePop}
                 placement="bottomLeft"
-                trigger="hover"
+                trigger={['hover', 'focus']}
                 arrow={false}
                 styles={{ container: { padding: 10, borderRadius: 12 } }}
                 content={
-                  <div className="w-64">
+                  <div className="w-64 max-w-[80vw]">
                     <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-[#BE123C]">
-                      <span>超 15 天未跟进 Top {Math.min(5, salesStats.overdueProjectList.length)}</span>
+                      <span>超过 15 天未跟进</span>
                     </div>
                     <div className="space-y-1">
                       {salesStats.overdueProjectList.slice(0, 5).map((p) => (
@@ -1196,7 +1227,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                             setShowOverduePop(false);
                             setInspectProject(p);
                           }}
-                          className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[11px] hover:bg-rose-50/70"
+                          className="flex min-h-9 w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[11px] hover:bg-rose-50/70"
                         >
                           <span className="truncate pr-2 font-medium text-slate-800">{p.name}</span>
                           <span className="shrink-0 rounded bg-rose-100 px-1.5 py-0.5 font-semibold tabular-nums text-[#DC2626]">
@@ -1303,7 +1334,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   <button
                     type="button"
                     onClick={() => navigate('/application/sales/projectManage')}
-                    className="inline-flex min-h-[32px] items-center gap-1 text-xs font-semibold text-[#2356D8] hover:underline"
+                    className="inline-flex min-h-9 items-center gap-1 text-xs font-semibold text-[#2356D8] hover:underline"
                   >
                     项目管理
                     <ArrowRight className="h-3 w-3" />
@@ -1316,15 +1347,16 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 <div className="divide-y divide-[#EDF2F7] md:hidden">
                   {salesStats.keyFollowingProjects.length === 0 ? (
                     <div className="px-4 py-10 text-center text-xs text-slate-400">
-                      当前筛选条件下暂无跟进中重点项目
+                      暂无跟进中重点项目
                     </div>
                   ) : (
-                    salesStats.keyFollowingProjects.slice(0, 6).map((p) => (
+                    salesStats.keyFollowingProjects.slice(0, expanded ? undefined : 6).map((p) => (
                       <button
                         key={p.id}
                         type="button"
                         onClick={() => setInspectProject(p)}
-                        className="group block w-full px-3.5 py-3 text-left transition active:bg-[#F5F8FF]"
+                        aria-haspopup="dialog"
+                        className="group block w-full px-3.5 py-3 text-left transition hover:bg-[#F7FAFF] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-[#2356D8] active:bg-[#EEF3FF]"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -1377,15 +1409,15 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                       {salesStats.keyFollowingProjects.length === 0 ? (
                         <tr>
                           <td colSpan={5} className="px-4 py-10 text-center text-xs text-slate-400">
-                            当前筛选条件下暂无跟进中重点项目
+                            暂无跟进中重点项目
                           </td>
                         </tr>
                       ) : (
-                        salesStats.keyFollowingProjects.slice(0, 6).map((p) => (
+                        salesStats.keyFollowingProjects.slice(0, expanded ? undefined : 6).map((p) => (
                           <tr
                             key={p.id}
                             onClick={() => setInspectProject(p)}
-                            className="oa-row group cursor-pointer"
+                            className="oa-row group cursor-pointer focus-within:bg-[#EEF3FF]"
                           >
                             <td
                               className="min-w-[160px] max-w-[340px] truncate pl-4 pr-2 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8] lg:min-w-[220px]"
@@ -1398,7 +1430,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                                     iron={p.operationMode === 'ironTriangle'}
                                   />
                                 )}
-                                <span className="truncate">{p.name}</span>
+                                <button type="button" aria-haspopup="dialog" className="min-w-0 truncate rounded-sm text-left focus-visible:outline-[#2356D8]">{p.name}</button>
                               </div>
                             </td>
                             <td className="whitespace-nowrap px-2 py-2.5">
@@ -1423,6 +1455,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                     </tbody>
                   </table>
                 </div>
+              {listToggle(salesStats.keyFollowingProjects.length, 6)}
               </SurfaceCard>
             </div>
 
@@ -1683,10 +1716,10 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               <div className="divide-y divide-[#EDF2F7] md:hidden">
                 {preSalesStats.following.length === 0 ? (
                   <div className="px-4 py-10 text-center text-xs text-slate-400">
-                    当前筛选条件下暂无跟进中支撑项目
+                    暂无跟进中支撑项目
                   </div>
                 ) : (
-                  preSalesStats.following.slice(0, 8).map((p) => {
+                  preSalesStats.following.slice(0, expanded ? undefined : 8).map((p) => {
                     const stay = p.stageStayDays ?? 3;
                     const stayCls =
                       stay < 3
@@ -1699,7 +1732,8 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                         key={p.id}
                         type="button"
                         onClick={() => setInspectProject(p)}
-                        className="group block w-full px-3.5 py-3 text-left transition active:bg-[#F5F8FF]"
+                        aria-haspopup="dialog"
+                        className="group block w-full px-3.5 py-3 text-left transition hover:bg-[#F7FAFF] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-[#2356D8] active:bg-[#EEF3FF]"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <span className="line-clamp-2 min-w-0 flex-1 text-[13.5px] font-semibold leading-snug text-slate-900 group-hover:text-[#2356D8]">
@@ -1771,11 +1805,11 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                     {preSalesStats.following.length === 0 ? (
                       <tr>
                         <td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-400">
-                          当前筛选条件下暂无跟进中支撑项目
+                          暂无跟进中支撑项目
                         </td>
                       </tr>
                     ) : (
-                      preSalesStats.following.slice(0, 8).map((p) => {
+                      preSalesStats.following.slice(0, expanded ? undefined : 8).map((p) => {
                       const stay = p.stageStayDays ?? 3;
                       const stayCls =
                         stay < 3
@@ -1787,13 +1821,13 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                         <tr
                           key={p.id}
                           onClick={() => setInspectProject(p)}
-                          className="oa-row group cursor-pointer"
+                          className="oa-row group cursor-pointer focus-within:bg-[#EEF3FF]"
                         >
                           <td
                             className="min-w-[160px] max-w-[360px] truncate pl-4 pr-2 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8] lg:min-w-[240px]"
                             title={p.name}
                           >
-                            {p.name}
+                            <button type="button" aria-haspopup="dialog" className="block max-w-full truncate rounded-sm text-left focus-visible:outline-[#2356D8]">{p.name}</button>
                           </td>
                           <td className="whitespace-nowrap px-2 py-2.5">
                             <VendorLogo brand={p.brand} variant="pill" size="xs" />
@@ -1836,6 +1870,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   </tbody>
                 </table>
               </div>
+            {listToggle(preSalesStats.following.length, 8)}
             </SurfaceCard>
           </div>
         </>
@@ -1915,15 +1950,16 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               <div className="divide-y divide-[#EDF2F7] md:hidden">
                 {effectiveAfterSalesCustomers.length === 0 ? (
                   <div className="px-4 py-10 text-center text-xs text-slate-400">
-                    当前筛选条件下暂无待巡检与回访客户
+                    暂无待巡检与回访客户
                   </div>
                 ) : (
-                  effectiveAfterSalesCustomers.slice(0, 6).map((c) => (
+                  effectiveAfterSalesCustomers.slice(0, expanded ? undefined : 6).map((c) => (
                     <button
                       key={c.id}
                       type="button"
                       onClick={() => setInspectCustomer(c)}
-                      className="group block w-full px-3.5 py-3 text-left transition active:bg-[#F5F8FF]"
+                      aria-haspopup="dialog"
+                        className="group block w-full px-3.5 py-3 text-left transition hover:bg-[#F7FAFF] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-[#2356D8] active:bg-[#EEF3FF]"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <span className="line-clamp-1 text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2356D8]">
@@ -1933,12 +1969,10 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                           <StatusBadge value={c.tier} />
                         </span>
                       </div>
-                      <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
-                        <div className="flex items-center gap-2">
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-2">
                           {c.isMspClient ? (
-                            <span className="rounded-full bg-cyan-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0E7490] ring-1 ring-cyan-200">
-                              已上 MSP
-                            </span>
+                            <MspBadge compact />
                           ) : (
                             <span className="text-slate-400">未开通 MSP</span>
                           )}
@@ -1977,27 +2011,25 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                     {effectiveAfterSalesCustomers.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="px-4 py-10 text-center text-xs text-slate-400">
-                          当前筛选条件下暂无待巡检与回访客户
+                          暂无待巡检与回访客户
                         </td>
                       </tr>
                     ) : (
-                      effectiveAfterSalesCustomers.slice(0, 6).map((c) => (
+                      effectiveAfterSalesCustomers.slice(0, expanded ? undefined : 6).map((c) => (
                       <tr
                         key={c.id}
                         onClick={() => setInspectCustomer(c)}
-                        className="oa-row group cursor-pointer"
+                        className="oa-row group cursor-pointer focus-within:bg-[#EEF3FF]"
                       >
                         <td className="px-4 py-3 font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                          {c.name}
+                          <button type="button" aria-haspopup="dialog" className="block max-w-[260px] truncate rounded-sm text-left focus-visible:outline-[#2356D8]" title={c.name}>{c.name}</button>
                         </td>
                         <td className="whitespace-nowrap px-3 py-3">
                           <StatusBadge value={c.tier} />
                         </td>
                         <td className="whitespace-nowrap px-3 py-3">
                           {c.isMspClient ? (
-                            <span className="rounded-full bg-cyan-50 px-2 py-0.5 text-[11px] font-semibold text-[#0E7490] ring-1 ring-cyan-200">
-                              已上 MSP
-                            </span>
+                            <MspBadge compact />
                           ) : (
                             <span className="text-slate-400">—</span>
                           )}
@@ -2019,6 +2051,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   </tbody>
                 </table>
               </div>
+            {listToggle(effectiveAfterSalesCustomers.length, 6)}
             </SurfaceCard>
 
             <SurfaceCard
@@ -2139,7 +2172,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 icon={<BarChart3 className="h-3.5 w-3.5" />}
                 tone="rose"
                 extra={
-                  <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#BE123C] ring-1 ring-rose-200/80">
+                  <span className={`rounded-full ${bizStats.arOverdueWan > 0 ? 'bg-rose-50 text-[#BE123C] ring-rose-200' : 'bg-slate-50 text-slate-600 ring-slate-200'} px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ring-1 ring-inset`}>
                     超期应收 ¥{bizStats.arOverdueWan}万
                   </span>
                 }
@@ -2174,7 +2207,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               >
                 <div className="space-y-4 px-3.5 py-4 text-xs sm:px-5">
                   <div>
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-slate-600">账期超期合同占比</span>
                       <span className="shrink-0 font-semibold tabular-nums text-[#DC2626]">
                         {bizStats.arOverdueCnt} / {bizStats.salesTotal} 单（{bizStats.overdueCntPct}%）
@@ -2188,7 +2221,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                     </div>
                   </div>
                   <div>
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-slate-600">超期应收金额占比</span>
                       <span className="shrink-0 font-semibold tabular-nums text-[#B45309]">
                         ¥{bizStats.arOverdueWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万 / ¥{bizStats.totalSalesAmtWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万
@@ -2202,7 +2235,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                     </div>
                   </div>
                   <div className="border-t border-[#EDF2F7] pt-3">
-                    <div className="mb-1.5 flex items-center justify-between text-xs">
+                    <div className="mb-1.5 flex flex-wrap items-center gap-1 justify-between text-xs">
                       <span className="font-semibold text-slate-700">自产 / 过单结构占比</span>
                       <span className="tabular-nums text-[11px] text-slate-400">
                         合同总额 ¥{bizStats.totalSalesAmtWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万
@@ -2253,14 +2286,14 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       <Drawer
         open={Boolean(inspectProject)}
         onClose={() => setInspectProject(null)}
-        title={inspectProject?.name || ''}
-        subtitle={inspectProject ? `${inspectProject.code} · ${inspectProject.customerName}` : ''}
+        title="项目详情"
+        subtitle={inspectProject?.code}
         badge={inspectProject ? <StatusBadge value={inspectProject.winStatus} /> : undefined}
         tone={inspectProject?.isKeyProject ? 'indigo' : 'brand'}
         widthClass="max-w-2xl"
         footer={
           inspectProject ? (
-            <div className="grid w-full grid-cols-2 gap-2.5 pb-[env(safe-area-inset-bottom)] sm:flex sm:items-center sm:justify-between">
+            <div className="grid w-full grid-cols-2 gap-2.5 sm:flex sm:items-center sm:justify-between">
               {isFeatureEnabled('sales.priceApproval') ? (
                 <button
                   type="button"
@@ -2303,10 +2336,11 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       >
         {inspectProject && (
           <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 text-xs sm:p-5">
-            <h3 className="mb-3 text-[15px] font-bold leading-snug text-slate-900 sm:hidden">
+            <h3 className="text-base font-semibold leading-6 text-slate-900 [overflow-wrap:anywhere]">
               {inspectProject.name}
             </h3>
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-3.5 border-b border-[#EDF2F7] pb-4">
+            <p className="mb-4 mt-1 text-sm text-slate-600 [overflow-wrap:anywhere]">{inspectProject.customerName}</p>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-3.5 border-b border-[#EDF2F7] pb-4 [overflow-wrap:anywhere]">
               <div>
                 <dt className="text-[11px] text-slate-400">当前阶段</dt>
                 <dd className="mt-1">
@@ -2334,7 +2368,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               <div>
                 <dt className="text-[11px] text-slate-400">销售 / 售前</dt>
                 <dd className="mt-1 font-medium text-slate-800">
-                  {inspectProject.salesOwner} / {inspectProject.preSalesOwner}
+                  {[inspectProject.salesOwner, inspectProject.preSalesOwner].filter(Boolean).join(' / ') || '—'}
                 </dd>
               </div>
               <div>
@@ -2348,8 +2382,8 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               <div className="mb-1.5 text-[11px] font-semibold text-slate-500">
                 推进策略与下一步计划
               </div>
-              <p className="text-[13px] leading-relaxed text-slate-700 sm:text-xs">
-                {inspectProject.strategyPlan || '暂未录入策略计划，可进入项目管理补充。'}
+              <p className="whitespace-pre-wrap text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">
+                {inspectProject.strategyPlan || '暂无推进计划'}
               </p>
             </div>
           </div>
@@ -2360,14 +2394,15 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       <Drawer
         open={Boolean(inspectCustomer)}
         onClose={() => setInspectCustomer(null)}
-        title={inspectCustomer?.name || ''}
-        subtitle={inspectCustomer ? `${inspectCustomer.tier} · ${inspectCustomer.industry1}` : ''}
+        title="客户详情"
+        subtitle={inspectCustomer?.industry1}
         badge={inspectCustomer ? <StatusBadge value={inspectCustomer.tier} /> : undefined}
         tone={inspectCustomer?.isMspClient ? 'cyan' : 'brand'}
         widthClass="max-w-xl"
       >
         {inspectCustomer && (
           <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 text-xs sm:p-5">
+            <h3 className="mb-4 text-base font-semibold leading-6 text-slate-900 [overflow-wrap:anywhere]">{inspectCustomer.name}</h3>
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
               <div className="flex shrink-0 items-center gap-3 border-b border-[#EDF2F7] pb-3.5 sm:border-b-0 sm:border-r sm:pb-0 sm:pr-5">
                 <RingGauge
@@ -2387,17 +2422,17 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   </div>
                 </div>
               </div>
-              <dl className="grid flex-1 grid-cols-2 gap-x-4 gap-y-3">
+              <dl className="grid min-w-0 flex-1 grid-cols-2 gap-x-4 gap-y-3 [overflow-wrap:anywhere]">
                 <div>
                   <dt className="text-[11px] text-slate-400">销售 / 售后负责人</dt>
                   <dd className="mt-1 font-medium text-slate-800">
-                    {inspectCustomer.salesOwner} / {inspectCustomer.afterSalesOwner}
+                    {[inspectCustomer.salesOwner, inspectCustomer.afterSalesOwner].filter(Boolean).join(' / ') || '—'}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-[11px] text-slate-400">最近拜访日期</dt>
                   <dd className="mt-1 font-medium tabular-nums text-slate-800">
-                    {inspectCustomer.lastVisitAt}
+                    {inspectCustomer.lastVisitAt || '暂无拜访记录'}
                   </dd>
                 </div>
                 <div className="col-span-2 border-t border-[#EDF2F7] pt-2.5">

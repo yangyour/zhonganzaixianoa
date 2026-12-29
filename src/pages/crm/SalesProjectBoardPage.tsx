@@ -206,6 +206,7 @@ export const SalesProjectBoardPage: React.FC = () => {
   // Remote 模式真实项目池与年度目标（与后端 /api/v1/sales/projects/board 完整适配）
   const [remoteProjects, setRemoteProjects] = useState<NormalizedProjectRecord[] | null>(null);
   const [remoteLoading, setRemoteLoading] = useState(API_MODE === 'remote');
+  const [boardFailed, setBoardFailed] = useState(false);
   const [remoteTargetWan, setRemoteTargetWan] = useState<number | undefined>(undefined);
   const fallbackProjectsRef = useRef(visibleProjects);
   fallbackProjectsRef.current = visibleProjects;
@@ -253,6 +254,7 @@ export const SalesProjectBoardPage: React.FC = () => {
     async (signal?: AbortSignal) => {
       if (API_MODE !== 'remote') return;
       setRemoteLoading(true);
+      setBoardFailed(false);
       try {
         const res = await queryProjectsBoard(
           { statusTab: '全部', includePaused: true },
@@ -263,15 +265,16 @@ export const SalesProjectBoardPage: React.FC = () => {
           },
           signal
         );
+        if (signal?.aborted) return;
         if (res.source === 'remote' && res.data) {
           const allList = (res.data.allProjects ?? res.data.filtered ?? []) as NormalizedProjectRecord[];
           setRemoteProjects(allList);
           setRemoteTargetWan(res.data.backendTargetWan);
         } else if (!signal?.aborted) {
-          pushToast('项目看板读取失败，请刷新重试', 'warning');
+          setBoardFailed(true);
         }
       } catch {
-        if (!signal?.aborted) pushToast('项目看板读取失败，请刷新重试', 'warning');
+        if (!signal?.aborted) setBoardFailed(true);
       } finally {
         if (!signal?.aborted) setRemoteLoading(false);
       }
@@ -675,10 +678,16 @@ export const SalesProjectBoardPage: React.FC = () => {
 
   const openCustomerByName = (customerName: string) => {
     const found = customers.find((c) => c.name === customerName);
-    if (found) setInspectCustomerId(found.id);
+    if (found) {
+      setFullscreenPool(null);
+      setInspectCustomerId(found.id);
+    } else {
+      pushToast('未找到可查看的客户档案', 'warning');
+    }
   };
 
   const startInlineEdit = (p: ProjectRecord) => {
+    if (savingInline) return;
     if (inlineEditId === p.id) {
       setInlineEditId(null);
       return;
@@ -854,7 +863,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 <div className="flex items-start justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => setActiveProjectId(p.id)}
+                    onClick={() => { setFullscreenPool(null); setActiveProjectId(p.id); }}
                     className="min-w-0 flex-1 text-left"
                   >
                     <div className="flex items-center gap-1.5">
@@ -898,7 +907,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 {/* 七步进度微轨 */}
                 <button
                   type="button"
-                  onClick={() => setActiveProjectId(p.id)}
+                  onClick={() => { setFullscreenPool(null); setActiveProjectId(p.id); }}
                   className="mt-2.5 block w-full text-left"
                 >
                   <div className="mb-1 flex items-center justify-between text-[11px]">
@@ -1064,6 +1073,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                           rows={2}
                           value={strategyDraft}
                           onChange={(e) => setStrategyDraft(e.target.value)}
+                          aria-label="打单策略"
                           placeholder="填写打单关键突破点或风险化解方案..."
                           className="oa-input resize-none bg-white py-1.5 text-xs"
                         />
@@ -1076,6 +1086,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                           rows={2}
                           value={nextPlanDraft}
                           onChange={(e) => setNextPlanDraft(e.target.value)}
+                          aria-label="下一步计划"
                           placeholder="填写本周具体跟进动作..."
                           className="oa-input resize-none bg-white py-1.5 text-xs"
                         />
@@ -1086,6 +1097,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                             <button
                               key={poolKey}
                               type="button"
+                              aria-pressed={winStatusDraft === poolKey}
                               onClick={() => setWinStatusDraft(poolKey)}
                               className={`min-h-[30px] rounded-full px-2.5 text-[11px] font-semibold transition ${
                                 winStatusDraft === poolKey
@@ -1100,6 +1112,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
+                            disabled={savingInline}
                             onClick={() => setInlineEditId(null)}
                             className="oa-btn-ghost h-8 px-2.5 text-xs"
                           >
@@ -1181,8 +1194,8 @@ export const SalesProjectBoardPage: React.FC = () => {
                     <td className={`${isFullscreen ? 'max-w-[300px]' : 'max-w-[260px]'} pl-3.5 pr-2 py-2.5`}>
                       <button
                         type="button"
-                        onClick={() => setActiveProjectId(p.id)}
-                        className="flex items-center gap-1.5 text-left font-semibold text-slate-900 transition hover:text-[#2356D8]"
+                        onClick={() => { setFullscreenPool(null); setActiveProjectId(p.id); }}
+                        className="flex max-w-full items-center gap-1.5 text-left font-semibold text-slate-900 transition hover:text-[#2356D8]"
                       >
                         {(p.isKeyProject || p.operationMode === 'ironTriangle') && (
                           <KeyProjectBadge
@@ -1200,6 +1213,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                         {isKnownVendor(p.brand) && <VendorLogo brand={p.brand} size="xs" variant="glyph" />}
                         <button
                           type="button"
+                          title={p.customerName}
                           onClick={() => openCustomerByName(p.customerName)}
                           className="max-w-[110px] truncate font-medium text-slate-500 hover:text-[#2356D8] hover:underline"
                         >
@@ -1346,11 +1360,15 @@ export const SalesProjectBoardPage: React.FC = () => {
                                 value={strategyDraft}
                                 onChange={(e) => setStrategyDraft(e.target.value)}
                                 onKeyDown={(e) => {
+                                  if (e.nativeEvent.isComposing) return;
                                   if (e.key === 'Escape') {
+                                    e.stopPropagation();
+                                    if (savingInline) return;
                                     e.preventDefault();
                                     setInlineEditId(null);
                                   }
                                 }}
+                                aria-label="打单策略"
                                 placeholder="填写打单关键突破点、商务策略或风险化解方案..."
                                 className="oa-input py-1.5 text-xs"
                               />
@@ -1364,14 +1382,18 @@ export const SalesProjectBoardPage: React.FC = () => {
                                 value={nextPlanDraft}
                                 onChange={(e) => setNextPlanDraft(e.target.value)}
                                 onKeyDown={(e) => {
+                                  if (e.nativeEvent.isComposing) return;
                                   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                                     e.preventDefault();
                                     void saveInlineEdit(p);
                                   } else if (e.key === 'Escape') {
+                                    e.stopPropagation();
+                          if (savingInline) return;
                                     e.preventDefault();
                                     setInlineEditId(null);
                                   }
                                 }}
+                                aria-label="下一步计划"
                                 placeholder="填写本周具体跟进动作与预计达成节点..."
                                 className="oa-input py-1.5 text-xs"
                               />
@@ -1385,6 +1407,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                                 <button
                                   key={poolKey}
                                   type="button"
+                                  aria-pressed={winStatusDraft === poolKey}
                                   onClick={() => setWinStatusDraft(poolKey)}
                                   className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
                                     winStatusDraft === poolKey
@@ -1400,6 +1423,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
+                                disabled={savingInline}
                                 onClick={() => setInlineEditId(null)}
                                 className="oa-btn-ghost h-7 px-2.5 text-[11px]"
                               >
@@ -1442,7 +1466,13 @@ export const SalesProjectBoardPage: React.FC = () => {
   }
 
   return (
-    <PageShell>
+    <PageShell className="[&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]">
+      {boardFailed && (
+        <div role="alert" className="flex items-center justify-center gap-3 bg-amber-50 p-2 text-xs text-amber-900">
+          项目看板更新失败
+          <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => void reloadRemoteBoard()}>重新加载</button>
+        </div>
+      )}
       {/* 手机端黄金双行工具条 + 平板/桌面端单行筛选控制条 */}
       <FilterToolbar className="space-y-2 md:space-y-0">
         {/* 手机端（<768px）：第1行 搜索+12维筛选触发+新建；第2行 单行横滑状态与快捷胶囊 */}
@@ -1457,6 +1487,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             />
             <button
               type="button"
+              aria-expanded={advancedOpen}
               onClick={() => setAdvancedOpen((v) => !v)}
               className={`oa-btn-filter h-9 shrink-0 px-2.5 text-xs ${
                 advancedOpen || mobileFilterBadgeCount > 0
@@ -1535,6 +1566,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 />
                 <button
                   type="button"
+                  aria-pressed={onlyKeyProject}
                   onClick={() => setOnlyKeyProject((v) => !v)}
                   className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition ${
                     onlyKeyProject
@@ -1547,6 +1579,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={onlyStagnantEscalation}
                   onClick={() => setOnlyStagnantEscalation((v) => !v)}
                   className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition ${
                     onlyStagnantEscalation
@@ -1561,6 +1594,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={onlyTruthRisk}
                   onClick={() => setOnlyTruthRisk((v) => !v)}
                   className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition ${
                     onlyTruthRisk
@@ -1575,6 +1609,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={weeklyReviewMode}
                   onClick={() => setWeeklyReviewMode((v) => !v)}
                   className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition ${
                     weeklyReviewMode
@@ -1659,6 +1694,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 />
                 <button
                   type="button"
+                  aria-pressed={onlyKeyProject}
                   onClick={() => setOnlyKeyProject((v) => !v)}
                   className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
                     onlyKeyProject
@@ -1671,6 +1707,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={onlyStagnantEscalation}
                   onClick={() => setOnlyStagnantEscalation((v) => !v)}
                   className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/30 ${
                     onlyStagnantEscalation
@@ -1685,6 +1722,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={onlyTruthRisk}
                   onClick={() => setOnlyTruthRisk((v) => !v)}
                   className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold tabular-nums transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706]/30 ${
                     onlyTruthRisk
@@ -1718,6 +1756,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={weeklyReviewMode}
                   onClick={() => setWeeklyReviewMode((v) => !v)}
                   className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
                     weeklyReviewMode
@@ -1782,6 +1821,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             {boardViewMode === 'board' && (
               <button
                 type="button"
+                aria-expanded={advancedOpen}
                 onClick={() => setAdvancedOpen((v) => !v)}
                 className={`oa-btn-filter h-8 px-2.5 text-xs ${
                   advancedOpen || activeFilterCount > 0 ? 'is-on' : ''
@@ -2139,6 +2179,7 @@ export const SalesProjectBoardPage: React.FC = () => {
           <div className="overflow-hidden rounded-xl border border-[#DCE4F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
             <button
               type="button"
+              aria-expanded={mobileCockpitOpen}
               onClick={() => setMobileCockpitOpen((v) => !v)}
               className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs"
             >
@@ -2207,6 +2248,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                           <button
                             key={cell.key}
                             type="button"
+                            aria-pressed={active}
                             onClick={() => setRhythmBucket((cur) => (cur === cell.key ? 'all' : cell.key))}
                             className={`px-2 py-2.5 text-center transition ${
                               active ? 'bg-[#EEF3FF] text-[#1D46B8]' : 'bg-white'
@@ -2313,6 +2355,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                   <button
                     key={cell.key}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setRhythmBucket((cur) => (cur === cell.key ? 'all' : cell.key))}
                     className={`group relative flex flex-col items-center justify-center border-l border-t border-[#E8EEF5] px-2.5 py-4 text-center transition-colors duration-150 ${
                       active
@@ -2399,6 +2442,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 <button
                   key={f.stage}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setStageFilter(active ? '全部' : f.stage)}
                   className={`group relative min-w-[144px] shrink-0 px-3 py-2.5 text-left transition-colors duration-150 sm:min-w-0 sm:shrink sm:border-l sm:border-t sm:border-[#E8EEF5] sm:px-3.5 ${
                     active
@@ -2453,6 +2497,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 <button
                   key={pool.key}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setExpandedPool(pool.key)}
                   className={`relative flex min-h-[54px] flex-col items-center justify-center px-2 py-2 text-center transition ${
                     active ? 'bg-[#F4F7FF] text-slate-900' : 'bg-white text-slate-500'
@@ -2684,8 +2729,10 @@ export const SalesProjectBoardPage: React.FC = () => {
                   <div
                     role="button"
                     tabIndex={0}
+                    aria-expanded={isExpanded}
                     onClick={() => setExpandedPool(pool.key)}
                     onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         setExpandedPool(pool.key);
@@ -2833,6 +2880,7 @@ export const SalesProjectBoardPage: React.FC = () => {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <button
               type="button"
+              aria-pressed={reportTab === 'over30'}
               onClick={() => setReportTab(reportTab === 'over30' ? 'all' : 'over30')}
               className={`rounded-xl border p-3 text-left transition ${
                 reportTab === 'over30'
@@ -2850,6 +2898,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             </button>
             <button
               type="button"
+              aria-pressed={reportTab === 'over14'}
               onClick={() => setReportTab(reportTab === 'over14' ? 'all' : 'over14')}
               className={`rounded-xl border p-3 text-left transition ${
                 reportTab === 'over14'
@@ -2869,6 +2918,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             </button>
             <button
               type="button"
+              aria-pressed={reportTab === 'iron'}
               onClick={() => setReportTab(reportTab === 'iron' ? 'all' : 'iron')}
               className={`rounded-xl border p-3 text-left transition ${
                 reportTab === 'iron'
@@ -2999,7 +3049,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                             {(p.isKeyProject || p.operationMode === 'ironTriangle') && (
                               <KeyProjectBadge compact iron={p.operationMode === 'ironTriangle'} />
                             )}
-                            <span className="truncate">{p.name}</span>
+                            <button type="button" className="min-w-0 truncate text-left hover:underline" title={p.name}>{p.name}</button>
                           </div>
                           <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-slate-400">
                             <span className="font-mono text-[#1D46B8]">{p.ironTriangleCode || p.code}</span>
@@ -3074,7 +3124,7 @@ export const SalesProjectBoardPage: React.FC = () => {
       {/* 单栏全屏明细弹窗 */}
       <Modal
         open={Boolean(fullscreenPool)}
-        onClose={() => setFullscreenPool(null)}
+        onClose={() => { if (!savingInline) setFullscreenPool(null); }}
         title={
           fullscreenPool
             ? `${fullscreenPool}项目 · ${(board?.pools?.[fullscreenPool]?.count ?? 0)} 笔 · ¥${(board?.pools?.[fullscreenPool]?.amountWan ?? 0).toFixed(1)} 万`

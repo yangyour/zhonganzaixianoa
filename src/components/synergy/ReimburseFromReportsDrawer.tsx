@@ -37,6 +37,8 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
 }) => {
   const { visibleDailyReports, visibleProjects, user, addGenericRecord, pushToast } = useOAStore();
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [reports, setReports] = useState<ReimbursableDailyReportItem[]>([]);
   const [projectId, setProjectId] = useState<string | undefined>(undefined);
@@ -45,6 +47,7 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
+    setFailed(false);
     setLoading(true);
     setReports([]);
     setLines({});
@@ -67,6 +70,7 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
+          setFailed(true);
           pushToast(err instanceof Error ? err.message : '读取可报销外勤日报失败', 'error');
         }
       })
@@ -74,7 +78,7 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [open, month, visibleDailyReports, pushToast]);
+  }, [open, month, retry, visibleDailyReports, pushToast]);
 
   const checkedList = useMemo(() => reports.filter((r) => lines[r.id]?.checked), [lines, reports]);
   const totalAmount = useMemo(
@@ -191,7 +195,7 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
       widthClass="max-w-2xl"
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-3 text-xs text-slate-600">
+          <div role="status" className="flex items-center gap-3 text-xs text-slate-600">
             <span>
               已选 <strong className="tabular-nums text-slate-900">{checkedList.length}</strong> 条外勤
             </span>
@@ -203,14 +207,14 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
             </span>
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <button type="button" disabled={submitting} onClick={onClose} className="oa-btn-ghost h-8 text-xs">
+            <button type="button" disabled={submitting} onClick={onClose} className="oa-btn-ghost h-10 text-xs sm:h-8">
               取消
             </button>
             <button
               type="button"
               disabled={loading || submitting || checkedList.length === 0 || invalidCount > 0}
               onClick={() => void handleSubmit()}
-              className="oa-btn-brand h-8 text-xs active:scale-[0.98] disabled:opacity-45"
+              className="oa-btn-brand h-10 text-xs sm:h-8 active:scale-[0.98] disabled:opacity-45"
             >
               {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ReceiptText className="h-3.5 w-3.5" />}
               <span>{submitting ? '生成中...' : '生成报销单'}</span>
@@ -226,7 +230,9 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
             showSearch
             optionFilterProp="label"
             className="w-full"
-            placeholder="选择归属商机或项目，便于核算项目净毛利"
+            aria-label="归属项目"
+            disabled={loading || failed || submitting}
+            placeholder="选择归属项目"
             value={projectId}
             onChange={(val) => setProjectId(val)}
             options={visibleProjects.map((p) => ({
@@ -248,7 +254,7 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
           }
           extra={
             reports.length > 0 ? (
-              <button type="button" onClick={toggleAll} className="inline-flex items-center gap-1 text-xs font-medium text-[#2356D8] hover:underline">
+              <button type="button" disabled={submitting} aria-pressed={allChecked} onClick={toggleAll} className="inline-flex min-h-8 items-center gap-1 text-xs font-medium text-[#2356D8] hover:underline">
                 {allChecked ? <CheckSquare className="h-3.5 w-3.5" /> : <Square className="h-3.5 w-3.5" />}
                 <span>{allChecked ? '取消全选' : '全选'}</span>
               </button>
@@ -272,12 +278,17 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
                 </div>
               ))}
             </div>
+          ) : failed ? (
+            <EmptyState
+              title="外勤记录加载失败"
+              action={<button className="oa-btn-ghost h-9" type="button" onClick={() => setRetry((n) => n + 1)}>重试</button>}
+            />
           ) : reports.length === 0 ? (
             <div className="py-4">
               <EmptyState
                 icon={<ReceiptText className="h-5 w-5 text-[#0F8A5F]" />}
                 title={`${month} 暂无未报销现场外勤`}
-                description="仅展示本月尚未关联报销单的现场上门记录"
+
                 action={
                   <button type="button" onClick={onClose} className="oa-btn-ghost h-8 px-3 text-xs">
                     返回日报
@@ -330,8 +341,10 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
                         <div className="flex min-w-0 flex-1 items-start gap-2.5">
                           <button
                             type="button"
+                            aria-pressed={line.checked}
+                            disabled={submitting}
                             onClick={() => patchLine(r.id, { checked: !line.checked })}
-                            className="mt-0.5 shrink-0 text-[#2356D8] active:scale-95"
+                            className="-m-2 shrink-0 rounded-lg p-2 text-[#2356D8] hover:bg-[#EEF3FF] focus-visible:outline-[#2356D8] active:scale-95"
                             aria-label={`选择 ${r.customerShort}`}
                           >
                             {line.checked ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4 text-slate-300" />}
@@ -368,10 +381,11 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
                             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                             className="overflow-hidden"
                           >
-                            <div className="grid grid-cols-1 gap-2 pl-6 pt-2.5 sm:grid-cols-12">
+                            <div className="grid grid-cols-1 gap-2 pt-2.5 sm:grid-cols-12 sm:pl-6">
                               <div className="sm:col-span-4">
                                 <Select
-                                  size="small"
+                                  aria-label={`${r.customerShort} 费用类别`}
+                                  disabled={submitting}
                                   className="w-full"
                                   value={line.category}
                                   onChange={(val) => patchLine(r.id, { category: val })}
@@ -380,7 +394,8 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
                               </div>
                               <div className="sm:col-span-3">
                                 <InputNumber
-                                  size="small"
+                                  aria-label={`${r.customerShort} 报销金额`}
+                                  disabled={submitting}
                                   min={0}
                                   precision={2}
                                   prefix="¥"
@@ -392,7 +407,8 @@ export const ReimburseFromReportsDrawer: React.FC<ReimburseFromReportsDrawerProp
                               </div>
                               <div className="sm:col-span-5">
                                 <Input
-                                  size="small"
+                                  aria-label={`${r.customerShort} 费用说明`}
+                                  disabled={submitting}
                                   value={line.remark}
                                   onChange={(e) => patchLine(r.id, { remark: e.target.value })}
                                   placeholder="交通 / 住宿明细说明"

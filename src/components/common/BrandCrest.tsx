@@ -298,7 +298,8 @@ export const BrandLogoLockup: React.FC<{
           fill={isDark ? '#94A3B8' : '#475569'}
           fontSize="9.2"
           fontWeight="600"
-          letterSpacing="1.25"
+          textLength="63"
+          lengthAdjust="spacing"
           fontFamily="'PingFang SC','Microsoft YaHei',sans-serif"
         >
           智企
@@ -404,7 +405,8 @@ export const BrandLogoLockup: React.FC<{
         fill={isDark ? '#94A3B8' : '#475569'}
         fontSize="9.2"
         fontWeight="600"
-        letterSpacing="1.45"
+        textLength="66.2"
+        lengthAdjust="spacing"
         fontFamily="'PingFang SC','Microsoft YaHei',sans-serif"
       >
         智企

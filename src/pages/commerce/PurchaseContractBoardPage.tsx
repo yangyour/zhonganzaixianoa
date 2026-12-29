@@ -3,6 +3,7 @@ import { ContractApprovalModal } from '@/components/commerce/ContractApprovalMod
 import { SnBarcodeScannerInput } from '@/components/commerce/SnBarcodeScannerInput';
 import { listSuppliers, type SupplierMasterRecord } from '@/services/api/assetChannel.api';
 import { purchaseApproved, type SalesContractFulfillmentAggregate, generateIdempotencyKey, registerReturn } from '@/services/api/commerce.api';
+import { copyText } from '@/utils/copyText';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -319,6 +320,33 @@ export const PurchaseContractBoardPage: React.FC<{
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<PurchaseTab>('main');
+  const [detailState, setDetailState] = useState<'ready' | 'loading' | 'failed'>('ready');
+  const [detailRetry, setDetailRetry] = useState(0);
+  const hasFilters = statusFilter !== '全部' || brandFilter !== '全部' || Boolean(keyword.trim());
+  const resetFilters = () => {
+    setStatusFilter('全部');
+    setBrandFilter('全部');
+    setKeyword('');
+  };
+  const orderCode = (value: string) => (
+    <button
+      type="button"
+      title={`复制 ${value}`}
+      aria-label={`复制采购单号 ${value}`}
+      className="inline-flex min-w-0 max-w-full rounded-md hover:ring-1 hover:ring-[#C7D8FE]"
+      onClick={async (event) => {
+        event.stopPropagation();
+        try {
+          await copyText(value);
+          pushToast(`已复制 ${value}`, 'info');
+        } catch {
+          pushToast('复制失败，请手动复制采购单号', 'warning');
+        }
+      }}
+    >
+      <CodeChip value={value} copyable={false} />
+    </button>
+  );
   const activeTabBtnRef = useRef<HTMLButtonElement | null>(null);
 
   // 付款核销表单
@@ -355,10 +383,13 @@ export const PurchaseContractBoardPage: React.FC<{
   useEffect(() => {
     if (!activeId) return;
     const id = window.requestAnimationFrame(() => {
-      activeTabBtnRef.current?.scrollIntoView({
-        behavior: 'smooth',
-        inline: 'center',
-        block: 'nearest',
+      const button = activeTabBtnRef.current;
+      const rail = button?.parentElement;
+      if (!button || !rail || rail.scrollWidth <= rail.clientWidth) return;
+      rail.scrollTo({
+        left: rail.scrollLeft + button.getBoundingClientRect().left - rail.getBoundingClientRect().left
+          - (rail.clientWidth - button.offsetWidth) / 2,
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
       });
     });
     return () => window.cancelAnimationFrame(id);
@@ -447,9 +478,11 @@ export const PurchaseContractBoardPage: React.FC<{
 
   useEffect(() => {
     if (API_MODE !== 'remote' || !activeId || !activeRowContractId) {
+      setDetailState('ready');
       setFulfillment(null);
       return;
     }
+    setDetailState('loading');
     const controller = new AbortController();
     void (async () => {
       try {
@@ -457,15 +490,16 @@ export const PurchaseContractBoardPage: React.FC<{
         if (!controller.signal.aborted && res.source === 'remote') {
           setFulfillment(res.data);
         }
+        if (!controller.signal.aborted) setDetailState('ready');
       } catch {
         if (!controller.signal.aborted) {
           setFulfillment(null);
-          pushToast('采购明细加载失败', 'error');
+          setDetailState('failed');
         }
       }
     })();
     return () => controller.abort();
-  }, [activeRowContractId, activeId, reloadSeq]);
+  }, [activeRowContractId, activeId, reloadSeq, detailRetry]);
 
   const linkedSales = useMemo(
     () =>
@@ -885,7 +919,7 @@ export const PurchaseContractBoardPage: React.FC<{
       {creditWaterlines.length > 0 && (
         <div className="px-3 pb-2.5 sm:px-4 sm:pb-3 lg:px-6">
           <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#D8E1EE] bg-white px-3.5 py-2 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5">
+            <div className="flex min-w-0 basis-full sm:flex-1 flex-wrap items-center gap-x-4 gap-y-1.5">
               <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-slate-800">
                 <Building2 className="h-3.5 w-3.5 text-[#2356D8]" />
                 总代授信水位
@@ -894,7 +928,7 @@ export const PurchaseContractBoardPage: React.FC<{
                 const shortName = w.supplierName.replace(/（.*?）|有限公司|信息技术|贸易|投资/g, '');
                 const high = w.utilizationPct >= 80;
                 return (
-                  <div key={w.supplierId} className="inline-flex items-center gap-1.5 tabular-nums">
+                  <div key={w.supplierId} className="inline-flex flex-wrap items-center gap-1.5 tabular-nums">
                     <span className="font-medium text-slate-700">{shortName}</span>
                     <ProgressBar
                       value={w.utilizationPct}
@@ -920,7 +954,7 @@ export const PurchaseContractBoardPage: React.FC<{
             <button
               type="button"
               onClick={() => setRebateDrawerOpen(true)}
-              className="oa-btn-ghost h-7 shrink-0 px-2.5 text-[11px]"
+              className="oa-btn-ghost min-h-9 shrink-0 px-2.5 text-[11px]"
             >
               <Award className="h-3.5 w-3.5 text-[#D97706]" />
               授信与返点池 ({availableVouchers.length})
@@ -1029,6 +1063,7 @@ export const PurchaseContractBoardPage: React.FC<{
                   <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
+                      aria-pressed={brandFilter === '全部'}
                       onClick={() => setBrandFilter('全部')}
                       className={`inline-flex min-h-[34px] items-center rounded-lg border px-2.5 text-xs font-medium transition ${
                         brandFilter === '全部'
@@ -1042,6 +1077,7 @@ export const PurchaseContractBoardPage: React.FC<{
                       <button
                         key={b}
                         type="button"
+                        aria-pressed={brandFilter === b}
                         onClick={() => setBrandFilter(b)}
                         className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
                           brandFilter === b
@@ -1197,22 +1233,16 @@ export const PurchaseContractBoardPage: React.FC<{
             </div>
           ) : (
             <div className="rounded-xl border border-[#DCE4F0] bg-white px-4 py-10 text-center text-xs text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-              <div className="font-semibold text-slate-700">暂无符合条件的采购合同</div>
-              <button
-                type="button"
-                onClick={() => {
-                  setStatusFilter('全部');
-                  setBrandFilter('全部');
-                  setKeyword('');
-                }}
-                className="oa-btn-subtle mt-3 min-h-[40px] text-xs active:scale-[0.98]"
-              >
+            <div className="font-semibold text-slate-700">{hasFilters ? '暂无符合条件的采购合同' : '暂无采购合同'}</div>
+            {hasFilters && (
+              <button type="button" onClick={resetFilters} className="oa-btn-subtle mt-3 min-h-10 text-xs">
                 重置筛选条件
               </button>
+            )}
             </div>
           )
         ) : (
-          filtered.map((row) => {
+          isMobile && filtered.map((row) => {
             const paid = row.receivedAmount ?? 0;
             const payPct = row.amount
               ? Math.min(100, Math.round((paid / row.amount) * 100))
@@ -1228,7 +1258,7 @@ export const PurchaseContractBoardPage: React.FC<{
                 className="cursor-pointer rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:bg-[#FAFBFD]"
               >
                 {/* 顶行：上游原厂 VendorLogo + 状态与 ERP 徽标（双行拆分避免供应商名截断） */}
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <VendorLogo brand={row.brand || ''} size="sm" variant="pill" className="shrink-0" />
                   <div className="flex shrink-0 items-center gap-1.5">
                     <StatusBadge value={row.status} />
@@ -1249,10 +1279,7 @@ export const PurchaseContractBoardPage: React.FC<{
                   {row.title}
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                  <CodeChip
-                    value={row.code}
-                    onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
-                  />
+                  {orderCode(row.code)}
                   {row.linkedContractCode && (
                     <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#1D46B8]">
                       销 {row.linkedContractCode.slice(-4)}
@@ -1269,7 +1296,7 @@ export const PurchaseContractBoardPage: React.FC<{
                     <div className="text-[10px] font-medium text-slate-400">采购含税额</div>
                     <div className="mt-1 truncate text-[13px] font-bold tabular-nums text-slate-900">
                       {canUnmaskAmount ? (
-                        `¥${((row.amount || 0) / 10000).toFixed(1)}万`
+                        (row.amount || 0) < 10000 ? `¥${(row.amount || 0).toLocaleString('zh-CN')}` : `¥${((row.amount || 0) / 10000).toFixed(1)}万`
                       ) : (
                         <span className="inline-flex items-center gap-0.5 font-mono text-[11.5px] font-medium text-slate-400">
                           <Lock className="h-3 w-3 shrink-0" />
@@ -1428,16 +1455,12 @@ export const PurchaseContractBoardPage: React.FC<{
                 ) : (
                   <TableEmptyState
                     colSpan={7}
-                    title="暂无符合条件的采购合同"
-                    onReset={() => {
-                      setStatusFilter('全部');
-                      setBrandFilter('全部');
-                      setKeyword('');
-                    }}
+                    title={hasFilters ? '暂无符合条件的采购合同' : '暂无采购合同'}
+                    onReset={hasFilters ? resetFilters : undefined}
                   />
                 )
               ) : (
-                filtered.map((row) => {
+                !isMobile && filtered.map((row) => {
                   const paid = row.receivedAmount ?? 0;
                   const payPct = row.amount
                     ? Math.min(100, Math.round((paid / row.amount) * 100))
@@ -1453,17 +1476,16 @@ export const PurchaseContractBoardPage: React.FC<{
                       className="oa-row group cursor-pointer"
                     >
                       <td className="max-w-[144px] py-2.5 pl-3 pr-1.5 lg:max-w-[180px] xl:max-w-[245px] xl:pl-4 xl:pr-2">
-                        <div
-                          className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                        <button
+                          type="button"
+                          aria-haspopup="dialog"
+                          className="block max-w-full truncate rounded text-left text-[13px] font-semibold text-slate-900 group-hover:text-[#2356D8] focus-visible:text-[#2356D8]"
                           title={row.title}
                         >
                           {row.title}
-                        </div>
-                        <div className="mt-1 flex flex-nowrap items-center gap-1 overflow-hidden">
-                          <CodeChip
-                            value={row.code}
-                            onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
-                          />
+                        </button>
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          {orderCode(row.code)}
                           {row.linkedContractCode && (
                             <span className="hidden shrink-0 whitespace-nowrap rounded bg-[#EEF3FF] px-1 py-0.5 font-mono text-[10px] font-medium text-[#1D46B8] lg:inline-flex">
                               销 {row.linkedContractCode.slice(-4)}
@@ -1500,11 +1522,11 @@ export const PurchaseContractBoardPage: React.FC<{
 
                       <td className="whitespace-nowrap px-1.5 py-2.5 text-right xl:pl-2.5 xl:pr-5">
                         {canUnmaskAmount ? (
-                          <AmountCell
-                            value={Number(((row.amount || 0) / 10000).toFixed(1))}
-                            unit="万"
-                            decimals={1}
-                          />
+                          (row.amount || 0) < 10000 ? (
+                            <AmountCell value={row.amount || 0} decimals={2} />
+                          ) : (
+                            <AmountCell value={(row.amount || 0) / 10000} unit="万" decimals={1} />
+                          )
                         ) : (
                           <span className="inline-flex items-center gap-1 font-mono text-[12px] font-medium text-slate-400">
                             <Lock className="h-3 w-3" />
@@ -1838,18 +1860,27 @@ export const PurchaseContractBoardPage: React.FC<{
 
               <DrawerSection noPadding>
                 <div className="relative border-b border-[#EDF2F7] bg-[#F8FAFD]">
-                  <div className="flex flex-nowrap items-center gap-1 overflow-x-auto px-3 py-2 pr-8 scroll-smooth no-scrollbar sm:flex-wrap sm:overflow-visible sm:px-4">
-                    {visibleTabs.map((t) => {
+                  <div role="group" aria-label="采购履约明细" className="flex items-center gap-1 overflow-x-auto p-2">
+                    {visibleTabs.map((t, index) => {
                       const active = detailTab === t.id;
                       return (
                         <button
                           key={t.id}
-                          ref={(el) => {
-                            if (active) activeTabBtnRef.current = el;
+                          ref={active ? activeTabBtnRef : undefined}
+                          aria-pressed={active}
+                          onKeyDown={(event) => {
+                            if (event.altKey || event.ctrlKey || event.metaKey) return;
+                            const n = visibleTabs.length;
+                            const positions: Record<string, number> = { Home: 0, End: n - 1, ArrowLeft: (index + n - 1) % n, ArrowRight: (index + 1) % n };
+                            const next = positions[event.key];
+                            if (typeof next !== 'number') return;
+                            event.preventDefault();
+                            setDetailTab(visibleTabs[next].id);
+                            event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus({ preventScroll: true });
                           }}
                           type="button"
                           onClick={() => setDetailTab(t.id)}
-                          className={`relative min-h-[34px] shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] sm:min-h-0 sm:px-3 ${
+                          className={`relative min-h-[34px] shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] sm:min-h-8 sm:px-3 ${
                             active ? 'text-white' : 'text-slate-600 hover:bg-white hover:text-[#1D46B8]'
                           }`}
                         >
@@ -1865,13 +1896,24 @@ export const PurchaseContractBoardPage: React.FC<{
                       );
                     })}
                   </div>
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[#F8FAFD] via-[#F8FAFD]/85 to-transparent sm:hidden"
-                  />
                 </div>
 
                 <div className="p-3.5 sm:p-5">
+                  {detailState === 'failed' ? (
+                    <div role="alert" className="mb-3 flex items-center justify-between gap-2 text-slate-600">
+                      采购明细加载失败
+                      <button type="button" className="oa-btn-subtle min-h-8" onClick={() => setDetailRetry((v) => v + 1)}>重试</button>
+                    </div>
+                  ) : detailState === 'loading' ? (
+                    <div role="status" className="mb-3 flex items-center gap-2 text-slate-500">
+                      <Loader2 className="h-4 w-4 animate-spin" />正在加载采购明细
+                    </div>
+                  ) : null}
+                  {!approved && ['payment', 'invoice', 'return'].includes(detailTab) && (
+                    <div className="mb-3 flex items-center gap-1.5 text-[#B45309]">
+                      <Lock className="h-3.5 w-3.5" />采购审批通过后可办理
+                    </div>
+                  )}
                   <AnimatePresence mode="wait">
                     <motion.div
                       key={detailTab}
@@ -1885,12 +1927,7 @@ export const PurchaseContractBoardPage: React.FC<{
                           {[
                             {
                               label: '采购单号',
-                              value: (
-                                <CodeChip
-                                  value={activeRow.code}
-                                  onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
-                                />
-                              ),
+                              value: orderCode(activeRow.code),
                             },
                             {
                               label: '原厂品牌',
@@ -2022,6 +2059,11 @@ export const PurchaseContractBoardPage: React.FC<{
                                       本次付款金额（元）
                                     </label>
                                     <input
+                                      aria-label="付款金额（元）"
+                                      step="0.01"
+                                      inputMode="decimal"
+                                      disabled={submittingPay}
+                                      aria-invalid={Boolean(payValidation && !payValidation.ok)}
                                       type="number"
                                       min={0}
                                       value={payAmount}
@@ -2038,7 +2080,7 @@ export const PurchaseContractBoardPage: React.FC<{
                                     <label className="mb-0.5 block text-[11px] font-medium text-slate-500 sm:hidden">
                                       银行回单流水号
                                     </label>
-                                    <input
+                                    <input aria-label="银行回单流水号"
                                       value={payBankNo}
                                       onChange={(e) => setPayBankNo(e.target.value)}
                                       placeholder="银行回单流水号"
@@ -2049,7 +2091,7 @@ export const PurchaseContractBoardPage: React.FC<{
                                     <label className="mb-0.5 block text-[11px] font-medium text-slate-500 sm:hidden">
                                       付款摘要
                                     </label>
-                                    <input
+                                    <input aria-label="付款摘要"
                                       value={payRemark}
                                       onChange={(e) => setPayRemark(e.target.value)}
                                       placeholder="付款摘要"
@@ -2067,12 +2109,12 @@ export const PurchaseContractBoardPage: React.FC<{
                                     className="oa-btn-brand h-9 justify-center active:scale-[0.98] sm:col-span-2 sm:h-8"
                                   >
                                     {submittingPay && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                                    <span>{submittingPay ? '提交中...' : '确认付款'}</span>
+                                    <span>{submittingPay ? '付款中' : '确认付款'}</span>
                                   </button>
                                 </div>
 
                                 {payValidation && !payValidation.ok && (
-                                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
+                                  <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
                                     <span className="inline-flex items-center gap-1.5">
                                       <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                                       {payValidation.message}
@@ -2103,7 +2145,7 @@ export const PurchaseContractBoardPage: React.FC<{
                                       </span>
                                     </div>
                                     <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-12">
-                                      <select
+                                      <select aria-label="可用返点券"
                                         value={selectedVoucherId}
                                         onChange={(e) => {
                                           const vid = e.target.value;
@@ -2127,6 +2169,10 @@ export const PurchaseContractBoardPage: React.FC<{
                                         ))}
                                       </select>
                                       <input
+                                        aria-label="本次抵扣金额（元）"
+                                        step="0.01"
+                                        inputMode="decimal"
+                                        disabled={applyingRebate}
                                         type="number"
                                         min={0}
                                         value={rebateDeductAmt}
@@ -2188,6 +2234,11 @@ export const PurchaseContractBoardPage: React.FC<{
                               <>
                                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                                   <input
+                                    aria-label="进项票金额（元）"
+                                    step="0.01"
+                                    inputMode="decimal"
+                                    disabled={saving}
+                                    aria-invalid={Boolean(invValidation && !invValidation.ok)}
                                     type="number"
                                     min={0}
                                     value={invAmount}
@@ -2199,7 +2250,7 @@ export const PurchaseContractBoardPage: React.FC<{
                                         : ''
                                     }`}
                                   />
-                                  <input
+                                  <input aria-label="进项专票号码"
                                     value={invCode}
                                     onChange={(e) => setInvCode(e.target.value)}
                                     placeholder="进项专票号码"
@@ -2224,9 +2275,9 @@ export const PurchaseContractBoardPage: React.FC<{
                                     className="oa-btn-brand h-10 justify-center active:scale-[0.98] sm:col-span-2 sm:h-8"
                                   >
                                     {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                                    <span>登记进项票</span>
+                                    <span>{saving ? '登记中' : '登记进项票'}</span>
                                   </button>
-                                  <input
+                                  <input aria-label="进项票备注"
                                     value={invRemark}
                                     onChange={e => setInvRemark(e.target.value)}
                                     placeholder="进项票备注"
@@ -2234,8 +2285,11 @@ export const PurchaseContractBoardPage: React.FC<{
                                   />
                                 </div>
 
+                                {invTaxRate.trim() && (Number(invTaxRate) < 0 || Number(invTaxRate) > 100) && (
+                                  <div role="alert" className="text-xs text-[#DC2626]">进项税率应在 0% 至 100% 之间</div>
+                                )}
                                 {invValidation && !invValidation.ok && (
-                                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
+                                  <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
                                     <span className="inline-flex items-center gap-1.5">
                                       <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                                       {invValidation.message}
@@ -2335,7 +2389,7 @@ export const PurchaseContractBoardPage: React.FC<{
                                 }))}
                               />
                             </div>
-                            <input
+                            <input aria-label="库位与验货备注"
                               value={inboundRemark}
                               onChange={(e) => setInboundRemark(e.target.value)}
                               placeholder="库位 / 验货备注（选填）"
@@ -2413,7 +2467,7 @@ export const PurchaseContractBoardPage: React.FC<{
                                 }))}
                               />
                             </div>
-                            <input
+                            <input aria-label="发运说明与物流单号"
                               value={outRemark}
                               onChange={(e) => setOutRemark(e.target.value)}
                               placeholder="调拨发运说明 / 物流单号"
@@ -2475,6 +2529,9 @@ export const PurchaseContractBoardPage: React.FC<{
                         <div className="space-y-3.5">
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                             <input
+                              aria-label="退货冲红金额（元）"
+                              step="0.01"
+                              inputMode="decimal"
                               type="number"
                               min={0}
                               disabled={!canUnmaskAmount}
@@ -2487,7 +2544,7 @@ export const PurchaseContractBoardPage: React.FC<{
                                   : ''
                               }`}
                             />
-                            <input
+                            <input aria-label="采购退还原因"
                               value={returnRemark}
                               onChange={(e) => setReturnRemark(e.target.value)}
                               placeholder="DOA 换货或采购退还原因"
@@ -2532,12 +2589,12 @@ export const PurchaseContractBoardPage: React.FC<{
                               ) : (
                                 <RotateCcw className="h-3.5 w-3.5" />
                               )}
-                              <span>登记采购退还</span>
+                              <span>{saving ? '登记中' : '登记采购退还'}</span>
                             </button>
                           </div>
 
                           {returnExceedsTotal && (
-                            <div className="flex items-center gap-1.5 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
+                            <div role="alert" className="flex items-center gap-1.5 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
                               <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                               退还金额不能超过采购总额 ¥{(activeRow.amount || 0).toLocaleString('zh-CN')}
                             </div>

@@ -163,6 +163,7 @@ const StaffPickerInput: React.FC<{
   const [open, setOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
+  const listId = React.useId();
 
   const filtered = useMemo(() => {
     const q = value.trim().toLowerCase();
@@ -179,6 +180,10 @@ const StaffPickerInput: React.FC<{
   }, [value, open]);
 
   useEffect(() => {
+    if (open) document.getElementById(`${listId}-${activeIdx}`)?.scrollIntoView({ block: 'nearest' });
+  }, [activeIdx, open, listId]);
+
+  useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: MouseEvent) => {
       if (!containerRef.current?.contains(e.target as Node)) setOpen(false);
@@ -190,6 +195,13 @@ const StaffPickerInput: React.FC<{
   return (
     <div ref={containerRef} className="relative">
       <input
+        role="combobox"
+        aria-label={placeholder}
+        aria-autocomplete="list"
+        aria-expanded={open && filtered.length > 0}
+        aria-controls={open && filtered.length ? listId : undefined}
+        aria-activedescendant={open && filtered[activeIdx] ? `${listId}-${activeIdx}` : undefined}
+        onBlur={() => setOpen(false)}
         value={value}
         placeholder={placeholder}
         onFocus={() => setOpen(true)}
@@ -198,6 +210,18 @@ const StaffPickerInput: React.FC<{
           setOpen(true);
         }}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Escape' && open) {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(false);
+            return;
+          }
+          if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+            e.preventDefault();
+            setOpen(true);
+            return;
+          }
           if (!open || filtered.length === 0) return;
           if (e.key === 'ArrowDown') {
             e.preventDefault();
@@ -212,8 +236,6 @@ const StaffPickerInput: React.FC<{
               onChange(picked.name);
               setOpen(false);
             }
-          } else if (e.key === 'Escape') {
-            setOpen(false);
           }
         }}
         className={`oa-input h-8 pr-7 text-xs ${
@@ -223,10 +245,10 @@ const StaffPickerInput: React.FC<{
       {value && (
         <button
           type="button"
-          tabIndex={-1}
           aria-label="清空人员"
           onClick={() => {
             onChange('');
+            containerRef.current?.querySelector('input')?.focus();
             setOpen(true);
           }}
           className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
@@ -237,6 +259,7 @@ const StaffPickerInput: React.FC<{
       <AnimatePresence>
         {open && filtered.length > 0 && (
           <motion.div
+            role="listbox" id={listId} aria-label={placeholder}
             initial={{ opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -3 }}
@@ -249,8 +272,12 @@ const StaffPickerInput: React.FC<{
                 <button
                   key={opt.id}
                   type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
+                  role="option"
+                  aria-selected={selected}
+                  id={`${listId}-${idx}`}
+                  tabIndex={-1}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
                     onChange(opt.name);
                     setOpen(false);
                   }}
@@ -300,6 +327,8 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
   const riskOptions = methodologyConfig.options.riskTypes;
   const [scoped, setScoped] = useState<CustomerRecord[]>([]);
   const [loadingCustomers, setLoadingCustomers] = useState(false);
+  const [customersFailed, setCustomersFailed] = useState(false);
+  const [retryCustomers, setRetryCustomers] = useState(0);
   const proposalFileRef = useRef<HTMLInputElement>(null);
   const customers = API_MODE === 'remote' ? scoped : localCustomers;
   const firstCustomer = customers[0];
@@ -309,18 +338,19 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
     setScoped([]);
     setCustomerName('');
     setLoadingCustomers(true);
+    setCustomersFailed(false);
     void listScopedCustomers({}, { signal: controller.signal })
       .then((res) => {
         if (controller.signal.aborted) return;
         if (res.source === 'remote') setScoped(res.data.items);
-        else pushToast('客户列表加载失败', 'warning');
+        else setCustomersFailed(true);
       })
-      .catch(() => {})
+      .catch(() => { if (!controller.signal.aborted) setCustomersFailed(true); })
       .finally(() => {
         if (!controller.signal.aborted) setLoadingCustomers(false);
       });
     return () => controller.abort();
-  }, [open, user?.id]);
+  }, [open, user?.id, retryCustomers]);
 
   const [customerName, setCustomerName] = useState(firstCustomer?.name || '');
   const [brand, setBrand] = useState<string>('深信服');
@@ -368,6 +398,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string | number | boolean>>({});
   const [keepAfterSubmit, setKeepAfterSubmit] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [continuing, setContinuing] = useState(false);
 
   const [items, setItems] = useState<EquipmentLineItem[]>(() => createInitialEquipmentItems('深信服'));
 
@@ -768,6 +799,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
           : undefined,
     };
 
+    setContinuing(continueCreate);
     setSubmitting(true);
     try {
       const result = await createProjectApi({ ...payload, ...channelExt });
@@ -842,7 +874,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
       }
       tone={operationMode === 'ironTriangle' ? 'indigo' : 'brand'}
       widthClass="max-w-4xl"
-      bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
+      bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5 [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]"
       footer={
         <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-500">
@@ -869,7 +901,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
               onClick={() => void submit(true)}
               className="oa-btn-ghost min-h-[38px] px-2 text-xs disabled:opacity-50 sm:min-h-[32px] sm:px-3"
             >
-              提交并继续
+              {submitting && continuing ? '提交中…' : '提交并继续'}
             </button>
             <button
               type="button"
@@ -877,7 +909,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
               onClick={() => void submit(false)}
               className="oa-btn-brand min-h-[38px] px-2.5 text-xs disabled:opacity-50 sm:min-h-[32px] sm:px-3.5"
             >
-              {submitting ? '提交中...' : '提交立项'}
+              {submitting && !continuing ? '提交中…' : '提交立项'}
             </button>
           </div>
         </div>
@@ -946,6 +978,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
             <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
               <button
                 type="button"
+                aria-pressed={operationMode === 'standard'}
                 onClick={() => handleModeChange('standard')}
                 className={`rounded-xl border p-2.5 text-left transition sm:p-3.5 ${
                   operationMode === 'standard'
@@ -959,6 +992,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
 
               <button
                 type="button"
+                aria-pressed={operationMode === 'ironTriangle'}
                 onClick={() => handleModeChange('ironTriangle')}
                 className={`rounded-xl border p-2.5 text-left transition sm:p-3.5 ${
                   operationMode === 'ironTriangle'
@@ -1040,6 +1074,12 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                   <div className="py-3 text-center text-xs text-slate-400">暂无可选客户</div>
                 }
               />
+              {customersFailed && (
+                <div role="alert" className="mt-2 flex items-center justify-between text-xs text-[#B45309]">
+                  客户列表加载失败
+                  <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => setRetryCustomers((v) => v + 1)}>重新加载</button>
+                </div>
+              )}
             </div>
 
             <div className="sm:col-span-2">
@@ -1064,6 +1104,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                   setProjectName(e.target.value);
                   setIsCustomProjectName(Boolean(e.target.value.trim()));
                 }}
+                aria-label="项目名称"
                 placeholder="选客户后自动生成标准命名"
                 className="oa-input h-[34px] py-0"
               />
@@ -1192,6 +1233,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                 list="oa-demand-scenario-presets"
                 value={demandScenario}
                 onChange={(e) => setDemandScenario(e.target.value)}
+                aria-label="需求场景"
                 placeholder="例如：等保 2.0 三级合规建设"
                 className="oa-input h-[34px] py-0"
               />
@@ -1217,6 +1259,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                 预签日期 <span className="text-[#DC2626]">*</span>
               </label>
               <input
+                aria-label="预计签约日"
                 type="date"
                 value={expectedSignDate}
                 onChange={(e) => setExpectedSignDate(e.target.value)}
@@ -1451,6 +1494,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                   <button
                     key={t}
                     type="button"
+                    aria-pressed={admissionType === t}
                     onClick={() => setAdmissionType(t)}
                     className={`rounded-full px-2.5 py-0.5 font-medium transition ${
                       admissionType === t
@@ -1534,6 +1578,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                             onChange={(e) =>
                               setItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, model: e.target.value } : x)))
                             }
+                            aria-label="规格型号"
                             placeholder="型号"
                             className="oa-input h-8 px-2.5 py-0 font-mono text-xs"
                           />
@@ -1547,6 +1592,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                                 prev.map((x) => (x.id === it.id ? { ...x, productName: e.target.value } : x))
                               )
                             }
+                            aria-label="产品名称"
                             placeholder="输入产品名称"
                             className="oa-input h-8 px-2.5 py-0 text-xs"
                           />
@@ -1647,6 +1693,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                                 prev.map((x) => (x.id === it.id ? { ...x, productName: e.target.value } : x))
                               )
                             }
+                            aria-label="产品名称"
                             placeholder="输入产品名称"
                             className="oa-cell-input h-7 font-medium text-slate-900"
                           />
@@ -1657,6 +1704,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                             onChange={(e) =>
                               setItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, model: e.target.value } : x)))
                             }
+                            aria-label="规格型号"
                             placeholder="型号"
                             className="oa-cell-input h-7 font-mono text-[11.5px] text-slate-600"
                           />
@@ -1702,6 +1750,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
                         <td className="py-1.5 pr-2 text-center">
                           <button
                             type="button"
+                            aria-label="删除设备行"
                             onClick={() => setItems((prev) => prev.filter((x) => x.id !== it.id))}
                             className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 opacity-65 transition hover:bg-rose-50 hover:text-[#DC2626] group-hover/row:opacity-100"
                             title="删除该行"
@@ -1743,7 +1792,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-600">项目驱动力</label>
-              <input value={driver} onChange={(e) => setDriver(e.target.value)} className="oa-input" />
+              <input aria-label="项目驱动力" value={driver} onChange={(e) => setDriver(e.target.value)} className="oa-input" />
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">方案附件</label>

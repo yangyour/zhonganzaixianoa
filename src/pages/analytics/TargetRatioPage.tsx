@@ -229,7 +229,7 @@ export const TargetRatioPage: React.FC = () => {
   return (
     <PageShell>
       <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2.5">
-        <div className="flex items-center justify-between gap-2 md:justify-start">
+        <div className="flex flex-wrap items-center justify-between gap-2 md:justify-start">
           <div className="flex min-w-0 items-center gap-2">
             {API_MODE === 'remote' && (
               <select aria-label="目标年度" className="oa-input h-8 w-auto shrink-0 py-1 text-xs" disabled={saving}
@@ -238,6 +238,7 @@ export const TargetRatioPage: React.FC = () => {
               </select>
             )}
             <span
+              role="status"
               className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ring-1 ring-inset ${
                 validation.ok
                   ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
@@ -251,7 +252,7 @@ export const TargetRatioPage: React.FC = () => {
               )}
               <span>
                 合计 {validation.sum}%
-                {!validation.ok &&
+                {!validation.ok && validation.diff !== 0 &&
                   ` · ${validation.diff > 0 ? `差 ${validation.diff}%` : `超 ${Math.abs(validation.diff)}%`}`}
               </span>
             </span>
@@ -261,11 +262,12 @@ export const TargetRatioPage: React.FC = () => {
             {!validation.ok && (
               <button
                 type="button"
-                onClick={handleAutoBalanceQ4}
+                disabled={!canManage || saving}
+              onClick={handleAutoBalanceQ4}
                 className="oa-btn-ghost h-9 px-2.5 text-xs"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                补齐Q4
+                补齐 Q4
               </button>
             )}
             <button
@@ -285,8 +287,10 @@ export const TargetRatioPage: React.FC = () => {
               key={preset.label}
               type="button"
               disabled={!canManage || saving}
+              aria-pressed={QUARTER_META.every(({ key }) => draft[key] === preset.ratios[key])}
+              title={preset.label}
               onClick={() => setDraft(preset.ratios)}
-              className="min-h-[32px] shrink-0 whitespace-nowrap rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-[#9BB8FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8] md:min-h-0"
+              className="min-h-[32px] shrink-0 whitespace-nowrap rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition aria-pressed:border-[#C7D8FE] aria-pressed:bg-[#EEF3FF] aria-pressed:text-[#1B44B0] hover:border-[#9BB8FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8] md:min-h-0"
             >
               <span className="sm:hidden">{preset.shortLabel}</span>
               <span className="hidden sm:inline">{preset.label}</span>
@@ -298,6 +302,7 @@ export const TargetRatioPage: React.FC = () => {
           {!validation.ok && (
             <button
               type="button"
+              disabled={!canManage || saving}
               onClick={handleAutoBalanceQ4}
               className="oa-btn-ghost h-8 px-3 text-xs"
             >
@@ -328,7 +333,7 @@ export const TargetRatioPage: React.FC = () => {
           {!validation.ok && (
             <div className="mb-3 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50/80 px-3 py-2 text-xs text-[#BE123C]">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              <span>{validation.message}，调整至 100% 后方可保存。</span>
+              <span role="alert">{validation.message}</span>
             </div>
           )}
           <CategoryBar
@@ -344,8 +349,8 @@ export const TargetRatioPage: React.FC = () => {
           />
 
           {/* 2×2 季度数字宫格 + 触控友好步进器与滑块（单层细分割线，零卡片套卡片） */}
-          <div className="-mx-5 -mb-5 border-t border-[#EDF2F7]">
-            <div className="-ml-px -mt-px grid grid-cols-2">
+          <div className="-mx-3.5 -mb-3.5 border-t border-[#EDF2F7] sm:-mx-5 sm:-mb-5">
+            <div className="-ml-px -mt-px grid grid-cols-1 min-[400px]:grid-cols-2">
               {QUARTER_META.map((q) => {
                 const amt = annualTargetWan === null ? null : (annualTargetWan * draft[q.key]) / 100;
                 return (
@@ -414,6 +419,7 @@ export const TargetRatioPage: React.FC = () => {
                     <input
                       type="range"
                       aria-label={`${q.short} 权重滑块`}
+                      aria-valuetext={`${draft[q.key]}%`}
                       disabled={!canManage || saving}
                       min={0}
                       max={100}

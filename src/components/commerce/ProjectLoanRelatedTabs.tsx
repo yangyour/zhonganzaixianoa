@@ -76,8 +76,9 @@ export const ProjectLoanRelatedTabs: React.FC<Props> = ({
             <button
               key={t.key}
               type="button"
+              aria-pressed={active}
               onClick={() => setTab(t.key)}
-              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1 text-[11.5px] font-medium transition ${
+              className={`inline-flex min-h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1 text-[11.5px] font-medium transition ${
                 active ? 'bg-[#2356D8] text-white' : 'text-slate-600 hover:bg-white hover:text-slate-900'
               }`}
             >
@@ -92,8 +93,8 @@ export const ProjectLoanRelatedTabs: React.FC<Props> = ({
 
       <div className="p-3.5">
         {tab === 'items' && (
-          <div className="overflow-x-auto">
-            <table className="oa-table w-full text-xs">
+          <div tabIndex={0} role="region" aria-label="借测设备" className="overflow-x-auto">
+            <table className="oa-table w-full min-w-[610px] text-xs">
               <thead>
                 <tr>
                   <th className="py-2 pr-3">品牌与产品线</th>
@@ -146,6 +147,11 @@ export const ProjectLoanRelatedTabs: React.FC<Props> = ({
               linkedWorkorders.map((wo) => (
                 <div
                   key={wo.id}
+                  role={onNavigateWorkorder ? 'link' : undefined}
+                  tabIndex={onNavigateWorkorder ? 0 : undefined}
+                  onKeyDown={(event) => {
+                    if (event.target === event.currentTarget && event.key === 'Enter') onNavigateWorkorder?.(wo);
+                  }}
                   onClick={() => onNavigateWorkorder?.(wo)}
                   className={`flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] py-2 last:border-b-0 ${
                     onNavigateWorkorder ? 'cursor-pointer rounded-lg px-2 transition hover:bg-[#F7F9FC]' : ''

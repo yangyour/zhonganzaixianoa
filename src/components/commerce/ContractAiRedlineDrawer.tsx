@@ -176,12 +176,12 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
         review && !readOnly && !review.acknowledgedAt ? (
           <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-600 select-none">
-              <input type="checkbox" checked={syncChecklist} onChange={(e) => setSyncChecklist(e.target.checked)} className="h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#2356D8] focus:ring-[#2356D8]" />
+              <input disabled={acking} type="checkbox" checked={syncChecklist} onChange={(e) => setSyncChecklist(e.target.checked)} className="h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#2356D8] focus:ring-[#2356D8]" />
               <span>同步更新法务核对清单</span>
             </label>
             <div className="flex items-center justify-end gap-2">
               <button type="button" onClick={onClose} className="oa-btn-ghost h-8 px-3 text-xs">关闭</button>
-              <button type="button" disabled={acking} onClick={() => void handleConfirmAck()} className="oa-btn-brand h-8 px-3.5 text-xs active:scale-[0.98]">
+              <button type="button" disabled={acking || scanning} aria-busy={acking} onClick={() => void handleConfirmAck()} className="oa-btn-brand h-8 px-3.5 text-xs active:scale-[0.98]">
                 {acking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ClipboardCheck className="h-3.5 w-3.5" />}
                 <span>{acking ? '提交中' : '确认复核'}</span>
               </button>
@@ -208,13 +208,13 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
                 ]}
               />
               {inputMode === 'text' && (
-                <button type="button" onClick={() => setRawText(SAMPLE_CLAUSES)} className="text-xs font-medium text-[#2356D8] hover:text-[#1B44B0] hover:underline">
+                <button disabled={scanning} type="button" onClick={() => setRawText(SAMPLE_CLAUSES)} className="text-xs font-medium text-[#2356D8] hover:text-[#1B44B0] hover:underline">
                   填入典型条款试审
                 </button>
               )}
             </div>
 
-            <input ref={fileInputRef} type="file" accept=".docx,.pdf,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) handleScanFile(f); }} />
+            <input aria-label="上传非标合同初稿" ref={fileInputRef} type="file" accept=".docx,.pdf,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) handleScanFile(f); }} />
 
             <AnimatePresence mode="wait" initial={false}>
               {inputMode === 'file' ? (
@@ -234,8 +234,8 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
                       {scanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSearch2 className="h-4 w-4" />}
                     </span>
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-900">{scanning ? '正在比对 8 大法务红线...' : '拖拽或上传甲方非标合同初稿'}</div>
-                      <div className="mt-0.5 text-[11px] text-slate-500">支持 .docx、.pdf 与 .txt，自动定位风险段落</div>
+                      <div className="text-xs font-semibold text-slate-900">{scanning ? '正在审阅合同…' : '拖拽或上传甲方非标合同初稿'}</div>
+                      <div className="mt-0.5 text-[11px] text-slate-500">支持 DOCX、PDF 和 TXT</div>
                     </div>
                   </div>
                   <button type="button" disabled={scanning} onClick={() => fileInputRef.current?.click()} className="oa-btn-brand h-8 w-full shrink-0 justify-center px-3.5 text-xs active:scale-[0.98] sm:w-auto">
@@ -245,8 +245,11 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
                 </motion.div>
               ) : (
                 <motion.div key="text" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16, ease: EASE_OUT }} className="space-y-2.5">
-                  <textarea rows={4} value={rawText} onChange={(e) => setRawText(e.target.value)} placeholder="粘贴甲方合同中的付款条件、验收条款、违约赔偿、知识产权或争议管辖段落..." className="oa-input text-xs leading-relaxed" />
-                  <div className="flex justify-end">
+                  <textarea aria-label="合同核心条款" rows={4} value={rawText} onChange={(e) => setRawText(e.target.value)} placeholder="粘贴甲方合同中的付款条件、验收条款、违约赔偿、知识产权或争议管辖段落..." className="oa-input text-xs leading-relaxed" />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span role="status" className="text-[11px] text-slate-500">
+                    {rawText.trim().length < 10 ? `还需 ${10 - rawText.trim().length} 个字` : `已输入 ${rawText.trim().length} 字`}
+                  </span>
                     <button type="button" disabled={scanning || rawText.trim().length < 10} onClick={handleScanText} className="oa-btn-brand h-8 px-3.5 text-xs active:scale-[0.98]">
                       {scanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSearch2 className="h-3.5 w-3.5" />}
                       <span>{scanning ? '审阅中' : '开始红线审阅'}</span>
@@ -337,6 +340,7 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
                           </div>
                           <button
                             type="button"
+                            aria-label={`复制 ${item.ruleCode} 修改建议`}
                             onClick={() => void handleCopySuggestion(item.ruleCode, item.suggestedClause)}
                             className="inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md border border-[#C7D8FE] bg-white px-2.5 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#EEF3FF] active:scale-[0.98]"
                           >
@@ -368,11 +372,13 @@ export const ContractAiRedlineDrawer: React.FC<ContractAiRedlineDrawerProps> = (
                   {review.humanAckNote || '暂未填写人工核验结论'}
                 </div>
               ) : (
-                <textarea
+                <textarea aria-label="复核结论"
+                  disabled={acking}
+                  aria-required={review.highRiskCount > 0}
                   rows={2}
                   value={ackNote}
                   onChange={(e) => setAckNote(e.target.value)}
-                  placeholder="填写与甲方的条款协商结果，或风险特批说明..."
+                  placeholder="填写协商结果或特批说明"
                   className="oa-input text-xs leading-relaxed"
                 />
               )}

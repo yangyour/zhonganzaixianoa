@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { registerOverlay } from '@/utils/overlayStack';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -94,6 +95,8 @@ export const CommandPalette: React.FC = () => {
   const [remoteResult, setRemoteResult] = useState<GlobalPaletteSearchResult | null>(null);
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const overlayId = React.useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const navigate = useNavigate();
@@ -117,11 +120,11 @@ export const CommandPalette: React.FC = () => {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.repeat) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandOpen(!commandOpen);
-      } else if (e.key === 'Escape' && commandOpen) {
-        setCommandOpen(false);
+
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -138,8 +141,11 @@ export const CommandPalette: React.FC = () => {
     setRemoteResult(null);
     setRemoteLoading(false);
     setActiveIndex(0);
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
-    return () => window.clearTimeout(timer);
+    const host = hostRef.current;
+    if (!host) return;
+    const unregister = registerOverlay(overlayId, host, () => setCommandOpen(false));
+    inputRef.current?.focus({ preventScroll: true });
+    return unregister;
   }, [commandOpen]);
 
   useEffect(() => {
@@ -460,7 +466,7 @@ export const CommandPalette: React.FC = () => {
   }, [activeIndex]);
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!items.length) return;
+    if (e.nativeEvent.isComposing || !items.length) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setActiveIndex((prev) => (prev + 1) % items.length);
@@ -606,6 +612,7 @@ export const CommandPalette: React.FC = () => {
     <AnimatePresence>
       {commandOpen && (
         <div
+          ref={hostRef}
           style={{ paddingTop: 'max(14px, env(safe-area-inset-top, 0px))' }}
           className="fixed inset-0 z-[70] flex items-start justify-center px-3 sm:px-4 sm:!pt-[12vh]"
         >
@@ -620,12 +627,13 @@ export const CommandPalette: React.FC = () => {
           <motion.div
             role="dialog"
             aria-modal="true"
+            tabIndex={-1}
             aria-label="全局快捷命令面板"
             initial={{ opacity: 0, scale: 0.97, y: -10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.98, y: -6 }}
             transition={{ duration: 0.16, ease: [0.24, 1, 0.4, 1] }}
-            className="relative z-10 flex max-h-[82dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#DCE3EE] bg-white shadow-ax-high sm:max-h-none"
+            className="relative z-10 flex max-h-[82dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#DCE3EE] bg-white shadow-ax-high sm:max-h-[80dvh]"
           >
             <span
               aria-hidden="true"
@@ -635,8 +643,14 @@ export const CommandPalette: React.FC = () => {
               <Search className="h-4 w-4 shrink-0 text-[#2356D8]" />
               <input
                 ref={inputRef}
+                role="combobox"
+                aria-label="全局搜索"
+                aria-autocomplete="list"
+                aria-expanded="true"
+                aria-controls={overlayId}
+                aria-activedescendant={items[activeIndex] ? `${overlayId}-${activeIndex}` : undefined}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => { setQuery(e.target.value); setActiveIndex(0); }}
                 onKeyDown={handleInputKeyDown}
                 placeholder="搜索页面、流程、客户、项目、合同或工单..."
                 className="min-w-0 flex-1 bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-400"
@@ -673,7 +687,7 @@ export const CommandPalette: React.FC = () => {
               </button>
             </div>
 
-            <div ref={listRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2 sm:max-h-[54vh]">
+            <div ref={listRef} id={overlayId} role="listbox" aria-label="搜索结果" className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2 sm:max-h-[54vh]">
               {sections.map((sec) => (
                 <div key={sec.name} className="border-t border-[#F1F5F9] pt-2 first:border-t-0 first:pt-0">
                   <div className="flex items-center justify-between px-2.5 pb-1 text-[11px] font-semibold text-slate-400">
@@ -690,6 +704,10 @@ export const CommandPalette: React.FC = () => {
                           key={item.id}
                           type="button"
                           data-idx={idx}
+                          role="option"
+                          tabIndex={-1}
+                          id={`${overlayId}-${idx}`}
+                          aria-selected={active}
                           onMouseEnter={() => setActiveIndex(idx)}
                           onClick={item.onSelect}
                           className={`relative flex min-h-[42px] w-full items-center justify-between rounded-[9px] px-2.5 py-2 text-left text-[13px] transition-colors active:scale-[0.992] sm:min-h-0 ${

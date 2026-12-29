@@ -178,7 +178,7 @@ export const ProjectLoanCreateModal: React.FC<Props> = ({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className="mb-1 block font-medium text-slate-700">借测类型</label>
-            <select value={loanType} onChange={(e) => setLoanType(e.target.value as ProjectLoanType)} className="oa-input">
+            <select aria-label="借测类型" value={loanType} onChange={(e) => setLoanType(e.target.value as ProjectLoanType)} className="oa-input">
               <option value="渠道借测">渠道借测</option>
               <option value="公司借测">公司借测</option>
             </select>
@@ -189,17 +189,17 @@ export const ProjectLoanCreateModal: React.FC<Props> = ({
           </div>
           <div className="sm:col-span-2">
             <label className="mb-1 block font-medium text-slate-700">关联项目名称 <span className="text-[#DC2626]">*</span></label>
-            <input value={projectName} onChange={(e) => setProjectName(e.target.value)} placeholder="例如：迈瑞医疗分支零信任网关扩容测试" className="oa-input" />
+            <input aria-label="项目名称" value={projectName} onChange={(e) => setProjectName(e.target.value)} placeholder="例如：迈瑞医疗分支零信任网关扩容测试" className="oa-input" />
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-700">关联渠道 <span className="text-[#DC2626]">*</span></label>
-            <select value={channelName} onChange={(e) => setChannelName(e.target.value)} className="oa-input">
+            <select aria-label="关联渠道" value={channelName} onChange={(e) => setChannelName(e.target.value)} className="oa-input">
               {channelOptions.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-700">最终客户名称 <span className="text-[#DC2626]">*</span></label>
-            <input value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="填写终端客户全称" className="oa-input" />
+            <input aria-label="终端客户" value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="填写终端客户全称" className="oa-input" />
           </div>
           <div>
             <label className="mb-1 flex items-center justify-between font-medium text-slate-700">
@@ -210,7 +210,8 @@ export const ProjectLoanCreateModal: React.FC<Props> = ({
                 </button>
               )}
             </label>
-            <input
+            <input aria-label="应收押金（元）"
+              step="0.01" inputMode="decimal"
               type="number"
               min={0}
               value={deposit}
@@ -223,32 +224,32 @@ export const ProjectLoanCreateModal: React.FC<Props> = ({
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-700">预计归还日期 *</label>
-            <input type="date" value={expectedReturn} onChange={(e) => setExpectedReturn(e.target.value)} className="oa-input tabular-nums" />
+            <input aria-label="预计归还日期" type="date" value={expectedReturn} onChange={(e) => setExpectedReturn(e.target.value)} className="oa-input tabular-nums" />
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2.5 border-t border-[#EDF2F7] pt-3 sm:grid-cols-4">
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-600">售前接口人</label>
-            <select value={presalesName} onChange={(e) => setPresalesName(e.target.value)} className="oa-input">
+            <select aria-label="售前负责人" value={presalesName} onChange={(e) => setPresalesName(e.target.value)} className="oa-input">
               {staffNames.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-600">商务接口人</label>
-            <select value={commerceOwner} onChange={(e) => setCommerceOwner(e.target.value)} className="oa-input">
+            <select aria-label="商务经办人" value={commerceOwner} onChange={(e) => setCommerceOwner(e.target.value)} className="oa-input">
               {staffNames.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-600">售后接口人</label>
-            <select value={aftersalesOwner} onChange={(e) => setAftersalesOwner(e.target.value)} className="oa-input">
+            <select aria-label="售后负责人" value={aftersalesOwner} onChange={(e) => setAftersalesOwner(e.target.value)} className="oa-input">
               {staffNames.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-600">财务接口人</label>
-            <select value={financeOwner} onChange={(e) => setFinanceOwner(e.target.value)} className="oa-input">
+            <select aria-label="财务负责人" value={financeOwner} onChange={(e) => setFinanceOwner(e.target.value)} className="oa-input">
               {staffNames.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           </div>
@@ -263,37 +264,55 @@ export const ProjectLoanCreateModal: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setItems((p) => [...p, { productLine: brand, productName: '', productModel: '', snCode: '', licenseKey: '', quantity: 1, unitDeposit: 0 }])}
-              className="text-[11px] font-semibold text-[#2356D8] hover:underline"
+              className="min-h-8 rounded-lg px-2 text-xs font-semibold text-[#2356D8] hover:underline"
             >
-              + 添加设备行
+              添加设备行
             </button>
           </div>
           <div className="space-y-2">
             {items.map((it, idx) => (
               <div key={idx} className="space-y-1.5 border-b border-[#EDF2F7] pb-2 last:border-b-0 last:pb-0">
-                <div className="grid grid-cols-2 items-center gap-2 sm:grid-cols-12">
-                  <input value={it.productName} onChange={(e) => setItems((p) => p.map((x, i) => (i === idx ? { ...x, productName: e.target.value } : x)))} placeholder="设备名称 *" className="oa-input sm:col-span-4" />
-                  <input value={it.productModel} onChange={(e) => setItems((p) => p.map((x, i) => (i === idx ? { ...x, productModel: e.target.value } : x)))} placeholder="型号规格" className="oa-input font-mono sm:col-span-3" />
-                  <input type="number" min={1} value={it.quantity} onChange={(e) => setItems((p) => p.map((x, i) => (i === idx ? { ...x, quantity: Number(e.target.value) } : x)))} onBlur={() => setItems((p) => p.map((x, i) => (i === idx ? { ...x, quantity: Math.max(1, Math.round(Number(x.quantity) || 1)) } : x)))} placeholder="数量" className="oa-input tabular-nums sm:col-span-2" />
-                  <input type="number" min={0} value={it.unitDeposit} onChange={(e) => setItems((p) => p.map((x, i) => (i === idx ? { ...x, unitDeposit: Number(e.target.value) } : x)))} onBlur={() => setItems((p) => p.map((x, i) => (i === idx ? { ...x, unitDeposit: Math.max(0, Number(x.unitDeposit) || 0) } : x)))} placeholder="单台押金" className="oa-input tabular-nums sm:col-span-2" />
-                  <button type="button" aria-label="删除设备行" title="删除设备行" disabled={items.length <= 1} onClick={() => setItems((p) => p.filter((_, i) => i !== idx))} className="flex justify-center text-slate-400 hover:text-[#DC2626] disabled:opacity-30 sm:col-span-1">
+                <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-12">
+                <label className="min-w-0 space-y-1 sm:col-span-4">
+                  <span className="block text-[11px] text-slate-600">设备名称</span>
+                  <input aria-label={`第 ${idx + 1} 行设备名称`} value={it.productName} onChange={(e) => setItems((p) => p.map((x, i) => (i === idx ? { ...x, productName: e.target.value } : x)))} placeholder="设备名称 *" className="oa-input" />
+                </label>
+                <label className="min-w-0 space-y-1 sm:col-span-3">
+                  <span className="block text-[11px] text-slate-600">型号规格</span>
+                  <input aria-label={`第 ${idx + 1} 行型号规格`} value={it.productModel} onChange={(e) => setItems((p) => p.map((x, i) => (i === idx ? { ...x, productModel: e.target.value } : x)))} placeholder="型号规格" className="oa-input font-mono" />
+                </label>
+                <label className="min-w-0 space-y-1 sm:col-span-2">
+                  <span className="block text-[11px] text-slate-600">数量</span>
+                  <input aria-label={`第 ${idx + 1} 行数量`} type="number" min={1} value={it.quantity} onChange={(e) => setItems((p) => p.map((x, i) => (i === idx ? { ...x, quantity: Number(e.target.value) } : x)))} onBlur={() => setItems((p) => p.map((x, i) => (i === idx ? { ...x, quantity: Math.max(1, Math.round(Number(x.quantity) || 1)) } : x)))} placeholder="数量" className="oa-input tabular-nums" />
+                </label>
+                <label className="min-w-0 space-y-1 sm:col-span-2">
+                  <span className="block text-[11px] text-slate-600">单台押金（元）</span>
+                  <input aria-label={`第 ${idx + 1} 行单台押金（元）`} type="number" min={0} value={it.unitDeposit} onChange={(e) => setItems((p) => p.map((x, i) => (i === idx ? { ...x, unitDeposit: Number(e.target.value) } : x)))} onBlur={() => setItems((p) => p.map((x, i) => (i === idx ? { ...x, unitDeposit: Math.max(0, Number(x.unitDeposit) || 0) } : x)))} placeholder="单台押金" className="oa-input tabular-nums" />
+                </label>
+                  <button type="button" aria-label={`删除第 ${idx + 1} 行设备`} title="删除设备行" disabled={items.length <= 1} onClick={() => setItems((p) => p.filter((_, i) => i !== idx))} className="flex min-h-8 min-w-8 items-center justify-center justify-self-end rounded-md hover:bg-rose-50 text-slate-400 hover:text-[#DC2626] disabled:opacity-30 sm:col-span-1">
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
                 <div className="grid grid-cols-12 items-center gap-2">
-                  <input value={it.productLine} onChange={(e) => setItems((p) => p.map((x, i) => (i === idx ? { ...x, productLine: e.target.value } : x)))} placeholder="产品线（如 零信任 aTrust）" className="oa-input col-span-6" />
-                  <input value={it.snCode} onChange={(e) => setItems((p) => p.map((x, i) => (i === idx ? { ...x, snCode: e.target.value } : x)))} placeholder="设备 SN 码（选填，留空待分配）" className="oa-input col-span-6 font-mono" />
+                <label className="min-w-0 space-y-1 col-span-6">
+                  <span className="block text-[11px] text-slate-600">产品线</span>
+                  <input aria-label={`第 ${idx + 1} 行产品线`} value={it.productLine} onChange={(e) => setItems((p) => p.map((x, i) => (i === idx ? { ...x, productLine: e.target.value } : x)))} placeholder="产品线（如 零信任 aTrust）" className="oa-input" />
+                </label>
+                <label className="min-w-0 space-y-1 col-span-6">
+                  <span className="block text-[11px] text-slate-600">设备 SN 码</span>
+                  <input aria-label={`第 ${idx + 1} 行设备 SN 码`} value={it.snCode} onChange={(e) => setItems((p) => p.map((x, i) => (i === idx ? { ...x, snCode: e.target.value } : x)))} placeholder="设备 SN 码（选填，留空待分配）" className="oa-input font-mono" />
+                </label>
                 </div>
               </div>
             ))}
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2">
-          <select value={region} onChange={(e) => setRegion(e.target.value)} className="oa-input">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <select aria-label="所属区域" value={region} onChange={(e) => setRegion(e.target.value)} className="oa-input">
             {['华南大区', '华东大区', '华北大区', '西南大区'].map((r) => <option key={r} value={r}>{r}</option>)}
           </select>
-          <input value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="借测用途或特殊要求（选填）" className="oa-input col-span-2" />
+          <input aria-label="借测用途或特殊要求" value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="借测用途或特殊要求（选填）" className="oa-input sm:col-span-2" />
         </div>
       </div>
     </Modal>

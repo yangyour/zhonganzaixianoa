@@ -205,6 +205,13 @@ export const AdminConfigManagePage: React.FC = () => {
   const [groupFilter, setGroupFilter] = useState<string>('ALL');
   const [keyword, setKeyword] = useState('');
   const [mobilePage, setMobilePage] = useState(1);
+  const [page, setPage] = useState(1);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const mobileList = React.useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    setPage(1);
+    setMobilePage(1);
+  }, [keyword, groupFilter]);
   const MOBILE_PAGE_SIZE = 10;
 
   // 新建 / 编辑抽屉状态
@@ -239,6 +246,7 @@ export const AdminConfigManagePage: React.FC = () => {
       if (itemsRes.status === 'fulfilled') {
         const items = itemsRes.value;
         setConfigs(items);
+        setLoadFailed(false);
         const watermarkConfig = items.find((item) => item.configKey === 'security.watermark.enabled');
         if (watermarkConfig) {
           setWatermarkEnabled(watermarkConfig.configValue.trim().toLowerCase() === 'true');
@@ -250,6 +258,7 @@ export const AdminConfigManagePage: React.FC = () => {
         setBindingMap(bindingRes.value);
       }
     } catch (err) {
+      setLoadFailed(true);
       pushToast(err instanceof Error ? err.message : '加载参数配置失败', 'error');
     } finally {
       setLoading(false);
@@ -324,6 +333,7 @@ export const AdminConfigManagePage: React.FC = () => {
 
   const handleChangeValueType = (nextType: SysConfigValueType) => {
     if (editingConfig?.isBuiltin) return;
+    if (invalidField === 'value') setInvalidField(null);
     setFormValueType(nextType);
     if (nextType === 'boolean' && formValue !== 'true' && formValue !== 'false') {
       setFormValue('true');
@@ -354,7 +364,12 @@ export const AdminConfigManagePage: React.FC = () => {
     [loadConfigs, pushToast, refreshRuntimeConfig]
   );
 
+  useEffect(() => {
+    if (invalidField) document.getElementById(`config-${invalidField}`)?.focus();
+  }, [invalidField]);
+
   const handleSaveConfig = async () => {
+    if (saving) return;
     setInvalidField(null);
     if (!formName.trim()) {
       setInvalidField('name');
@@ -674,6 +689,7 @@ export const AdminConfigManagePage: React.FC = () => {
       {
         title: '操作',
         key: 'actions',
+        fixed: 'right',
         width: 122,
         align: 'right',
         render: (_, record) => (
@@ -737,7 +753,8 @@ export const AdminConfigManagePage: React.FC = () => {
               setMobilePage(1);
             }}
             placeholder="搜参数名称或键名"
-            widthClass="flex-1 min-w-0"
+            className="flex-1"
+            widthClass="w-full"
           />
           <button
             type="button"
@@ -783,8 +800,8 @@ export const AdminConfigManagePage: React.FC = () => {
       </FilterToolbar>
 
       {/* 平板与桌面端单行工具条 */}
-      <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2.5 md:flex xl:flex-nowrap">
-        <div className="no-scrollbar min-w-0 flex-1 overflow-x-auto">
+      <FilterToolbar className="hidden items-center justify-between gap-2.5 md:flex">
+        <div className="sidebar-scroll min-w-0 flex-1 overflow-x-auto py-1">
           <FilterPillGroup
             layoutId="admin-config-group"
             className="!flex-nowrap"
@@ -834,7 +851,15 @@ export const AdminConfigManagePage: React.FC = () => {
       </FilterToolbar>
 
       {/* 手机端参数卡片流 (<768px) */}
-      <div className="space-y-2.5 p-3 pb-5 md:hidden">
+      {loadFailed && (
+        <div role="alert" className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+          <span>{configs.length ? '刷新失败，当前显示上次加载的参数' : '参数加载失败'}</span>
+          <button type="button" className="oa-btn-ghost h-8 px-3" disabled={loading} onClick={() => void loadConfigs()}>
+            {loading ? '加载中…' : '重新加载'}
+          </button>
+        </div>
+      )}
+      <div ref={mobileList} aria-busy={loading} className="space-y-2.5 p-3 pb-5 md:hidden">
         {loading && mobilePagedConfigs.length === 0 ? (
           [1, 2, 3].map((idx) => (
             <div key={idx} className="space-y-2.5 rounded-xl border border-[#DCE4F0] bg-white p-3.5">
@@ -852,7 +877,7 @@ export const AdminConfigManagePage: React.FC = () => {
               image={Empty.PRESENTED_IMAGE_SIMPLE}
               description={
                 <div className="space-y-2">
-                  <div className="text-xs text-slate-500">暂无匹配参数</div>
+                  <div className="text-xs text-slate-500">{loadFailed ? "暂时无法显示参数" : hasFilter ? "暂无匹配参数" : "暂无参数"}</div>
                   {hasFilter && (
                     <button
                       type="button"
@@ -990,7 +1015,10 @@ export const AdminConfigManagePage: React.FC = () => {
               pageSize={MOBILE_PAGE_SIZE}
               total={filteredConfigs.length}
               unitLabel="项参数"
-              onChange={setMobilePage}
+              onChange={(next) => {
+                setMobilePage(next);
+                mobileList.current?.scrollIntoView({ block: 'start' });
+              }}
             />
           </>
         )}
@@ -1004,8 +1032,10 @@ export const AdminConfigManagePage: React.FC = () => {
           loading={loading}
           columns={columns}
           dataSource={filteredConfigs}
-          scroll={undefined}
+          scroll={{ x: isWideDesktop ? 1240 : 800 }}
           pagination={{
+            current: page,
+            onChange: setPage,
             defaultPageSize: 12,
             showSizeChanger: true,
             pageSizeOptions: ['12', '20', '50'],
@@ -1023,7 +1053,7 @@ export const AdminConfigManagePage: React.FC = () => {
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                   description={
                     <div className="space-y-2">
-                      <div className="text-xs text-slate-500">暂无匹配参数</div>
+                      <div className="text-xs text-slate-500">{loadFailed ? "暂时无法显示参数" : hasFilter ? "暂无匹配参数" : "暂无参数"}</div>
                       {hasFilter && (
                         <button
                           type="button"
@@ -1075,9 +1105,9 @@ export const AdminConfigManagePage: React.FC = () => {
                 取消
               </button>
               <button
-                type="button"
+                type="submit"
                 disabled={saving}
-                onClick={() => void handleSaveConfig()}
+                form="admin-config-form"
                 className="oa-btn-brand min-h-[36px] text-xs md:min-h-0"
               >
                 {saving ? '保存中...' : editingConfig ? '保存修改' : '创建参数'}
@@ -1086,22 +1116,27 @@ export const AdminConfigManagePage: React.FC = () => {
           </div>
         }
       >
-        <div className="space-y-4 text-xs">
+        <form
+          id="admin-config-form"
+          aria-busy={saving}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleSaveConfig();
+          }}
+          className="space-y-4 text-xs"
+        >
           <DrawerSection title="参数定义" icon={<SlidersHorizontal className="h-3.5 w-3.5" />}>
             <div className="space-y-3.5">
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">参数名称 *</label>
+                <label htmlFor="config-name" className="mb-1.5 block font-medium text-slate-600">参数名称 *</label>
                 <input
+                  id="config-name" aria-invalid={invalidField === 'name'}
+                  aria-required="true"
+                  autoFocus
                   value={formName}
                   onChange={(e) => {
                     setFormName(e.target.value);
                     if (invalidField === 'name') setInvalidField(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && formValueType !== 'json') {
-                      e.preventDefault();
-                      void handleSaveConfig();
-                    }
                   }}
                   placeholder="如：销售报价毛利红线阈值"
                   className={`oa-input ${invalidField === 'name' ? 'oa-input-error' : ''}`}
@@ -1110,7 +1145,7 @@ export const AdminConfigManagePage: React.FC = () => {
 
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
-                  <label className="font-medium text-slate-600">参数键名 *</label>
+                  <label htmlFor="config-key" className="font-medium text-slate-600">参数键名 *</label>
                   {editingConfig?.isBuiltin && (
                     <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
                       <Lock className="h-3 w-3" />
@@ -1119,6 +1154,8 @@ export const AdminConfigManagePage: React.FC = () => {
                   )}
                 </div>
                 <input
+                  id="config-key" aria-invalid={invalidField === 'key'}
+                  aria-required="true"
                   value={formKey}
                   disabled={Boolean(editingConfig?.isBuiltin)}
                   onChange={(e) => {
@@ -1141,8 +1178,10 @@ export const AdminConfigManagePage: React.FC = () => {
               )}
 
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">参数分组 *</label>
+                <label htmlFor="config-group" className="mb-1.5 block font-medium text-slate-600">参数分组 *</label>
                 <input
+                  id="config-group" aria-invalid={invalidField === 'group'}
+                  aria-required="true"
                   value={formGroup}
                   onChange={(e) => {
                     setFormGroup(e.target.value);
@@ -1156,7 +1195,11 @@ export const AdminConfigManagePage: React.FC = () => {
                     <button
                       key={g}
                       type="button"
-                      onClick={() => setFormGroup(g)}
+                      aria-pressed={formGroup === g}
+                      onClick={() => {
+                        setFormGroup(g);
+                        if (invalidField === 'group') setInvalidField(null);
+                      }}
                       className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
                         formGroup === g
                           ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
@@ -1230,10 +1273,11 @@ export const AdminConfigManagePage: React.FC = () => {
 
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
-                  <label className="font-medium text-slate-600">参数值 *</label>
+                  <label htmlFor="config-value" className="font-medium text-slate-600">参数值 *</label>
                   {formValueType === 'json' && jsonCheck && (
                     <div className="flex items-center gap-2">
                       <span
+                        role="status"
                         className={`text-[11px] font-medium ${
                           jsonCheck.valid ? 'text-[#0F8A5F]' : 'text-[#DC2626]'
                         }`}
@@ -1271,12 +1315,14 @@ export const AdminConfigManagePage: React.FC = () => {
                           {formValue === 'true' ? '已开启' : '已关闭'}
                         </span>
                         <Switch
+                          id="config-value"
                           checked={formValue === 'true'}
                           onChange={(checked) => setFormValue(checked ? 'true' : 'false')}
                         />
                       </div>
                     ) : formValueType === 'number' ? (
                       <InputNumber
+                        id="config-value" aria-required="true"
                         className="w-full font-mono tabular-nums"
                         status={invalidField === 'value' ? 'error' : undefined}
                         value={formValue === '' ? null : Number(formValue)}
@@ -1288,7 +1334,9 @@ export const AdminConfigManagePage: React.FC = () => {
                       />
                     ) : formValueType === 'json' ? (
                       <textarea
-                        rows={5}
+                        spellCheck={false}
+                        rows={6}
+                        id="config-value" aria-required="true" aria-invalid={invalidField === 'value'}
                         value={formValue}
                         onChange={(e) => {
                           setFormValue(e.target.value);
@@ -1303,16 +1351,11 @@ export const AdminConfigManagePage: React.FC = () => {
                       />
                     ) : (
                       <input
+                        id="config-value" aria-required="true" aria-invalid={invalidField === 'value'}
                         value={formValue}
                         onChange={(e) => {
                           setFormValue(e.target.value);
                           if (invalidField === 'value') setInvalidField(null);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            void handleSaveConfig();
-                          }
                         }}
                         placeholder="请输入参数值"
                         className={`oa-input font-mono ${invalidField === 'value' ? 'oa-input-error' : ''}`}
@@ -1323,9 +1366,10 @@ export const AdminConfigManagePage: React.FC = () => {
               </div>
 
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">备注</label>
+                <label htmlFor="config-remark" className="mb-1.5 block font-medium text-slate-600">备注</label>
                 <textarea
                   rows={3}
+                  id="config-remark"
                   value={formRemark}
                   onChange={(e) => setFormRemark(e.target.value)}
                   placeholder="用途或生效说明"
@@ -1334,7 +1378,7 @@ export const AdminConfigManagePage: React.FC = () => {
               </div>
             </div>
           </DrawerSection>
-        </div>
+        </form>
       </Drawer>
     </PageShell>
   );

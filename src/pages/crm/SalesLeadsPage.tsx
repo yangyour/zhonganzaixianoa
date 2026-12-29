@@ -89,21 +89,48 @@ const BluePlatinumSelect: React.FC<{
         setOpen(false);
       }
     };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
     document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('keydown', handleKey);
     return () => {
       document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleKey);
     };
+  }, [open]);
+
+  useEffect(() => {
+    if (open) {
+      const root = wrapRef.current;
+      (root?.querySelector<HTMLElement>('[aria-selected="true"]') ?? root?.querySelector<HTMLElement>('[role="option"]'))?.focus();
+    }
   }, [open]);
 
   const selected = options.find((opt) => opt.value === value);
 
   return (
-    <div ref={wrapRef} className={`relative ${className}`}>
+    <div
+      ref={wrapRef}
+      className={`relative min-w-0 ${className}`}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(e) => {
+        const trigger = e.currentTarget.querySelector('button');
+        if (open && e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen(false);
+          trigger?.focus();
+          return;
+        }
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+        e.preventDefault();
+        if (!open) return setOpen(true);
+        const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+        if (!items.length) return;
+        const index = items.findIndex((el) => el === e.target);
+        const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
+          : (index + items.length + (e.key === 'ArrowDown' ? 1 : -1)) % items.length;
+        items[next].focus();
+      }}
+    >
       <button
         type="button"
         aria-label={ariaLabel}
@@ -132,6 +159,7 @@ const BluePlatinumSelect: React.FC<{
         {open && (
           <motion.div
             role="listbox"
+            aria-label={ariaLabel}
             initial={{ opacity: 0, y: -4, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98 }}
@@ -146,9 +174,11 @@ const BluePlatinumSelect: React.FC<{
                   type="button"
                   role="option"
                   aria-selected={active}
+                  tabIndex={-1}
                   onClick={() => {
                     onChange(opt.value);
                     setOpen(false);
+                    wrapRef.current?.querySelector('button')?.focus();
                   }}
                   className={`flex w-full items-center justify-between gap-2 whitespace-nowrap px-3 py-1.5 text-left text-xs transition ${
                     active
@@ -255,6 +285,7 @@ export const SalesLeadsPage: React.FC = () => {
   // Remote 模式拉取真实 DB 线索（mock 模式直接响应 OAStoreContext 实时状态）
   const [remoteLeads, setRemoteLeads] = useState<NormalizedLeadItem[] | null>(null);
   const [loadingLeads, setLoadingLeads] = useState(API_MODE === 'remote');
+  const [leadLoadFailed, setLeadLoadFailed] = useState(false);
   const [mockReturnedIds, setMockReturnedIds] = useState<Record<string, boolean>>({});
   const leads: NormalizedLeadItem[] = useMemo(() => {
     if (API_MODE === 'remote') return remoteLeads ?? [];
@@ -293,23 +324,26 @@ export const SalesLeadsPage: React.FC = () => {
     { id: string; type: string; companyName: string; ownerName: string; matchBy: string }[]
   >([]);
   const [checkingCollision, setCheckingCollision] = useState(false);
+  const [collisionFailed, setCollisionFailed] = useState(false);
 
   useEffect(() => {
     const q = newCustomer.trim();
+    setRemoteCollisionMatches([]);
+    setCollisionFailed(false);
     if (!createOpen || API_MODE !== 'remote' || q.length < 2) {
       setRemoteCollisionMatches([]);
       setCheckingCollision(false);
       return;
     }
+    setCheckingCollision(true);
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      setCheckingCollision(true);
       void checkLeadCollision(q, '', controller.signal)
         .then((matches) => {
           if (!controller.signal.aborted) setRemoteCollisionMatches(Array.isArray(matches) ? matches : []);
         })
         .catch(() => {
-          if (!controller.signal.aborted) setRemoteCollisionMatches([]);
+          if (!controller.signal.aborted) setCollisionFailed(true);
         })
         .finally(() => {
           if (!controller.signal.aborted) setCheckingCollision(false);
@@ -340,17 +374,21 @@ export const SalesLeadsPage: React.FC = () => {
     async (signal?: AbortSignal) => {
       if (API_MODE !== 'remote') return;
       setLoadingLeads(true);
+      setLeadLoadFailed(false);
       try {
         const res = await listLeadsApi(
           { tab: 'all', currentUser, currentUserId },
           fallbackLeadsRef.current,
           signal
         );
+        if (signal?.aborted) return;
         if (res.source === 'remote') {
           setRemoteLeads(res.data);
+        } else {
+          setLeadLoadFailed(true);
         }
       } catch {
-        // AbortError 或网络异常时保持当前列表状态
+        if (!signal?.aborted) setLeadLoadFailed(true);
       } finally {
         if (!signal?.aborted) setLoadingLeads(false);
       }
@@ -412,6 +450,11 @@ export const SalesLeadsPage: React.FC = () => {
   const convRate = useMemo(() => Math.round(safeRate(convertedCount, leads.length, 0)), [convertedCount, leads.length]);
 
   // 新增线索实时撞单检索（检索线索池 + 在跟项目 + 已有客户）
+  const commentLog = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (commentLog.current) commentLog.current.scrollTop = commentLog.current.scrollHeight;
+  }, [commentTargetId, commentTarget?.comments.length]);
+
   const createCollisionMatches = useMemo(() => {
     const q = newCustomer.trim().toLowerCase();
     if (q.length < 2) return null;
@@ -764,7 +807,13 @@ export const SalesLeadsPage: React.FC = () => {
     (sourceFilter ? 1 : 0) + (tab === 'mine' && mineStatusFilter !== '全部' ? 1 : 0);
 
   return (
-    <PageShell>
+    <PageShell className="[&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]">
+      {leadLoadFailed && (
+        <div role="alert" className="flex items-center justify-center gap-3 bg-amber-50 p-2 text-xs text-amber-900">
+          线索更新失败
+          <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => void refreshRemoteLeads()}>重新加载</button>
+        </div>
+      )}
       <MetricBand
         cols={3}
         className="[&>div>div]:!grid-cols-2 sm:[&>div>div]:!grid-cols-3 [&>div>div>*]:min-w-0"
@@ -817,6 +866,7 @@ export const SalesLeadsPage: React.FC = () => {
             />
             <button
               type="button"
+              aria-expanded={mobileFilterOpen}
               onClick={() => setMobileFilterOpen((v) => !v)}
               className={`oa-btn-filter h-9 shrink-0 px-2.5 text-xs ${
                 mobileFilterOpen || mobileActiveFilterCount > 0 ? 'is-on' : ''
@@ -993,7 +1043,7 @@ export const SalesLeadsPage: React.FC = () => {
           ) : (
             <div className="rounded-xl border border-[#DCE4F0] bg-white px-4 py-10 text-center">
               <div className="text-sm font-semibold text-slate-700">
-                {tab === 'pool' ? '公海暂无待认领线索' : '暂无匹配线索'}
+                {keyword || sourceFilter || mineStatusFilter !== '全部' ? '暂无匹配线索' : tab === 'pool' ? '公海暂无待认领线索' : '暂无跟进线索'}
               </div>
               {(keyword || sourceFilter || mineStatusFilter !== '全部') && (
                 <button
@@ -1234,7 +1284,7 @@ export const SalesLeadsPage: React.FC = () => {
                 ) : (
                   <TableEmptyState
                     colSpan={7}
-                    title={tab === 'pool' ? '公海暂无待认领线索' : '暂无匹配线索'}
+                    title={keyword || sourceFilter || mineStatusFilter !== '全部' ? '暂无匹配线索' : tab === 'pool' ? '公海暂无待认领线索' : '暂无跟进线索'}
                     onReset={
                       keyword || sourceFilter || mineStatusFilter !== '全部'
                         ? () => {
@@ -1435,6 +1485,7 @@ export const SalesLeadsPage: React.FC = () => {
               <input
                 value={newCustomer}
                 onChange={(e) => setNewCustomer(e.target.value)}
+                aria-label="客户名称"
                 placeholder="输入客户全称"
                 className="oa-input"
               />
@@ -1444,6 +1495,7 @@ export const SalesLeadsPage: React.FC = () => {
               <input
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
+                aria-label="线索主题"
                 placeholder="如：核心网安全升级"
                 className="oa-input"
               />
@@ -1510,10 +1562,14 @@ export const SalesLeadsPage: React.FC = () => {
                       </div>
                     ))}
                   </div>
+                ) : collisionFailed ? (
+                  <div role="alert" className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    查重失败，请核对客户名称后重试
+                  </div>
                 ) : (
                   <div className="flex items-center gap-1.5 rounded-lg bg-emerald-50/70 px-3 py-1.5 text-[11px] font-medium text-[#0F8A5F]">
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                    <span>撞单检索通过：未发现重名线索或在跟项目</span>
+                    <span>未发现重名线索或在跟项目</span>
                   </div>
                 )}
               </motion.div>
@@ -1548,6 +1604,7 @@ export const SalesLeadsPage: React.FC = () => {
                 step="0.000001"
                 value={newEstimatedWan}
                 onChange={(e) => setNewEstimatedWan(e.target.value)}
+                aria-label="预估金额（万）"
                 placeholder="如：50"
                 className="oa-input tabular-nums"
               />
@@ -1559,6 +1616,7 @@ export const SalesLeadsPage: React.FC = () => {
               rows={3}
               value={newNote}
               onChange={(e) => setNewNote(e.target.value)}
+              aria-label="初步需求说明"
               placeholder="记录产品意向、预算量级或关键联系人"
               className="oa-input"
             />
@@ -1592,7 +1650,7 @@ export const SalesLeadsPage: React.FC = () => {
         }
       >
         <div className="space-y-3 text-xs">
-          <div className="max-h-60 divide-y divide-[#EDF2F7] overflow-y-auto pr-1">
+          <div role="log" aria-label="跟进记录" ref={commentLog} className="max-h-60 divide-y divide-[#EDF2F7] overflow-y-auto pr-1">
             {commentTarget?.comments.length ? (
               commentTarget.comments.map((raw, idx) => {
                 const parsed = parseCommentEntry(raw);
@@ -1604,7 +1662,7 @@ export const SalesLeadsPage: React.FC = () => {
                         <span className="tabular-nums text-slate-400">{parsed.date}</span>
                       </div>
                     )}
-                    <div className="leading-relaxed text-slate-700">{parsed.body}</div>
+                    <div className="whitespace-pre-wrap break-words leading-relaxed text-slate-700">{parsed.body}</div>
                   </div>
                 );
               })
@@ -1613,11 +1671,12 @@ export const SalesLeadsPage: React.FC = () => {
             )}
           </div>
           <textarea
+            aria-label="跟进内容"
             rows={3}
             value={commentInput}
             onChange={(e) => setCommentInput(e.target.value)}
             onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+              if (!e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                 e.preventDefault();
                 void handleSubmitComment();
               }
@@ -1631,7 +1690,7 @@ export const SalesLeadsPage: React.FC = () => {
       {/* 一键转正式立项弹窗（带入客户与预估产品设备信息） */}
       <Modal
         open={Boolean(convertTarget)}
-        onClose={() => setConvertTarget(null)}
+        onClose={() => { if (!converting) setConvertTarget(null); }}
         title="转为正式销售项目"
         maxWidthClass="max-w-3xl"
         footerLeft={
@@ -1649,6 +1708,7 @@ export const SalesLeadsPage: React.FC = () => {
           <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
             <button
               type="button"
+              disabled={converting}
               onClick={() => setConvertTarget(null)}
               className="oa-btn-ghost min-h-[36px] justify-center text-xs sm:min-h-[32px]"
             >
@@ -1708,7 +1768,7 @@ export const SalesLeadsPage: React.FC = () => {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="sm:col-span-2">
               <label className="mb-1 block font-medium text-slate-600">项目名称 *</label>
-              <input value={projName} onChange={(e) => setProjName(e.target.value)} className="oa-input" />
+              <input aria-label="项目名称" value={projName} onChange={(e) => setProjName(e.target.value)} className="oa-input" />
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">主品牌</label>
@@ -1727,6 +1787,7 @@ export const SalesLeadsPage: React.FC = () => {
             <div>
               <label className="mb-1 block font-medium text-slate-600">预计签约日</label>
               <input
+                aria-label="预计签约日"
                 type="date"
                 value={projSignDate}
                 onChange={(e) => setProjSignDate(e.target.value)}
@@ -1750,6 +1811,7 @@ export const SalesLeadsPage: React.FC = () => {
               <div>
                 <label className="mb-1 block font-medium text-slate-600">预签金额（元）</label>
                 <input
+                  aria-label="预签金额（元）"
                   type="number"
                   min={0}
                   step="0.01"
@@ -1818,6 +1880,7 @@ export const SalesLeadsPage: React.FC = () => {
                                   prev.map((x) => (x.id === it.id ? { ...x, model: e.target.value } : x))
                                 )
                               }
+                              aria-label="规格型号"
                               placeholder="规格型号"
                               className="oa-input h-8 px-2 py-0 font-mono text-xs"
                             />
@@ -1831,6 +1894,7 @@ export const SalesLeadsPage: React.FC = () => {
                                   prev.map((x) => (x.id === it.id ? { ...x, productName: e.target.value } : x))
                                 )
                               }
+                              aria-label="产品名称"
                               placeholder="设备名称"
                               className="oa-input h-8 px-2 py-0 text-xs"
                             />
@@ -1911,6 +1975,7 @@ export const SalesLeadsPage: React.FC = () => {
                                   prev.map((x) => (x.id === it.id ? { ...x, productName: e.target.value } : x))
                                 )
                               }
+                              aria-label="产品名称"
                               placeholder="设备名称"
                               className="oa-cell-input h-7 font-medium text-slate-900"
                             />
@@ -1923,6 +1988,7 @@ export const SalesLeadsPage: React.FC = () => {
                                   prev.map((x) => (x.id === it.id ? { ...x, model: e.target.value } : x))
                                 )
                               }
+                              aria-label="规格型号"
                               placeholder="规格型号"
                               className="oa-cell-input h-7 font-mono text-[11px] text-slate-600"
                             />
@@ -1995,7 +2061,6 @@ export const SalesLeadsPage: React.FC = () => {
           if (!returningLead) setReturnTarget(null);
         }}
         title="退回公海线索池"
-        subtitle={returnTarget ? `${returnTarget.code} · ${returnTarget.customer}` : ''}
         maxWidthClass="max-w-sm"
         footer={
           <>
@@ -2020,10 +2085,10 @@ export const SalesLeadsPage: React.FC = () => {
       >
         <div className="space-y-2 text-xs text-slate-600">
           <p>
-            确认将线索 <strong className="text-slate-900">{returnTarget?.customer}</strong> 释放回公海池？
+            确认将 <strong className="break-words text-slate-900">{returnTarget?.customer}</strong> 退回公海？
           </p>
           <p className="text-[11.5px] text-slate-500">
-            退回后该线索将重新变为「待认领」，其他销售同事可认领跟进。
+            退回后，其他销售可认领这条线索。
           </p>
         </div>
       </Modal>

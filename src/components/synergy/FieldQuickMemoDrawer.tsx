@@ -34,7 +34,7 @@ interface SpeechRecognitionLike {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
-  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onresult: ((e: { resultIndex?: number; results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
   onerror: (() => void) | null;
   onend: (() => void) | null;
   start: () => void;
@@ -63,6 +63,9 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
     typeof navigator === 'undefined' ? true : navigator.onLine
   );
   const recRef = useRef<SpeechRecognitionLike | null>(null);
+  const extractId = useRef(0);
+  const [extractedText, setExtractedText] = useState('');
+  const draftOutdated = Boolean(draft && rawText.trim() !== extractedText);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -76,15 +79,24 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
   }, []);
 
   useEffect(() => {
-    if (open) return;
-    recRef.current?.stop();
+    if (open) {
+      return () => {
+        extractId.current += 1;
+        const recorder = recRef.current;
+        recRef.current = null;
+        recorder?.stop();
+      };
+    }
+    setExtracting(false);
+    setExtractedText('');
+
     setListening(false);
     setRawText('');
     setDraft(null);
     setResultError(false);
   }, [open]);
 
-  const currentStep = draft ? 3 : extracting ? 2 : 1;
+  const currentStep = extracting ? 2 : draft && !draftOutdated ? 3 : 1;
 
   const toggleVoiceInput = () => {
     if (listening) {
@@ -104,15 +116,24 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
       rec.continuous = true;
       rec.interimResults = false;
       rec.onresult = (event) => {
+        if (recRef.current !== rec) return;
         const chunks: string[] = [];
-        for (let i = 0; i < event.results.length; i += 1) {
+        for (let i = event.resultIndex ?? 0; i < event.results.length; i += 1) {
           const t = event.results[i]?.[0]?.transcript;
           if (t) chunks.push(t);
         }
         if (chunks.length) setRawText((prev) => `${prev ? `${prev} ` : ''}${chunks.join('')}`.trim());
       };
-      rec.onerror = () => { setListening(false); pushToast('语音听写中断，请重试或手动输入', 'warning'); };
-      rec.onend = () => setListening(false);
+      rec.onerror = () => {
+        if (recRef.current !== rec) return;
+        setListening(false);
+        pushToast('语音听写中断，请重试或手动输入', 'warning');
+      };
+      rec.onend = () => {
+        if (recRef.current !== rec) return;
+        recRef.current = null;
+        setListening(false);
+      };
       recRef.current = rec;
       rec.start();
       setListening(true);
@@ -123,25 +144,30 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
   };
 
   const handleExtract = async () => {
+    if (extracting || committing || listening) return;
     if (!rawText.trim()) {
       pushToast('请先口述或输入外勤拜访内容', 'warning');
       return;
     }
+    const request = ++extractId.current;
     setExtracting(true);
     try {
       const res = await extractFieldMemo(rawText, { customers: visibleCustomers, projects: visibleProjects });
+      if (request !== extractId.current) return;
       const next = res.data;
       if (defaultDate) next.dailyReportDraft.date = defaultDate;
       setDraft(next);
+      setExtractedText(rawText.trim());
+      setResultError(false);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '整理纪要失败', 'error');
+      if (request === extractId.current) pushToast(err instanceof Error ? err.message : '整理纪要失败', 'error');
     } finally {
-      setExtracting(false);
+      if (request === extractId.current) setExtracting(false);
     }
   };
 
   const handleCommit = async () => {
-    if (!draft || committing) return;
+    if (!draft || committing || extracting || draftOutdated || listening) return;
     if (!draft.dailyReportDraft.result.trim()) {
       setResultError(true);
       pushToast('请补全工作结果', 'warning');
@@ -211,17 +237,17 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
       widthClass="max-w-2xl"
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <span className="text-[11.5px] text-slate-500">
-            {draft ? '请核对工作结果' : '按 Ctrl+Enter 提取纪要'}
+          <span role="status" className="text-xs text-slate-600">
+            {listening ? '请先停止听写' : draftOutdated ? '内容已修改，请重新提取' : draft ? '请核对工作结果' : <span className="hidden sm:inline">Ctrl + Enter 提取纪要</span>}
           </span>
           <div className="ml-auto flex items-center gap-2">
-            <button type="button" disabled={committing} onClick={onClose} className="oa-btn-ghost h-8 text-xs">取消</button>
-            {draft ? (
+            <button type="button" disabled={committing} onClick={onClose} className="oa-btn-ghost h-10 text-xs sm:h-8">取消</button>
+            {draft && !draftOutdated ? (
               <button
                 type="button"
-                disabled={committing}
+                disabled={committing || extracting || listening}
                 onClick={() => void handleCommit()}
-                className="oa-btn-brand h-8 text-xs active:scale-[0.98]"
+                className="oa-btn-brand h-10 text-xs sm:h-8 active:scale-[0.98]"
               >
                 {committing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
                 <span>{committing ? '提交中...' : '一次提交'}</span>
@@ -229,12 +255,12 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
             ) : (
               <button
                 type="button"
-                disabled={extracting || !rawText.trim()}
+                disabled={extracting || listening || !rawText.trim()}
                 onClick={() => void handleExtract()}
-                className="oa-btn-brand h-8 text-xs active:scale-[0.98] disabled:opacity-45"
+                className="oa-btn-brand h-10 text-xs sm:h-8 active:scale-[0.98] disabled:opacity-45"
               >
                 {extracting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                <span>{extracting ? '整理中...' : '提取纪要'}</span>
+                <span>{extracting ? '整理中...' : draftOutdated ? '重新提取' : '提取纪要'}</span>
               </button>
             )}
           </div>
@@ -253,7 +279,7 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
             >
               <div className="flex items-center gap-2 rounded-xl border border-[#FBC882] bg-gradient-to-r from-[#FFFDF5] to-[#FEF3C7]/60 px-3.5 py-2 text-xs font-medium text-[#9A3412]">
                 <CloudOff className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
-                <span>当前网络离线，点击一次提交将安全暂存本机，恢复联网后自动同步。</span>
+                <span>当前离线，提交后暂存本机，联网后再同步。</span>
               </div>
             </motion.div>
           )}
@@ -263,7 +289,7 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
         <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-xs">
           {[
             { step: 1, label: '输入拜访经过' },
-            { step: 2, label: '提取三端要素' },
+            { step: 2, label: '整理纪要' },
             { step: 3, label: '核对并提交' },
           ].map((item, idx) => {
             const done = currentStep > item.step;
@@ -315,8 +341,10 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                aria-pressed={listening}
+                disabled={committing || extracting}
                 onClick={toggleVoiceInput}
-                className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] font-medium transition active:scale-[0.98] ${
+                className={`inline-flex h-9 items-center gap-1.5 rounded-lg sm:h-7 px-2.5 text-[11.5px] font-medium transition active:scale-[0.98] ${
                   listening
                     ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-300'
                     : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#DCE7FF]'
@@ -335,10 +363,10 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
                   </>
                 )}
               </button>
-              {draft && (
+              {draft && !draftOutdated && (
                 <button
                   type="button"
-                  disabled={extracting}
+                  disabled={extracting || committing || listening}
                   onClick={() => void handleExtract()}
                   className="oa-btn-subtle h-7 px-2.5 text-[11px] active:scale-[0.98]"
                 >
@@ -351,11 +379,13 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
         >
           <div className="space-y-2.5 text-xs">
             <Input.TextArea
+              aria-label="拜访经过"
+              readOnly={extracting || committing}
               rows={3}
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
               onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && rawText.trim() && !extracting) {
+                if (!e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey) && e.key === 'Enter' && rawText.trim() && !extracting) {
                   e.preventDefault();
                   void handleExtract();
                 }
@@ -368,6 +398,7 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
                   <button
                     key={idx}
                     type="button"
+                    disabled={committing || extracting || listening}
                     onClick={() => setRawText(sample)}
                     className="max-w-full truncate rounded-full bg-[#F3F6FA] px-2.5 py-1 text-[11px] text-slate-600 ring-1 ring-inset ring-[#E2E8F0] transition hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
                   >
@@ -380,6 +411,7 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
                 {rawText && (
                   <button
                     type="button"
+                    disabled={committing || extracting || listening}
                     onClick={() => {
                       setRawText('');
                       setDraft(null);
@@ -468,6 +500,8 @@ export const FieldQuickMemoDrawer: React.FC<FieldQuickMemoDrawerProps> = ({
                       {resultError && <span className="text-[11px] font-medium text-[#DC2626]">请填写工作结果</span>}
                     </div>
                     <Input.TextArea
+                      aria-label="工作结果"
+                      aria-required="true"
                       rows={2}
                       status={resultError ? 'error' : undefined}
                       value={draft.dailyReportDraft.result}

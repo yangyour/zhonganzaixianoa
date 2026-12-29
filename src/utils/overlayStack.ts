@@ -1,60 +1,88 @@
-/**
- * 全局弹层栈管理器：
- * 1. 当 Modal 嵌套在 Drawer 之上时，按 ESC 仅关闭栈顶弹层，防止底层在编表单误关闭。
- * 2. 弹层打开时锁定背景滚动，全部关闭后恢复原样式。
- */
-
 interface OverlayEntry {
   id: string;
+  host: HTMLElement;
+  panel: HTMLElement;
+  opener: HTMLElement | null;
   onClose: () => void;
 }
 
 const stack: OverlayEntry[] = [];
-let listenerAttached = false;
 let prevOverflow = '';
 
-function handleGlobalKeyDown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || stack.length === 0) return;
-  if (
-    typeof document !== 'undefined' &&
-    document.querySelector(
-      '.ant-select-dropdown:not(.ant-select-dropdown-hidden), .ant-picker-dropdown:not(.ant-picker-dropdown-hidden)'
-    )
-  ) {
+const tabStops = [
+  'a[href]', 'button', 'input:not([type="hidden"])', 'select', 'textarea',
+  '[contenteditable="true"]', '[tabindex]',
+].join(',');
+
+function handleGlobalKeyDown(event: KeyboardEvent) {
+  const top = stack[stack.length - 1];
+  if (!top || event.defaultPrevented || event.isComposing) return;
+  if (event.key === 'Escape') {
+    // 先交给选择器或日期面板收起自己的浮层。
+    if (document.querySelector(
+      '.ant-select-dropdown:not(.ant-select-dropdown-hidden), .ant-picker-dropdown:not(.ant-picker-dropdown-hidden), .ant-dropdown:not(.ant-dropdown-hidden), .ant-popover:not(.ant-popover-hidden)'
+    )) return;
+    event.stopPropagation();
+    if (!event.repeat) top.onClose();
     return;
   }
-  const top = stack[stack.length - 1];
-  e.stopPropagation();
-  top.onClose();
+  if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+
+  const stops = Array.from(top.host.querySelectorAll<HTMLElement>(tabStops)).filter(
+    (el) => el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert],[aria-hidden="true"]')
+      && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
+  );
+  const first = stops[0];
+  const last = stops[stops.length - 1];
+  const active = document.activeElement;
+  if (!first || !top.host.contains(active) || active === top.panel || active === (event.shiftKey ? first : last)) {
+    event.preventDefault();
+    ((event.shiftKey ? last : first) || top.panel).focus();
+  }
 }
 
-function syncBodyLock() {
-  if (typeof document === 'undefined') return;
-  if (stack.length > 0 && !listenerAttached) {
+// DOM 插入顺序和业务组件的嵌套顺序可能不同，交互层级由打开顺序决定。
+export function registerOverlay(id: string, host: HTMLElement, onClose: () => void) {
+  const panel = host.querySelector<HTMLElement>('[role="dialog"]');
+  if (!panel) return;
+  const previous = stack[stack.length - 1];
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const entry: OverlayEntry = { id, host, panel, opener, onClose };
+  if (previous) {
+    const level = Number.parseInt(getComputedStyle(previous.host).zIndex, 10) || 50;
+    host.style.zIndex = String(Math.max(level + 1, Number.parseInt(getComputedStyle(host).zIndex, 10) || 0));
+    previous.host.inert = true;
+  } else {
+    host.style.removeProperty('z-index');
     prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', handleGlobalKeyDown, true);
-    listenerAttached = true;
-  } else if (stack.length === 0 && listenerAttached) {
-    document.body.style.overflow = prevOverflow;
-    window.removeEventListener('keydown', handleGlobalKeyDown, true);
-    listenerAttached = false;
   }
-}
-
-export function registerOverlay(id: string, onClose: () => void): () => void {
-  const existingIdx = stack.findIndex((item) => item.id === id);
-  if (existingIdx >= 0) {
-    stack.splice(existingIdx, 1);
-  }
-  stack.push({ id, onClose });
-  syncBodyLock();
+  host.inert = false;
+  stack.push(entry);
+  if (!host.contains(opener)) panel.focus({ preventScroll: true });
 
   return () => {
-    const idx = stack.findIndex((item) => item.id === id);
-    if (idx >= 0) {
-      stack.splice(idx, 1);
+    const index = stack.indexOf(entry);
+    if (index < 0) return;
+    const child = stack[index + 1];
+    stack.splice(index, 1);
+    host.inert = true;
+    if (child) {
+      if (host.contains(child.opener)) child.opener = entry.opener;
+      return;
     }
-    syncBodyLock();
+    const parent = stack[stack.length - 1];
+    if (parent) parent.host.inert = false;
+    else {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleGlobalKeyDown, true);
+    }
+    const target = entry.opener;
+    if (target?.isConnected && (!parent || parent.host.contains(target))) {
+      target.focus({ preventScroll: true });
+    } else {
+      parent?.panel.focus({ preventScroll: true });
+    }
   };
 }

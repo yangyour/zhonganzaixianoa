@@ -62,11 +62,6 @@ export const StaffBusinessReportsPanel: React.FC<StaffBusinessReportsPanelProps>
   const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
-    setDeptId('全部');
-    setUserId('全部');
-  }, [reportType]);
-
-  useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setLoadError('');
@@ -79,7 +74,8 @@ export const StaffBusinessReportsPanel: React.FC<StaffBusinessReportsPanelProps>
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
-          setLoadError(err instanceof Error ? err.message : '加载人员业务报表失败');
+          setData(null);
+          setLoadError('人员业务报表加载失败');
         }
       })
       .finally(() => {
@@ -110,7 +106,7 @@ export const StaffBusinessReportsPanel: React.FC<StaffBusinessReportsPanelProps>
       {/* 9 张报表选择器 + 部门/个人筛选与 CSV 导出 */}
       <FilterToolbar className="px-3.5 py-2.5 sm:px-4 lg:px-6">
         <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto py-0.5" role="group" aria-label="人员业务报表">
             {STAFF_BUSINESS_REPORT_DEFS.map((def) => {
               const active = reportType === def.key;
               return (
@@ -118,8 +114,15 @@ export const StaffBusinessReportsPanel: React.FC<StaffBusinessReportsPanelProps>
                   key={def.key}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => setReportType(def.key)}
-                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                  onClick={() => {
+                    if (!active) {
+                      setDeptId('全部');
+                      setUserId('全部');
+                      setData(null);
+                      setReportType(def.key);
+                    }
+                  }}
+                  className={`shrink-0 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
                     active
                       ? 'border-[#2356D8] bg-[#EEF3FF] font-semibold text-[#1D46B8]'
                       : 'border-[#DCE4F0] bg-white text-slate-600 hover:border-[#93B4FD] hover:text-[#1D46B8]'
@@ -131,7 +134,7 @@ export const StaffBusinessReportsPanel: React.FC<StaffBusinessReportsPanelProps>
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <Select
               size="small"
               aria-label="部门筛选"
@@ -140,7 +143,7 @@ export const StaffBusinessReportsPanel: React.FC<StaffBusinessReportsPanelProps>
                 setDeptId(v);
                 setUserId('全部');
               }}
-              className="oa-antd-select-xs w-[132px]"
+              className="oa-antd-select-xs min-w-0 flex-1 sm:w-[132px] sm:flex-none"
               options={[
                 { value: '全部', label: '全部部门' },
                 ...(data?.departments || []).map((d) => ({ value: d, label: d })),
@@ -153,7 +156,7 @@ export const StaffBusinessReportsPanel: React.FC<StaffBusinessReportsPanelProps>
               optionFilterProp="label"
               value={userId}
               onChange={setUserId}
-              className="oa-antd-select-xs w-[132px]"
+              className="oa-antd-select-xs min-w-0 flex-1 sm:w-[132px] sm:flex-none"
               options={[
                 { value: '全部', label: '全部对象' },
                 ...(data?.staffs || []).map((s) => ({ value: s, label: s })),
@@ -164,7 +167,7 @@ export const StaffBusinessReportsPanel: React.FC<StaffBusinessReportsPanelProps>
               disabled={!canExport || loading || !data?.rows.length}
               title={!canExport ? '当前账号暂无导出权限' : !data?.rows.length ? '当前无可导出记录' : '导出当前报表 CSV'}
               onClick={handleExport}
-              className="oa-btn-brand h-8 px-3 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+              className="oa-btn-export h-8 shrink-0 px-2.5 text-xs"
             >
               <Download className="h-3.5 w-3.5" />
               <span>导出 CSV</span>
@@ -175,7 +178,7 @@ export const StaffBusinessReportsPanel: React.FC<StaffBusinessReportsPanelProps>
 
       {loadError && (
         <div className="px-3.5 sm:px-4 lg:px-6">
-          <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50/70 px-4 py-2.5 text-xs text-[#BE123C]">
+          <div role="alert" className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/70 px-4 py-2.5 text-xs text-rose-700">
             <span>{loadError}</span>
             <button type="button" onClick={() => setRetryTick((n) => n + 1)} className="oa-btn-subtle h-7 px-2.5 text-[11px]">
               <RefreshCw className="h-3 w-3" />重试
@@ -200,7 +203,7 @@ export const StaffBusinessReportsPanel: React.FC<StaffBusinessReportsPanelProps>
         </MetricBand>
       )}
 
-      <div className="px-3.5 sm:px-4 lg:px-6">
+      {!loadError && <div className="px-3.5 sm:px-4 lg:px-6" aria-busy={loading}>
         <DataTableCard className="!mx-0 !my-0">
           <div className="flex items-center justify-between border-b border-[#EDF2F7] px-4 py-2.5 text-xs">
             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
@@ -214,8 +217,8 @@ export const StaffBusinessReportsPanel: React.FC<StaffBusinessReportsPanelProps>
               {year} 年 · 共 {data?.rows.length ?? 0} 条
             </span>
           </div>
-          <div className="overflow-x-auto">
-            <table className="oa-table w-full min-w-[760px] text-xs">
+          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={data?.title || '人员业务报表'}>
+            <table className="oa-table w-full min-w-[760px] text-xs [&_tr>:nth-child(2)]:sticky [&_tr>:nth-child(2)]:left-0 [&_tr>:nth-child(2)]:bg-white">
               <thead>
                 <tr>
                   <th className="w-12 py-2.5 pl-4 pr-2">#</th>
@@ -237,7 +240,12 @@ export const StaffBusinessReportsPanel: React.FC<StaffBusinessReportsPanelProps>
                 ) : (data?.rows || []).length === 0 ? (
                   <tr>
                     <td colSpan={Math.max(2, (data?.columns.length || 5) + 1)} className="py-8">
-                      <EmptyState title="当前筛选条件下暂无业务分析记录" />
+                      <EmptyState
+                        title="暂无匹配的业务记录"
+                        action={(deptId !== '全部' || userId !== '全部') && (
+                          <button type="button" className="oa-btn-ghost h-8" onClick={() => { setDeptId('全部'); setUserId('全部'); }}>清空筛选</button>
+                        )}
+                      />
                     </td>
                   </tr>
                 ) : (
@@ -353,7 +361,7 @@ export const StaffBusinessReportsPanel: React.FC<StaffBusinessReportsPanelProps>
             </table>
           </div>
         </DataTableCard>
-      </div>
+      </div>}
     </div>
   );
 };

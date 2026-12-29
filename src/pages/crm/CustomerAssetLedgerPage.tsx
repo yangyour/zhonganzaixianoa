@@ -162,7 +162,10 @@ const AssetLedger: React.FC = () => {
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMoreOpen(false);
+      if (e.key === 'Escape') {
+        setMoreOpen(false);
+        moreRef.current?.querySelector('button')?.focus();
+      }
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
@@ -548,8 +551,13 @@ const AssetLedger: React.FC = () => {
     };
   }, [qrOpen, qrPreviewItems, qrUrlMap]);
 
-  const handleCopyRepairUrl = (assetId: string, url: string) => {
-    navigator.clipboard?.writeText(url).catch(() => {});
+  const handleCopyRepairUrl = async (assetId: string, url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      pushToast('复制失败，请检查剪贴板权限', 'warning');
+      return;
+    }
     setCopiedQrId(assetId);
     pushToast('已复制设备报修链接', 'info');
     window.setTimeout(() => {
@@ -558,7 +566,7 @@ const AssetLedger: React.FC = () => {
   };
 
   return (
-    <PageShell>
+    <PageShell className="[&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]">
       {/* 核心指标带（与全站一致：顶层直接进入指标带，手机紧凑 2 列，平板与桌面 4 列一行） */}
       <MetricBand
         cols={4}
@@ -618,10 +626,11 @@ const AssetLedger: React.FC = () => {
               <div className="relative flex items-center">
                 <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400" />
                 <input
+                  aria-label="按 SN、客户或合同号搜索"
                   value={keyword}
                   onChange={(e) => changeQuery(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && !snSearching) {
                       e.preventDefault();
                       void handleSnLookup();
                     }
@@ -632,7 +641,10 @@ const AssetLedger: React.FC = () => {
                 {keyword && (
                   <button
                     type="button"
-                    onClick={() => changeQuery('')}
+                    onClick={() => {
+                      changeQuery('');
+                      snBoxRef.current?.querySelector('input')?.focus();
+                    }}
                     className="absolute right-[58px] flex h-5 w-5 items-center justify-center text-slate-400 hover:text-slate-700"
                     aria-label="清空"
                   >
@@ -644,9 +656,10 @@ const AssetLedger: React.FC = () => {
                   onClick={() => void handleSnLookup()}
                   disabled={snSearching}
                   title="SN 反查定位"
+                  aria-busy={snSearching}
                   className="absolute right-1 inline-flex h-7 items-center gap-1 rounded-full bg-[#EEF3FF] px-2 text-[11px] font-medium text-[#1D46B8] transition hover:bg-[#DCE7FF] md:h-6"
                 >
-                  <Crosshair className="h-3 w-3" />
+                  {snSearching ? <Loader2 className="h-3 w-3 animate-spin" /> : <Crosshair className="h-3 w-3" />}
                   <span>反查</span>
                 </button>
               </div>
@@ -669,6 +682,7 @@ const AssetLedger: React.FC = () => {
                       </span>
                       <button
                         type="button"
+                        aria-label="关闭反查结果"
                         onClick={() => setSnPopoverOpen(false)}
                         className="text-slate-400 hover:text-slate-700"
                       >
@@ -733,6 +747,7 @@ const AssetLedger: React.FC = () => {
                 type="button"
                 onClick={() => setMobileFilterOpen((v) => !v)}
                 aria-label="筛选原厂品牌"
+                aria-expanded={mobileFilterOpen}
                 className={`relative inline-flex h-9 w-9 items-center justify-center rounded-lg border transition ${
                   mobileFilterOpen || brandFilter !== '全部'
                     ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]'
@@ -891,6 +906,7 @@ const AssetLedger: React.FC = () => {
             <div ref={moreRef} className="relative">
               <button
                 type="button"
+                aria-expanded={moreOpen}
                 onClick={() => setMoreOpen((v) => !v)}
                 className={`oa-btn-ghost h-8 px-2.5 text-xs ${
                   moreOpen ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]' : ''
@@ -1001,6 +1017,11 @@ const AssetLedger: React.FC = () => {
             ))}
           </div>
         </div>
+      ) : remote && !remoteAllResult && !remoteFilteredResult ? (
+        <div role="alert" className="mx-3 my-4 flex items-center justify-center gap-3 rounded-xl border border-[#E2E8F0] bg-white p-8 text-sm text-slate-600 sm:mx-4 lg:mx-6">
+          资产加载失败
+          <button type="button" onClick={() => setReloadSeq((n) => n + 1)} className="oa-btn-ghost h-8 text-xs">重新加载</button>
+        </div>
       ) : (
         <AssetWarrantyLedger
           groups={groupedAssets}
@@ -1040,7 +1061,7 @@ const AssetLedger: React.FC = () => {
               取消
             </button>
             <button type="button" disabled={saving} onClick={() => void saveAssets(handleCreate)} className="oa-btn-brand text-xs">
-              保存入库
+              {saving ? '保存中…' : '保存入库'}
             </button>
           </>
         }
@@ -1050,7 +1071,9 @@ const AssetLedger: React.FC = () => {
             <label className="mb-1 block font-medium text-slate-600">所属客户</label>
             <Select
               showSearch
-              value={cusName}
+              aria-label="所属客户"
+              placeholder="请选择客户"
+              value={cusName || undefined}
               onChange={setCusName}
               className="w-full"
               optionFilterProp="label"
@@ -1185,7 +1208,7 @@ const AssetLedger: React.FC = () => {
               onClick={() => void saveAssets(handleBatchImport)}
               className="oa-btn-brand text-xs"
             >
-              确认导入
+              {saving ? '导入中…' : '确认导入'}
             </button>
           </>
         }
@@ -1195,7 +1218,9 @@ const AssetLedger: React.FC = () => {
             <label className="mb-1 block font-medium text-slate-600">目标客户</label>
             <Select
               showSearch
-              value={cusName}
+              aria-label="目标客户"
+              placeholder="请选择客户"
+              value={cusName || undefined}
               onChange={setCusName}
               className="w-full"
               optionFilterProp="label"
@@ -1204,9 +1229,11 @@ const AssetLedger: React.FC = () => {
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-600">
-              格式：品牌,产品名称,规格型号,SN码,维保截止日
+              每行一台，依次填写品牌、产品名称、规格型号、SN 码、维保截止日
             </label>
             <textarea
+              aria-label="批量导入资产"
+              placeholder="深信服,下一代防火墙,AF-2000,SN001,2028-12-31"
               rows={4}
               value={importRaw}
               onChange={(e) => setImportRaw(e.target.value)}
@@ -1221,7 +1248,6 @@ const AssetLedger: React.FC = () => {
         open={qrOpen}
         onClose={() => setQrOpen(false)}
         title="资产扫码报修标签"
-        subtitle="贴于机房设备表面，手机扫码直达 400 一键报修"
         badge={
           <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#1D46B8]">
             {qrPreviewItems.length} 张
@@ -1236,7 +1262,7 @@ const AssetLedger: React.FC = () => {
             </button>
             <button
               type="button"
-              disabled={qrPreviewItems.length === 0}
+              disabled={qrGenerating || !qrPreviewItems.length || qrPreviewItems.some((asset) => !qrUrlMap[asset.id])}
               onClick={() => {
                 window.print();
                 pushToast('已调起标签打印预览', 'success');
@@ -1244,7 +1270,7 @@ const AssetLedger: React.FC = () => {
               className="oa-btn-brand text-xs active:scale-[0.98] disabled:opacity-45"
             >
               <Printer className="h-3.5 w-3.5" />
-              打印贴纸
+              {qrGenerating ? '生成中…' : '打印贴纸'}
             </button>
           </>
         }
@@ -1275,7 +1301,7 @@ const AssetLedger: React.FC = () => {
                     ) : qrGenerating ? (
                       <Loader2 className="h-5 w-5 animate-spin text-[#2356D8]" />
                     ) : (
-                      <QrCode className="h-8 w-8 text-slate-300" />
+                      <span className="text-xs text-[#B45309]" role="alert">生成失败</span>
                     )}
                   </div>
                   <div className="flex min-w-0 flex-1 flex-col justify-between gap-1.5">
@@ -1310,7 +1336,7 @@ const AssetLedger: React.FC = () => {
                       <div className="flex items-center gap-1.5 pt-0.5 print:hidden">
                         <button
                           type="button"
-                          onClick={() => handleCopyRepairUrl(a.id, repairUrl)}
+                          onClick={() => void handleCopyRepairUrl(a.id, repairUrl)}
                           className="inline-flex h-6 items-center gap-1 rounded-md border border-[#DCE4F0] bg-[#FAFBFD] px-2 text-[10.5px] font-medium text-slate-600 transition hover:border-[#93B4FD] hover:text-[#1D46B8]"
                         >
                           {copiedQrId === a.id ? (
@@ -1361,6 +1387,7 @@ const AssetLedger: React.FC = () => {
             </button>
             <button
               type="button"
+              disabled={!ownerCustomer || !nextOwner || !visibleAssets.some((a) => a.customerName === ownerCustomer)}
               onClick={() => {
                 const targetIds = visibleAssets
                   .filter((a) => a.customerName === ownerCustomer)
@@ -1380,7 +1407,9 @@ const AssetLedger: React.FC = () => {
             <label className="mb-1 block font-medium text-slate-600">选择客户</label>
             <Select
               showSearch
-              value={ownerCustomer}
+              aria-label="选择客户"
+              value={ownerCustomer || undefined}
+              placeholder="请选择客户"
               onChange={setOwnerCustomer}
               className="w-full"
               optionFilterProp="label"
@@ -1391,7 +1420,9 @@ const AssetLedger: React.FC = () => {
             <label className="mb-1 block font-medium text-slate-600">接收负责人</label>
             <Select
               showSearch
-              value={nextOwner}
+              aria-label="接收负责人"
+              value={nextOwner || undefined}
+              placeholder="请选择接收负责人"
               onChange={setNextOwner}
               className="w-full"
               optionFilterProp="label"

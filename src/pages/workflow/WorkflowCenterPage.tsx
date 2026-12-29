@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { getTodayStr } from '@/utils/date';
+import { copyText } from '@/utils/copyText';
 import { Select } from 'antd';
 import {
   AlertTriangle,
@@ -11,6 +12,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   FileCheck2,
   GitPullRequestArrow,
   Loader2,
@@ -204,6 +208,10 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
   // 切换 8 大视图时自动复位筛选与勾选状态，并同步准确页面标题
   useEffect(() => {
+    setShowAdvanced(false);
+    setSortState(null);
+    setDelStatusFilter('全部');
+    setDelKeyword('');
     setSubFilter('全部');
     setKeyword('');
     setFilterTemplate('');
@@ -260,7 +268,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
           setRemoteSnapshot({ mode, items: Array.from(new Map(items.map((item) => [item.id, item])).values()) });
           setSelectedIds([]);
         }
-        if (!silent) pushToast('数据已同步', 'info');
+        if (!silent) pushToast('已刷新', 'info');
       } catch {
         if (requestId !== latestRequest.current) return;
         setRemoteSnapshot(null);
@@ -445,6 +453,32 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     [filteredTasks, safePage, pageSize]
   );
   const cellPy = rowPadY(density);
+
+  const checkedOnPage = pagedTasks.filter((task) => selectedIds.includes(task.id)).length;
+  const pageSelection = {
+    checked: pagedTasks.length > 0 && checkedOnPage === pagedTasks.length,
+    disabled: batchBusy !== null || !pagedTasks.length,
+    ref: (element: HTMLInputElement | null) => {
+      if (element) element.indeterminate = checkedOnPage > 0 && checkedOnPage < pagedTasks.length;
+    },
+    onChange: () => {
+      const pageIds = pagedTasks.map((task) => task.id);
+      setSelectedIds((prev) => checkedOnPage === pageIds.length
+        ? prev.filter((id) => !pageIds.includes(id))
+        : Array.from(new Set([...prev, ...pageIds]))
+      );
+    },
+  };
+
+  const copyDocNo = async (event: React.MouseEvent, docNo: string) => {
+    event.stopPropagation();
+    try {
+      await copyText(docNo);
+      pushToast(`已复制 ${docNo}`, 'info');
+    } catch {
+      pushToast('复制失败，请手动复制单号', 'error');
+    }
+  };
 
   const templatesInData = useMemo(
     () => Array.from(new Set(effectiveTasks.map((t) => t.templateName))),
@@ -847,6 +881,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
               </div>
               <button
                 type="button"
+                aria-pressed={delStatusFilter === '生效中'}
                 onClick={() => setDelStatusFilter((prev) => (prev === '生效中' ? '全部' : '生效中'))}
                 className={`relative min-w-0 border-l border-t border-[#E8EEF5] px-3 py-2.5 text-left transition ${
                   delStatusFilter === '生效中' ? 'bg-emerald-50/70' : 'bg-white active:bg-[#F3F6FA]'
@@ -931,6 +966,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
               />
               <button
                 type="button"
+                disabled={refreshing}
+                aria-busy={refreshing}
                 onClick={() => void syncRemoteView(false)}
                 className="oa-btn-refresh h-9 w-9 shrink-0 p-0"
                 title="刷新"
@@ -939,6 +976,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
               </button>
               <button
                 type="button"
+                aria-label="新增委托"
                 onClick={openNewDelegationModal}
                 className="oa-btn-create h-9 shrink-0 text-xs"
               >
@@ -991,6 +1029,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
               />
               <button
                 type="button"
+                disabled={refreshing}
+                aria-busy={refreshing}
                 onClick={() => void syncRemoteView(false)}
                 className="oa-btn-refresh h-8 w-8 p-0"
                 title="刷新"
@@ -1071,8 +1111,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                     </div>
                     <div className="min-w-0 text-right">
                       <div className="text-[10px] text-slate-400">委托有效期</div>
-                      <div className="mt-0.5 truncate font-medium tabular-nums text-slate-700">
-                        {d.startDate} ~ {d.endDate}
+                      <div className="mt-0.5 flex flex-wrap gap-x-1 font-medium tabular-nums text-slate-700">
+                        <time>{d.startDate}</time><span>至</span><time>{d.endDate}</time>
                       </div>
                     </div>
                   </div>
@@ -1081,15 +1121,17 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                     {scopeTokens.slice(0, 4).map((token) => (
                       <span
                         key={token}
-                        className="inline-flex whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10.5px] font-medium text-slate-600"
+                        className="inline-flex max-w-full [overflow-wrap:anywhere] rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10.5px] font-medium text-slate-600"
                       >
                         {token}
                       </span>
                     ))}
                     {scopeTokens.length > 4 && (
-                      <span className="inline-flex whitespace-nowrap rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
-                        +{scopeTokens.length - 4}
-                      </span>
+                      <details className="w-full text-xs">
+                        <summary className="cursor-pointer py-1.5 font-medium text-[#2356D8]">另有 {scopeTokens.length - 4} 个流程</summary>
+                        <div className="pb-1 leading-5 text-slate-600 [overflow-wrap:anywhere]">{scopeTokens.slice(4).join('、')}</div>
+                      </details>
+
                     )}
                   </div>
 
@@ -1141,7 +1183,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
         {/* 平板与桌面端委托规则表（平板至 1279px 隐藏委托类型并叠放有效期，彻底杜绝列挤压与按钮折行） */}
         <DataTableCard className="hidden md:block">
           <div className="overflow-x-auto">
-            <table className="oa-table w-full text-[13px]">
+            <table className="oa-table w-full min-w-[720px] text-[13px]">
               <thead>
                 <tr>
                   <th className="whitespace-nowrap py-2.5 pl-4 pr-2.5 xl:pl-5">委托人</th>
@@ -1214,18 +1256,17 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                             {scopeTokens.slice(0, 3).map((token) => (
                               <span
                                 key={token}
-                                className="inline-flex whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-medium text-slate-600"
+                                className="inline-flex max-w-full [overflow-wrap:anywhere] rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-medium text-slate-600"
                               >
                                 {token}
                               </span>
                             ))}
                             {scopeTokens.length > 3 && (
-                              <span
-                                title={scopeTokens.slice(3).join('、')}
-                                className="inline-flex whitespace-nowrap rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[11px] font-semibold text-[#1D46B8]"
-                              >
-                                +{scopeTokens.length - 3}
-                              </span>
+                              <details className="w-full text-xs">
+                                <summary className="cursor-pointer py-1.5 font-medium text-[#2356D8]">另有 {scopeTokens.length - 3} 个流程</summary>
+                                <div className="pb-1 leading-5 text-slate-600 [overflow-wrap:anywhere]">{scopeTokens.slice(3).join('、')}</div>
+                              </details>
+
                             )}
                           </div>
                         </td>
@@ -1330,6 +1371,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                 <Select
                   className="w-full"
                   showSearch
+                  aria-label="受托人"
                   value={delDelegatee}
                   onChange={(val) => setDelDelegatee(val)}
                   placeholder="搜索姓名、部门或岗位"
@@ -1362,6 +1404,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                 <label className="mb-1.5 block font-medium text-slate-700">委托类型 *</label>
                 <Select
                   className="w-full"
+                  aria-label="委托类型"
                   value={delType}
                   onChange={(val) => setDelType(val)}
                   options={[
@@ -1375,10 +1418,11 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
             <div>
               <label className="mb-1.5 block font-medium text-slate-700">委托有效期 *</label>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 gap-2.5 min-[400px]:grid-cols-2">
                 <div>
                   <span className="mb-1 block text-[10.5px] text-slate-400">开始日期</span>
                   <input
+                    aria-label="开始日期"
                     type="date"
                     value={delStart}
                     onChange={(e) => setDelStart(e.target.value)}
@@ -1388,6 +1432,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                 <div>
                   <span className="mb-1 block text-[10.5px] text-slate-400">结束日期</span>
                   <input
+                    aria-label="结束日期"
+                    aria-invalid={!!delStart && !!delEnd && delEnd < delStart}
                     type="date"
                     min={delStart || undefined}
                     value={delEnd}
@@ -1399,20 +1445,21 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                 </div>
               </div>
               {delStart && delEnd && delEnd < delStart && (
-                <div className="mt-1.5 text-[11px] font-medium text-[#DC2626]">
+                <div role="alert" className="mt-1.5 text-[11px] font-medium text-[#DC2626]">
                   结束日期不能早于开始日期
                 </div>
               )}
             </div>
 
             <div>
-              <label className="mb-1.5 block font-medium text-slate-700">适用流程范围</label>
+              <label className="mb-1.5 block font-medium text-slate-700">适用流程范围{delType === '指定模板委托' && ' *'}</label>
               {delType === '全权代理委托' ? (
                 <div className="flex h-[34px] items-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-slate-500">
-                  全部业务流程（全权代理生效期间覆盖所有审批流）
+                  全部审批流程
                 </div>
               ) : (
                 <Select
+                  aria-label="适用流程范围"
                   mode="multiple"
                   allowClear
                   showSearch
@@ -1430,6 +1477,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             <AnimatePresence>
               {cycleCheck.hasCycle && (
                 <motion.div
+                  role="alert"
                   initial={{ opacity: 0, y: -4 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
@@ -1527,6 +1575,12 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     };
   })();
 
+  const activateMetric = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget && (event.key === ' ' || event.key === 'Enter')) {
+      event.preventDefault();
+      event.currentTarget.click();
+    }
+  };
   const showMobileThirdMetric = mode === 'todo' || hasActiveFilters;
 
   return (
@@ -1538,6 +1592,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             {/* KPI 1：条数 */}
             <div
               role={subFilter !== '全部' ? 'button' : undefined}
+              tabIndex={subFilter !== '全部' ? 0 : undefined}
+              onKeyDown={activateMetric}
               onClick={
                 subFilter !== '全部'
                   ? () => {
@@ -1591,6 +1647,9 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             {showMobileThirdMetric && (
               <div
                 role={mode === 'todo' && summary.overdueCount > 0 ? 'button' : undefined}
+                tabIndex={mode === 'todo' && summary.overdueCount > 0 ? 0 : undefined}
+                aria-pressed={mode === 'todo' && summary.overdueCount > 0 ? subFilter === '已超时' : undefined}
+                onKeyDown={activateMetric}
                 onClick={
                   mode === 'todo' && summary.overdueCount > 0
                     ? () => {
@@ -1770,6 +1829,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             />
             <button
               type="button"
+              aria-expanded={showAdvanced}
               onClick={() => setShowAdvanced((v) => !v)}
               className={`oa-btn-filter h-9 shrink-0 px-2.5 text-xs ${
                 showAdvanced || activeAdvancedCount > 0 ? 'is-on' : ''
@@ -1784,6 +1844,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             {tabOptions.length === 0 && (
               <button
                 type="button"
+                disabled={refreshing}
+                aria-busy={refreshing}
                 onClick={() => void syncRemoteView(false)}
                 className="oa-btn-refresh h-9 w-9 shrink-0 p-0"
                 title="刷新"
@@ -1826,6 +1888,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
               </div>
               <button
                 type="button"
+                disabled={refreshing}
+                aria-busy={refreshing}
                 onClick={() => void syncRemoteView(false)}
                 className="oa-btn-refresh h-8 w-8 shrink-0 p-0"
                 title="刷新"
@@ -1871,6 +1935,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             <DensityToggle value={density} onChange={setDensity} className="hidden shrink-0 xl:inline-flex" />
             <button
               type="button"
+              aria-expanded={showAdvanced}
               onClick={() => setShowAdvanced((v) => !v)}
               className={`oa-btn-filter h-8 shrink-0 px-3 text-xs ${
                 showAdvanced || activeAdvancedCount > 0 ? 'is-on' : ''
@@ -1899,6 +1964,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             )}
             <button
               type="button"
+              disabled={refreshing}
+              aria-busy={refreshing}
               onClick={() => void syncRemoteView(false)}
               className="oa-btn-refresh shrink-0"
               title="刷新"
@@ -1966,8 +2033,9 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                 <Select
                   allowClear
                   showSearch
-                  size="small"
+                  size={isMobile ? 'middle' : 'small'}
                   className="w-full"
+                  aria-label="流程模板"
                   placeholder="全部模板"
                   value={filterTemplate || undefined}
                   onChange={(v) => {
@@ -1982,8 +2050,9 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                 <Select
                   allowClear
                   showSearch
-                  size="small"
+                  size={isMobile ? 'middle' : 'small'}
                   className="w-full"
+                  aria-label="发起人"
                   placeholder="全部发起人"
                   value={filterInitiator || undefined}
                   onChange={(v) => {
@@ -2003,7 +2072,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                     setSubFilter('全部');
                     setPage(1);
                   }}
-                  className="oa-btn-ghost h-[30px] text-xs"
+                  className="oa-btn-ghost h-9 text-xs sm:h-8"
                 >
                   重置筛选
                 </button>
@@ -2020,16 +2089,9 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
-                checked={pagedTasks.length > 0 && pagedTasks.every((t) => selectedIds.includes(t.id))}
-                onChange={() => {
-                  const pageIds = pagedTasks.map((t) => t.id);
-                  const allOnPage = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
-                  setSelectedIds((prev) =>
-                    allOnPage
-                      ? prev.filter((id) => !pageIds.includes(id))
-                      : Array.from(new Set([...prev, ...pageIds]))
-                  );
-                }}
+                aria-label="全选本页"
+                {...pageSelection}
+
                 className="h-4 w-4 rounded border-[#CBD5E1]"
               />
               <span className="font-medium text-slate-600">全选本页</span>
@@ -2116,6 +2178,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                     >
                       <input
                         type="checkbox"
+                        disabled={batchBusy !== null}
                         checked={selected}
                         aria-label={`选择 ${cleanTitle}`}
                         onChange={() =>
@@ -2152,17 +2215,15 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
                     {/* 次行：模板标签 + 完整单据编号（无悬浮遮字） + 转办标记 */}
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span className="rounded bg-[#F3F6FA] px-1.5 py-0.5 font-medium text-slate-600">
+                      <span className="max-w-full break-all rounded bg-[#F3F6FA] px-1.5 py-0.5 font-medium text-slate-600">
                         {task.templateName}
                       </span>
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigator.clipboard?.writeText(task.docNo).catch(() => {});
-                          pushToast(`已复制 ${task.docNo}`, 'info');
-                        }}
-                        className="inline-flex shrink-0 items-center whitespace-nowrap rounded-[6px] border border-[#DCE3EE] bg-[#FAFBFD] px-1.5 py-[2px] font-mono text-[11px] font-medium tabular-nums text-slate-600 active:border-[#93B4FD] active:bg-[#EEF3FF] active:text-[#1D46B8]"
+                        aria-label={`复制单号 ${task.docNo}`}
+                        onClick={(event) => void copyDocNo(event, task.docNo)}
+
+                        className="inline-flex max-w-full items-center break-all rounded-[6px] border border-[#DCE3EE] bg-[#FAFBFD] px-1.5 py-[2px] font-mono text-[11px] font-medium tabular-nums text-slate-600 active:border-[#93B4FD] active:bg-[#EEF3FF] active:text-[#1D46B8]"
                       >
                         {task.docNo}
                       </button>
@@ -2349,7 +2410,9 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                     size="middle"
                     showSearch
                     className="w-full"
-                    value={batchTransferTo}
+                    aria-label="转办接收人"
+                    disabled={!!batchBusy}
+                    value={batchTransferTo || undefined}
                     onChange={(val) => setBatchTransferTo(val)}
                     placeholder="选择转办接收人"
                     optionFilterProp="searchText"
@@ -2384,6 +2447,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                     <button
                       type="button"
                       disabled={batchBusy !== null}
+                      aria-expanded={batchTransferOpen}
                       onClick={() => setBatchTransferOpen((v) => !v)}
                       className="oa-btn-transfer h-9 flex-1 text-xs"
                     >
@@ -2435,7 +2499,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
               <button
                 type="button"
                 disabled={safePage <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                onClick={() => setPage(safePage - 1)}
                 className="oa-btn-ghost h-9 w-9 !rounded-lg !p-0"
                 aria-label="上一页"
               >
@@ -2447,7 +2511,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
               <button
                 type="button"
                 disabled={safePage >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                onClick={() => setPage(safePage + 1)}
                 className="oa-btn-ghost h-9 w-9 !rounded-lg !p-0"
                 aria-label="下一页"
               >
@@ -2461,46 +2525,56 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
       {/* 平板与桌面端（>=768px）：侧栏感知优先级列分层（768/1024 零横向溢断，1440 完整 8 列零右缘裁切） */}
       <DataTableCard className="hidden md:block">
         <div className="overflow-x-auto">
-          <table className="oa-table w-full text-[13px]">
+          <table className="oa-table w-full min-w-[720px] text-[13px]">
             <thead>
               <tr>
                 {showSelectionCol && (
                   <th className="w-9 py-2.5 pl-4 pr-1.5 xl:pl-4">
                     <input
                       type="checkbox"
-                      checked={pagedTasks.length > 0 && pagedTasks.every((t) => selectedIds.includes(t.id))}
-                      onChange={() => {
-                        const pageIds = pagedTasks.map((t) => t.id);
-                        const allOnPage = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
-                        setSelectedIds((prev) =>
-                          allOnPage
-                            ? prev.filter((id) => !pageIds.includes(id))
-                            : Array.from(new Set([...prev, ...pageIds]))
-                        );
-                      }}
+                      aria-label="全选本页"
+                      {...pageSelection}
+
                       className="rounded border-[#CBD5E1]"
                     />
                   </th>
                 )}
-                <SortableTh
-                  label="流程标题"
-                  sortKey="amount"
-                  sortState={sortState}
-                  onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className={showSelectionCol ? 'px-2.5' : 'pl-4 pr-2.5 xl:pl-5'}
-                />
+                <th className={showSelectionCol ? 'px-2.5' : 'pl-4 pr-2.5 xl:pl-5'}>
+                  <div className="flex items-center gap-2">
+                    {(['title', 'amount'] as const).map((key) => {
+                      const dir = sortState?.key === key ? sortState.dir : null;
+                      const Icon = !dir ? ArrowUpDown : dir === 'asc' ? ArrowUp : ArrowDown;
+                      const label = key === 'title' ? '流程标题' : '金额';
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => {
+                            setSortState((prev) => cycleSort(prev, key));
+                            setPage(1);
+                          }}
+                          aria-label={`${label}排序${dir ? dir === 'asc' ? '，当前升序' : '，当前降序' : ''}`}
+                          className={`inline-flex min-h-8 items-center gap-1 whitespace-nowrap rounded hover:text-[#2356D8] ${dir ? 'text-[#2356D8]' : ''}`}
+                        >
+                          {label}<Icon className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </th>
+
                 <SortableTh
                   label="模板"
                   sortKey="templateName"
                   sortState={sortState}
-                  onSort={(k) => setSortState((p) => cycleSort(p, k))}
+                  onSort={(k) => { setSortState((p) => cycleSort(p, k)); setPage(1); }}
                   className="hidden px-2.5 xl:table-cell"
                 />
                 <SortableTh
                   label="单据号"
                   sortKey="docNo"
                   sortState={sortState}
-                  onSort={(k) => setSortState((p) => cycleSort(p, k))}
+                  onSort={(k) => { setSortState((p) => cycleSort(p, k)); setPage(1); }}
                   className="hidden px-2.5 xl:table-cell"
                 />
                 <th
@@ -2517,7 +2591,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                   label="发起人"
                   sortKey="initiator"
                   sortState={sortState}
-                  onSort={(k) => setSortState((p) => cycleSort(p, k))}
+                  onSort={(k) => { setSortState((p) => cycleSort(p, k)); setPage(1); }}
                   className="hidden px-2.5 xl:table-cell"
                 />
                 <th className="whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right xl:pr-5">操作</th>
@@ -2556,6 +2630,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                         <td className={`w-9 py-2 pl-4 pr-1.5 ${cellPy}`} onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
+                            aria-label={`选择 ${task.title}`}
+                            disabled={batchBusy !== null}
                             checked={selected}
                             onChange={() =>
                               setSelectedIds((prev) =>
@@ -2571,9 +2647,9 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                       <td className={`${showSelectionCol ? 'px-2.5' : 'pl-4 pr-2.5 xl:pl-5'} ${cellPy}`}>
                         <div className="max-w-[195px] lg:max-w-[255px] xl:max-w-[250px] 2xl:max-w-[330px]">
                           <div className="flex items-center gap-1.5">
-                            <span className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                            <button type="button" aria-haspopup="dialog" title={task.title} className="truncate rounded-sm text-left font-semibold text-slate-900 group-hover:text-[#2356D8] focus-visible:outline-[#2356D8]">
                               {task.title.replace(/POC(?:\s+POC)+/gi, 'POC')}
-                            </span>
+                            </button>
                             {mode === 'todo' && task.source === '系统转办' && (
                               <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
                                 转办
@@ -2592,9 +2668,9 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                                 · {task.initiator}
                               </span>
                             )}
-                            <span className="min-w-0 truncate font-mono text-[10.5px] text-slate-400 xl:hidden">
+                            <button type="button" aria-label={`复制单号 ${task.docNo}`} title={task.docNo} onClick={(event) => void copyDocNo(event, task.docNo)} className="min-w-0 truncate rounded font-mono text-[11px] text-slate-500 hover:text-[#2356D8] xl:hidden">
                               {task.docNo}
-                            </span>
+                            </button>
                             {task.customerName && (
                               <span className="hidden min-w-0 truncate text-slate-400 xl:inline">
                                 {task.customerName}
@@ -2607,7 +2683,9 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                         {task.templateName}
                       </td>
                       <td className={`hidden whitespace-nowrap px-2.5 ${cellPy} xl:table-cell`}>
-                        <CodeChip value={task.docNo} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                        <button type="button" aria-label={`复制单号 ${task.docNo}`} onClick={(event) => void copyDocNo(event, task.docNo)} className="max-w-[160px] rounded-md align-middle focus-visible:outline-[#2356D8]">
+                          <CodeChip value={task.docNo} copyable={false} />
+                        </button>
                       </td>
                       <td
                         className={`whitespace-nowrap px-2.5 ${cellPy} text-xs text-slate-600 ${
@@ -2664,14 +2742,14 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                             <>
                               <ActionPill
                                 variant="urge"
-                                disabled={rowBusyId === task.id}
+                                disabled={!!rowBusyId}
                                 onClick={() => void handleUrge(task.id)}
                               >
                                 {rowBusyId === task.id ? '处理中' : '催办'}
                               </ActionPill>
                               <ActionPill
                                 variant="withdraw"
-                                disabled={rowBusyId === task.id}
+                                disabled={!!rowBusyId}
                                 onClick={() => void handleWithdraw(task.id)}
                               >
                                 撤回
@@ -2741,7 +2819,9 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                             size="small"
                             showSearch
                             className="w-52"
-                            value={batchTransferTo}
+                            aria-label="转办接收人"
+                            disabled={!!batchBusy}
+                            value={batchTransferTo || undefined}
                             onChange={(val) => setBatchTransferTo(val)}
                             placeholder="选择转办接收人"
                             optionFilterProp="searchText"
@@ -2772,6 +2852,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                       <button
                         type="button"
                         disabled={batchBusy !== null}
+                        aria-expanded={batchTransferOpen}
                         onClick={() => setBatchTransferOpen((v) => !v)}
                         className="oa-btn-transfer h-[30px] px-3 text-xs"
                       >

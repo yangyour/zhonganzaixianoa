@@ -1,6 +1,6 @@
 import { checkLeadCollision } from '@/services/api/salesUpgrade.api';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Input, Select } from 'antd';
+import { Input, Select, type InputRef } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -108,6 +108,8 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
   const [licenseRawText, setLicenseRawText] = useState('');
   const [licenseParsing, setLicenseParsing] = useState(false);
   const [highlightedFields, setHighlightedFields] = useState<string[]>([]);
+  const nameInput = useRef<InputRef>(null);
+  const creditInput = useRef<InputRef>(null);
   const [nameError, setNameError] = useState(false);
   const highlightTimerRef = useRef<number | null>(null);
 
@@ -507,6 +509,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
   const handleSave = async () => {
     if (!name.trim()) {
       setNameError(true);
+      nameInput.current?.focus();
       pushToast('请输入客户全称', 'warning');
       return;
     }
@@ -521,6 +524,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
       return;
     }
     if (normalizedCredit && !isValidCreditCode(normalizedCredit)) {
+      creditInput.current?.focus();
       pushToast('统一社会信用代码格式不正确，请核对 18 位代码', 'warning');
       return;
     }
@@ -612,7 +616,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
   return (
     <Drawer
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!submitting && !claimSubmitting) onClose(); }}
       title="新建客户"
       badge={
         <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
@@ -621,15 +625,15 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
       }
       tone="brand"
       widthClass="max-w-3xl"
-      bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
+      bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5 [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]"
       footer={
         <div className="flex w-full items-center justify-end gap-2 pb-[env(safe-area-inset-bottom)] sm:ml-auto sm:w-auto sm:pb-0">
-          <button type="button" onClick={onClose} className="oa-btn-ghost h-9 flex-1 text-xs sm:h-8 sm:flex-none">
+          <button type="button" onClick={onClose} disabled={submitting || claimSubmitting} className="oa-btn-ghost h-9 flex-1 text-xs sm:h-8 sm:flex-none">
             取消
           </button>
           <button
             type="button"
-            disabled={submitting || qixinLoading || Boolean(collision)}
+            disabled={submitting || licenseParsing || qixinLoading || Boolean(collision)}
             onClick={handleSave}
             className="oa-btn-brand h-9 flex-1 text-xs disabled:cursor-not-allowed disabled:opacity-50 sm:h-8 sm:flex-none"
           >
@@ -646,6 +650,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
           extra={
             <button
               type="button"
+              aria-expanded={licensePasteOpen}
               onClick={() => setLicensePasteOpen((v) => !v)}
               className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-medium transition active:scale-[0.98] ${
                 licensePasteOpen
@@ -674,15 +679,16 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                 <div className="mb-4 space-y-2 border-b border-[#EDF2F7] pb-3.5">
                   <Input.TextArea
                     rows={3}
+                    aria-label="工商信息"
                     value={licenseRawText}
                     onChange={(e) => setLicenseRawText(e.target.value)}
                     onKeyDown={(e) => {
-                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && licenseRawText.trim() && !licenseParsing) {
+                      if (!e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey) && e.key === 'Enter' && licenseRawText.trim() && !licenseParsing) {
                         e.preventDefault();
                         void handleParseLicenseText();
                       }
                     }}
-                    placeholder="粘贴企查查 / 天眼查 / 营业执照文本（含企业全称、18位信用代码、住所等，Ctrl+Enter 快捷识别）"
+                    placeholder="粘贴营业执照或工商信息，按 Ctrl + Enter 识别"
                   />
                   <div className="flex items-center justify-end gap-2">
                     <button
@@ -726,6 +732,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               <div className="flex items-center gap-2">
                 <div className={`min-w-0 flex-1 ${hitFieldWrapCls('name')}`}>
                   <Input
+                    ref={nameInput} aria-label="客户全称" aria-required="true"
                     value={name}
                     onChange={(e) => {
                       clearLookup();
@@ -818,6 +825,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               <label className="mb-1.5 block text-xs font-medium text-slate-600">客户等级 *</label>
               <Select
                 className="w-full"
+                aria-label="客户等级"
                 value={tier}
                 onChange={(v) => setTier(v)}
                 options={[
@@ -840,6 +848,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               </div>
               <div className={hitFieldWrapCls('shortName')}>
                 <Input
+                  aria-label="客户简称"
                   value={shortName}
                   onChange={(e) => setShortName(e.target.value)}
                   placeholder="便于列表速览"
@@ -876,6 +885,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               </label>
               <div className={hitFieldWrapCls('creditCode')}>
                 <Input
+                  ref={creditInput} aria-label="统一社会信用代码"
                   value={creditCode}
                   onChange={(e) => {
                     clearLookup();
@@ -939,6 +949,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                   {!collisionIsMine && (
                     <button
                       type="button"
+                      aria-expanded={onRequestTransfer ? undefined : inlineClaimOpen}
                       onClick={() => {
                         if (onRequestTransfer) {
                           const target = collision.customer;
@@ -976,6 +987,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                         <Select
                           size="small"
                           className="w-full"
+                          aria-label="划转原因"
                           value={inlineClaimReason}
                           onChange={(v) => setInlineClaimReason(v)}
                           options={CLAIM_REASON_OPTIONS.map((r) => ({ value: r, label: r }))}
@@ -992,6 +1004,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                     </div>
                     <Input.TextArea
                       rows={2}
+                      aria-label="划转说明"
                       value={inlineClaimDesc}
                       onChange={(e) => setInlineClaimDesc(e.target.value)}
                       placeholder="填写客户关系、商机线索或接手原因"
@@ -999,6 +1012,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                     <div className="flex justify-end gap-2">
                       <button
                         type="button"
+                        disabled={claimSubmitting}
                         onClick={() => setInlineClaimOpen(false)}
                         className="oa-btn-ghost h-7 px-2.5 text-[11px]"
                       >
@@ -1030,6 +1044,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               <div className={hitFieldWrapCls('isListed')}>
                 <Select
                   className="w-full"
+                  aria-label="上市情况"
                   value={isListed}
                   onChange={(v) => setIsListed(v)}
                   options={[
@@ -1044,6 +1059,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               <label className="mb-1.5 block text-xs font-medium text-slate-600">客户来源</label>
               <Select
                 className="w-full"
+                aria-label="客户来源"
                 value={source}
                 onChange={(v) => setSource(v)}
                 options={sourceOptions.map((s) => ({ value: s, label: s }))}
@@ -1062,6 +1078,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               <div className={hitFieldWrapCls('scale')}>
                 <Select
                   className="w-full"
+                  aria-label="企业规模"
                   value={scale}
                   onChange={(v) => setScale(v)}
                   options={SCALE_OPTIONS.map((s) => ({ value: s, label: s }))}
@@ -1081,6 +1098,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               <div className={hitFieldWrapCls('industry1')}>
                 <Select
                   className="w-full"
+                  aria-label="一级行业"
                   value={industry1}
                   onChange={(v) => setIndustry1(v)}
                   options={INDUSTRY_OPTIONS.map((i) => ({ value: i, label: i }))}
@@ -1098,7 +1116,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                 )}
               </div>
               <div className={hitFieldWrapCls('industry2')}>
-                <Input value={industry2} onChange={(e) => setIndustry2(e.target.value)} />
+                <Input aria-label="二级行业" value={industry2} onChange={(e) => setIndustry2(e.target.value)} />
               </div>
             </div>
 
@@ -1109,6 +1127,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                 showSearch
                 optionFilterProp="label"
                 disabled={isRemoteApiMode()}
+                aria-label="销售负责人"
                 value={isRemoteApiMode() ? meName : salesOwner}
                 onChange={(v) => setSalesOwner(v)}
                 options={buildOwnerOptions('销售', salesOwner)}
@@ -1124,6 +1143,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                     className="w-full"
                     showSearch
                     optionFilterProp="label"
+                    aria-label="售前负责人"
                     value={preSalesOwner}
                     onChange={(v) => setPreSalesOwner(v)}
                     options={buildOwnerOptions('售前', preSalesOwner)}
@@ -1137,6 +1157,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                     className="w-full"
                     showSearch
                     optionFilterProp="label"
+                    aria-label="售后负责人"
                     value={afterSalesOwner}
                     onChange={(v) => setAfterSalesOwner(v)}
                     options={buildOwnerOptions('交付', afterSalesOwner)}
@@ -1150,6 +1171,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                     className="w-full"
                     showSearch
                     optionFilterProp="label"
+                    aria-label="经营负责人"
                     value={operationOwner}
                     onChange={(v) => setOperationOwner(v)}
                     options={buildOwnerOptions('经营', operationOwner)}
@@ -1169,6 +1191,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               </div>
               <div className={hitFieldWrapCls('address')}>
                 <Input
+                  aria-label="办公地址"
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
                   placeholder="省市区及详细办公地址"
@@ -1220,7 +1243,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
           <div className="divide-y divide-[#EDF2F7] lg:hidden">
             {contacts.length === 0 ? (
               <div className="px-4 py-6 text-center text-xs text-slate-400">
-                暂无联系人，点击右上角添加
+                暂无联系人
               </div>
             ) : (
               contacts.map((row, idx) => (
@@ -1248,6 +1271,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                         姓名
                       </label>
                       <Input
+                        aria-label={`联系人 ${idx + 1} 姓名`}
                         value={row.name}
                         onChange={(e) =>
                           setContacts((prev) =>
@@ -1262,12 +1286,14 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                         电话
                       </label>
                       <Input
+                        aria-label={`联系人 ${idx + 1} 手机号`}
                         value={row.phone}
                         onChange={(e) =>
                           setContacts((prev) =>
                             prev.map((c) => (c.id === row.id ? { ...c, phone: e.target.value } : c))
                           )
                         }
+                        inputMode="tel"
                         placeholder="手机号"
                       />
                     </div>
@@ -1276,6 +1302,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                         部门
                       </label>
                       <Input
+                        aria-label={`联系人 ${idx + 1} 部门`}
                         value={row.dept}
                         onChange={(e) =>
                           setContacts((prev) =>
@@ -1290,6 +1317,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                         职务
                       </label>
                       <Input
+                        aria-label={`联系人 ${idx + 1} 职务`}
                         value={row.title}
                         onChange={(e) =>
                           setContacts((prev) =>
@@ -1305,6 +1333,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                       </label>
                       <Select
                         className="w-full"
+                        aria-label={`联系人 ${idx + 1} 决策角色`}
                         value={row.decisionRole}
                         onChange={(v) =>
                           setContacts((prev) =>
@@ -1328,6 +1357,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                       </label>
                       <Select
                         className="w-full"
+                        aria-label={`联系人 ${idx + 1} 立场`}
                         value={row.stance}
                         onChange={(v) =>
                           setContacts((prev) =>
@@ -1371,6 +1401,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                     <td className="px-2 py-2">
                       <Input
                         size="small"
+                        aria-label={`联系人 ${idx + 1} 姓名`}
                         value={row.name}
                         onChange={(e) =>
                           setContacts((prev) =>
@@ -1383,6 +1414,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                     <td className="px-2 py-2">
                       <Input
                         size="small"
+                        aria-label={`联系人 ${idx + 1} 部门`}
                         value={row.dept}
                         onChange={(e) =>
                           setContacts((prev) =>
@@ -1394,6 +1426,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                     <td className="px-2 py-2">
                       <Input
                         size="small"
+                        aria-label={`联系人 ${idx + 1} 职务`}
                         value={row.title}
                         onChange={(e) =>
                           setContacts((prev) =>
@@ -1406,6 +1439,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                       <Select
                         size="small"
                         className="w-24"
+                        aria-label={`联系人 ${idx + 1} 决策角色`}
                         value={row.decisionRole}
                         onChange={(v) =>
                           setContacts((prev) =>
@@ -1427,6 +1461,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                       <Select
                         size="small"
                         className="w-20"
+                        aria-label={`联系人 ${idx + 1} 立场`}
                         value={row.stance}
                         onChange={(v) =>
                           setContacts((prev) =>
@@ -1443,12 +1478,14 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                     <td className="px-2 py-2">
                       <Input
                         size="small"
+                        aria-label={`联系人 ${idx + 1} 手机号`}
                         value={row.phone}
                         onChange={(e) =>
                           setContacts((prev) =>
                             prev.map((c) => (c.id === row.id ? { ...c, phone: e.target.value } : c))
                           )
                         }
+                        inputMode="tel"
                         placeholder="手机号"
                       />
                     </td>

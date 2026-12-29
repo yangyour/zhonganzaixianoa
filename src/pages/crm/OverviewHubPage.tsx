@@ -300,12 +300,12 @@ function CustomerOpportunityModal({ open, onClose, onCreated }: {
       <div className="space-y-4 text-xs">
         <label className="block space-y-1.5">
           <span>客户</span>
-          <Select className="w-full" showSearch optionFilterProp="label" placeholder="选择客户" loading={loading}
+          <Select aria-label="客户" className="w-full" showSearch optionFilterProp="label" placeholder="选择客户" loading={loading}
             disabled={saving || loading} value={customerId} options={customers} onChange={setCustomerId} />
         </label>
         <label className="block space-y-1.5">
           <span>机会名称</span>
-          <input className="oa-input" disabled={saving} value={title} onChange={e => setTitle(e.target.value)} placeholder="请输入机会名称" />
+          <input className="oa-input" required disabled={saving} value={title} onChange={e => setTitle(e.target.value)} placeholder="请输入机会名称" />
         </label>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="space-y-1.5">
@@ -314,7 +314,7 @@ function CustomerOpportunityModal({ open, onClose, onCreated }: {
           </label>
           <label className="space-y-1.5">
             <span>预计金额（元）</span>
-            <input className="oa-input" inputMode="decimal" disabled={saving} value={amount} onChange={e => setAmount(e.target.value)} placeholder="0.00" />
+            <input className="oa-input" inputMode="decimal" disabled={saving} value={amount} onChange={e => { setAmount(e.target.value); if (error.startsWith('请输入非负金额')) setError(''); }} placeholder="0.00" />
           </label>
         </div>
         {error && <div role="alert" className="text-rose-600">{error}</div>}
@@ -349,6 +349,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
   const [priceListLoading, setPriceListLoading] = useState(false);
   const [priceDetailsById, setPriceDetailsById] = useState<Record<string, PriceApprovalRecordMeta>>({});
   const [activePriceMeta, setActivePriceMeta] = useState<PriceApprovalRecordMeta | null>(null);
+  const [pendingDecision, setPendingDecision] = useState<'approve' | 'reject' | null>(null);
   const [priceActionLoading, setPriceActionLoading] = useState<'approve' | 'reject' | null>(null);
   const [priceRefreshNonce, setPriceRefreshNonce] = useState(0);
 
@@ -834,7 +835,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
   };
 
   const handlePriceDecision = async (action: 'approve' | 'reject') => {
-    if (!activeRow || hub !== 'priceApproval') return;
+    if (!activeRow || hub !== 'priceApproval' || priceActionLoading) return;
     setPriceActionLoading(action);
     try {
       const meta = activePriceMeta?.id === activeRow.id ? activePriceMeta : priceDetailsById[activeRow.id];
@@ -871,6 +872,9 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
           });
         }
       }
+      setPendingDecision(null);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '审批提交失败，请重试', 'error');
     } finally {
       setPriceActionLoading(null);
     }
@@ -1850,7 +1854,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                             <button
                               type="button"
                               onClick={() => pushToast(`已提醒 ${row.owner} 跟进 ${row.code}`, 'info')}
-                              className="hidden rounded-full px-2.5 py-1 text-xs font-medium text-slate-500 opacity-0 transition hover:bg-[#EDF2F7] hover:text-slate-900 group-hover:opacity-100 xl:inline-flex"
+                              className="hidden rounded-full px-2.5 py-1 text-xs font-medium text-slate-500 transition hover:bg-[#EDF2F7] hover:text-slate-900 xl:inline-flex"
                             >
                               催办
                             </button>
@@ -1931,7 +1935,11 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
       {/* 真实专属单据流转与门禁核销抽屉 */}
       <Drawer
         open={Boolean(activeRow)}
-        onClose={() => { if (!remoteOp || !opBusy) setActiveRowId(null); }}
+        onClose={() => {
+          if ((remoteOp && opBusy) || priceActionLoading) return;
+          setPendingDecision(null);
+          setActiveRowId(null);
+        }}
         title={activeRow?.title || ''}
         subtitle={activeRow ? `${activeRow.code} · ${activeRow.customer}` : ''}
         badge={activeRow ? <StatusBadge value={activeRow.status} /> : undefined}
@@ -1994,7 +2002,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                       <button
                         type="button"
                         disabled={priceActionLoading !== null}
-                        onClick={() => void handlePriceDecision('reject')}
+                        onClick={() => setPendingDecision('reject')}
                         className="oa-btn-ghost border-rose-200 text-xs text-[#DC2626] hover:border-rose-300 hover:bg-rose-50 hover:text-[#BE123C]"
                       >
                         <XCircle className="h-3.5 w-3.5" />
@@ -2003,7 +2011,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                       <button
                         type="button"
                         disabled={priceActionLoading !== null}
-                        onClick={() => void handlePriceDecision('approve')}
+                        onClick={() => setPendingDecision('approve')}
                         className="oa-btn-brand text-xs"
                       >
                         <Check className="h-3.5 w-3.5" />
@@ -2425,20 +2433,52 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
             >
               <textarea
                 rows={3}
-                disabled={remoteOp && opBusy}
+                aria-label={hub === 'priceApproval' ? '审批意见' : '进展说明与跟进记录'}
+                disabled={!!priceActionLoading || (remoteOp && opBusy)}
                 value={remarkDraft}
                 onChange={(e) => setRemarkDraft(e.target.value)}
                 className="oa-input"
                 placeholder={
                   hub === 'priceApproval'
-                    ? '填写审批意见或价格说明，提交审批/驳回时一并附带...'
-                    : '记录最新跟进情况...'
+                    ? '填写审批意见或价格说明'
+                    : '记录最新跟进情况'
                 }
               />
             </DrawerSection>
           </div>
         )}
       </Drawer>
+      {hub === 'priceApproval' && activeRow && (
+        <Modal
+          open={pendingDecision !== null}
+          title={pendingDecision === 'reject' ? '驳回修订' :
+            priceDetailsById[activeRow.id]?.pendingTaskAction === 'forceComplete' ? '强制完成审批' : '确认审批通过'}
+          tone={pendingDecision === 'reject' ? 'rose' : 'brand'}
+          onClose={() => { if (!priceActionLoading) setPendingDecision(null); }}
+          footer={
+            <>
+              <button type="button" className="oa-btn-ghost text-xs" disabled={!!priceActionLoading}
+                onClick={() => setPendingDecision(null)}>取消</button>
+              <button type="button" disabled={!!priceActionLoading}
+                className={pendingDecision === 'reject' ? 'oa-btn-reject text-xs' : 'oa-btn-brand text-xs'}
+                onClick={() => pendingDecision && void handlePriceDecision(pendingDecision)}>
+                {priceActionLoading ? '提交中…' : pendingDecision === 'reject' ? '确认驳回'
+                  : priceDetailsById[activeRow.id]?.pendingTaskAction === 'forceComplete' ? '确认强制完成' : '确认通过'}
+              </button>
+            </>
+          }
+        >
+          <p className="break-words text-sm font-semibold text-slate-900">{activeRow.title}</p>
+          <p className="mt-1 break-words text-xs text-slate-500">{activeRow.code} · {activeRow.customer}</p>
+          <label className="mt-4 block text-sm text-slate-700">
+            审批意见
+            <textarea className="oa-input mt-2 min-h-24 resize-y" rows={3}
+              disabled={!!priceActionLoading} value={remarkDraft}
+              onChange={(event) => setRemarkDraft(event.target.value)}
+              placeholder={pendingDecision === 'reject' ? '填写需要修订的内容' : '填写审批意见'} />
+          </label>
+        </Modal>
+      )}
       {/* 发起价格审批弹窗（直连 POST /api/v1/sales/price-approvals） */}
       {hub === 'priceApproval' && (
         <PriceApprovalCreateModal

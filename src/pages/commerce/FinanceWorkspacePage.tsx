@@ -92,7 +92,12 @@ interface AllocationDraftRow {
 const fmtMoney = (val: number) =>
   `¥${Number(val || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const fmtWan = (val: number) => `${(Number(val || 0) / 10000).toFixed(2)}万`;
+const fmtWan = (val: number) => {
+  const amount = Number(val || 0);
+  return Math.abs(amount) < 10000 && amount !== 0
+    ? `${amount.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}元`
+    : `${(amount / 10000).toFixed(2)}万`;
+};
 
 const RECEIPT_STATUS_LABEL: Record<BankReceiptRecord['status'], string> = {
   pending: '待认领',
@@ -142,6 +147,8 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
   // 水单池状态
   const [receipts, setReceipts] = useState<BankReceiptRecord[]>([]);
   const [receiptStatusFilter, setReceiptStatusFilter] = useState<string>('all');
+  const [loadFailure, setLoadFailure] = useState<FinanceWorkspaceTab | null>(null);
+  const [retrySeq, setRetrySeq] = useState(0);
   const [receiptsLoading, setReceiptsLoading] = useState(true);
   const [contracts, setContracts] = useState<AllocatableContractOption[]>([]);
 
@@ -210,6 +217,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
   }, [defaultTab]);
 
   const loadBankPool = useCallback(async (signal?: AbortSignal) => {
+    setLoadFailure((v) => v === 'bank-pool' ? null : v);
     setReceiptsLoading(true);
     try {
       const [poolRes, contractList] = await Promise.all([
@@ -221,6 +229,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
       setContracts(contractList);
     } catch (err) {
       if (!signal?.aborted) {
+        setLoadFailure('bank-pool');
         pushToast(err instanceof Error ? err.message : '加载水单池失败', 'error');
       }
     } finally {
@@ -229,12 +238,14 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
   }, [pushToast]);
 
   const loadInvoices = useCallback(async (signal?: AbortSignal) => {
+    setLoadFailure((v) => v === 'invoices' ? null : v);
     setInvoicesLoading(true);
     try {
       const res = await listInvoiceLedger({ month, direction: invoiceDirection }, signal);
       if (!signal?.aborted) setInvoices(res.data);
     } catch (err) {
       if (!signal?.aborted) {
+        setLoadFailure('invoices');
         pushToast(err instanceof Error ? err.message : '加载发票台账失败', 'error');
       }
     } finally {
@@ -243,12 +254,14 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
   }, [invoiceDirection, month, pushToast]);
 
   const loadArAging = useCallback(async (signal?: AbortSignal) => {
+    setLoadFailure((v) => v === 'ar-aging' ? null : v);
     setAgingLoading(true);
     try {
       const res = await getArAging(signal);
       if (!signal?.aborted) setArAging(res.data);
     } catch (err) {
       if (!signal?.aborted) {
+        setLoadFailure('ar-aging');
         pushToast(err instanceof Error ? err.message : '加载应收账龄失败', 'error');
       }
     } finally {
@@ -257,12 +270,14 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
   }, [pushToast]);
 
   const loadCommissions = useCallback(async (signal?: AbortSignal) => {
+    setLoadFailure((v) => v === 'commissions' ? null : v);
     setCommissionsLoading(true);
     try {
       const res = await listCommissions(month, signal);
       if (!signal?.aborted) setCommissions(res.data);
     } catch (err) {
       if (!signal?.aborted) {
+        setLoadFailure('commissions');
         pushToast(err instanceof Error ? err.message : '加载提成核算单失败', 'error');
       }
     } finally {
@@ -277,7 +292,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
     if (activeTab === 'ar-aging') void loadArAging(controller.signal);
     if (activeTab === 'commissions') void loadCommissions(controller.signal);
     return () => controller.abort();
-  }, [activeTab, loadArAging, loadBankPool, loadCommissions, loadInvoices, user?.id]);
+  }, [activeTab, retrySeq, loadArAging, loadBankPool, loadCommissions, loadInvoices, user?.id]);
 
   // 过滤后数据
   const filteredReceipts = useMemo(() => {
@@ -543,10 +558,12 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
 
   // 数电发票文件识别
   const handleEinvoiceFile = async (file: File) => {
+    if (einvoiceParsing || postingInvoice) return;
     if (!/\.(pdf|xml)$/i.test(file.name)) {
       pushToast('仅支持上传数电发票 .pdf 或 .xml 文件', 'warning');
       return;
     }
+    setParsedInvoice(null);
     setEinvoiceFileName(file.name);
     setEinvoiceParsing(true);
     try {
@@ -555,6 +572,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
       setEinvoiceOpen(true);
       pushToast('已提取发票信息', 'success');
     } catch (err) {
+      setEinvoiceFileName('');
       pushToast(err instanceof Error ? err.message : '解析数电发票失败', 'error');
     } finally {
       setEinvoiceParsing(false);
@@ -678,7 +696,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
   return (
     <PageShell>
       {/* 单行核心工具条：页签切换 + 全局财务主操作（1280/1440 单行零挤压，窄屏优雅折行） */}
-      <FilterToolbar className="sticky top-0 z-20 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between tabular-nums">
+      <FilterToolbar className="md:sticky md:top-0 md:z-20 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between tabular-nums">
         <div className="min-w-0">
           <SegmentedTabs
             layoutId="finance-workspace-tabs"
@@ -716,12 +734,12 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 sm:gap-2">
           {onSwitchToContracts && (
             <button
               type="button"
               onClick={onSwitchToContracts}
-              className="oa-btn-ghost hidden h-8 shrink-0 px-2.5 text-xs active:scale-[0.98] sm:inline-flex"
+              className="oa-btn-ghost h-9 sm:h-8 shrink-0 px-2.5 text-xs active:scale-[0.98]"
             >
               <ArrowLeftRight className="h-3.5 w-3.5" />
               <span>{contractBoardLabel}</span>
@@ -730,6 +748,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
 
           <button
             type="button"
+            aria-haspopup="dialog"
             onClick={() => setEinvoiceOpen(true)}
             className="oa-btn-subtle h-8 shrink-0 px-2.5 text-xs active:scale-[0.98]"
           >
@@ -763,6 +782,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
 
           <button
             type="button"
+            aria-haspopup="dialog"
             onClick={() => setCreateReceiptOpen(true)}
             className="oa-btn-brand h-8 shrink-0 px-3 text-xs active:scale-[0.98]"
           >
@@ -772,6 +792,12 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
         </div>
       </FilterToolbar>
 
+      {loadFailure === activeTab && (
+        <div role="alert" className="mx-3 mt-3 flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-[#92400E] sm:mx-4 lg:mx-6">
+          <span>本页数据未能更新，请重试</span>
+          <button type="button" onClick={() => setRetrySeq((n) => n + 1)} className="oa-btn-ghost min-h-8 text-xs">重试</button>
+        </div>
+      )}
       <AnimatePresence mode="wait" initial={false}>
         <motion.div key={activeTab} {...TAB_TRANSITION}>
           {/* 动态四格核心指标带 */}
@@ -990,8 +1016,8 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                 </div>
 
                 {/* 桌面端表格 */}
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="oa-table w-full text-xs">
+                <div role="region" aria-label="水单列表" tabIndex={0} className="hidden overflow-x-auto focus-visible:outline-[#2356D8] md:block">
+                  <table className="oa-table w-full min-w-[850px] text-xs">
                     <thead>
                       <tr>
                         <th className="py-2.5 pl-5 pr-3">交易日期</th>
@@ -1201,9 +1227,12 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                 {/* 拖拽识别条 */}
                 <div
                   role="button"
+                  aria-busy={einvoiceParsing}
+                  aria-disabled={einvoiceParsing || postingInvoice}
                   tabIndex={0}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
+                    if (einvoiceParsing || postingInvoice) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       einvoiceInputRef.current?.click();
                     }
@@ -1219,7 +1248,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                     const f = e.dataTransfer.files?.[0];
                     if (f) void handleEinvoiceFile(f);
                   }}
-                  onClick={() => einvoiceInputRef.current?.click()}
+                  onClick={() => !einvoiceParsing && !postingInvoice && einvoiceInputRef.current?.click()}
                   className={`flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed px-4 py-3 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
                     einvoiceDragging
                       ? 'border-[#2356D8] bg-[#EEF3FF] shadow-[0_0_0_3px_rgba(35,86,216,0.10)]'
@@ -1280,8 +1309,8 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                     />
                   </div>
 
-                  <div className="hidden overflow-x-auto md:block">
-                    <table className="oa-table w-full text-xs">
+                  <div role="region" aria-label="发票台账" tabIndex={0} className="hidden overflow-x-auto focus-visible:outline-[#2356D8] md:block">
+                    <table className="oa-table w-full min-w-[940px] text-xs">
                       <thead>
                         <tr>
                           <th className="py-2.5 pl-5 pr-3">方向</th>
@@ -1387,17 +1416,31 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                       {filteredInvoices.length === 0 ? (
                         <EmptyState
                           icon={<ReceiptText className="h-5 w-5 text-[#2356D8]" />}
-                          title={`${month} 暂无发票记录`}
-                          action={
-                            <button
-                              type="button"
-                              onClick={() => setEinvoiceOpen(true)}
-                              className="oa-btn-brand h-8 px-3.5 text-xs"
-                            >
-                              <UploadCloud className="h-3.5 w-3.5" />
-                              识别数电发票
-                            </button>
-                          }
+                              title={`${month} 暂无匹配发票记录`}
+                              action={
+                                keyword || invoiceDirection !== 'all' ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setKeyword('');
+                                      setInvoiceDirection('all');
+                                    }}
+                                    className="oa-btn-ghost h-8 px-3 text-xs"
+                                  >
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                    重置筛选
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEinvoiceOpen(true)}
+                                    className="oa-btn-brand h-8 px-3.5 text-xs"
+                                  >
+                                    <UploadCloud className="h-3.5 w-3.5" />
+                                    识别数电发票
+                                  </button>
+                                )
+                              }
                         />
                       ) : (
                         filteredInvoices.map((inv) => (
@@ -1509,6 +1552,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                         <button
                           key={b.key}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => {
                             setAgingFilter('all');
                             setAgingBucketFilter((cur) => (cur === b.key ? 'all' : b.key));
@@ -1564,8 +1608,8 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                     />
                   </div>
 
-                  <div className="hidden overflow-x-auto md:block">
-                    <table className="oa-table w-full text-xs">
+                  <div role="region" aria-label="应收账龄明细" tabIndex={0} className="hidden overflow-x-auto focus-visible:outline-[#2356D8] md:block">
+                    <table className="oa-table w-full min-w-[920px] text-xs">
                       <thead>
                         <tr>
                           <th className="py-2.5 pl-5 pr-3">合同编号</th>
@@ -1787,8 +1831,8 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                   />
                 </div>
 
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="oa-table w-full text-xs">
+                <div role="region" aria-label="回款提成列表" tabIndex={0} className="hidden overflow-x-auto focus-visible:outline-[#2356D8] md:block">
+                  <table className="oa-table w-full min-w-[860px] text-xs">
                     <thead>
                       <tr>
                         <th className="py-2.5 pl-5 pr-3">员工</th>
@@ -1916,17 +1960,28 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                     {filteredCommissions.length === 0 ? (
                       <EmptyState
                         icon={<Calculator className="h-5 w-5 text-[#2356D8]" />}
-                        title={`${month} 暂无提成核算记录`}
-                        action={
-                          <button
-                            type="button"
-                            disabled={generatingCommission}
-                            onClick={() => void handleGenerateCommissions()}
-                            className="oa-btn-brand h-8 px-3.5 text-xs"
-                          >
-                            生成本月提成
-                          </button>
-                        }
+                            title={keyword ? '未找到匹配的提成核算单' : `${month} 暂无提成核算记录`}
+                            action={
+                              keyword ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setKeyword('')}
+                                  className="oa-btn-ghost h-8 px-3 text-xs"
+                                >
+                                  清空搜索
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={generatingCommission}
+                                  onClick={() => void handleGenerateCommissions()}
+                                  className="oa-btn-brand h-8 px-3.5 text-xs"
+                                >
+                                  <RefreshCw className="h-3.5 w-3.5" />
+                                  生成本月提成
+                                </button>
+                              )
+                            }
                       />
                     ) : (
                       filteredCommissions.map((row) => {
@@ -1989,7 +2044,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
       </AnimatePresence>
 
       {/* 隐藏数电发票文件输入框 */}
-      <input
+      <input aria-label="上传数电发票"
         ref={einvoiceInputRef}
         type="file"
         accept=".pdf,.xml"
@@ -2049,7 +2104,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block font-medium text-slate-600">银行流水号</label>
-                <Input
+                <Input aria-label="银行流水号"
                   value={receiptForm.bankFlowNo}
                   onChange={(e) => setReceiptForm((p) => ({ ...p, bankFlowNo: e.target.value }))}
                   placeholder="留空自动生成"
@@ -2058,7 +2113,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               </div>
               <div>
                 <label className="mb-1 block font-medium text-slate-600">交易日期 *</label>
-                <input
+                <input aria-label="交易日期"
                   type="date"
                   value={receiptForm.tradeDate}
                   onChange={(e) => setReceiptForm((p) => ({ ...p, tradeDate: e.target.value }))}
@@ -2067,7 +2122,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               </div>
               <div className="sm:col-span-2">
                 <label className="mb-1 block font-medium text-slate-600">付款方户名 *</label>
-                <Input
+                <Input aria-label="付款方户名"
                   value={receiptForm.payerName}
                   onChange={(e) => setReceiptForm((p) => ({ ...p, payerName: e.target.value }))}
                   placeholder="如：深圳华强智造集团有限公司"
@@ -2075,7 +2130,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               </div>
               <div>
                 <label className="mb-1 block font-medium text-slate-600">收款账户</label>
-                <Input
+                <Input aria-label="收款账户"
                   value={receiptForm.bankAccountName}
                   onChange={(e) =>
                     setReceiptForm((p) => ({ ...p, bankAccountName: e.target.value }))
@@ -2084,7 +2139,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               </div>
               <div>
                 <label className="mb-1 block font-medium text-slate-600">到账金额 (元) *</label>
-                <InputNumber
+                <InputNumber aria-label="到账金额（元）"
                   min={0.01}
                   precision={2}
                   prefix="¥"
@@ -2095,7 +2150,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               </div>
               <div className="sm:col-span-2">
                 <label className="mb-1 block font-medium text-slate-600">银行摘要</label>
-                <Input
+                <Input aria-label="银行摘要"
                   value={receiptForm.summary}
                   onChange={(e) => setReceiptForm((p) => ({ ...p, summary: e.target.value }))}
                   placeholder="如：设备采购首付款"
@@ -2107,7 +2162,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               <div className="text-[11.5px] text-slate-500">
                 每行一条，用逗号或 Tab 分隔：流水号, 付款方户名, 金额, 交易日期(YYYY-MM-DD), 摘要
               </div>
-              <Input.TextArea
+              <Input.TextArea aria-label="网银流水批量粘贴"
                 rows={5}
                 value={batchRawText}
                 onChange={(e) => setBatchRawText(e.target.value)}
@@ -2137,7 +2192,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
         maxWidthClass="max-w-2xl"
         footerLeft={
           allocTarget ? (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
+            <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
               <span>
                 本次拆分{' '}
                 <strong className={allocExceeds ? 'text-[#DC2626]' : 'text-[#1D46B8]'}>
@@ -2188,7 +2243,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
           <div className="space-y-4 text-xs">
             {/* 顶部金额概览 + 实时动态分配进度条 */}
             <div className="space-y-2.5 border-b border-[#EDF2F7] pb-3.5">
-              <div className="grid grid-cols-3 gap-3 font-mono tabular-nums">
+              <div className="grid grid-cols-2 gap-3 break-all sm:grid-cols-3 font-mono tabular-nums">
                 <div>
                   <div className="font-sans text-[11px] text-slate-400">水单总额</div>
                   <div className="mt-0.5 text-sm font-semibold text-slate-900">
@@ -2201,7 +2256,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                     {fmtMoney(allocTarget.allocatedAmount)}
                   </div>
                 </div>
-                <div className="text-right">
+                <div className="col-span-2 sm:col-span-1 sm:text-right">
                   <div className="font-sans text-[11px] text-slate-400">本次可分配余额</div>
                   <div className="mt-0.5 text-sm font-bold text-[#1D46B8]">
                     {fmtMoney(allocTarget.remainingAmount)}
@@ -2256,6 +2311,8 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                         拆分合同 #{idx + 1}
                       </label>
                       <Select
+                        aria-label={`第 ${idx + 1} 行销售合同`}
+                        disabled={allocSubmitting}
                         showSearch
                         optionFilterProp="label"
                         className="w-full"
@@ -2280,6 +2337,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                         {allocRemainingAfter > 0 && (
                           <button
                             type="button"
+                            disabled={allocSubmitting}
                             onClick={() => handleFillRowRemain(row.uid)}
                             className="text-[10.5px] font-medium text-[#2356D8] hover:underline"
                           >
@@ -2288,6 +2346,8 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                         )}
                       </div>
                       <InputNumber
+                        aria-label={`第 ${idx + 1} 行核销金额`}
+                        disabled={allocSubmitting}
                         min={0.01}
                         precision={2}
                         prefix="¥"
@@ -2309,6 +2369,8 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                           备注
                         </label>
                         <Input
+                          aria-label={`第 ${idx + 1} 行备注`}
+                          disabled={allocSubmitting}
                           value={row.remark}
                           onChange={(e) =>
                             setAllocRows((prev) =>
@@ -2323,11 +2385,12 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                       {allocRows.length > 1 && (
                         <button
                           type="button"
+                          disabled={allocSubmitting}
                           onClick={() =>
                             setAllocRows((prev) => prev.filter((item) => item.uid !== row.uid))
                           }
                           className="mb-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
-                          aria-label="移除合同行"
+                          aria-label={`移除第 ${idx + 1} 个合同`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -2341,6 +2404,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
                 type="button"
+                disabled={allocSubmitting}
                 onClick={() => {
                   const remain = Math.max(0, Number((allocTarget.remainingAmount - allocSum).toFixed(2)));
                   setAllocRows((prev) => [
@@ -2356,6 +2420,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               {allocRows.length > 1 && (
                 <button
                   type="button"
+                  disabled={allocSubmitting}
                   onClick={handleEvenSplitAlloc}
                   className="oa-btn-ghost h-8 shrink-0 px-3 text-xs active:scale-[0.98]"
                 >
@@ -2415,7 +2480,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
             </button>
             <button
               type="button"
-              disabled={!parsedInvoice || postingInvoice}
+              disabled={!parsedInvoice || einvoiceParsing || postingInvoice}
               onClick={handleSaveParsedInvoice}
               className="oa-btn-brand h-8 text-xs active:scale-[0.98] disabled:opacity-45"
             >
@@ -2428,9 +2493,12 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
         <div className="space-y-4 text-xs">
           <div
             role="button"
+            aria-busy={einvoiceParsing}
+            aria-disabled={einvoiceParsing || postingInvoice}
             tabIndex={0}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
+              if (einvoiceParsing || postingInvoice) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 einvoiceInputRef.current?.click();
               }
@@ -2446,7 +2514,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               const f = e.dataTransfer.files?.[0];
               if (f) void handleEinvoiceFile(f);
             }}
-            onClick={() => einvoiceInputRef.current?.click()}
+            onClick={() => !einvoiceParsing && !postingInvoice && einvoiceInputRef.current?.click()}
             className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-5 text-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
               einvoiceDragging
                 ? 'border-[#2356D8] bg-[#EEF3FF] shadow-[0_0_0_3px_rgba(35,86,216,0.10)]'
@@ -2462,9 +2530,9 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
             ) : (
               <UploadCloud className="h-5 w-5 text-[#2356D8]" />
             )}
-            <div className="font-semibold text-slate-800">
+            <div className="max-w-full break-all font-semibold text-slate-800">
               {einvoiceParsing
-                ? '正在识别票面要素...'
+                ? '正在识别发票'
                 : einvoiceFileName
                 ? `${einvoiceFileName}（点击重新上传）`
                 : '拖拽数电发票 .pdf / .xml 到此，或点击上传'}
@@ -2482,7 +2550,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               >
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">台账方向</label>
-                  <Select
+                  <Select aria-label="台账方向"
                     className="w-full"
                     value={einvoiceDirection}
                     onChange={(v) => setEinvoiceDirection(v)}
@@ -2496,7 +2564,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                   <label className="mb-1 block font-medium text-slate-600">
                     关联合同号 {API_MODE === 'remote' ? '*' : ''}
                   </label>
-                  <Input
+                  <Input aria-label="关联合同号"
                     value={einvoiceContractNo}
                     onChange={(e) => setEinvoiceContractNo(e.target.value)}
                     placeholder={API_MODE === 'remote' ? '请输入完整合同号' : '选填'}
@@ -2505,7 +2573,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                 </div>
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">发票号码 *</label>
-                  <Input
+                  <Input aria-label="发票号码"
                     value={parsedInvoice.invoiceNo}
                     onChange={(e) =>
                       setParsedInvoice((p) => (p ? { ...p, invoiceNo: e.target.value } : p))
@@ -2515,7 +2583,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                 </div>
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">开票日期</label>
-                  <input
+                  <input aria-label="开票日期"
                     type="date"
                     value={parsedInvoice.issueDate}
                     onChange={(e) =>
@@ -2526,7 +2594,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                 </div>
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">购方名称</label>
-                  <Input
+                  <Input aria-label="购方名称"
                     value={parsedInvoice.buyerName}
                     onChange={(e) =>
                       setParsedInvoice((p) => (p ? { ...p, buyerName: e.target.value } : p))
@@ -2535,7 +2603,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                 </div>
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">销方名称</label>
-                  <Input
+                  <Input aria-label="销方名称"
                     value={parsedInvoice.sellerName}
                     onChange={(e) =>
                       setParsedInvoice((p) => (p ? { ...p, sellerName: e.target.value } : p))
@@ -2544,7 +2612,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                 </div>
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">购方税号</label>
-                  <Input
+                  <Input aria-label="购方税号"
                     value={parsedInvoice.buyerTaxNo}
                     onChange={(e) =>
                       setParsedInvoice((p) => (p ? { ...p, buyerTaxNo: e.target.value } : p))
@@ -2554,7 +2622,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                 </div>
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">税率 (%)</label>
-                  <InputNumber
+                  <InputNumber aria-label="税率（%）"
                     min={0}
                     max={30}
                     className="w-full tabular-nums"
@@ -2566,7 +2634,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                 </div>
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">不含税金额</label>
-                  <InputNumber
+                  <InputNumber aria-label="不含税金额"
                     min={0}
                     precision={2}
                     prefix="¥"
@@ -2579,7 +2647,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                 </div>
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">税额</label>
-                  <InputNumber
+                  <InputNumber aria-label="税额"
                     min={0}
                     precision={2}
                     prefix="¥"
@@ -2592,7 +2660,7 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1 block font-medium text-slate-600">价税合计</label>
-                  <InputNumber
+                  <InputNumber aria-label="价税合计"
                     min={0}
                     precision={2}
                     prefix="¥"
@@ -2631,11 +2699,12 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
             />
             <DrawerSection title="合同拆分记录" icon={<Layers className="h-3.5 w-3.5" />} noPadding>
               <div className="divide-y divide-[#EDF2F7]">
+                {historyReceipt.allocations.length === 0 && <div className="px-4 py-8 text-center text-xs text-slate-500">暂无拆分记录</div>}
                 {historyReceipt.allocations.map((al) => (
-                  <div key={al.id} className="flex items-center justify-between gap-2 px-4 py-3 text-xs">
+                  <div key={al.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
                     <div className="min-w-0">
-                      <div className="font-mono font-semibold text-[#1D46B8]">{al.contractNo}</div>
-                      <div className="truncate text-slate-600">{al.customerName}</div>
+                      <div className="break-all font-mono font-semibold text-[#1D46B8]">{al.contractNo}</div>
+                      <div className="break-words text-slate-600">{al.customerName}</div>
                       <div className="text-[11px] text-slate-400">
                         {al.allocatedAt} {al.remark ? `· ${al.remark}` : ''}
                       </div>
@@ -2778,10 +2847,10 @@ export const FinanceWorkspacePage: React.FC<FinanceWorkspacePageProps> = ({
               noPadding
             >
               {drillCommission.evidence.length === 0 ? (
-                <div className="px-4 py-8 text-center text-xs text-slate-400">暂无穿透单据明细</div>
+                <div className="px-4 py-8 text-center text-xs text-slate-400">暂无核算明细</div>
               ) : (
                 <>
-                  <div className="hidden overflow-x-auto md:block">
+                  <div role="region" aria-label="提成核算依据" tabIndex={0} className="hidden overflow-x-auto focus-visible:outline-[#2356D8] md:block">
                     <table className="oa-table min-w-[680px] text-xs">
                       <thead>
                         <tr>

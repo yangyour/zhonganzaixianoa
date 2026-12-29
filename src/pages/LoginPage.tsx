@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
 import {
   ArrowRight,
   Building2,
@@ -37,7 +37,10 @@ import { filterModulesByFeatures } from '@/config/navigation';
 import { IS_DMP } from '@/config/productLine';
 import { DEFAULT_ROLE_DENIED_MENUS } from '@/store/helpers/storePersistence';
 import { useOAStore } from '@/store/OAStoreContext';
-import { BrandCrestSvg, BrandGemPlaque, BrandLogoLockup } from '@/components/common/BrandCrest';
+import { BrandGemPlaque, BrandLogoLockup } from '@/components/common/BrandCrest';
+import facade from '@/assets/login-facade.webp';
+import { copyTextToClipboard } from '@/utils/clipboard';
+import './LoginPage.css';
 import { Modal } from '@/components/common/Modal';
 import { DuoStatusErrIcon } from '@/components/common/ArtisanIcons';
 import { VendorLogo } from '@/components/common/VendorLogo';
@@ -50,6 +53,13 @@ type ShowcaseMode = 'pillars' | 'persona';
 
 const AUTH_TAB_ORDER: AuthTab[] = ['password', 'sms', 'sso'];
 const LOGIN_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const expand = {
+  initial: { height: 0, opacity: 0 },
+  animate: { height: 'auto', opacity: 1 },
+  exit: { height: 0, opacity: 0 },
+  transition: { duration: 0.22, ease: LOGIN_EASE },
+};
+
 const PILLAR_AUTO_MS = 4600;
 
 const remote = isRemoteApiMode();
@@ -279,7 +289,7 @@ export const LoginPage: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [smsCooldown]);
 
-  const isPillarShowcaseVisible = remote || showcaseMode === 'pillars';
+  const isPillarShowcaseVisible = !remote && showcaseMode === 'pillars';
 
   useEffect(() => {
     if (!isPillarShowcaseVisible || pillarHovered) return undefined;
@@ -364,6 +374,8 @@ export const LoginPage: React.FC = () => {
     const nextIdx = AUTH_TAB_ORDER.indexOf(next);
     setTabDirection(nextIdx >= prevIdx ? 1 : -1);
     setAuthTab(next);
+    setShowPwd(false);
+    setForgotOpen(false);
     setErrorMsg('');
     setFieldError(null);
   };
@@ -419,7 +431,6 @@ export const LoginPage: React.FC = () => {
     } catch (err) {
       const msg = err instanceof Error ? err.message : '账号或密码错误，请核对后重新输入';
       triggerError(msg);
-      pushToast(msg, 'error');
     } finally {
       setSubmitting(false);
     }
@@ -556,10 +567,13 @@ export const LoginPage: React.FC = () => {
     if (next) applyPersonaQuickFill(next.id);
   };
 
-  const handleCopyAccountForReset = () => {
+  const handleCopyAccountForReset = async () => {
     const val = username.trim();
     if (!val) return;
-    navigator.clipboard?.writeText(val).catch(() => {});
+    if (!(await copyTextToClipboard(val))) {
+      pushToast('复制失败，请手动复制账号', 'error');
+      return;
+    }
     setCopiedAccount(true);
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     copyTimerRef.current = window.setTimeout(() => {
@@ -989,1132 +1003,1009 @@ export const LoginPage: React.FC = () => {
     </div>
   );
 
+  const tenantToggleRef = useRef<HTMLButtonElement>(null);
+  const forgotToggleRef = useRef<HTMLButtonElement>(null);
+  const busy = submitting || loginSuccess;
+  const clearError = () => {
+    setErrorMsg('');
+    setFieldError(null);
+  };
+  const brand = <BrandLogoLockup size="xl" className="-ml-[3px]" />;
+
   return (
-    <div className="flex oa-min-dvh-screen bg-white text-slate-900 md:bg-[#F3F6FA] lg:bg-white">
-      {/* 左侧：商务蓝铂视觉展台 */}
-      <div
-        ref={showcaseRef}
-        onPointerMove={handleShowcaseMove}
-        className="group/showcase relative hidden flex-col justify-between overflow-hidden border-r border-[#DCE4F0] bg-gradient-to-br from-[#F4F7FC] via-[#F2F6FB] to-[#EAF0FA] px-10 py-8 lg:flex lg:w-[53%] xl:px-14"
-      >
-        {/* 指针跟随柔和光学环境光 */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-500 group-hover/showcase:opacity-100"
-          style={{
-            background:
-              'radial-gradient(460px circle at var(--lx, 50%) var(--ly, 45%), rgba(35,86,216,0.09), transparent 72%)',
-          }}
-        />
-        {/* 精密蓝铂工程网格 + 双层呼吸环境光场 */}
-        <div
-          aria-hidden="true"
-          className="oa-blueprint-grid pointer-events-none absolute inset-0 opacity-90"
-        />
-        <div
-          aria-hidden="true"
-          className="oa-ambient-a pointer-events-none absolute -left-24 top-[14%] h-[420px] w-[420px] rounded-full blur-3xl"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(35,86,216,0.16) 0%, rgba(14,165,233,0.08) 48%, transparent 74%)',
-          }}
-        />
-        <div
-          aria-hidden="true"
-          className="oa-ambient-b pointer-events-none absolute -bottom-24 right-[-10%] h-[380px] w-[380px] rounded-full blur-3xl"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(67,56,202,0.13) 0%, rgba(14,116,144,0.06) 52%, transparent 74%)',
-          }}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 right-0 w-px bg-gradient-to-b from-transparent via-white/90 to-transparent"
-        />
-
-        {/* 顶部品牌标识 */}
-        <motion.div
-          initial={{ opacity: 0, y: -8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.34, ease: LOGIN_EASE }}
-          className="relative z-10 flex items-center justify-between gap-3"
-        >
-          <div className="flex items-center gap-2.5">
-            <BrandLogoLockup size="lg" />
-            <span className="rounded-[5px] border border-[#D4DFEE] bg-white/85 px-1.5 py-[1px] font-mono text-[10px] font-semibold text-slate-500 shadow-[inset_0_1px_0_#FFFFFF]">
-              v{BRAND_CONFIG.version}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {!remote && (
-              <div className="ax-segmented !rounded-full !p-[2.5px] text-[11px]">
-                {(
-                  [
-                    ['persona', '角色视角'],
-                    ['pillars', '业务视窗'],
-                  ] as const
-                ).map(([modeKey, modeLabel]) => {
-                  const active = showcaseMode === modeKey;
-                  return (
-                    <button
-                      key={modeKey}
-                      type="button"
-                      onClick={() => setShowcaseMode(modeKey)}
-                      className={`relative rounded-full px-2.5 py-0.5 font-medium transition-colors ${
-                        active ? 'font-semibold text-[#1D46B8]' : 'text-slate-500 hover:text-slate-800'
-                      }`}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="login-showcase-mode-pill"
-                          transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-                          className="absolute inset-0 rounded-full border border-[#D4DFEE] bg-white shadow-xs"
-                        />
-                      )}
-                      <span className="relative z-10">{modeLabel}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            <span className="inline-flex items-center gap-2 rounded-full border border-[#D5DFEE] bg-white/85 px-3 py-1 text-[11.5px] font-medium text-slate-600 shadow-[0_1px_3px_rgba(15,23,42,0.04),inset_0_1px_0_#FFFFFF] backdrop-blur-sm">
-              <span className="oa-live-beacon" />
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.span
-                  key={tenantCode.trim() ? `t-${tenantCode.trim()}` : 'default-deploy'}
-                  initial={{ opacity: 0, y: 3 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -3 }}
-                  transition={{ duration: 0.15 }}
-                  className="max-w-[150px] truncate"
-                >
-                  {tenantCode.trim() ? `空间 · ${tenantCode.trim()}` : '企业独立部署'}
-                </motion.span>
-              </AnimatePresence>
-            </span>
-          </div>
-        </motion.div>
-
-        {/* 中部核心视觉区 */}
-        {isPillarShowcaseVisible ? (
-          renderPillarLiveStage()
+    <MotionConfig reducedMotion="user">
+      <div data-line={BRAND_CONFIG.productLine} className="login-page flex oa-min-dvh-screen bg-white text-slate-900">
+        {remote ? (
+          <aside className="login-facade relative hidden overflow-hidden bg-[#EAF2FE] lg:block lg:w-1/2">
+            <img src={facade} alt="" className="absolute inset-0 h-full w-full object-cover object-left-top" />
+            <div className="relative p-[4vw]">{brand}</div>
+          </aside>
         ) : (
-          <div className="relative z-10 mx-auto my-4 w-full max-w-[468px]">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={activePersona.id}
-                initial={{ opacity: 0, y: 10, scale: 0.985 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -8, scale: 0.985 }}
-                transition={{ duration: 0.22, ease: LOGIN_EASE }}
-                className="relative overflow-hidden rounded-2xl border border-[#D8E2F0] bg-white/95 shadow-[0_18px_42px_-12px_rgba(15,23,42,0.09),0_2px_6px_rgba(35,86,216,0.04),inset_0_1px_0_#FFFFFF] backdrop-blur-md"
-              >
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]"
-                />
-                <div className="flex items-center justify-between border-b border-[#EDF2F7] px-6 py-4">
-                  <div className="flex items-center gap-3.5">
-                    <span
-                      className={`flex h-11 w-11 items-center justify-center rounded-[12px] text-[14px] font-bold shadow-[0_4px_12px_-2px_rgba(37,99,235,0.34),inset_0_1px_0_rgba(255,255,255,0.34)] ${
-                        activePersona.id === 'sales_peer'
-                          ? 'bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white'
-                          : DIMENSION_AVATAR_CLS[activePersona.dimensionGroup]
-                      }`}
-                    >
-                      {activePersona.avatarText}
-                    </span>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[14.5px] font-bold text-slate-900">
-                          {activePersona.name}
-                        </span>
-                        <span className="rounded-[6px] border border-[#C7D8FE] bg-[#EEF3FF] px-1.5 py-[1.5px] text-[11px] font-semibold text-[#1D46B8]">
-                          {activePersona.role}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 text-[11.5px] text-slate-400">
-                        {activePersona.department}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
-                      activePersona.id === 'sales_peer'
-                        ? 'border-amber-200 bg-amber-50 text-[#B45309]'
-                        : DIMENSION_TAG_CLS[activePersona.dimensionGroup]
-                    }`}
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                    {activePersona.scopeTag}
-                  </span>
-                </div>
-
-                <div className="border-b border-[#EDF2F7] bg-[#FAFBFD]/70 px-6 py-2.5 text-xs text-slate-600">
-                  {activePersona.summary}
-                </div>
-
-                <div className="grid grid-cols-2 gap-x-6 gap-y-3 px-6 py-4 text-xs">
-                  {previewCapabilities.map((item, idx) => (
-                    <motion.div
-                      key={item.label}
-                      initial={{ opacity: 0, x: -4 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ duration: 0.18, delay: idx * 0.035, ease: LOGIN_EASE }}
-                      className="flex items-center justify-between gap-2"
-                    >
-                      <span
-                        className={`truncate font-medium ${
-                          item.ok ? 'text-slate-700' : 'text-slate-400'
-                        }`}
-                      >
-                        {item.label}
-                      </span>
-                      {item.ok ? (
-                        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-[#0F8A5F]">
-                          <Check className="h-3.5 w-3.5 stroke-[2.5]" />
-                          已开通
-                        </span>
-                      ) : (
-                        <span className="shrink-0 text-[11px] font-medium text-slate-400">受限</span>
-                      )}
-                    </motion.div>
-                  ))}
-                </div>
-
-                {/* 随当前角色动态联动的可见业务模块与切换控制 */}
-                <div className="border-t border-[#EDF2F7] bg-[#FAFBFD]/90 px-6 py-3.5">
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-                      <Layers className="h-3.5 w-3.5 text-[#2356D8]" />
-                      {personaFocus.deskTitle}
-                    </span>
-                    <span className="font-mono text-[10.5px] text-slate-400 tabular-nums">
-                      可见 {visiblePersonaModules.length} 项模块
-                    </span>
-                  </div>
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {visiblePersonaModules.map((mod) => (
-                      <span
-                        key={mod}
-                        className={`rounded-md border px-2 py-1 text-[11px] font-medium ${
-                          mod === '管理后台'
-                            ? 'border-[#C7D8FE] bg-[#EEF3FF] text-[#1D46B8]'
-                            : 'border-[#E2E8F0] bg-white text-slate-700 shadow-[inset_0_1px_0_#FFFFFF]'
-                        }`}
-                      >
-                        {mod}
-                      </span>
-                    ))}
-                  </div>
-                  <div className="mt-3 flex items-center justify-between border-t border-[#EDF2F7] pt-2.5 text-[11px] text-slate-500">
-                    <span className="font-mono text-slate-400 tabular-nums">
-                      {activePersona.dimensionGroup} · {activePersonaIdx + 1} / {BRAND_CONFIG.demoPersonas.length}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => stepPersona(-1)}
-                        aria-label="上一个体验角色"
-                        className="flex h-6 w-6 items-center justify-center rounded-md border border-[#DCE4F0] bg-white text-slate-500 transition hover:border-[#93B4FD] hover:text-[#2356D8]"
-                      >
-                        <ChevronLeft className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => stepPersona(1)}
-                        aria-label="下一个体验角色"
-                        className="flex h-6 w-6 items-center justify-center rounded-md border border-[#DCE4F0] bg-white text-slate-500 transition hover:border-[#93B4FD] hover:text-[#2356D8]"
-                      >
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            </AnimatePresence>
-          </div>
-        )}
-
-        {/* 底部版权信息 */}
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.36, delay: 0.12, ease: LOGIN_EASE }}
-          className="relative z-10"
-        >
-          <div className="flex items-center justify-between border-t border-[#DCE3EE]/70 pt-3 text-[11px] text-slate-500">
-            <span>{BRAND_CONFIG.copyright}</span>
-            {remote ? (
-              <span className="inline-flex items-center gap-1.5 text-slate-500">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#2356D8]" />
-                <span>加密会话保护</span>
-              </span>
-            ) : (
-              <span>支持 AD/LDAP · 企业微信 · 钉钉单点登录</span>
-            )}
-          </div>
-        </motion.div>
-      </div>
-
-      {/* 右侧：纯净聚焦的企业登录表单区 */}
-      <div className="oa-safe-top oa-safe-bottom relative flex flex-1 flex-col overflow-x-clip bg-gradient-to-b from-[#F4F7FC]/75 via-white to-white px-4 py-5 sm:px-8 sm:py-8 md:bg-transparent lg:bg-white lg:bg-none lg:px-12 lg:py-9">
-        {/* 平板竖屏精密网格光场（768px - 1023px） */}
-        <div
-          aria-hidden="true"
-          className="oa-blueprint-grid pointer-events-none absolute inset-0 hidden opacity-70 md:block lg:hidden"
-        />
-        {/* 极克制右上柔和光晕 */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full opacity-35 blur-3xl"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(35,86,216,0.12) 0%, rgba(14,165,233,0.05) 55%, transparent 75%)',
-          }}
-        />
-
-        <motion.div
-          initial={{ opacity: 0, y: -6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.32, ease: LOGIN_EASE }}
-          className="relative z-10 flex shrink-0 items-center justify-between gap-2 lg:justify-end"
-        >
-          <div className="flex min-w-0 items-center gap-2 lg:hidden">
-            <BrandLogoLockup size="sm" />
-            <span className="hidden rounded-[5px] border border-[#D4DFEE] bg-white/85 px-1.5 py-[1px] font-mono text-[10px] font-medium text-slate-400 sm:inline">
-              v{BRAND_CONFIG.version}
-            </span>
-          </div>
-          <div className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[#D4DFEE] bg-gradient-to-b from-white to-[#F4F7FB] px-2.5 py-1 text-[11px] font-medium text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.03),inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(15,23,42,0.04)] sm:px-3 sm:py-1.5 sm:text-xs">
-            <Building2 className="h-3.5 w-3.5 text-[#2356D8]" />
-            <span>企业统一身份认证</span>
-          </div>
-        </motion.div>
-
-        <div className="relative z-10 flex flex-1 items-start justify-center py-6 sm:items-center sm:py-8">
-          <motion.div
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, delay: 0.05, ease: LOGIN_EASE }}
-            className="mx-auto w-full max-w-[400px] md:max-w-[464px] md:rounded-2xl md:border md:border-[#DCE4F0] md:bg-white/95 md:p-8 md:shadow-[0_18px_46px_-14px_rgba(15,23,42,0.10),inset_0_1px_0_#FFFFFF] md:backdrop-blur-md lg:max-w-[396px] lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none lg:backdrop-blur-none"
+          <div
+            ref={showcaseRef}
+            onPointerMove={handleShowcaseMove}
+            className="group/showcase relative hidden flex-col justify-between overflow-hidden border-r border-[#DCE4F0] bg-gradient-to-br from-[#F4F7FC] via-[#F2F6FB] to-[#EAF0FA] px-10 py-8 lg:flex lg:w-[53%] xl:px-14"
           >
-            <div className="flex items-center justify-between gap-2">
+            {/* 指针跟随柔和光学环境光 */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-500 group-hover/showcase:opacity-100"
+              style={{
+                background:
+                  'radial-gradient(460px circle at var(--lx, 50%) var(--ly, 45%), rgba(35,86,216,0.09), transparent 72%)',
+              }}
+            />
+            {/* 精密蓝铂工程网格 + 双层呼吸环境光场 */}
+            <div
+              aria-hidden="true"
+              className="oa-blueprint-grid pointer-events-none absolute inset-0 opacity-90"
+            />
+            <div
+              aria-hidden="true"
+              className="oa-ambient-a pointer-events-none absolute -left-24 top-[14%] h-[420px] w-[420px] rounded-full blur-3xl"
+              style={{
+                background:
+                  'radial-gradient(circle, rgba(35,86,216,0.16) 0%, rgba(14,165,233,0.08) 48%, transparent 74%)',
+              }}
+            />
+            <div
+              aria-hidden="true"
+              className="oa-ambient-b pointer-events-none absolute -bottom-24 right-[-10%] h-[380px] w-[380px] rounded-full blur-3xl"
+              style={{
+                background:
+                  'radial-gradient(circle, rgba(67,56,202,0.13) 0%, rgba(14,116,144,0.06) 52%, transparent 74%)',
+              }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 w-px bg-gradient-to-b from-transparent via-white/90 to-transparent"
+            />
+
+            {/* 顶部品牌标识 */}
+            <motion.div
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.34, ease: LOGIN_EASE }}
+              className="relative z-10 flex items-center justify-between gap-3"
+            >
               <div className="flex items-center gap-2.5">
-                <span
-                  aria-hidden="true"
-                  className="h-6 w-1 rounded-full bg-gradient-to-b from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]"
-                />
-                <h1 className="text-[22px] font-bold tracking-tight text-slate-900 sm:text-[24px]">
-                  统一门户登录
-                </h1>
+                <BrandLogoLockup size="lg" />
+                <span className="rounded-[5px] border border-[#D4DFEE] bg-white/85 px-1.5 py-[1px] font-mono text-[10px] font-semibold text-slate-500 shadow-[inset_0_1px_0_#FFFFFF]">
+                  v{BRAND_CONFIG.version}
+                </span>
               </div>
-              <AnimatePresence>
-                {tenantCode.trim() && (
-                  <motion.span
-                    initial={{ opacity: 0, scale: 0.9 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.9 }}
-                    transition={{ duration: 0.15 }}
-                    className="inline-flex max-w-[140px] items-center gap-1 rounded-full border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#1D46B8]"
-                  >
-                    <Building2 className="h-3 w-3 shrink-0" />
-                    <span className="truncate">{tenantCode.trim()}</span>
-                  </motion.span>
+
+              <div className="flex items-center gap-2">
+                {!remote && (
+                  <div className="ax-segmented !rounded-full !p-[2.5px] text-[11px]">
+                    {(
+                      [
+                        ['persona', '角色视角'],
+                        ['pillars', '业务视窗'],
+                      ] as const
+                    ).map(([modeKey, modeLabel]) => {
+                      const active = showcaseMode === modeKey;
+                      return (
+                        <button
+                          key={modeKey}
+                          type="button"
+                          onClick={() => setShowcaseMode(modeKey)}
+                          className={`relative rounded-full px-2.5 py-0.5 font-medium transition-colors ${
+                            active ? 'font-semibold text-[#1D46B8]' : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="login-showcase-mode-pill"
+                              transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                              className="absolute inset-0 rounded-full border border-[#D4DFEE] bg-white shadow-xs"
+                            />
+                          )}
+                          <span className="relative z-10">{modeLabel}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
-              </AnimatePresence>
-            </div>
 
-            {/* 体验角色下拉选择器（按权限与业务维度分组，选即自动填充账号密码） */}
-            {!remote && (
-              <div ref={personaDropdownRef} className="relative z-30 mt-5">
-                <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
-                    <UserCheck className="h-3.5 w-3.5 text-[#2356D8]" />
-                    <span>切换体验角色</span>
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    {activePersona.dimensionGroup} · {visiblePersonaModules.length} 项模块
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  role="combobox"
-                  aria-expanded={personaMenuOpen}
-                  aria-haspopup="listbox"
-                  onClick={() => setPersonaMenuOpen((v) => !v)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowDown') {
-                      e.preventDefault();
-                      if (!personaMenuOpen) setPersonaMenuOpen(true);
-                      else stepPersona(1);
-                    } else if (e.key === 'ArrowUp') {
-                      e.preventDefault();
-                      if (!personaMenuOpen) setPersonaMenuOpen(true);
-                      else stepPersona(-1);
-                    }
-                  }}
-                  className={`flex w-full items-center justify-between gap-2.5 rounded-[11px] border bg-gradient-to-b from-white to-[#FAFBFD] px-3 py-2 text-left transition-all duration-150 focus-visible:outline-none ${
-                    personaMenuOpen
-                      ? 'border-[#2356D8] shadow-[0_0_0_3px_rgba(35,86,216,0.12),inset_0_1px_0_#FFFFFF]'
-                      : 'border-[#D4DFEE] shadow-[0_1px_2px_rgba(15,23,42,0.04),inset_0_1px_0_#FFFFFF] hover:border-[#93B4FD]'
-                  }`}
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <span
-                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[12px] font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] ${
-                        activePersona.id === 'sales_peer'
-                          ? 'bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white'
-                          : DIMENSION_AVATAR_CLS[activePersona.dimensionGroup]
-                      }`}
+                <span className="inline-flex items-center gap-2 rounded-full border border-[#D5DFEE] bg-white/85 px-3 py-1 text-[11.5px] font-medium text-slate-600 shadow-[0_1px_3px_rgba(15,23,42,0.04),inset_0_1px_0_#FFFFFF] backdrop-blur-sm">
+                  <span className="oa-live-beacon" />
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={tenantCode.trim() ? `t-${tenantCode.trim()}` : 'default-deploy'}
+                      initial={{ opacity: 0, y: 3 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -3 }}
+                      transition={{ duration: 0.15 }}
+                      className="max-w-[150px] truncate"
                     >
-                      {activePersona.avatarText}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-[13px] font-semibold text-slate-900">
-                          {activePersona.name}
-                        </span>
-                        <span className="truncate text-[12px] font-medium text-slate-500">
-                          {activePersona.role}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 truncate text-[11px] text-slate-400">
-                        {activePersona.department}
-                      </div>
-                    </div>
-                  </div>
+                      {tenantCode.trim() ? `空间 · ${tenantCode.trim()}` : '企业独立部署'}
+                    </motion.span>
+                  </AnimatePresence>
+                </span>
+              </div>
+            </motion.div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
+            {/* 中部核心视觉区 */}
+            {isPillarShowcaseVisible ? (
+              renderPillarLiveStage()
+            ) : (
+              <div className="relative z-10 mx-auto my-4 w-full max-w-[468px]">
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={activePersona.id}
+                    initial={{ opacity: 0, y: 10, scale: 0.985 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -8, scale: 0.985 }}
+                    transition={{ duration: 0.22, ease: LOGIN_EASE }}
+                    className="relative overflow-hidden rounded-2xl border border-[#D8E2F0] bg-white/95 shadow-[0_18px_42px_-12px_rgba(15,23,42,0.09),0_2px_6px_rgba(35,86,216,0.04),inset_0_1px_0_#FFFFFF] backdrop-blur-md"
+                  >
                     <span
-                      className={`hidden rounded-full border px-2 py-0.5 text-[10.5px] font-semibold sm:inline-flex ${
-                        activePersona.id === 'sales_peer'
-                          ? 'border-amber-200 bg-amber-50 text-[#B45309]'
-                          : DIMENSION_TAG_CLS[activePersona.dimensionGroup]
-                      }`}
-                    >
-                      {activePersona.scopeTag}
-                    </span>
-                    <ChevronDown
-                      className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${
-                        personaMenuOpen ? 'rotate-180 text-[#2356D8]' : ''
-                      }`}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]"
                     />
-                  </div>
-                </button>
-
-                <AnimatePresence>
-                  {personaMenuOpen && (
-                    <motion.div
-                      role="listbox"
-                      aria-label="选择体验角色"
-                      initial={{ opacity: 0, y: -6, scale: 0.985 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -4, scale: 0.985 }}
-                      transition={{ duration: 0.16, ease: LOGIN_EASE }}
-                      className="sidebar-scroll absolute left-0 right-0 top-[calc(100%+6px)] z-50 max-h-[340px] overflow-y-auto rounded-[12px] border border-[#CBD5E1] bg-white py-1 shadow-[0_22px_48px_-12px_rgba(15,23,42,0.20),0_4px_12px_-2px_rgba(35,86,216,0.08)]"
-                    >
-                      {groupedDemoPersonas.map(({ group, items }, gIdx) => (
-                        <div key={group} className={gIdx > 0 ? 'mt-1 border-t border-[#EDF2F7]' : ''}>
-                          <div className="sticky top-0 z-10 bg-[#F8FAFC]/95 px-3 py-1.5 text-[10.5px] font-semibold text-slate-400 backdrop-blur-sm">
-                            {group}
+                    <div className="flex items-center justify-between border-b border-[#EDF2F7] px-6 py-4">
+                      <div className="flex items-center gap-3.5">
+                        <span
+                          className={`flex h-11 w-11 items-center justify-center rounded-[12px] text-[14px] font-bold shadow-[0_4px_12px_-2px_rgba(37,99,235,0.34),inset_0_1px_0_rgba(255,255,255,0.34)] ${
+                            activePersona.id === 'sales_peer'
+                              ? 'bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white'
+                              : DIMENSION_AVATAR_CLS[activePersona.dimensionGroup]
+                          }`}
+                        >
+                          {activePersona.avatarText}
+                        </span>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[14.5px] font-bold text-slate-900">
+                              {activePersona.name}
+                            </span>
+                            <span className="rounded-[6px] border border-[#C7D8FE] bg-[#EEF3FF] px-1.5 py-[1.5px] text-[11px] font-semibold text-[#1D46B8]">
+                              {activePersona.role}
+                            </span>
                           </div>
-                          <div className="px-1.5 py-0.5">
-                            {items.map((p) => {
-                              const active = selectedPersona === p.id;
-                              return (
-                                <button
-                                  key={p.id}
-                                  type="button"
-                                  role="option"
-                                  aria-selected={active}
-                                  onClick={() => applyPersonaQuickFill(p.id)}
-                                  className={`flex w-full items-start gap-2.5 rounded-[9px] px-2.5 py-2 text-left transition-colors ${
-                                    active
-                                      ? 'bg-[#EEF3FF] text-[#1D46B8]'
-                                      : 'text-slate-700 hover:bg-[#F3F6FA]'
-                                  }`}
-                                >
-                                  <span
-                                    className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-[11px] font-bold ${
-                                      p.id === 'sales_peer'
-                                        ? 'bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white'
-                                        : DIMENSION_AVATAR_CLS[p.dimensionGroup]
-                                    }`}
-                                  >
-                                    {p.avatarText}
-                                  </span>
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex items-center justify-between gap-2">
-                                      <div className="flex min-w-0 items-center gap-1.5">
-                                        <span className="truncate text-[12.5px] font-semibold text-slate-900">
-                                          {p.name}
-                                        </span>
-                                        <span className="truncate text-[11.5px] text-slate-500">
-                                          {p.role}
-                                        </span>
-                                      </div>
-                                      <span
-                                        className={`shrink-0 rounded-full border px-1.5 py-[1px] text-[10px] font-semibold ${
-                                          p.id === 'sales_peer'
-                                            ? 'border-amber-200 bg-amber-50 text-[#B45309]'
-                                            : DIMENSION_TAG_CLS[p.dimensionGroup]
-                                        }`}
-                                      >
-                                        {p.scopeTag}
-                                      </span>
-                                    </div>
-                                    <div className="mt-0.5 flex items-center justify-between gap-2">
-                                      <span className="truncate text-[11px] text-slate-500">
-                                        {p.summary}
-                                      </span>
-                                      <span className="shrink-0 font-mono text-[10px] text-slate-400">
-                                        {p.username}
-                                      </span>
-                                    </div>
-                                  </div>
-                                  <span className="mt-1 flex h-4 w-4 shrink-0 items-center justify-center">
-                                    {active && <Check className="h-3.5 w-3.5 stroke-[2.6] text-[#2356D8]" />}
-                                  </span>
-                                </button>
-                              );
-                            })}
+                          <div className="mt-0.5 text-[11.5px] text-slate-400">
+                            {activePersona.department}
                           </div>
                         </div>
+                      </div>
+                      <span
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                          activePersona.id === 'sales_peer'
+                            ? 'border-amber-200 bg-amber-50 text-[#B45309]'
+                            : DIMENSION_TAG_CLS[activePersona.dimensionGroup]
+                        }`}
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                        {activePersona.scopeTag}
+                      </span>
+                    </div>
+
+                    <div className="border-b border-[#EDF2F7] bg-[#FAFBFD]/70 px-6 py-2.5 text-xs text-slate-600">
+                      {activePersona.summary}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-x-6 gap-y-3 px-6 py-4 text-xs">
+                      {previewCapabilities.map((item, idx) => (
+                        <motion.div
+                          key={item.label}
+                          initial={{ opacity: 0, x: -4 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          transition={{ duration: 0.18, delay: idx * 0.035, ease: LOGIN_EASE }}
+                          className="flex items-center justify-between gap-2"
+                        >
+                          <span
+                            className={`truncate font-medium ${
+                              item.ok ? 'text-slate-700' : 'text-slate-400'
+                            }`}
+                          >
+                            {item.label}
+                          </span>
+                          {item.ok ? (
+                            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-[#0F8A5F]">
+                              <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+                              已开通
+                            </span>
+                          ) : (
+                            <span className="shrink-0 text-[11px] font-medium text-slate-400">受限</span>
+                          )}
+                        </motion.div>
                       ))}
-                    </motion.div>
-                  )}
+                    </div>
+
+                    {/* 随当前角色动态联动的可见业务模块与切换控制 */}
+                    <div className="border-t border-[#EDF2F7] bg-[#FAFBFD]/90 px-6 py-3.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                          <Layers className="h-3.5 w-3.5 text-[#2356D8]" />
+                          {personaFocus.deskTitle}
+                        </span>
+                        <span className="font-mono text-[10.5px] text-slate-400 tabular-nums">
+                          可见 {visiblePersonaModules.length} 项模块
+                        </span>
+                      </div>
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {visiblePersonaModules.map((mod) => (
+                          <span
+                            key={mod}
+                            className={`rounded-md border px-2 py-1 text-[11px] font-medium ${
+                              mod === '管理后台'
+                                ? 'border-[#C7D8FE] bg-[#EEF3FF] text-[#1D46B8]'
+                                : 'border-[#E2E8F0] bg-white text-slate-700 shadow-[inset_0_1px_0_#FFFFFF]'
+                            }`}
+                          >
+                            {mod}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="mt-3 flex items-center justify-between border-t border-[#EDF2F7] pt-2.5 text-[11px] text-slate-500">
+                        <span className="font-mono text-slate-400 tabular-nums">
+                          {activePersona.dimensionGroup} · {activePersonaIdx + 1} / {BRAND_CONFIG.demoPersonas.length}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => stepPersona(-1)}
+                            aria-label="上一个体验角色"
+                            className="flex h-6 w-6 items-center justify-center rounded-md border border-[#DCE4F0] bg-white text-slate-500 transition hover:border-[#93B4FD] hover:text-[#2356D8]"
+                          >
+                            <ChevronLeft className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => stepPersona(1)}
+                            aria-label="下一个体验角色"
+                            className="flex h-6 w-6 items-center justify-center rounded-md border border-[#DCE4F0] bg-white text-slate-500 transition hover:border-[#93B4FD] hover:text-[#2356D8]"
+                          >
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </motion.div>
                 </AnimatePresence>
               </div>
             )}
 
-            {/* 弹性滑块认证方式切换（仅非远端模式） */}
-            {!remote && (
-              <div className="ax-segmented mt-4 grid w-full grid-cols-3 gap-1 !rounded-[11px] !p-1 text-[11.5px] font-medium sm:text-xs">
-                {[
-                  { id: 'password' as const, label: '账号密码', icon: KeyRound },
-                  { id: 'sms' as const, label: '手机验证码', icon: Smartphone },
-                  { id: 'sso' as const, label: '企业 SSO', icon: ShieldCheck },
-                ].map((tab) => {
-                  const Icon = tab.icon;
-                  const active = authTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => switchAuthTab(tab.id)}
-                      className={`relative flex items-center justify-center gap-1 whitespace-nowrap rounded-[8px] px-1.5 py-2.5 transition-colors sm:gap-1.5 sm:py-2 ${
-                        active
-                          ? 'font-semibold text-[#1D46B8]'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="login-auth-tab-pill"
-                          transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-                          className="absolute inset-0 rounded-[8px] border border-[#D4DFEE] bg-gradient-to-b from-white to-[#FAFBFD] shadow-[0_1px_3px_rgba(15,23,42,0.09),inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(15,23,42,0.06)]"
-                        />
-                      )}
-                      <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" />
-                      <span className="relative z-10">{tab.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* 具备方向连续性的表单切换区 */}
-            <div className={`mt-5 overflow-x-clip ${remote ? '' : 'min-h-[256px]'}`}>
-              <AnimatePresence mode="wait" custom={tabDirection} initial={false}>
-                {authTab === 'password' && (
-                  <motion.form
-                    key="tab-password"
-                    custom={tabDirection}
-                    initial={{ opacity: 0, x: tabDirection * 22 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: tabDirection * -18 }}
-                    transition={{ duration: 0.22, ease: LOGIN_EASE }}
-                    onSubmit={(e) => void handlePasswordSubmit(e)}
-                    className="space-y-4"
-                  >
-                    <div>
-                      <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label className="block text-xs font-medium text-slate-600">
-                          企业账号
-                        </label>
-                        <AnimatePresence>
-                          {matchedTypedPersona && (
-                            <motion.span
-                              initial={{ opacity: 0, x: 4 }}
-                              animate={{ opacity: 1, x: 0 }}
-                              exit={{ opacity: 0, x: 4 }}
-                              transition={{ duration: 0.14 }}
-                              className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]"
-                            >
-                              <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" />
-                              {matchedTypedPersona.name} · {matchedTypedPersona.role.split('（')[0]}
-                            </motion.span>
-                          )}
-                        </AnimatePresence>
-                      </div>
-                      <div className="group relative">
-                        <User className="oa-field-icon pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                        <input
-                          ref={usernameInputRef}
-                          value={username}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setUsername(val);
-                            setErrorMsg('');
-                            if (fieldError === 'username') setFieldError(null);
-                            const matched = BRAND_CONFIG.demoPersonas.find(
-                              (p) => p.username === val.trim().toLowerCase()
-                            );
-                            if (matched) setSelectedPersona(matched.id);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && username.trim() && !password.trim()) {
-                              e.preventDefault();
-                              passwordInputRef.current?.focus();
-                            }
-                          }}
-                          placeholder="请输入企业账号"
-                          autoComplete="username"
-                          className={`oa-input h-[44px] pl-9 pr-9 ${
-                            fieldError === 'username' ? 'oa-input-error' : ''
-                          }`}
-                        />
-                        <span className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center">
-                          <AnimatePresence>
-                            {username && (
-                              <motion.button
-                                type="button"
-                                initial={{ opacity: 0, scale: 0.8 }}
-                                animate={{ opacity: 1, scale: 1 }}
-                                exit={{ opacity: 0, scale: 0.8 }}
-                                transition={{ duration: 0.14 }}
-                                onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => {
-                                  setUsername('');
-                                  setErrorMsg('');
-                                  usernameInputRef.current?.focus();
-                                }}
-                                aria-label="清空账号"
-                                className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </motion.button>
-                            )}
-                          </AnimatePresence>
-                        </span>
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label className="block text-xs font-medium text-slate-600">
-                          登录密码
-                        </label>
-                        <AnimatePresence>
-                          {capsLockOn && (
-                            <motion.span
-                              initial={{ opacity: 0, x: 4 }}
-                              animate={{ opacity: 1, x: 0 }}
-                              exit={{ opacity: 0, x: 4 }}
-                              transition={{ duration: 0.14 }}
-                              className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200/80"
-                            >
-                              大写锁定已开启
-                            </motion.span>
-                          )}
-                        </AnimatePresence>
-                      </div>
-                      <div className="group relative">
-                        <Lock className="oa-field-icon pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                        <input
-                          ref={passwordInputRef}
-                          type={showPwd ? 'text' : 'password'}
-                          value={password}
-                          onChange={(e) => {
-                            setPassword(e.target.value);
-                            setErrorMsg('');
-                            if (fieldError === 'password') setFieldError(null);
-                          }}
-                          onPointerDown={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
-                          onKeyUp={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
-                          onKeyDown={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
-                          onBlur={() => setCapsLockOn(false)}
-                          placeholder="请输入登录密码"
-                          autoComplete="current-password"
-                          className={`oa-input h-[44px] pl-9 pr-10 ${
-                            fieldError === 'password' ? 'oa-input-error' : ''
-                          }`}
-                        />
-                        <button
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => setShowPwd((v) => !v)}
-                          aria-label={showPwd ? '隐藏密码' : '显示密码'}
-                          className="absolute right-2.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                        >
-                          <AnimatePresence mode="wait" initial={false}>
-                            <motion.span
-                              key={showPwd ? 'hide' : 'show'}
-                              initial={{ opacity: 0, scale: 0.82 }}
-                              animate={{ opacity: 1, scale: 1 }}
-                              exit={{ opacity: 0, scale: 0.82 }}
-                              transition={{ duration: 0.12 }}
-                              className="flex items-center justify-center"
-                            >
-                              {showPwd ? (
-                                <EyeOff className="h-4 w-4" />
-                              ) : (
-                                <Eye className="h-4 w-4" />
-                              )}
-                            </motion.span>
-                          </AnimatePresence>
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-0.5 text-xs">
-                      <label className="group inline-flex cursor-pointer select-none items-center gap-2 text-slate-500 transition hover:text-slate-700">
-                        <span className="relative flex h-4 w-4 items-center justify-center">
-                          <input
-                            type="checkbox"
-                            checked={remember}
-                            onChange={(e) => setRemember(e.target.checked)}
-                            className="peer sr-only"
-                          />
-                          <span
-                            className={`flex h-4 w-4 items-center justify-center rounded-[5px] border transition-all duration-150 peer-focus-visible:ring-2 peer-focus-visible:ring-[#2356D8]/30 ${
-                              remember
-                                ? 'border-[#1D4ED8] bg-gradient-to-br from-[#2B6CF6] to-[#1D4ED8] text-white shadow-[0_1px_4px_rgba(37,99,235,0.34)]'
-                                : 'border-[#CBD5E1] bg-white group-hover:border-[#94A3B8]'
-                            }`}
-                          >
-                            <AnimatePresence initial={false}>
-                              {remember && (
-                                <motion.span
-                                  initial={{ scale: 0.5, opacity: 0 }}
-                                  animate={{ scale: 1, opacity: 1 }}
-                                  exit={{ scale: 0.5, opacity: 0 }}
-                                  transition={{ type: 'spring', stiffness: 560, damping: 32 }}
-                                >
-                                  <Check className="h-2.5 w-2.5 stroke-[3]" />
-                                </motion.span>
-                              )}
-                            </AnimatePresence>
-                          </span>
-                        </span>
-                        <span>记住登录账号</span>
-                      </label>
-                      <div className="flex items-center gap-2.5">
-                        <button
-                          type="button"
-                          aria-expanded={tenantPanelOpen}
-                          onClick={() => {
-                            setTenantPanelOpen((v) => {
-                              const next = !v;
-                              if (next) {
-                                window.setTimeout(() => tenantInputRef.current?.focus(), 40);
-                              }
-                              return next;
-                            });
-                          }}
-                          className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium transition ${
-                            tenantCode.trim()
-                              ? 'border border-[#C7D8FE] bg-[#EEF3FF] text-[#1D46B8]'
-                              : 'text-slate-500 hover:bg-[#F3F6FA] hover:text-[#2356D8]'
-                          }`}
-                        >
-                          <Building2 className="h-3 w-3 shrink-0" />
-                          <span className="max-w-[128px] truncate">
-                            {tenantCode.trim() ? tenantCode.trim() : '企业空间'}
-                          </span>
-                          <ChevronDown
-                            className={`h-3 w-3 shrink-0 transition-transform duration-200 ${
-                              tenantPanelOpen ? 'rotate-180' : ''
-                            }`}
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setForgotOpen(true)}
-                          className="font-medium text-slate-500 transition hover:text-[#2356D8]"
-                        >
-                          忘记密码
-                        </button>
-                      </div>
-                    </div>
-
-                    <AnimatePresence initial={false}>
-                      {tenantPanelOpen && (
-                        <motion.div
-                          initial={{ height: 0, opacity: 0 }}
-                          animate={{ height: 'auto', opacity: 1 }}
-                          exit={{ height: 0, opacity: 0 }}
-                          transition={{ duration: 0.2, ease: LOGIN_EASE }}
-                          className="overflow-hidden"
-                        >
-                          <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-2.5">
-                            <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                              <label className="font-medium text-slate-600">企业空间编码</label>
-                              <span className="text-slate-400">
-                                {tenantCode.trim() ? '将进入指定企业空间' : '留空进入默认空间'}
-                              </span>
-                            </div>
-                            <div className="group relative">
-                              <Building2 className="oa-field-icon pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                              <input
-                                ref={tenantInputRef}
-                                value={tenantCode}
-                                onChange={(e) => {
-                                  setTenantCode(e.target.value.replace(/\s+/g, '').toLowerCase());
-                                  setErrorMsg('');
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    if (!username.trim()) usernameInputRef.current?.focus();
-                                    else passwordInputRef.current?.focus();
-                                  } else if (e.key === 'Escape' && !tenantCode.trim()) {
-                                    setTenantPanelOpen(false);
-                                  }
-                                }}
-                                placeholder="如 huadong-sec（默认留空）"
-                                className="oa-input h-9 pl-8 pr-8 font-mono text-xs"
-                              />
-                              {tenantCode && (
-                                <button
-                                  type="button"
-                                  onMouseDown={(e) => e.preventDefault()}
-                                  onClick={() => {
-                                    setTenantCode('');
-                                    tenantInputRef.current?.focus();
-                                  }}
-                                  aria-label="清空企业空间编码"
-                                  className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                                >
-                                  <X className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-
-                    <button
-                      type="submit"
-                      disabled={submitting || loginSuccess}
-                      className={`group mt-2 h-[44px] w-full justify-center text-[13.5px] font-semibold ${
-                        loginSuccess ? 'oa-btn-approve' : 'oa-btn-primary'
-                      }`}
-                    >
-                      {renderSubmitContent('进入工作台')}
-                    </button>
-                  </motion.form>
+            {/* 底部版权信息 */}
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.36, delay: 0.12, ease: LOGIN_EASE }}
+              className="relative z-10"
+            >
+              <div className="flex items-center justify-between border-t border-[#DCE3EE]/70 pt-3 text-[11px] text-slate-500">
+                <span>{BRAND_CONFIG.copyright}</span>
+                {remote ? (
+                  <span className="inline-flex items-center gap-1.5 text-slate-500">
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#2356D8]" />
+                    <span>加密会话保护</span>
+                  </span>
+                ) : (
+                  <span>支持 AD/LDAP · 企业微信 · 钉钉单点登录</span>
                 )}
+              </div>
+            </motion.div>
+          </div>
+        )}
+        <main className="flex min-w-0 flex-1 flex-col px-6 py-7 sm:px-12 sm:py-10">
+          <header className="mx-auto w-full max-w-[400px] lg:hidden">{brand}</header>
+          <div className="login-content mx-auto my-auto w-full max-w-[400px] py-8">
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.34, ease: LOGIN_EASE }}
+            >
+              <h1 className="text-[28px] font-bold tracking-tight sm:text-[32px]">欢迎登录</h1>
+              <p className="mt-2 text-[15px] text-slate-500">{platformDisplayName}</p>
 
-                {authTab === 'sms' && (
-                  <motion.form
-                    key="tab-sms"
-                    custom={tabDirection}
-                    initial={{ opacity: 0, x: tabDirection * 22 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: tabDirection * -18 }}
-                    transition={{ duration: 0.22, ease: LOGIN_EASE }}
-                    onSubmit={(e) => void handleSmsSubmit(e)}
-                    className="space-y-4"
+              {/* 体验角色下拉选择器（按权限与业务维度分组，选即自动填充账号密码） */}
+              {!remote && (
+                <div ref={personaDropdownRef} className="relative z-30 mt-5">
+                  <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
+                      <UserCheck className="h-3.5 w-3.5 text-[#2356D8]" />
+                      <span>切换体验角色</span>
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      {activePersona.dimensionGroup} · {visiblePersonaModules.length} 项模块
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="combobox"
+                    aria-expanded={personaMenuOpen}
+                    aria-haspopup="listbox"
+                    onClick={() => setPersonaMenuOpen((v) => !v)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        if (!personaMenuOpen) setPersonaMenuOpen(true);
+                        else stepPersona(1);
+                      } else if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        if (!personaMenuOpen) setPersonaMenuOpen(true);
+                        else stepPersona(-1);
+                      }
+                    }}
+                    className={`flex w-full items-center justify-between gap-2.5 rounded-[11px] border bg-gradient-to-b from-white to-[#FAFBFD] px-3 py-2 text-left transition-all duration-150 focus-visible:outline-none ${
+                      personaMenuOpen
+                        ? 'border-[#2356D8] shadow-[0_0_0_3px_rgba(35,86,216,0.12),inset_0_1px_0_#FFFFFF]'
+                        : 'border-[#D4DFEE] shadow-[0_1px_2px_rgba(15,23,42,0.04),inset_0_1px_0_#FFFFFF] hover:border-[#93B4FD]'
+                    }`}
                   >
-                    <div>
-                      <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label className="block text-xs font-medium text-slate-600">
-                          企业绑定手机号
-                        </label>
-                        <AnimatePresence>
-                          {matchedPhonePersona && (
-                            <motion.span
-                              initial={{ opacity: 0, x: 4 }}
-                              animate={{ opacity: 1, x: 0 }}
-                              exit={{ opacity: 0, x: 4 }}
-                              transition={{ duration: 0.14 }}
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0F8A5F]"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              <span>{matchedPhonePersona.name}</span>
-                            </motion.span>
-                          )}
-                        </AnimatePresence>
-                      </div>
-                      <div className="group relative">
-                        <Smartphone className="oa-field-icon pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                        <input
-                          ref={phoneInputRef}
-                          value={phone}
-                          inputMode="numeric"
-                          maxLength={11}
-                          onChange={(e) => {
-                            setPhone(e.target.value.replace(/\D/g, '').slice(0, 11));
-                            issuedSmsRef.current = null;
-                            setIssuedSms(null);
-                            setErrorMsg('');
-                            if (fieldError === 'phone') setFieldError(null);
-                          }}
-                          placeholder="请输入 11 位手机号"
-                          className={`oa-input h-[44px] pl-9 pr-16 font-mono tabular-nums ${
-                            fieldError === 'phone' ? 'oa-input-error' : ''
-                          }`}
-                        />
-                        <button
-                          type="button"
-                          disabled={smsCooldown > 0 || submitting}
-                          onClick={handleSendSms}
-                          className="absolute right-1.5 top-1/2 inline-flex h-[32px] -translate-y-1/2 items-center rounded-[7px] border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-[11.5px] font-semibold text-[#1D46B8] tabular-nums transition hover:border-[#93B4FD] hover:bg-[#E1ECFF] disabled:cursor-not-allowed disabled:border-[#E2E8F0] disabled:bg-[#F8FAFC] disabled:text-slate-400"
-                        >
-                          {smsCooldown > 0 ? `${smsCooldown}s 后重发` : '获取验证码'}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label className="block text-xs font-medium text-slate-600">
-                          6 位短信验证码
-                        </label>
-                        {issuedSms && issuedSms.phone === phone.trim() && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSmsCode(issuedSms.code);
-                              setErrorMsg('');
-                              if (fieldError === 'smsCode') setFieldError(null);
-                            }}
-                            className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#2356D8] transition hover:bg-[#E0EBFF]"
-                          >
-                            <Sparkles className="h-2.5 w-2.5" />
-                            <span>填入 {issuedSms.code}</span>
-                          </button>
-                        )}
-                      </div>
-
-                      {/* 精工 6 格光学验证码槽（底层保留单原生 input 兼容粘贴与自动填充） */}
-                      <div className="relative">
-                        <input
-                          ref={smsCodeInputRef}
-                          value={smsCode}
-                          inputMode="numeric"
-                          maxLength={6}
-                          autoComplete="one-time-code"
-                          aria-label="6 位短信验证码"
-                          onFocus={() => setSmsFocused(true)}
-                          onBlur={() => setSmsFocused(false)}
-                          onChange={(e) => {
-                            const next = e.target.value.replace(/\D/g, '').slice(0, 6);
-                            setSmsCode(next);
-                            setErrorMsg('');
-                            if (fieldError === 'smsCode') setFieldError(null);
-                          }}
-                          className="absolute inset-0 z-20 h-full w-full cursor-text opacity-0"
-                        />
-                        <div className="grid grid-cols-6 gap-2" aria-hidden="true">
-                          {[0, 1, 2, 3, 4, 5].map((slotIdx) => {
-                            const digit = smsCode[slotIdx] || '';
-                            const isCurrent = smsFocused && slotIdx === activeSmsSlotIndex;
-                            const isErrored = fieldError === 'smsCode';
-                            return (
-                              <div
-                                key={slotIdx}
-                                className={`relative flex h-[44px] items-center justify-center rounded-[9px] border font-mono text-[16px] font-bold tabular-nums transition-all duration-150 ${
-                                  isErrored
-                                    ? 'border-[#DC2626] bg-[#FFFDFD] text-[#BE123C]'
-                                    : isCurrent
-                                    ? 'border-[#2356D8] bg-white text-slate-900 shadow-[0_0_0_3px_rgba(35,86,216,0.13)]'
-                                    : digit
-                                    ? 'border-[#93B4FD] bg-white text-[#1D46B8] shadow-[inset_0_1px_0_#FFFFFF]'
-                                    : 'border-[#D2DCE9] bg-gradient-to-b from-[#FAFBFD] to-white text-slate-400'
-                                }`}
-                              >
-                                {digit ? (
-                                  <motion.span
-                                    key={`d-${slotIdx}-${digit}`}
-                                    initial={{ scale: 0.72, opacity: 0.4 }}
-                                    animate={{ scale: 1, opacity: 1 }}
-                                    transition={{ type: 'spring', stiffness: 520, damping: 28 }}
-                                  >
-                                    {digit}
-                                  </motion.span>
-                                ) : isCurrent ? (
-                                  <span className="oa-otp-caret h-4 w-[1.5px] rounded-full bg-[#2356D8]" />
-                                ) : null}
-                              </div>
-                            );
-                          })}
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[12px] font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] ${
+                          activePersona.id === 'sales_peer'
+                            ? 'bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white'
+                            : DIMENSION_AVATAR_CLS[activePersona.dimensionGroup]
+                        }`}
+                      >
+                        {activePersona.avatarText}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[13px] font-semibold text-slate-900">
+                            {activePersona.name}
+                          </span>
+                          <span className="truncate text-[12px] font-medium text-slate-500">
+                            {activePersona.role}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                          {activePersona.department}
                         </div>
                       </div>
                     </div>
 
-                    <button
-                      type="submit"
-                      disabled={submitting || loginSuccess}
-                      className={`group mt-2 h-[44px] w-full justify-center text-[13.5px] font-semibold ${
-                        loginSuccess ? 'oa-btn-approve' : 'oa-btn-primary'
-                      }`}
-                    >
-                      {renderSubmitContent('验证并进入工作台')}
-                    </button>
-                  </motion.form>
-                )}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span
+                        className={`hidden rounded-full border px-2 py-0.5 text-[10.5px] font-semibold sm:inline-flex ${
+                          activePersona.id === 'sales_peer'
+                            ? 'border-amber-200 bg-amber-50 text-[#B45309]'
+                            : DIMENSION_TAG_CLS[activePersona.dimensionGroup]
+                        }`}
+                      >
+                        {activePersona.scopeTag}
+                      </span>
+                      <ChevronDown
+                        className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${
+                          personaMenuOpen ? 'rotate-180 text-[#2356D8]' : ''
+                        }`}
+                      />
+                    </div>
+                  </button>
 
-                {authTab === 'sso' && (
-                  <motion.div
-                    key="tab-sso"
-                    custom={tabDirection}
-                    initial={{ opacity: 0, x: tabDirection * 22 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: tabDirection * -18 }}
-                    transition={{ duration: 0.22, ease: LOGIN_EASE }}
-                    className="space-y-2.5"
-                  >
-                    {BRAND_CONFIG.ssoProviders.map((prov, idx) => {
-                      const isProviderLoading = submitting && ssoLoadingMethod === prov.authMethod;
-                      const chipStyle =
-                        prov.id === 'wecom'
-                          ? 'border-[#96E0C3] bg-gradient-to-br from-[#F0FDF9] to-[#D1FAE5] text-[#047857] group-hover:border-[#0F8A5F] group-hover:from-[#10B981] group-hover:to-[#0D9488]'
-                          : prov.id === 'dingtalk'
-                          ? 'border-[#B6CEFE] bg-gradient-to-br from-[#F0F7FF] to-[#DBEAFE] text-[#1D4ED8] group-hover:border-[#1D4ED8] group-hover:from-[#0EA5E9] group-hover:to-[#2563EB]'
-                          : 'border-[#C7D2FE] bg-gradient-to-br from-[#EEF2FF] to-[#E0E7FF] text-[#4338CA] group-hover:border-[#4338CA] group-hover:from-[#4F46E5] group-hover:to-[#4338CA]';
-                      return (
-                        <motion.button
-                          key={prov.id}
-                          type="button"
-                          disabled={submitting || loginSuccess}
-                          initial={{ opacity: 0, y: 8 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{
-                            duration: 0.22,
-                            delay: idx * 0.045,
-                            ease: LOGIN_EASE,
-                          }}
-                          onClick={() => void handleSsoClick(prov.authMethod)}
-                          className="group flex h-[50px] w-full items-center justify-between rounded-[11px] border border-[#D4DFEE] bg-gradient-to-b from-white to-[#F8FAFD] px-4 text-xs font-semibold text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.04),inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(15,23,42,0.05)] transition hover:-translate-y-[1px] hover:border-[#8BB0FD] hover:from-white hover:to-[#F0F7FF] hover:text-[#1D46B8] hover:shadow-[0_6px_16px_-4px_rgba(37,99,235,0.18)] active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <span
-                              className={`flex h-7 w-7 items-center justify-center rounded-[8px] border shadow-[inset_0_1px_0_#FFFFFF] transition group-hover:text-white ${chipStyle}`}
-                            >
-                              {isProviderLoading ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : loginSuccess && ssoLoadingMethod === prov.authMethod ? (
-                                <Check className="h-4 w-4" />
-                              ) : (
-                                <ShieldCheck className="h-4 w-4" />
-                              )}
-                            </span>
-                            <span>
-                              {isProviderLoading
-                                ? `正在通过 ${prov.label} 登录...`
-                                : `使用 ${prov.label} 单点登录`}
-                            </span>
+                  <AnimatePresence>
+                    {personaMenuOpen && (
+                      <motion.div
+                        role="listbox"
+                        aria-label="选择体验角色"
+                        initial={{ opacity: 0, y: -6, scale: 0.985 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -4, scale: 0.985 }}
+                        transition={{ duration: 0.16, ease: LOGIN_EASE }}
+                        className="sidebar-scroll absolute left-0 right-0 top-[calc(100%+6px)] z-50 max-h-[340px] overflow-y-auto rounded-[12px] border border-[#CBD5E1] bg-white py-1 shadow-[0_22px_48px_-12px_rgba(15,23,42,0.20),0_4px_12px_-2px_rgba(35,86,216,0.08)]"
+                      >
+                        {groupedDemoPersonas.map(({ group, items }, gIdx) => (
+                          <div key={group} className={gIdx > 0 ? 'mt-1 border-t border-[#EDF2F7]' : ''}>
+                            <div className="sticky top-0 z-10 bg-[#F8FAFC]/95 px-3 py-1.5 text-[10.5px] font-semibold text-slate-400 backdrop-blur-sm">
+                              {group}
+                            </div>
+                            <div className="px-1.5 py-0.5">
+                              {items.map((p) => {
+                                const active = selectedPersona === p.id;
+                                return (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={active}
+                                    onClick={() => applyPersonaQuickFill(p.id)}
+                                    className={`flex w-full items-start gap-2.5 rounded-[9px] px-2.5 py-2 text-left transition-colors ${
+                                      active
+                                        ? 'bg-[#EEF3FF] text-[#1D46B8]'
+                                        : 'text-slate-700 hover:bg-[#F3F6FA]'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-[11px] font-bold ${
+                                        p.id === 'sales_peer'
+                                          ? 'bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white'
+                                          : DIMENSION_AVATAR_CLS[p.dimensionGroup]
+                                      }`}
+                                    >
+                                      {p.avatarText}
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <div className="flex min-w-0 items-center gap-1.5">
+                                          <span className="truncate text-[12.5px] font-semibold text-slate-900">
+                                            {p.name}
+                                          </span>
+                                          <span className="truncate text-[11.5px] text-slate-500">
+                                            {p.role}
+                                          </span>
+                                        </div>
+                                        <span
+                                          className={`shrink-0 rounded-full border px-1.5 py-[1px] text-[10px] font-semibold ${
+                                            p.id === 'sales_peer'
+                                              ? 'border-amber-200 bg-amber-50 text-[#B45309]'
+                                              : DIMENSION_TAG_CLS[p.dimensionGroup]
+                                          }`}
+                                        >
+                                          {p.scopeTag}
+                                        </span>
+                                      </div>
+                                      <div className="mt-0.5 flex items-center justify-between gap-2">
+                                        <span className="truncate text-[11px] text-slate-500">
+                                          {p.summary}
+                                        </span>
+                                        <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                                          {p.username}
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <span className="mt-1 flex h-4 w-4 shrink-0 items-center justify-center">
+                                      {active && <Check className="h-3.5 w-3.5 stroke-[2.6] text-[#2356D8]" />}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              )}
+
+              {/* 弹性滑块认证方式切换（仅非远端模式） */}
+              {!remote && (
+                <div className="ax-segmented mt-4 grid w-full grid-cols-3 gap-1 !rounded-[11px] !p-1 text-[11.5px] font-medium sm:text-xs">
+                  {[
+                    { id: 'password' as const, label: '账号密码', icon: KeyRound },
+                    { id: 'sms' as const, label: '手机验证码', icon: Smartphone },
+                    { id: 'sso' as const, label: '企业 SSO', icon: ShieldCheck },
+                  ].map((tab) => {
+                    const Icon = tab.icon;
+                    const active = authTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => switchAuthTab(tab.id)}
+                        className={`relative flex items-center justify-center gap-1 whitespace-nowrap rounded-[8px] px-1.5 py-2.5 transition-colors sm:gap-1.5 sm:py-2 ${
+                          active
+                            ? 'font-semibold text-[#1D46B8]'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="login-auth-tab-pill"
+                            transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                            className="absolute inset-0 rounded-[8px] border border-[#D4DFEE] bg-gradient-to-b from-white to-[#FAFBFD] shadow-[0_1px_3px_rgba(15,23,42,0.09),inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(15,23,42,0.06)]"
+                          />
+                        )}
+                        <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" />
+                        <span className="relative z-10">{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 具备方向连续性的表单切换区 */}
+              <div className="login-body mt-8 min-h-[268px]">
+                <AnimatePresence mode="wait" custom={tabDirection} initial={false}>
+                  {authTab === 'password' && (
+                    <motion.form
+                      key="tab-password"
+                      custom={tabDirection}
+                      initial={{ opacity: 0, x: tabDirection * 22 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: tabDirection * -18 }}
+                      transition={{ duration: 0.22, ease: LOGIN_EASE }}
+                      method="post"
+                      onSubmit={handlePasswordSubmit}
+                      className="login-form"
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
+                        if (forgotOpen) {
+                          setForgotOpen(false);
+                          forgotToggleRef.current?.focus();
+                        } else if (tenantPanelOpen) {
+                          setTenantPanelOpen(false);
+                          tenantToggleRef.current?.focus();
+                        }
+                      }}
+                    >
+                      <fieldset disabled={busy} className="min-w-0">
+                        <div className="login-field">
+                        <div className="flex items-center justify-between gap-2">
+                          <label htmlFor="login-user">
+                            企业账号
+                          </label>
+                          <AnimatePresence>
+                            {matchedTypedPersona && (
+                              <motion.span
+                                initial={{ opacity: 0, x: 4 }}
+                                animate={{ opacity: 1, x: 0 }}
+                                exit={{ opacity: 0, x: 4 }}
+                                transition={{ duration: 0.14 }}
+                                className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]"
+                              >
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" />
+                                {matchedTypedPersona.name} · {matchedTypedPersona.role.split('（')[0]}
+                              </motion.span>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                          <div className="login-control">
+                            <User aria-hidden />
+                            <input
+                              id="login-user"
+                              name="username"
+                              autoComplete="username"
+                              autoCapitalize="none"
+                              spellCheck={false}
+                              ref={usernameInputRef}
+                              value={username}
+                              aria-invalid={fieldError === 'username'}
+                              aria-describedby={fieldError === 'username' ? 'login-user-error' : undefined}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setUsername(val);
+                                setCopiedAccount(false);
+                                clearError();
+                                if (!remote) {
+                                  const matched = BRAND_CONFIG.demoPersonas.find(
+                                    (p) => p.username === val.trim().toLowerCase()
+                                  );
+                                  if (matched) setSelectedPersona(matched.id);
+                                }
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !e.nativeEvent.isComposing && username.trim() && !password) {
+                                  e.preventDefault();
+                                  passwordInputRef.current?.focus();
+                                }
+                              }}
+                              placeholder="请输入企业账号"
+                            />
+                            {username && (
+                              <button type="button" aria-label="清空账号" onClick={() => {
+                                setUsername('');
+                                clearError();
+                                usernameInputRef.current?.focus();
+                              }}>
+                                <X />
+                              </button>
+                            )}
+                          </div>
+                          <span id="login-user-error" role="alert">
+                            {fieldError === 'username' && errorMsg}
                           </span>
-                          <ArrowRight className="h-4 w-4 text-slate-400 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-[#2356D8]" />
-                        </motion.button>
-                      );
-                    })}
+                        </div>
+                        <div className="login-field">
+                          <div className="flex items-center justify-between">
+                            <label htmlFor="login-pwd">登录密码</label>
+                            {capsLockOn && <span className="text-xs text-amber-700">大写锁定已开启</span>}
+                          </div>
+                          <div className="login-control">
+                            <Lock aria-hidden />
+                            <input
+                              ref={passwordInputRef}
+                              id="login-pwd"
+                              name="password"
+                              type={showPwd ? 'text' : 'password'}
+                              value={password}
+                              autoComplete="current-password"
+                              aria-invalid={fieldError === 'password'}
+                              aria-describedby={fieldError === 'password' ? 'login-pwd-error' : undefined}
+                              onChange={(e) => { setPassword(e.target.value); clearError(); }}
+                              onKeyUp={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
+                              onKeyDown={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
+                              onBlur={() => setCapsLockOn(false)}
+                              placeholder="请输入登录密码"
+                            />
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => setShowPwd(!showPwd)}
+                              aria-label={showPwd ? '隐藏密码' : '显示密码'}
+                            >
+                              {showPwd ? <EyeOff /> : <Eye />}
+                            </button>
+                          </div>
+                          <span id="login-pwd-error" role="alert">
+                            {fieldError === 'password' && errorMsg}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-sm">
+                          <label className="flex min-h-10 cursor-pointer items-center gap-2 text-slate-600">
+                            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)}
+                              className="h-4 w-4 cursor-pointer" />
+                            记住账号
+                          </label>
+                          <button type="button" className="min-h-10 text-[var(--oa-brand)] hover:text-[var(--oa-brand-hover)] hover:underline"
+                            aria-expanded={remote ? forgotOpen : undefined} ref={forgotToggleRef}
+                            onClick={() => setForgotOpen(!forgotOpen)}>
+                            忘记密码？
+                          </button>
+                        </div>
+                        <AnimatePresence initial={false}>
+                          {remote && forgotOpen && (
+                            <motion.div {...expand} className="overflow-hidden">
+                              <p role="status" className="flex items-center gap-2 py-2 text-sm text-slate-600">
+                                <KeyRound size={16} aria-hidden />请联系系统管理员重置登录密码。
+                              </p>
+                              {username.trim() && (
+                                <button type="button" onClick={handleCopyAccountForReset}
+                                  className="flex min-h-10 items-center gap-2 text-sm text-[var(--oa-brand)]">
+                                  {copiedAccount ? <Check size={16} /> : <Copy size={16} />}
+                                  {copiedAccount ? '已复制' : '复制账号'}
+                                </button>
+                              )}
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                        {errorMsg && !fieldError && (
+                          <p role="alert" className="break-words py-2 text-sm text-red-600">{errorMsg}</p>
+                        )}
+                        <button className="login-submit" type="submit" aria-busy={submitting}>
+                          {loginSuccess ? <><Check />已登录</> : submitting
+                            ? <><Loader2 className="animate-spin" />正在登录</>
+                            : <>进入工作台<ArrowRight /></>}
+                        </button>
+                        <button
+                          type="button"
+                          ref={tenantToggleRef}
+                          aria-expanded={tenantPanelOpen}
+                          className="mx-auto mt-3 flex min-h-11 max-w-full items-center justify-center gap-2 text-sm text-slate-600 transition-colors hover:text-[var(--oa-brand)]"
+                          onClick={() => {
+                            if (!tenantPanelOpen) requestAnimationFrame(() => tenantInputRef.current?.focus());
+                            setTenantPanelOpen(!tenantPanelOpen);
+                          }}
+                        >
+                          <Building2 size={16} className="shrink-0" aria-hidden />
+                          <span className="truncate">{tenantCode ? '企业空间 · ' + tenantCode : '切换企业空间'}</span>
+                          <ChevronDown size={15} aria-hidden className={tenantPanelOpen ? 'shrink-0 rotate-180 transition-transform' : 'shrink-0 transition-transform'} />
+                        </button>
+                        <AnimatePresence initial={false}>
+                          {tenantPanelOpen && (
+                            <motion.div
+                              {...expand}
+                              className="overflow-hidden"
+                              onAnimationComplete={() => {
+                                if (document.activeElement === tenantInputRef.current) {
+                                  tenantInputRef.current?.scrollIntoView({ block: 'nearest' });
+                                }
+                              }}
+                            >
+                              <div className="login-field px-1 pt-1">
+                                <label htmlFor="login-tenant">企业空间编码</label>
+                                <div className="login-control">
+                                  <Building2 aria-hidden />
+                                  <input ref={tenantInputRef} id="login-tenant" value={tenantCode}
+                                    autoComplete="off" autoCapitalize="none" spellCheck={false}
+                                    placeholder="留空进入默认空间"
+                                    onChange={(e) => { setTenantCode(e.target.value.replace(/\s+/g, '')); clearError(); }} />
+                                  {tenantCode && (
+                                    <button type="button" aria-label="清空企业空间编码" onClick={() => {
+                                      setTenantCode('');
+                                      clearError();
+                                      tenantInputRef.current?.focus();
+                                    }}>
+                                      <X />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </fieldset>
+                    </motion.form>
+                  )}
+
+                  {authTab === 'sms' && (
+                    <motion.form
+                      key="tab-sms"
+                      custom={tabDirection}
+                      initial={{ opacity: 0, x: tabDirection * 22 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: tabDirection * -18 }}
+                      transition={{ duration: 0.22, ease: LOGIN_EASE }}
+                      onSubmit={(e) => void handleSmsSubmit(e)}
+                      className="space-y-4"
+                    >
+                      <div>
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <label className="block text-xs font-medium text-slate-600">
+                            企业绑定手机号
+                          </label>
+                          <AnimatePresence>
+                            {matchedPhonePersona && (
+                              <motion.span
+                                initial={{ opacity: 0, x: 4 }}
+                                animate={{ opacity: 1, x: 0 }}
+                                exit={{ opacity: 0, x: 4 }}
+                                transition={{ duration: 0.14 }}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0F8A5F]"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <span>{matchedPhonePersona.name}</span>
+                              </motion.span>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                        <div className="group relative">
+                          <Smartphone className="oa-field-icon pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                          <input
+                            ref={phoneInputRef}
+                            value={phone}
+                            inputMode="numeric"
+                            maxLength={11}
+                            onChange={(e) => {
+                              setPhone(e.target.value.replace(/\D/g, '').slice(0, 11));
+                              issuedSmsRef.current = null;
+                              setIssuedSms(null);
+                              setErrorMsg('');
+                              if (fieldError === 'phone') setFieldError(null);
+                            }}
+                            placeholder="请输入 11 位手机号"
+                            className={`oa-input h-[44px] pl-9 pr-16 font-mono tabular-nums ${
+                              fieldError === 'phone' ? 'oa-input-error' : ''
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            disabled={smsCooldown > 0 || submitting}
+                            onClick={handleSendSms}
+                            className="absolute right-1.5 top-1/2 inline-flex h-[32px] -translate-y-1/2 items-center rounded-[7px] border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-[11.5px] font-semibold text-[#1D46B8] tabular-nums transition hover:border-[#93B4FD] hover:bg-[#E1ECFF] disabled:cursor-not-allowed disabled:border-[#E2E8F0] disabled:bg-[#F8FAFC] disabled:text-slate-400"
+                          >
+                            {smsCooldown > 0 ? `${smsCooldown}s 后重发` : '获取验证码'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <label className="block text-xs font-medium text-slate-600">
+                            6 位短信验证码
+                          </label>
+                          {issuedSms && issuedSms.phone === phone.trim() && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSmsCode(issuedSms.code);
+                                setErrorMsg('');
+                                if (fieldError === 'smsCode') setFieldError(null);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#2356D8] transition hover:bg-[#E0EBFF]"
+                            >
+                              <Sparkles className="h-2.5 w-2.5" />
+                              <span>填入 {issuedSms.code}</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {/* 精工 6 格光学验证码槽（底层保留单原生 input 兼容粘贴与自动填充） */}
+                        <div className="relative">
+                          <input
+                            ref={smsCodeInputRef}
+                            value={smsCode}
+                            inputMode="numeric"
+                            maxLength={6}
+                            autoComplete="one-time-code"
+                            aria-label="6 位短信验证码"
+                            onFocus={() => setSmsFocused(true)}
+                            onBlur={() => setSmsFocused(false)}
+                            onChange={(e) => {
+                              const next = e.target.value.replace(/\D/g, '').slice(0, 6);
+                              setSmsCode(next);
+                              setErrorMsg('');
+                              if (fieldError === 'smsCode') setFieldError(null);
+                            }}
+                            className="absolute inset-0 z-20 h-full w-full cursor-text opacity-0"
+                          />
+                          <div className="grid grid-cols-6 gap-2" aria-hidden="true">
+                            {[0, 1, 2, 3, 4, 5].map((slotIdx) => {
+                              const digit = smsCode[slotIdx] || '';
+                              const isCurrent = smsFocused && slotIdx === activeSmsSlotIndex;
+                              const isErrored = fieldError === 'smsCode';
+                              return (
+                                <div
+                                  key={slotIdx}
+                                  className={`relative flex h-[44px] items-center justify-center rounded-[9px] border font-mono text-[16px] font-bold tabular-nums transition-all duration-150 ${
+                                    isErrored
+                                      ? 'border-[#DC2626] bg-[#FFFDFD] text-[#BE123C]'
+                                      : isCurrent
+                                      ? 'border-[#2356D8] bg-white text-slate-900 shadow-[0_0_0_3px_rgba(35,86,216,0.13)]'
+                                      : digit
+                                      ? 'border-[#93B4FD] bg-white text-[#1D46B8] shadow-[inset_0_1px_0_#FFFFFF]'
+                                      : 'border-[#D2DCE9] bg-gradient-to-b from-[#FAFBFD] to-white text-slate-400'
+                                  }`}
+                                >
+                                  {digit ? (
+                                    <motion.span
+                                      key={`d-${slotIdx}-${digit}`}
+                                      initial={{ scale: 0.72, opacity: 0.4 }}
+                                      animate={{ scale: 1, opacity: 1 }}
+                                      transition={{ type: 'spring', stiffness: 520, damping: 28 }}
+                                    >
+                                      {digit}
+                                    </motion.span>
+                                  ) : isCurrent ? (
+                                    <span className="oa-otp-caret h-4 w-[1.5px] rounded-full bg-[#2356D8]" />
+                                  ) : null}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={submitting || loginSuccess}
+                        className={`group mt-2 h-[44px] w-full justify-center text-[13.5px] font-semibold ${
+                          loginSuccess ? 'oa-btn-approve' : 'oa-btn-primary'
+                        }`}
+                      >
+                        {renderSubmitContent('验证并进入工作台')}
+                      </button>
+                    </motion.form>
+                  )}
+
+                  {authTab === 'sso' && (
+                    <motion.div
+                      key="tab-sso"
+                      custom={tabDirection}
+                      initial={{ opacity: 0, x: tabDirection * 22 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: tabDirection * -18 }}
+                      transition={{ duration: 0.22, ease: LOGIN_EASE }}
+                      className="space-y-2.5"
+                    >
+                      {BRAND_CONFIG.ssoProviders.map((prov, idx) => {
+                        const isProviderLoading = submitting && ssoLoadingMethod === prov.authMethod;
+                        const chipStyle =
+                          prov.id === 'wecom'
+                            ? 'border-[#96E0C3] bg-gradient-to-br from-[#F0FDF9] to-[#D1FAE5] text-[#047857] group-hover:border-[#0F8A5F] group-hover:from-[#10B981] group-hover:to-[#0D9488]'
+                            : prov.id === 'dingtalk'
+                            ? 'border-[#B6CEFE] bg-gradient-to-br from-[#F0F7FF] to-[#DBEAFE] text-[#1D4ED8] group-hover:border-[#1D4ED8] group-hover:from-[#0EA5E9] group-hover:to-[#2563EB]'
+                            : 'border-[#C7D2FE] bg-gradient-to-br from-[#EEF2FF] to-[#E0E7FF] text-[#4338CA] group-hover:border-[#4338CA] group-hover:from-[#4F46E5] group-hover:to-[#4338CA]';
+                        return (
+                          <motion.button
+                            key={prov.id}
+                            type="button"
+                            disabled={submitting || loginSuccess}
+                            initial={{ opacity: 0, y: 8 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{
+                              duration: 0.22,
+                              delay: idx * 0.045,
+                              ease: LOGIN_EASE,
+                            }}
+                            onClick={() => void handleSsoClick(prov.authMethod)}
+                            className="group flex h-[50px] w-full items-center justify-between rounded-[11px] border border-[#D4DFEE] bg-gradient-to-b from-white to-[#F8FAFD] px-4 text-xs font-semibold text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.04),inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(15,23,42,0.05)] transition hover:-translate-y-[1px] hover:border-[#8BB0FD] hover:from-white hover:to-[#F0F7FF] hover:text-[#1D46B8] hover:shadow-[0_6px_16px_-4px_rgba(37,99,235,0.18)] active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <span
+                                className={`flex h-7 w-7 items-center justify-center rounded-[8px] border shadow-[inset_0_1px_0_#FFFFFF] transition group-hover:text-white ${chipStyle}`}
+                              >
+                                {isProviderLoading ? (
+                                  <Loader2 className="h-4 w-4 animate-spin" />
+                                ) : loginSuccess && ssoLoadingMethod === prov.authMethod ? (
+                                  <Check className="h-4 w-4" />
+                                ) : (
+                                  <ShieldCheck className="h-4 w-4" />
+                                )}
+                              </span>
+                              <span>
+                                {isProviderLoading
+                                  ? `正在通过 ${prov.label} 登录...`
+                                  : `使用 ${prov.label} 单点登录`}
+                              </span>
+                            </span>
+                            <ArrowRight className="h-4 w-4 text-slate-400 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-[#2356D8]" />
+                          </motion.button>
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              <AnimatePresence mode="wait">
+                {authTab !== 'password' && errorMsg && (
+                  <motion.div
+                    key={`err-${errorSeq}`}
+                    role="alert"
+                    initial={{ opacity: 0, y: -6, x: 0 }}
+                    animate={{ opacity: 1, y: 0, x: [0, -5, 5, -3, 3, 0] }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{
+                      opacity: { duration: 0.16 },
+                      y: { duration: 0.18, ease: LOGIN_EASE },
+                      x: { duration: 0.32 },
+                    }}
+                    className="mt-3 flex items-center gap-2 rounded-[10px] border border-[#F9B5C4] bg-gradient-to-r from-[#FFF5F7] to-[#FFF9FA] px-3.5 py-2.5 text-xs font-medium text-[#BE123C] shadow-[0_2px_8px_-2px_rgba(225,29,72,0.12),inset_0_1px_0_#FFFFFF]"
+                  >
+                    <DuoStatusErrIcon className="h-4 w-4 shrink-0" />
+                    <span>{errorMsg}</span>
                   </motion.div>
                 )}
               </AnimatePresence>
-            </div>
 
-            <AnimatePresence mode="wait">
-              {errorMsg && (
-                <motion.div
-                  key={`err-${errorSeq}`}
-                  role="alert"
-                  initial={{ opacity: 0, y: -6, x: 0 }}
-                  animate={{ opacity: 1, y: 0, x: [0, -5, 5, -3, 3, 0] }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{
-                    opacity: { duration: 0.16 },
-                    y: { duration: 0.18, ease: LOGIN_EASE },
-                    x: { duration: 0.32 },
-                  }}
-                  className="mt-3 flex items-center gap-2 rounded-[10px] border border-[#F9B5C4] bg-gradient-to-r from-[#FFF5F7] to-[#FFF9FA] px-3.5 py-2.5 text-xs font-medium text-[#BE123C] shadow-[0_2px_8px_-2px_rgba(225,29,72,0.12),inset_0_1px_0_#FFFFFF]"
-                >
-                  <DuoStatusErrIcon className="h-4 w-4 shrink-0" />
-                  <span>{errorMsg}</span>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-          </motion.div>
-        </div>
-
-        <div className="relative z-10 mt-auto flex items-center justify-center gap-2 pt-4 text-[11px] text-slate-400 lg:justify-end">
-          <BrandCrestSvg className="h-4 w-4 shrink-0 opacity-90" />
-          <span>{platformDisplayName}</span>
-        </div>
-      </div>
-
-      <Modal
-        open={forgotOpen}
-        onClose={() => setForgotOpen(false)}
-        title="找回密码"
-        icon={<KeyRound className="h-4 w-4" />}
-        tone="brand"
-        footer={
-          <button
-            type="button"
-            onClick={() => {
-              setForgotOpen(false);
-              if (!remote) pushToast('已提交密码重置申请给系统管理员', 'info');
-            }}
-            className="oa-btn-primary text-xs"
-          >
-            {remote ? '知道了' : '提交重置申请'}
-          </button>
-        }
-      >
-        <div className="space-y-3 text-xs leading-relaxed text-slate-600">
-          <p>
-            {remote
-              ? '请联系系统管理员在「组织与成员」中为您重置登录密码。'
-              : '支持通过企业域控自助修改密码，或点击下方按钮通知系统管理员协助重置。'}
-          </p>
-          {username.trim() && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] px-3 py-2">
-              <div className="min-w-0">
-                <span className="text-[11px] text-slate-400">当前待重置账号</span>
-                <div className="truncate font-mono text-xs font-semibold text-slate-800">
-                  {username.trim()}
+            </motion.div>
+          </div>
+          <footer className="flex items-center justify-center gap-3 text-xs text-slate-500">
+            <span>{BRAND_CONFIG.copyright}</span>
+            <span className="border-l border-slate-300 pl-3">v{BRAND_CONFIG.version}</span>
+          </footer>
+        </main>
+        <Modal
+          open={!remote && forgotOpen}
+          onClose={() => setForgotOpen(false)}
+          title="找回密码"
+          icon={<KeyRound className="h-4 w-4" />}
+          tone="brand"
+          footer={
+            <button
+              type="button"
+              onClick={() => {
+                setForgotOpen(false);
+                if (!remote) pushToast('已提交密码重置申请给系统管理员', 'info');
+              }}
+              className="oa-btn-primary text-xs"
+            >
+              {remote ? '知道了' : '提交重置申请'}
+            </button>
+          }
+        >
+          <div className="space-y-3 text-xs leading-relaxed text-slate-600">
+            <p>
+              {remote
+                ? '请联系系统管理员在「组织与成员」中为您重置登录密码。'
+                : '支持通过企业域控自助修改密码，或点击下方按钮通知系统管理员协助重置。'}
+            </p>
+            {username.trim() && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] px-3 py-2">
+                <div className="min-w-0">
+                  <span className="text-[11px] text-slate-400">当前待重置账号</span>
+                  <div className="truncate font-mono text-xs font-semibold text-slate-800">
+                    {username.trim()}
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleCopyAccountForReset}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#DCE4F0] bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-[#93B4FD] hover:text-[#2356D8]"
+                >
+                  {copiedAccount ? (
+                    <>
+                      <Check className="h-3 w-3 text-[#0F8A5F]" />
+                      <span className="text-[#0F8A5F]">已复制</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" />
+                      <span>复制账号</span>
+                    </>
+                  )}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={handleCopyAccountForReset}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#DCE4F0] bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-[#93B4FD] hover:text-[#2356D8]"
-              >
-                {copiedAccount ? (
-                  <>
-                    <Check className="h-3 w-3 text-[#0F8A5F]" />
-                    <span className="text-[#0F8A5F]">已复制</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3 w-3" />
-                    <span>复制账号</span>
-                  </>
-                )}
-              </button>
-            </div>
-          )}
-        </div>
-      </Modal>
-    </div>
+            )}
+          </div>
+        </Modal>
+      </div>
+    </MotionConfig>
   );
 };

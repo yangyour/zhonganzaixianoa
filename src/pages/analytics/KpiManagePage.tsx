@@ -838,6 +838,8 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       }));
       pushToast(`已删除自定义指标「${confirmDeleteMetric.name}」`, 'success');
       setConfirmDeleteMetric(null);
+    } catch {
+      pushToast('删除指标失败，请重试', 'error');
     } finally {
       setDeletingMetric(false);
     }
@@ -867,6 +869,8 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       }
       pushToast(`已删除模板「${confirmDeleteTpl.name}」`, 'success');
       setConfirmDeleteTpl(null);
+    } catch {
+      pushToast('删除模板失败，请重试', 'error');
     } finally {
       setDeletingTpl(false);
     }
@@ -903,6 +907,8 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
           <div className="sm:col-span-4">
             <input
+              aria-label="校准终评"
+              disabled={savingCalib}
               type="number"
               min={0}
               max={150}
@@ -918,6 +924,8 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
           </div>
           <div className="sm:col-span-5">
             <input
+              aria-label="校准说明"
+              disabled={savingCalib}
               value={calibNoteDraft}
               onChange={(e) => {
                 setCalibNoteDraft(e.target.value);
@@ -941,7 +949,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         {calibError && (
           <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#DC2626]">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-            <span>{calibError}</span>
+            <span role="alert">{calibError}</span>
           </div>
         )}
 
@@ -1059,7 +1067,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             layoutId="kpi-main-tabs"
             value={activeTab}
             onChange={(v) => setActiveTab(v as typeof activeTab)}
-            className="shrink-0 flex-nowrap"
+            className="shrink-0 !flex-nowrap"
             options={[
               { value: 'graded', label: '多岗位分级考核' },
               { value: 'execute', label: '单人实绩核验' },
@@ -1159,7 +1167,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               <button
                 type="button"
                 disabled={!canSave || !savedDraft || !recipients.length || dispatching || savingTpl}
-                title={!savedDraft ? '请先保存模板' : undefined}
+                title={!savedDraft ? '请先保存模板' : !recipients.length ? '暂无可派发的员工' : undefined}
                 onClick={handleBatchDispatch}
                 className="oa-btn-ghost h-9 shrink-0 text-xs active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 sm:h-8"
               >
@@ -1178,6 +1186,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               <button
                 type="button"
                 disabled={!canSave || savingTpl || dispatching}
+                title={!tplDraft.name.trim() ? '请输入模板名称' : !weightValidation.ok ? weightValidation.message : undefined}
                 onClick={handleSaveBuilder}
                 className="oa-btn-brand ml-auto h-9 shrink-0 whitespace-nowrap px-3.5 text-xs active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 sm:ml-0 sm:h-8"
               >
@@ -1422,6 +1431,8 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                   <div className="flex justify-end">
                     <button
                       type="button"
+                      aria-haspopup="dialog"
+                      aria-label={`查看${row.def.name}实绩明细，${row.actual}${row.def.unit}`}
                       onClick={() => openEvidenceDrawer(row)}
                       className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 py-1 text-xs font-bold tabular-nums text-[#1D46B8] transition active:scale-95"
                     >
@@ -1529,6 +1540,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                     <td className="whitespace-nowrap px-2.5 py-2.5 text-right">
                       <button
                         type="button"
+                        aria-haspopup="dialog"
                         onClick={() => openEvidenceDrawer(row)}
                         title="查看行为实绩原始明细"
                         className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 py-1 font-bold tabular-nums text-[#1D46B8] transition hover:bg-[#2356D8] hover:text-white active:scale-[0.98]"
@@ -1628,6 +1640,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 <button
                   key={cat}
                   type="button"
+                  aria-pressed={builderCat === cat}
                   onClick={() => setBuilderCat(cat)}
                   className={`min-h-[30px] shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium transition sm:min-h-0 ${
                     builderCat === cat
@@ -1650,6 +1663,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                     <button
                       key={m.code}
                       type="button"
+                      aria-pressed={picked}
                       onClick={() => toggleMetricInDraft(m)}
                       className={`flex w-full items-start gap-2.5 border-l-[3px] px-4 py-3 text-left transition ${
                         picked
@@ -1730,6 +1744,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                   <button
                     key={t.id}
                     type="button"
+                    aria-pressed={editingTplId === t.id}
                     onClick={() => selectTemplateForBuilder(t)}
                     className={`min-h-[32px] shrink-0 whitespace-nowrap rounded-full px-3 py-1 font-medium transition sm:min-h-0 ${
                       editingTplId === t.id
@@ -1745,7 +1760,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-slate-500">模板名称</label>
-                  <input
+                  <input aria-label="模板名称"
                     value={tplDraft.name}
                     onChange={(e) => setTplDraft({ ...tplDraft, name: e.target.value })}
                     className="oa-input h-9 py-1 sm:h-8"
@@ -1753,7 +1768,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 </div>
                 <div>
                   <label className="mb-1 block text-slate-500">适用岗位</label>
-                  <input
+                  <input aria-label="适用岗位"
                     value={tplDraft.targetRole}
                     onChange={(e) => setTplDraft({ ...tplDraft, targetRole: e.target.value })}
                     className="oa-input h-9 py-1 sm:h-8"
@@ -1761,7 +1776,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 </div>
                 <div>
                   <label className="mb-1 block text-slate-500">考核周期</label>
-                  <select
+                  <select aria-label="考核周期"
                     value={tplDraft.cycle}
                     onChange={(e) =>
                       setTplDraft({ ...tplDraft, cycle: e.target.value as KpiTemplateConfig['cycle'] })
@@ -1779,7 +1794,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               <div className="rounded-xl bg-[#F8FAFC] px-3.5 py-2.5">
                 <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] tabular-nums">
                   <span className="font-semibold text-slate-700">
-                    实时权重校验：
+                    权重合计
                     <strong
                       className={
                         weightValidation.ok
@@ -1911,7 +1926,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                                   type="number"
                                   min={1}
                                   max={100}
-                                  value={it.weight}
+                                  aria-label={`${def.name}权重百分比`} value={it.weight}
                                   onChange={(e) =>
                                     updateDraftItem(it.metricCode, {
                                       weight: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
@@ -1938,6 +1953,8 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                               type="range"
                               min={1}
                               max={100}
+                              aria-label={`${def.name}权重滑块`}
+                              aria-valuetext={`${it.weight}%`}
                               value={Math.min(100, Math.max(1, it.weight))}
                               onChange={(e) =>
                                 updateDraftItem(it.metricCode, {
@@ -1955,7 +1972,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                               <input
                                 type="number"
                                 min={0}
-                                value={it.baseline}
+                                aria-label={`${def.name}基线`} value={it.baseline}
                                 onChange={(e) =>
                                   updateDraftItem(it.metricCode, {
                                     baseline: Math.max(0, Number(e.target.value) || 0),
@@ -1969,7 +1986,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                               <input
                                 type="number"
                                 min={0}
-                                value={it.target}
+                                aria-label={`${def.name}目标`} value={it.target}
                                 onChange={(e) =>
                                   updateDraftItem(it.metricCode, {
                                     target: Math.max(0, Number(e.target.value) || 0),
@@ -2013,7 +2030,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                     {tplDraft.items.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="py-8 text-center text-slate-400">
-                          请从左侧指标库勾选考核项
+                          请选择考核指标
                         </td>
                       </tr>
                     ) : (
@@ -2031,7 +2048,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                                 type="number"
                                 min={1}
                                 max={100}
-                                value={it.weight}
+                                aria-label={`${def.name}权重百分比`} value={it.weight}
                                 onChange={(e) =>
                                   updateDraftItem(it.metricCode, {
                                     weight: Math.max(0, Number(e.target.value) || 0),
@@ -2044,7 +2061,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                               <input
                                 type="number"
                                 min={0}
-                                value={it.baseline}
+                                aria-label={`${def.name}基线`} value={it.baseline}
                                 onChange={(e) =>
                                   updateDraftItem(it.metricCode, {
                                     baseline: Math.max(0, Number(e.target.value) || 0),
@@ -2057,7 +2074,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                               <input
                                 type="number"
                                 min={0}
-                                value={it.target}
+                                aria-label={`${def.name}目标`} value={it.target}
                                 onChange={(e) =>
                                   updateDraftItem(it.metricCode, {
                                     target: Math.max(0, Number(e.target.value) || 0),
@@ -2069,6 +2086,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                             <td className="pl-2 pr-3 py-2 text-center">
                               <div className="inline-flex items-center gap-2">
                                 <input
+                                  aria-label={`${def.name}封顶`}
                                   type="checkbox"
                                   checked={it.capped}
                                   onChange={(e) =>
@@ -2133,6 +2151,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               <button
                 key={cat}
                 type="button"
+                aria-pressed={libraryCat === cat}
                 onClick={() => setLibraryCat(cat)}
                 className={`min-h-[34px] shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition sm:min-h-0 ${
                   libraryCat === cat
@@ -2327,7 +2346,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                   ))}
                 </div>
               ) : drillMetric.failed ? (
-                <div className="px-4 py-8 text-center text-slate-600">
+                <div role="alert" className="px-4 py-8 text-center text-slate-600">
                   <span>实绩明细加载失败</span>
                   <button
                     className="oa-btn-ghost ml-2" type="button"
@@ -2346,12 +2365,12 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                   {drillMetric.evidences.map((ev) => (
                     <div
                       key={ev.source + '/' + ev.id}
-                      className="flex items-center justify-between gap-3 px-4 py-3 transition hover:bg-[#FAFBFD]"
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition hover:bg-[#FAFBFD]"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <StatusBadge value={ev.source} />
-                          <span className="truncate font-semibold text-slate-900">
+                          <span className="break-all font-semibold text-slate-900">
                             {ev.docCode && !ev.title.includes(ev.docCode)
                               ? `${ev.docCode} · ${ev.title}`
                               : ev.title}
@@ -2413,7 +2432,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         <div className="space-y-3 text-xs">
           <div>
             <label className="mb-1 block font-medium text-slate-600">指标名称</label>
-            <input
+            <input aria-label="指标名称"
               value={newMetricName}
               onChange={(e) => setNewMetricName(e.target.value)}
               placeholder="例如：大客户高层联合拜访次数"
@@ -2432,7 +2451,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <div>
               <label className="mb-1 block font-medium text-slate-600">分类</label>
-              <select
+              <select aria-label="分类"
                 value={newMetricCat}
                 onChange={(e) => setNewMetricCat(e.target.value as KpiCategory)}
                 className="oa-input h-9 sm:h-8"
@@ -2446,7 +2465,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">单位</label>
-              <input
+              <input aria-label="单位"
                 readOnly={remote}
                 value={remote ? metricSource.unit : newMetricUnit}
                 onChange={(e) => setNewMetricUnit(e.target.value)}
@@ -2455,7 +2474,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">默认目标值</label>
-              <input
+              <input aria-label="默认目标值"
                 type="number"
                 min={1}
                 value={newMetricTarget}
@@ -2466,7 +2485,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-600">统计口径说明</label>
-            <textarea
+            <textarea aria-label="统计口径说明"
               rows={2}
               value={newMetricDesc}
               onChange={(e) => setNewMetricDesc(e.target.value)}
