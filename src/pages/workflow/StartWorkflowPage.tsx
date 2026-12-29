@@ -146,6 +146,10 @@ export const StartWorkflowPage: React.FC = () => {
     return ordered;
   }, [officialTemplates]);
 
+  useEffect(() => {
+    if (activeCat !== '全部' && !orderedCategories.includes(activeCat)) setActiveCat('全部');
+  }, [activeCat, orderedCategories]);
+
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = { 全部: officialTemplates.length };
     for (const tpl of officialTemplates) {
@@ -231,11 +235,15 @@ export const StartWorkflowPage: React.FC = () => {
               widthClass="w-full h-9"
               className="min-w-0 flex-1"
             />
-            <span className="inline-flex h-9 shrink-0 items-center rounded-[9px] border border-[#DCE4F0] bg-[#F8FAFC] px-2.5 text-xs font-semibold tabular-nums text-slate-600">
+            <span role="status" className="inline-flex h-9 shrink-0 items-center rounded-[9px] border border-[#DCE4F0] bg-[#F8FAFC] px-2.5 text-xs font-semibold tabular-nums text-slate-600">
               {filtered.length} 项
             </span>
           </div>
-          <div className="relative -mx-1">
+          <div className="relative -mx-1" onClick={(event) => {
+            if (event.target instanceof Element) {
+              event.target.closest('button')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            }
+          }}>
             <div className="no-scrollbar overflow-x-auto px-1 pr-7">
               <FilterPillGroup
                 layoutId="start-wf-cat-mobile"
@@ -269,7 +277,8 @@ export const StartWorkflowPage: React.FC = () => {
               count: categoryCounts[cat] || 0,
             }))}
           />
-          <div className="ml-auto shrink-0 pl-2">
+          <div className="ml-auto flex shrink-0 items-center gap-3 pl-2">
+            {query.trim() && <span role="status" className="text-xs tabular-nums text-slate-500">{filtered.length} 项</span>}
             <SearchPillInput
               value={query}
               onChange={setQuery}
@@ -297,31 +306,27 @@ export const StartWorkflowPage: React.FC = () => {
                     <span className="flex h-[22px] w-[22px] items-center justify-center rounded-[7px] border border-[#FBC882] bg-gradient-to-br from-[#FFFDF5] to-[#FEF3C7] text-[#B45309] shadow-[inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(217,119,6,0.12)]">
                       <Flame className="h-3.5 w-3.5" />
                     </span>
-                    高频常用
+                    常用流程
                   </div>
                   <span className="text-[11px] tabular-nums text-slate-400">
-                    {orderedCategories.length} 个业务域 · {officialTemplates.length} 条流程
+                    {officialTemplates.length} 个流程
                   </span>
                 </div>
                 <div className="relative -mx-1 sm:mx-0">
-                  <div className="no-scrollbar flex flex-nowrap gap-2 overflow-x-auto px-1 pb-0.5 pr-8 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0 sm:pr-0">
+                  <div className="flex flex-wrap gap-2 px-1 py-0.5 sm:px-0">
                     {frequentTemplates.map((tpl) => (
                       <button
                         key={tpl.id || tpl.code}
                         type="button"
                         onClick={() => openStartWorkflow(tpl)}
-                        className="oa-btn-ghost group min-h-[36px] shrink-0 px-3 text-xs !font-medium text-slate-700 hover:!border-[#93B4FD] hover:!text-[#1D4ED8] sm:h-8 sm:min-h-0"
+                        className="oa-btn-ghost group min-h-10 min-w-0 max-w-full sm:min-h-9 px-3 text-xs !font-medium text-slate-700 hover:!border-[#93B4FD] hover:!text-[#1D4ED8] sm:h-8 sm:min-h-0"
                       >
                         <Flame className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
-                        <span>{tpl.name}</span>
+                        <span className="truncate">{tpl.name}</span>
                         <ArrowUpRight className="h-3 w-3 text-slate-400 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#1D4ED8]" />
                       </button>
                     ))}
                   </div>
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-white via-white/85 to-transparent sm:hidden"
-                  />
                 </div>
               </div>
             </motion.section>
@@ -341,8 +346,8 @@ export const StartWorkflowPage: React.FC = () => {
             >
               <EmptyState
                 icon={<GitPullRequestArrow className="h-5 w-5" />}
-                title="未找到匹配的流程模板"
-                action={
+                title={officialTemplates.length ? '未找到匹配的流程模板' : '暂无可发起的流程'}
+                action={officialTemplates.length > 0 && (
                   <button
                     type="button"
                     onClick={() => {
@@ -354,7 +359,7 @@ export const StartWorkflowPage: React.FC = () => {
                     <RotateCcw className="h-3.5 w-3.5" />
                     重置筛选
                   </button>
-                }
+                )}
               />
             </motion.div>
           ) : (
@@ -383,12 +388,12 @@ export const StartWorkflowPage: React.FC = () => {
                         animate={{ opacity: 1, y: 0 }}
                         transition={{
                           duration: 0.22,
-                          delay: Math.min(grpIdx * 0.04 + cardIdx * 0.025, 0.28),
+                          delay: query.trim() ? 0 : Math.min(grpIdx * 0.025 + cardIdx * 0.015, 0.12),
                           ease: WF_EASE,
                         }}
                         whileTap={{ scale: 0.985 }}
                         onClick={() => openStartWorkflow(tpl)}
-                        className="group relative flex flex-col justify-between gap-2 rounded-[12px] border border-[#DCE4F0] bg-gradient-to-b from-white to-[#FCFDFE] p-2.5 text-left shadow-[0_1px_3px_rgba(15,23,42,0.04),inset_0_1px_0_#FFFFFF] transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-[2px] hover:border-[#93B4FD] hover:shadow-[0_10px_24px_-8px_rgba(37,99,235,0.18)] sm:gap-3 sm:p-4"
+                        className="group relative flex min-w-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2356D8] flex-col justify-between gap-2 rounded-[12px] border border-[#DCE4F0] bg-gradient-to-b from-white to-[#FCFDFE] p-2.5 text-left shadow-[0_1px_3px_rgba(15,23,42,0.04),inset_0_1px_0_#FFFFFF] transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-[2px] hover:border-[#93B4FD] hover:shadow-[0_10px_24px_-8px_rgba(37,99,235,0.18)] sm:gap-3 sm:p-4"
                       >
                         {/* 手机端：顶部微图标芯片 + 右上角高频/子分类角标 + 清晰模板名 */}
                         <div className="flex flex-col gap-1.5 sm:hidden">
@@ -406,12 +411,12 @@ export const StartWorkflowPage: React.FC = () => {
                                 高频
                               </span>
                             ) : tpl.subCategory ? (
-                              <span className="shrink-0 truncate rounded-[5px] border border-[#DCE3EE] bg-[#F4F7FB] px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                              <span className="min-w-0 truncate rounded-[5px] border border-[#DCE3EE] bg-[#F4F7FB] px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
                                 {tpl.subCategory}
                               </span>
                             ) : null}
                           </div>
-                          <div className="line-clamp-2 text-[13px] font-semibold leading-snug text-slate-900 group-hover:text-[#1D4ED8]">
+                          <div className="[overflow-wrap:anywhere] text-[13px] font-semibold leading-snug text-slate-900 group-hover:text-[#1D4ED8]">
                             {tpl.name}
                           </div>
                         </div>
@@ -428,7 +433,7 @@ export const StartWorkflowPage: React.FC = () => {
                             </span>
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="truncate text-[13px] font-semibold text-slate-900 group-hover:text-[#1D4ED8]">
+                                <span className="[overflow-wrap:anywhere] text-[13px] font-semibold text-slate-900 group-hover:text-[#1D4ED8]">
                                   {tpl.name}
                                 </span>
                                 {tpl.frequent && (
@@ -438,24 +443,26 @@ export const StartWorkflowPage: React.FC = () => {
                                   </span>
                                 )}
                                 {tpl.subCategory && (
-                                  <span className="shrink-0 rounded-[5px] border border-[#DCE3EE] bg-[#F4F7FB] px-1.5 py-[1.5px] text-[10px] font-medium text-slate-500">
+                                  <span className="min-w-0 max-w-full truncate rounded-[5px] border border-[#DCE3EE] bg-[#F4F7FB] px-1.5 py-[1.5px] text-[10px] font-medium text-slate-500">
                                     {tpl.subCategory}
                                   </span>
                                 )}
                               </div>
-                              <p className="mt-1 line-clamp-1 text-xs text-slate-500">{tpl.description}</p>
+                              {tpl.description && tpl.description !== tpl.name && (
+                                <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500 [overflow-wrap:anywhere]" title={tpl.description}>{tpl.description}</p>
+                              )}
                             </div>
                           </div>
                           <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#1D4ED8]" />
                         </div>
 
-                        <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-2 text-[10.5px] text-slate-400 sm:pt-2.5 sm:text-[11px]">
-                          <span className="inline-flex items-center gap-1 tabular-nums">
+                        <div className="flex flex-wrap items-center gap-1 justify-between border-t border-[#EDF2F7] pt-2 text-[10.5px] text-slate-400 sm:pt-2.5 sm:text-[11px]">
+                          {tpl.avgDays && <span className="inline-flex items-center gap-1 tabular-nums">
                             <DuoMiniClockIcon className="h-3 w-3" />
-                            <span className="sm:hidden">{tpl.avgDays || '1.0天'}</span>
-                            <span className="hidden sm:inline">平均 {tpl.avgDays || '1.0天'}</span>
-                          </span>
-                          <span className="rounded-[5.5px] px-1.5 py-0.5 font-semibold text-slate-400 transition group-hover:bg-[#EEF3FF] group-hover:text-[#1D4ED8]">
+                            <span className="sm:hidden">{tpl.avgDays}</span>
+                            <span className="hidden sm:inline">平均 {tpl.avgDays}</span>
+                          </span>}
+                          <span className="ml-auto rounded-[5.5px] px-1.5 py-0.5 font-semibold text-[#2356D8] transition group-hover:bg-[#EEF3FF] group-hover:text-[#1D4ED8]">
                             <span className="sm:hidden">发起</span>
                             <span className="hidden sm:inline">立即发起</span>
                           </span>
