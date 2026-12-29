@@ -15,6 +15,7 @@ import {
   SegmentedTabs,
   TableSkeletonRows,
 } from '@/components/ui/StripeKit';
+import { copyText } from '@/utils/copyText';
 import { CodeChip, TableEmptyState, TableFooter } from '@/components/ui/TableKit';
 import { listChannels } from '@/services/api/assetChannel.api';
 import {
@@ -49,6 +50,7 @@ export const ProjectLoanBoardPage: React.FC = () => {
   const [onlyOverdue, setOnlyOverdue] = useState(false);
   const [keyword, setKeyword] = useState(() => searchParams.get('q') || '');
 
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [liveChannels, setLiveChannels] = useState<string[]>([]);
   const [loans, setLoans] = useState<ProjectLoanRecord[]>([]);
@@ -83,6 +85,7 @@ export const ProjectLoanBoardPage: React.FC = () => {
 
   const reload = useCallback(async () => {
     const seq = ++reloadSeqRef.current;
+    setFailed(false);
     setLoading(true);
     try {
       const params = {
@@ -103,6 +106,7 @@ export const ProjectLoanBoardPage: React.FC = () => {
       setLoanItems(items);
     } catch (err) {
       if (seq === reloadSeqRef.current) {
+        setFailed(true);
         pushToast(err instanceof Error ? err.message : '加载项目借测数据失败', 'error');
       }
     } finally {
@@ -150,6 +154,21 @@ export const ProjectLoanBoardPage: React.FC = () => {
     [stageCounts]
   );
 
+  const copyChip = (value: string) => (
+    <button type="button" title={`复制 ${value}`} aria-label={`复制 ${value}`}
+      className="inline-flex min-w-0 max-w-full rounded-md hover:ring-1 hover:ring-[#C7D8FE]"
+      onClick={async (event) => {
+        event.stopPropagation();
+        try {
+          await copyText(value);
+          pushToast(`已复制 ${value}`, 'info');
+        } catch {
+          pushToast('复制失败，请手动复制', 'warning');
+        }
+      }}>
+      <CodeChip value={value} copyable={false} />
+    </button>
+  );
   const handleQuickAdvance = async (loan: ProjectLoanRecord, e: React.MouseEvent) => {
     e.stopPropagation();
     if (advancingId) return;
@@ -170,7 +189,7 @@ export const ProjectLoanBoardPage: React.FC = () => {
       {/* 一体化阶段分段与筛选控制条 */}
       <FilterToolbar className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="overflow-x-auto no-scrollbar">
+          <div className="min-w-0 flex-1 overflow-x-auto">
             <SegmentedTabs
               layoutId="loan-stage-tabs"
               value={stageTab}
@@ -179,14 +198,14 @@ export const ProjectLoanBoardPage: React.FC = () => {
               className="!flex-nowrap w-max"
             />
           </div>
-          <div className="flex items-center gap-3 text-xs tabular-nums">
+          <div className="flex shrink-0 items-center gap-3 text-xs tabular-nums">
             <span className="hidden text-slate-500 xl:inline">
               在途押金 <strong className="text-slate-900">¥{totalDepositHeld.toLocaleString()}</strong>
             </span>
             <span className="hidden text-slate-500 xl:inline">
               超期未还 <strong className={overdueCount > 0 ? 'text-[#DC2626]' : 'text-[#0F8A5F]'}>{overdueCount} 单</strong>
             </span>
-            <button type="button" onClick={() => setCreateOpen(true)} className="oa-btn-brand h-8 whitespace-nowrap px-3 text-xs">
+            <button aria-haspopup="dialog" type="button" onClick={() => setCreateOpen(true)} className="oa-btn-brand min-h-9 whitespace-nowrap px-3 text-xs">
               <Plus className="h-3.5 w-3.5" />
               新增项目借测
             </button>
@@ -233,6 +252,7 @@ export const ProjectLoanBoardPage: React.FC = () => {
             </select>
             <button
               type="button"
+              aria-pressed={onlyOverdue}
               onClick={() => setOnlyOverdue((v) => !v)}
               className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-xs font-semibold transition ${
                 onlyOverdue
@@ -251,12 +271,12 @@ export const ProjectLoanBoardPage: React.FC = () => {
             )}
           </div>
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="flex w-full sm:ml-auto sm:w-auto items-center gap-2">
             <SearchPillInput
               value={keyword}
               onChange={setKeyword}
               placeholder="搜借测单号 / 项目 / 渠道 / 客户"
-              widthClass="w-56"
+              widthClass="w-full sm:w-56" className="w-full"
             />
           </div>
         </div>
@@ -264,6 +284,12 @@ export const ProjectLoanBoardPage: React.FC = () => {
 
       {/* 数据主表（桌面表格 + 移动端紧凑卡片） */}
       <DataTableCard>
+        {failed && (
+          <div role="alert" className="flex items-center justify-between gap-2 border-b border-[#EDF2F7] px-4 py-3 text-xs text-[#B45309]">
+            借测记录未能更新
+            <button type="button" onClick={() => void reload()} className="oa-btn-subtle min-h-8">重试</button>
+          </div>
+        )}
         {viewMode === 'overview' ? (
           <>
             <div className="divide-y divide-[#EDF2F7] md:hidden">
@@ -273,15 +299,15 @@ export const ProjectLoanBoardPage: React.FC = () => {
                   <div className="h-16 animate-pulse rounded-lg bg-slate-100" />
                 </div>
               ) : loans.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-400">暂无符合条件的项目借测记录</div>
+                <div className="py-10 text-center text-xs text-slate-500">暂无符合条件的项目借测记录{hasActiveFilter && <button type="button" onClick={resetFilters} className="mx-auto mt-3 block min-h-9 rounded-lg bg-[#EEF3FF] px-3 text-[#2356D8]">重置筛选</button>}</div>
               ) : (
                 loans.map((loan) => (
                   <div key={loan.id} onClick={() => setActiveLoanId(loan.id)} className="cursor-pointer space-y-2 px-4 py-3 active:bg-[#F7F9FC]">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold text-slate-900">{loan.projectName}</div>
+                        <button type="button" aria-haspopup="dialog" className="block max-w-full rounded text-left hover:text-[#2356D8] truncate text-sm font-semibold text-slate-900">{loan.projectName}</button>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <CodeChip value={loan.loanNo} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                          {copyChip(loan.loanNo)}
                           <VendorLogo brand={loan.vendorBrand} size="xs" variant="pill" />
                         </div>
                       </div>
@@ -324,16 +350,16 @@ export const ProjectLoanBoardPage: React.FC = () => {
                   {loading && loans.length === 0 ? (
                     <TableSkeletonRows cols={9} rows={5} />
                   ) : loans.length === 0 ? (
-                    <TableEmptyState colSpan={9} title="暂无符合条件的项目借测记录" />
+                    <TableEmptyState onReset={hasActiveFilter ? resetFilters : undefined} colSpan={9} title="暂无符合条件的项目借测记录" />
                   ) : (
                     loans.map((loan) => (
                       <tr key={loan.id} onClick={() => setActiveLoanId(loan.id)} className="oa-row group cursor-pointer">
                         <td className="max-w-[260px] py-3 pl-5 pr-3">
-                          <div className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]" title={loan.projectName}>
+                          <button type="button" aria-haspopup="dialog" className="block max-w-full rounded text-left hover:text-[#2356D8] truncate font-semibold text-slate-900 group-hover:text-[#2356D8]" title={loan.projectName}>
                             {loan.projectName}
-                          </div>
+                          </button>
                           <div className="mt-1 flex items-center gap-1.5">
-                            <CodeChip value={loan.loanNo} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                            {copyChip(loan.loanNo)}
                             <span className="rounded bg-[#F3F6FA] px-1.5 py-0.5 text-[10.5px] font-medium text-slate-600">{loan.loanType}</span>
                           </div>
                         </td>
@@ -407,7 +433,7 @@ export const ProjectLoanBoardPage: React.FC = () => {
                   <div className="h-14 animate-pulse rounded-lg bg-slate-100" />
                 </div>
               ) : loanItems.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-400">暂无借测设备明细</div>
+                <div className="py-10 text-center text-xs text-slate-500">暂无借测设备明细{hasActiveFilter && <button type="button" onClick={resetFilters} className="mx-auto mt-3 block min-h-9 rounded-lg bg-[#EEF3FF] px-3 text-[#2356D8]">重置筛选</button>}</div>
               ) : (
                 loanItems.map((it) => (
                   <div key={it.id} onClick={() => setActiveLoanId(it.loanId)} className="cursor-pointer space-y-1.5 px-4 py-3 active:bg-[#F7F9FC]">
@@ -415,14 +441,14 @@ export const ProjectLoanBoardPage: React.FC = () => {
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <VendorLogo brand={it.vendorBrand} size="xs" variant="pill" />
-                          <span className="truncate text-sm font-semibold text-slate-900">{it.productName}</span>
+                          <button type="button" aria-haspopup="dialog" className="block max-w-full rounded text-left hover:text-[#2356D8] truncate text-sm font-semibold text-slate-900">{it.productName}</button>
                         </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-slate-400">{it.productModel} · {it.loanNo}</div>
+                        <div className="mt-0.5 break-all font-mono text-[11px] text-slate-400">{it.productModel} · {it.loanNo}</div>
                       </div>
                       <StatusBadge value={it.warehouseStatus} />
                     </div>
                     <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
-                      <span>{it.snCode && it.snCode !== '待原厂分配' ? it.snCode : 'SN 待分配'}</span>
+                      <span className="break-all">{it.snCode && it.snCode !== '待原厂分配' ? it.snCode : 'SN 待分配'}</span>
                       <span>{it.quantity} 台 · ¥{it.unitDeposit.toLocaleString()}/台</span>
                     </div>
                   </div>
@@ -447,7 +473,7 @@ export const ProjectLoanBoardPage: React.FC = () => {
                   {loading && loanItems.length === 0 ? (
                     <TableSkeletonRows cols={8} rows={5} />
                   ) : loanItems.length === 0 ? (
-                    <TableEmptyState colSpan={8} title="暂无借测设备明细" />
+                    <TableEmptyState onReset={hasActiveFilter ? resetFilters : undefined} colSpan={8} title="暂无借测设备明细" />
                   ) : (
                     loanItems.map((it) => (
                       <tr key={it.id} onClick={() => setActiveLoanId(it.loanId)} className="oa-row cursor-pointer">
@@ -456,12 +482,12 @@ export const ProjectLoanBoardPage: React.FC = () => {
                           <div className="mt-0.5 text-[11px] text-slate-400">{it.productLine}</div>
                         </td>
                         <td className="px-3 py-3">
-                          <div className="font-semibold text-slate-900">{it.productName}</div>
+                          <button type="button" aria-haspopup="dialog" className="block max-w-full rounded text-left hover:text-[#2356D8] font-semibold text-slate-900">{it.productName}</button>
                           <div className="font-mono text-[11px] text-slate-400">{it.productModel}</div>
                         </td>
                         <td className="whitespace-nowrap px-3 py-3">
                           {it.snCode && it.snCode !== '待原厂分配' && it.snCode !== '待分配' ? (
-                            <CodeChip value={it.snCode} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                            copyChip(it.snCode)
                           ) : (
                             <span className="text-[11px] text-slate-400">待分配</span>
                           )}

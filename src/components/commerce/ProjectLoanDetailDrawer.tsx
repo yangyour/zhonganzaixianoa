@@ -218,70 +218,16 @@ export const ProjectLoanDetailDrawer: React.FC<Props> = ({
         </div>
       }
       widthClass="max-w-4xl"
-      headerExtra={
-        <div className="hidden flex-wrap items-center gap-1.5 sm:flex">
-          <button
-            type="button"
-            disabled={Boolean(busy) || loan.sealed || isClosedLoan || loan.approvalStatus === '草稿'}
-            title={loan.approvalStatus === '草稿' ? '请先提交审批后再盖章' : undefined}
-            onClick={() => void runAction('seal', () => sealProjectLoan(loan.id), '电子盖章已完成')}
-            className="oa-btn-seal h-7 whitespace-nowrap px-2.5 text-xs disabled:opacity-55"
-          >
-            <Stamp className="h-3.5 w-3.5" />
-            {busy === 'seal' ? '盖章中...' : loan.sealed ? '已盖章' : '电子盖章'}
-          </button>
-          {!isClosedLoan && (
-            <button type="button" disabled={Boolean(busy)} onClick={() => void runAction('urge', () => urgeProjectLoan(loan.id), '已发送归还催办提醒')} className="oa-btn-urge h-7 whitespace-nowrap px-2.5 text-xs disabled:opacity-55">
-              <Bell className="h-3.5 w-3.5" />
-              {busy === 'urge' ? '催办中...' : '催办'}
-            </button>
-          )}
-          {(loan.approvalStatus === '草稿' || loan.approvalStatus === '已驳回') && !isClosedLoan && (
-            <button type="button" disabled={Boolean(busy)} onClick={() => void runAction('approval', () => submitProjectLoanApproval(loan.id), '已提交借测审批')} className="oa-btn-approve h-7 whitespace-nowrap px-2.5 text-xs disabled:opacity-55">
-              <Send className="h-3.5 w-3.5" />
-              {busy === 'approval' ? '提交中...' : loan.approvalStatus === '已驳回' ? '重新提交' : '提交审批'}
-            </button>
-          )}
-          {loan.approvalStatus === '审批中' && canApprove && (
-            <>
-              <button
-                type="button"
-                disabled={Boolean(busy)}
-                onClick={() => void runAction('approve', () => reviewProjectLoanApproval(loan.id, 'APPROVED', undefined, operatorName), '借测审批已通过')}
-                className="oa-btn-approve h-7 whitespace-nowrap px-2.5 text-xs disabled:opacity-55"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {busy === 'approve' ? '审批中...' : '审批通过'}
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(busy)}
-                onClick={() => setRejectOpen((v) => !v)}
-                className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-medium text-[#DC2626] transition hover:bg-rose-100 disabled:opacity-55"
-              >
-                <XCircle className="h-3.5 w-3.5" />
-                驳回
-              </button>
-            </>
-          )}
-          {!isClosedLoan && (
-            <button type="button" disabled={Boolean(busy)} onClick={() => openLedgerPreset(depositPendingRefund > 0 && loan.stage === '退还阶段' ? '押金退还核销' : '押金收款核销')} className="oa-btn-brand h-7 whitespace-nowrap px-2.5 text-xs disabled:opacity-55">
-              <Plus className="h-3.5 w-3.5" />
-              登记流水
-            </button>
-          )}
-        </div>
-      }
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 text-slate-500">
+          <div className="flex flex-wrap items-center gap-2 text-slate-500">
             <span>商务：{loan.commerceOwner}</span>
             <span>·</span>
             <span>售后：{loan.aftersalesOwner}</span>
             <span>·</span>
             <span>财务：{loan.financeOwner}</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {!isClosedLoan && (
               <button type="button" onClick={() => void handleDispatchTestWorkorder()} disabled={Boolean(busy)} className="oa-btn-subtle h-8 whitespace-nowrap text-xs disabled:opacity-55">
                 <FlaskConical className="h-3.5 w-3.5 text-[#2356D8]" />
@@ -304,22 +250,76 @@ export const ProjectLoanDetailDrawer: React.FC<Props> = ({
       }
     >
       <div className="space-y-4 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={Boolean(busy) || loan.sealed || isClosedLoan || loan.approvalStatus === '草稿'}
+            title={loan.approvalStatus === '草稿' ? '请先提交审批后再盖章' : undefined}
+            onClick={() => void runAction('seal', () => sealProjectLoan(loan.id), '电子盖章已完成')}
+            className="oa-btn-seal min-h-9 whitespace-nowrap px-2.5 text-xs disabled:opacity-55"
+          >
+            <Stamp className="h-3.5 w-3.5" />
+            {busy === 'seal' ? '盖章中...' : loan.sealed ? '已盖章' : '电子盖章'}
+          </button>
+          {!isClosedLoan && (
+            <button type="button" disabled={Boolean(busy)} onClick={() => void runAction('urge', () => urgeProjectLoan(loan.id), '已发送归还催办提醒')} className="oa-btn-urge min-h-9 whitespace-nowrap px-2.5 text-xs disabled:opacity-55">
+              <Bell className="h-3.5 w-3.5" />
+              {busy === 'urge' ? '催办中...' : '催办'}
+            </button>
+          )}
+          {(loan.approvalStatus === '草稿' || loan.approvalStatus === '已驳回') && !isClosedLoan && (
+            <button type="button" disabled={Boolean(busy)} onClick={() => void runAction('approval', () => submitProjectLoanApproval(loan.id), '已提交借测审批')} className="oa-btn-approve min-h-9 whitespace-nowrap px-2.5 text-xs disabled:opacity-55">
+              <Send className="h-3.5 w-3.5" />
+              {busy === 'approval' ? '提交中...' : loan.approvalStatus === '已驳回' ? '重新提交' : '提交审批'}
+            </button>
+          )}
+          {loan.approvalStatus === '审批中' && canApprove && (
+            <>
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => void runAction('approve', () => reviewProjectLoanApproval(loan.id, 'APPROVED', undefined, operatorName), '借测审批已通过')}
+                className="oa-btn-approve min-h-9 whitespace-nowrap px-2.5 text-xs disabled:opacity-55"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {busy === 'approve' ? '审批中...' : '审批通过'}
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                aria-expanded={rejectOpen}
+                onClick={() => setRejectOpen((v) => !v)}
+                className="inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-medium text-[#DC2626] transition hover:bg-rose-100 disabled:opacity-55"
+              >
+                <XCircle className="h-3.5 w-3.5" />
+                驳回
+              </button>
+            </>
+          )}
+          {!isClosedLoan && (
+            <button type="button" disabled={Boolean(busy)} onClick={() => openLedgerPreset(depositPendingRefund > 0 && loan.stage === '退还阶段' ? '押金退还核销' : '押金收款核销')} className="oa-btn-brand min-h-9 whitespace-nowrap px-2.5 text-xs disabled:opacity-55">
+              <Plus className="h-3.5 w-3.5" />
+              登记流水
+            </button>
+          )}
+        </div>
         {rejectOpen && loan.approvalStatus === '审批中' && (
           <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3">
             <div className="mb-1.5 font-semibold text-[#DC2626]">驳回借测审批</div>
             <div className="flex flex-wrap items-center gap-2">
-              <input
+              <input aria-label="驳回说明"
                 value={rejectComment}
                 onChange={(e) => setRejectComment(e.target.value)}
                 placeholder="填写驳回说明（如押金比例、设备清单或归还周期需调整）"
-                className="oa-input min-w-[220px] flex-1 bg-white"
+                className="oa-input min-w-0 basis-full sm:basis-[220px] flex-1 bg-white"
               />
               <button type="button" onClick={() => setRejectOpen(false)} className="oa-btn-ghost h-8 text-xs">取消</button>
               <button
                 type="button"
                 disabled={Boolean(busy)}
                 onClick={async () => {
-                  await runAction('reject', () => reviewProjectLoanApproval(loan.id, 'REJECTED', rejectComment.trim() || '请核对押金及归还周期后重提', operatorName), '已驳回该借测单');
+                  const ok = await runAction('reject', () => reviewProjectLoanApproval(loan.id, 'REJECTED', rejectComment.trim() || '请核对押金及归还周期后重提', operatorName), '已驳回该借测单');
+                  if (!ok) return;
                   setRejectOpen(false);
                   setRejectComment('');
                 }}
@@ -390,33 +390,33 @@ export const ProjectLoanDetailDrawer: React.FC<Props> = ({
         {ledgerOpen && (
           <div ref={ledgerSectionRef}>
             <DrawerSection
-              title="登记押金核销 / 出入库 / 退还流水"
+              title="登记流水"
               icon={<FileCheck2 className="h-3.5 w-3.5" />}
               tone="emerald"
-              extra={<button type="button" onClick={() => setLedgerOpen(false)} className="text-slate-400 hover:text-slate-700">收起</button>}
+              extra={<button type="button" onClick={() => setLedgerOpen(false)} className="min-h-8 px-2 text-slate-600 hover:text-slate-700">收起</button>}
             >
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-slate-600">流水类型</label>
-                  <select value={ledgerType} onChange={(e) => setLedgerType(e.target.value as ProjectLoanLedgerType)} className="oa-input">
+                  <select aria-label="流水类型" value={ledgerType} onChange={(e) => setLedgerType(e.target.value as ProjectLoanLedgerType)} className="oa-input">
                     {LEDGER_OPTIONS.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
                   </select>
                 </div>
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-slate-600">单据编号（选填）</label>
-                  <input value={ledgerRefNo} onChange={(e) => setLedgerRefNo(e.target.value)} placeholder="留空自动生成" className="oa-input font-mono" />
+                  <input aria-label="关联单号" value={ledgerRefNo} onChange={(e) => setLedgerRefNo(e.target.value)} placeholder="留空自动生成" className="oa-input font-mono" />
                 </div>
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-slate-600">金额（元）</label>
-                  <input type="number" min={0} value={ledgerAmount} onChange={(e) => setLedgerAmount(e.target.value)} placeholder="0" className="oa-input tabular-nums" />
+                  <input aria-label="流水金额（元）" type="number" min={0} value={ledgerAmount} onChange={(e) => setLedgerAmount(e.target.value)} placeholder="0" className="oa-input tabular-nums" />
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-[11px] font-medium text-slate-600">关联设备 SN 码</label>
-                  <input value={ledgerSn} onChange={(e) => setLedgerSn(e.target.value)} placeholder="入/出库必填，多个 SN 用逗号分隔" className="oa-input font-mono" />
+                  <input aria-label="设备 SN 码" value={ledgerSn} onChange={(e) => setLedgerSn(e.target.value)} placeholder="入/出库必填，多个 SN 用逗号分隔" className="oa-input font-mono" />
                 </div>
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-slate-600">说明备注</label>
-                  <input value={ledgerNote} onChange={(e) => setLedgerNote(e.target.value)} placeholder="核销凭证或物流信息" className="oa-input" />
+                  <input aria-label="流水备注" value={ledgerNote} onChange={(e) => setLedgerNote(e.target.value)} placeholder="核销凭证或物流信息" className="oa-input" />
                 </div>
               </div>
               <div className="mt-3 flex justify-end gap-2">
@@ -430,12 +430,12 @@ export const ProjectLoanDetailDrawer: React.FC<Props> = ({
         )}
 
         <DrawerSection
-          title="4 阶段多角色协同进度"
+          title="借测进度"
           icon={<ClipboardCheck className="h-3.5 w-3.5" />}
           tone="indigo"
           extra={
             nextStageLabel ? (
-              <input
+              <input aria-label="阶段推进备注"
                 value={stageNote}
                 onChange={(e) => setStageNote(e.target.value)}
                 placeholder={`推进至「${nextStageLabel}」备注（选填）`}
@@ -489,7 +489,7 @@ export const ProjectLoanDetailDrawer: React.FC<Props> = ({
           }}
         />
 
-        <DrawerSection title="审批流程轨" icon={<CheckCircle2 className="h-3.5 w-3.5" />} tone="emerald">
+        <DrawerSection title="审批记录" icon={<CheckCircle2 className="h-3.5 w-3.5" />} tone="emerald">
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
             {loan.approvalTrail.map((node) => (
               <div key={node.step} className="border-l-2 border-[#CBD5E1] pl-3 sm:border-l-0 sm:border-t-2 sm:pl-0 sm:pt-2.5">
