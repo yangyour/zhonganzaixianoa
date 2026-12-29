@@ -22,6 +22,7 @@ export const OrgSharingPolicyModal: React.FC<OrgSharingPolicyModalProps> = ({
   onSaved,
   onNotify,
 }) => {
+  const nameId = React.useId();
   const [draft, setDraft] = useState<OrgSharingPolicy>(policy);
   const [saving, setSaving] = useState(false);
 
@@ -30,7 +31,9 @@ export const OrgSharingPolicyModal: React.FC<OrgSharingPolicyModalProps> = ({
   }, [open, policy]);
 
   const handleSave = async () => {
+    if (saving) return;
     if (draft.enableDualOrg && (!draft.distributorLabel.trim() || !draft.resellerLabel.trim())) {
+      document.getElementById(nameId + (!draft.distributorLabel.trim() ? '-dist' : '-reseller'))?.focus();
       onNotify?.('请填写两套组织的显示名称', 'warning');
       return;
     }
@@ -124,6 +127,8 @@ export const OrgSharingPolicyModal: React.FC<OrgSharingPolicyModalProps> = ({
             </div>
           </div>
           <Switch
+            aria-label="启用双组织"
+            disabled={saving}
             checked={draft.enableDualOrg}
             onChange={(checked) => setDraft((prev) => ({ ...prev, enableDualOrg: checked }))}
           />
@@ -132,24 +137,26 @@ export const OrgSharingPolicyModal: React.FC<OrgSharingPolicyModalProps> = ({
         <div className={`space-y-4 transition-opacity duration-150 ${draft.enableDualOrg ? 'opacity-100' : 'pointer-events-none opacity-45'}`}>
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block font-medium text-slate-600">总代组织显示名称</label>
+              <label htmlFor={nameId + '-dist'} className="mb-1.5 block font-medium text-slate-600">总代组织显示名称</label>
               <Input
-                disabled={!draft.enableDualOrg}
+                id={nameId + '-dist'}
+                disabled={saving || !draft.enableDualOrg}
                 maxLength={20}
                 value={draft.distributorLabel}
                 onChange={(e) => setDraft((prev) => ({ ...prev, distributorLabel: e.target.value }))}
-                onPressEnter={() => void handleSave()}
+                onPressEnter={(event) => { if (!event.nativeEvent.isComposing) void handleSave(); }}
                 placeholder="总代业务体系"
               />
             </div>
             <div>
-              <label className="mb-1.5 block font-medium text-slate-600">代理商组织显示名称</label>
+              <label htmlFor={nameId + '-reseller'} className="mb-1.5 block font-medium text-slate-600">代理商组织显示名称</label>
               <Input
-                disabled={!draft.enableDualOrg}
+                id={nameId + '-reseller'}
+                disabled={saving || !draft.enableDualOrg}
                 maxLength={20}
                 value={draft.resellerLabel}
                 onChange={(e) => setDraft((prev) => ({ ...prev, resellerLabel: e.target.value }))}
-                onPressEnter={() => void handleSave()}
+                onPressEnter={(event) => { if (!event.nativeEvent.isComposing) void handleSave(); }}
                 placeholder="代理商业务体系"
               />
             </div>
@@ -157,16 +164,18 @@ export const OrgSharingPolicyModal: React.FC<OrgSharingPolicyModalProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-3.5">
             <span className="font-medium text-slate-600">默认进入业务体系</span>
-            <div className="inline-flex rounded-lg border border-[#DCE3EE] bg-[#F3F6FA] p-0.5">
+            <div role="group" aria-label="默认进入业务体系" className="inline-flex min-w-0 max-w-full rounded-lg border border-[#DCE3EE] bg-[#F3F6FA] p-0.5">
               {defaultModeOptions.map((opt) => {
                 const active = draft.defaultOrgMode === opt.value;
                 return (
                   <button
                     key={opt.value}
+                    aria-pressed={active}
+                    title={opt.label}
                     type="button"
-                    disabled={!draft.enableDualOrg}
+                    disabled={saving || !draft.enableDualOrg}
                     onClick={() => setDraft((prev) => ({ ...prev, defaultOrgMode: opt.value }))}
-                    className={`relative whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition ${
+                    className={`relative min-w-0 rounded-md px-3 py-1.5 text-xs font-medium transition ${
                       active ? 'font-semibold text-[#1D46B8]' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -177,7 +186,7 @@ export const OrgSharingPolicyModal: React.FC<OrgSharingPolicyModalProps> = ({
                         className="absolute inset-0 rounded-md bg-white shadow-xs"
                       />
                     )}
-                    <span className="relative z-10">{opt.label}</span>
+                    <span className="relative z-10 block truncate">{opt.label}</span>
                   </button>
                 );
               })}
@@ -200,7 +209,8 @@ export const OrgSharingPolicyModal: React.FC<OrgSharingPolicyModalProps> = ({
                     </div>
                     <Switch
                       size="small"
-                      disabled={!draft.enableDualOrg}
+                      aria-label={item.label}
+                      disabled={saving || !draft.enableDualOrg}
                       checked={draft[item.key]}
                       onChange={(checked) => setDraft((prev) => ({ ...prev, [item.key]: checked }))}
                     />
