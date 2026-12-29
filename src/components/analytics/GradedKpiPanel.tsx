@@ -86,6 +86,9 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
 
   // + 绩效拟定抽屉
   const [draftDrawerOpen, setDraftDrawerOpen] = useState(false);
+  const [draftLoading, setDraftLoading] = useState(false);
+  const [draftFailed, setDraftFailed] = useState(false);
+  const [draftRetry, setDraftRetry] = useState(0);
   const [draftEmpName, setDraftEmpName] = useState('');
   const [draftDept, setDraftDept] = useState('销售一部');
   const [draftPost, setDraftPost] = useState<KpiPostCategory>('销售');
@@ -138,6 +141,9 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
   // 绩效拟定抽屉内切换岗位时，实时加载该岗位对应指标库，避免候选指标被清空
   useEffect(() => {
     if (!draftDrawerOpen) return;
+    setDraftLoading(true);
+    setDraftFailed(false);
+    setDraftPostMetrics([]);
     const ctrl = new AbortController();
     void listCustomKpiMetrics(draftPost, ctrl.signal)
       .then((res) => {
@@ -161,9 +167,10 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
           return next;
         });
       })
-      .catch(() => {});
+      .catch(() => { if (!ctrl.signal.aborted) setDraftFailed(true); })
+      .finally(() => { if (!ctrl.signal.aborted) setDraftLoading(false); });
     return () => ctrl.abort();
-  }, [draftDrawerOpen, draftPost]);
+  }, [draftDrawerOpen, draftPost, draftRetry]);
 
   const openMetricModal = (item?: CustomKpiMetricItem) => {
     if (item) {
@@ -240,25 +247,15 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
     }
   };
 
-  const openDraftDrawer = async () => {
-    const res = await listCustomKpiMetrics(postCategory);
-    const activeMetrics = res.data.filter((m) => m.enabled);
-    setDraftPostMetrics(activeMetrics);
-    const nextMap: Record<string, { checked: boolean; weight: number; target: number; actual: number }> = {};
-    activeMetrics.forEach((m, idx) => {
-      nextMap[m.id] = {
-        checked: idx < 3,
-        weight: m.defaultWeight,
-        target: m.unit === '万元' ? 800 : 90,
-        actual: m.unit === '万元' ? 760 : 86,
-      };
-    });
+  const openDraftDrawer = () => {
+    setDraftLoading(true);
+    setDraftFailed(false);
     setDraftPost(postCategory);
     setDraftGrade(gradeFilter === '全部' ? '中级' : gradeFilter);
     setDraftPeriod(periodType);
     setDraftEmpName('');
     setDraftDept(DEFAULT_DEPT_BY_POST[postCategory]);
-    setSelectedMetricMap(nextMap);
+    setSelectedMetricMap({});
     setDraftDrawerOpen(true);
   };
 
@@ -274,7 +271,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
   );
 
   const handleSubmitDraft = async () => {
-    if (submittingDraft) return;
+    if (submittingDraft || draftLoading || draftFailed) return;
     if (!draftEmpName.trim()) {
       pushToast('请输入被考核人姓名', 'error');
       return;
@@ -350,6 +347,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
               onChange={(v) => setPostCategory(v as KpiPostCategory)}
               options={KPI_POST_CATEGORIES.map((p) => ({ value: p, label: p }))}
             />
+            {subView === 'ranking' && (<>
             <Select
               size="small"
               aria-label="职级筛选"
@@ -369,6 +367,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
               className="oa-antd-select-xs w-[96px]"
               options={KPI_PERIOD_TYPES.map((p) => ({ value: p, label: p }))}
             />
+            </>)}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -377,8 +376,8 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
               value={subView}
               onChange={(v) => setSubView(v as 'ranking' | 'library')}
               options={[
-                { value: 'ranking', label: '考核排名', count: filteredEvals.length },
-                { value: 'library', label: 'KPI 指标库', count: metrics.length },
+                { value: 'ranking', label: '考核排名', count: loading || loadError ? undefined : filteredEvals.length },
+                { value: 'library', label: 'KPI 指标库', count: loading || loadError ? undefined : metrics.length },
               ]}
             />
             <button
@@ -391,7 +390,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => void openDraftDrawer()}
+              onClick={openDraftDrawer}
               className="oa-btn-brand h-8 px-3 text-xs"
             >
               <Award className="h-3.5 w-3.5" />
@@ -406,7 +405,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
         <div className="px-3.5 sm:px-4 lg:px-6">
           <DataTableCard className="!mx-0 !my-0">
             <div className="overflow-x-auto">
-              <table className="oa-table w-full min-w-[840px] text-xs">
+              <table className="oa-table w-full min-w-[840px] text-xs [&_tr>:nth-child(2)]:sticky [&_tr>:nth-child(2)]:left-0 [&_tr>:nth-child(2)]:bg-white">
                 <thead>
                   <tr>
                     <th className="w-16 py-2.5 pl-4 pr-2">排名</th>
@@ -420,12 +419,12 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {loading && filteredEvals.length === 0 ? (
+                  {loading ? (
                     <TableSkeletonRows cols={8} rows={5} />
                   ) : loadError ? (
                     <tr>
                       <td colSpan={8} className="py-8 text-center text-xs text-slate-500">
-                        <div>{loadError}</div>
+                        <div role="alert">{loadError}</div>
                         <button type="button" onClick={() => setReloadSeq((n) => n + 1)} className="oa-btn-ghost mt-2 h-7 px-3 text-xs">
                           <RefreshCw className="h-3 w-3" />重试
                         </button>
@@ -459,7 +458,9 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
                         </td>
                         <td className="px-2 py-2.5">
                           <div className="flex items-center gap-2">
-                            <AvatarChip name={row.empName} showName size="sm" />
+                            <button type="button" aria-haspopup="dialog" title="查看考核明细" className="rounded-md text-left focus-visible:ring-2 focus-visible:ring-brand-500">
+                              <AvatarChip name={row.empName} showName size="sm" />
+                            </button>
                             <span className="text-[11px] text-slate-400">{row.deptName}</span>
                           </div>
                         </td>
@@ -520,10 +521,17 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {metrics.length === 0 ? (
+                  {loading ? (
+                    <TableSkeletonRows cols={7} rows={5} />
+                  ) : loadError ? (
+                    <tr><td colSpan={7} className="py-8 text-center">
+                      <p role="alert">{loadError}</p>
+                      <button type="button" onClick={() => setReloadSeq((n) => n + 1)} className="oa-btn-ghost mt-2 h-8">重试</button>
+                    </td></tr>
+                  ) : metrics.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-8">
-                        <EmptyState title="当前岗位暂无 KPI 指标，点击右上角新增" />
+                        <EmptyState title="该岗位暂无指标" />
                       </td>
                     </tr>
                   ) : (
@@ -564,6 +572,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
                       <td className="px-2 py-2.5 text-slate-600">{m.sourceType}</td>
                       <td className="px-2 py-2.5 text-center">
                         <Switch
+                          aria-label={`${m.enabled ? '停用' : '启用'}${m.name}`}
                           size="small"
                           disabled={busyMetricId === m.id}
                           checked={m.enabled}
@@ -576,7 +585,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
                             type="button"
                             disabled={Boolean(busyMetricId)}
                             onClick={() => openMetricModal(m)}
-                            className="rounded p-1 text-slate-500 hover:bg-[#EEF3FF] hover:text-[#2356D8] disabled:opacity-40"
+                            className="rounded p-2 text-slate-500 hover:bg-[#EEF3FF] hover:text-[#2356D8] disabled:opacity-40"
                             aria-label="编辑指标"
                           >
                             <Edit3 className="h-3.5 w-3.5" />
@@ -641,10 +650,10 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
         }
       >
         <div className="space-y-3 text-xs">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
             <div>
               <label className="mb-1 block font-semibold text-slate-700">指标名称</label>
-              <input
+              <input aria-label="指标名称"
                 value={mName}
                 onChange={(e) => setMName(e.target.value)}
                 placeholder="如：战略产品线签约占比"
@@ -653,7 +662,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
             </div>
             <div>
               <label className="mb-1 block font-semibold text-slate-700">指标编码</label>
-              <input
+              <input aria-label="指标编码"
                 value={mCode}
                 onChange={(e) => setMCode(e.target.value)}
                 placeholder="如：STRAT_SHARE"
@@ -662,7 +671,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
             </div>
             <div>
               <label className="mb-1 block font-semibold text-slate-700">归属岗位</label>
-              <select
+              <select aria-label="归属岗位"
                 value={mPost}
                 onChange={(e) => setMPost(e.target.value as KpiPostCategory | '通用')}
                 className="oa-input h-8 w-full text-xs"
@@ -676,7 +685,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="mb-1 block font-semibold text-slate-700">默认权重(%)</label>
-                <input
+                <input aria-label="默认权重(%)"
                   type="number"
                   min={1}
                   max={100}
@@ -687,7 +696,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
               </div>
               <div>
                 <label className="mb-1 block font-semibold text-slate-700">单位</label>
-                <input
+                <input aria-label="单位"
                   value={mUnit}
                   onChange={(e) => setMUnit(e.target.value)}
                   className="oa-input h-8 w-full text-xs"
@@ -705,6 +714,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
                   <button
                     key={g}
                     type="button"
+                    aria-pressed={active}
                     onClick={() =>
                       setMGrades((prev) =>
                         active ? prev.filter((x) => x !== g) : [...prev, g]
@@ -723,10 +733,10 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2">
             <div>
               <label className="mb-1 block font-semibold text-slate-700">考核分类</label>
-              <input
+              <input aria-label="考核分类"
                 value={mCategory}
                 onChange={(e) => setMCategory(e.target.value)}
                 className="oa-input h-8 w-full text-xs"
@@ -734,7 +744,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
             </div>
             <div>
               <label className="mb-1 block font-semibold text-slate-700">评分来源</label>
-              <select
+              <select aria-label="评分来源"
                 value={mSource}
                 onChange={(e) => setMSource(e.target.value as '自动取数' | '主管评分')}
                 className="oa-input h-8 w-full text-xs"
@@ -747,7 +757,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
 
           <div>
             <label className="mb-1 block font-semibold text-slate-700">取数口径与评分规则</label>
-            <textarea
+            <textarea aria-label="取数口径与评分规则"
               rows={2}
               value={mFormula}
               onChange={(e) => setMFormula(e.target.value)}
@@ -769,7 +779,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
             <button type="button" disabled={submittingDraft} onClick={() => setDraftDrawerOpen(false)} className="oa-btn-ghost h-8 px-3 text-xs">
               取消
             </button>
-            <button type="button" disabled={submittingDraft} onClick={() => void handleSubmitDraft()} className="oa-btn-brand h-8 px-4 text-xs">
+            <button type="button" disabled={submittingDraft || draftLoading || draftFailed || !draftCandidateMetrics.length} onClick={() => void handleSubmitDraft()} className="oa-btn-brand h-8 px-4 text-xs">
               {submittingDraft && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               <span>{submittingDraft ? '生成中...' : '生成考核单并排名'}</span>
             </button>
@@ -777,10 +787,10 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
         }
       >
         <div className="space-y-4 text-xs">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-3 min-[600px]:grid-cols-3 [&>div]:min-w-0">
             <div>
               <label className="mb-1 block font-semibold text-slate-700">被考核人</label>
-              <input
+              <input aria-label="被考核人"
                 value={draftEmpName}
                 onChange={(e) => setDraftEmpName(e.target.value)}
                 placeholder="输入员工姓名"
@@ -789,7 +799,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
             </div>
             <div>
               <label className="mb-1 block font-semibold text-slate-700">所属部门</label>
-              <input
+              <input aria-label="所属部门"
                 value={draftDept}
                 onChange={(e) => setDraftDept(e.target.value)}
                 className="oa-input h-8 w-full text-xs"
@@ -797,7 +807,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
             </div>
             <div>
               <label className="mb-1 block font-semibold text-slate-700">考核岗位</label>
-              <select
+              <select aria-label="考核岗位"
                 value={draftPost}
                 onChange={(e) => {
                   const nextPost = e.target.value as KpiPostCategory;
@@ -816,7 +826,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
             </div>
             <div>
               <label className="mb-1 block font-semibold text-slate-700">考核职级</label>
-              <select
+              <select aria-label="考核职级"
                 value={draftGrade}
                 onChange={(e) => setDraftGrade(e.target.value as KpiGradeLevel)}
                 className="oa-input h-8 w-full text-xs"
@@ -828,7 +838,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
             </div>
             <div>
               <label className="mb-1 block font-semibold text-slate-700">考核周期</label>
-              <select
+              <select aria-label="考核周期"
                 value={draftPeriod}
                 onChange={(e) => setDraftPeriod(e.target.value as KpiPeriodType)}
                 className="oa-input h-8 w-full text-xs"
@@ -838,19 +848,21 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
                 ))}
               </select>
             </div>
-            <div>
+            <div className="col-span-2">
               <label className="mb-1 block font-semibold text-slate-700">审批人 / 截止日</label>
               <div className="flex gap-1.5">
                 <input
+                  aria-label="审批人"
                   value={draftApprover}
                   onChange={(e) => setDraftApprover(e.target.value)}
                   className="oa-input h-8 w-20 text-xs"
                 />
                 <input
+                  aria-label="截止日"
                   type="date"
                   value={draftDeadline}
                   onChange={(e) => setDraftDeadline(e.target.value)}
-                  className="oa-input h-8 flex-1 text-xs tabular-nums"
+                  className="oa-input h-8 min-w-0 flex-1 text-xs tabular-nums"
                 />
               </div>
             </div>
@@ -861,9 +873,16 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
               从指标库勾选考核项 · {draftPost} · {draftGrade}
             </div>
             <div className="divide-y divide-[#EDF2F7] rounded-xl border border-[#DCE4F0] bg-white">
-              {draftCandidateMetrics.length === 0 ? (
+              {draftLoading ? (
+                <div role="status" className="px-3 py-6 text-center text-slate-500">正在加载指标…</div>
+              ) : draftFailed ? (
+                <div role="alert" className="flex items-center justify-center gap-3 py-5">
+                  指标加载失败
+                  <button type="button" className="oa-btn-ghost h-8" onClick={() => setDraftRetry((n) => n + 1)}>重试</button>
+                </div>
+              ) : draftCandidateMetrics.length === 0 ? (
                 <div className="py-6 text-center text-slate-400">
-                  该岗位与职级暂无已启用的考核指标，请先在「KPI 指标库」配置
+                  该岗位与职级暂无可用指标
                 </div>
               ) : (
                 draftCandidateMetrics.map((m) => {
@@ -877,13 +896,14 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
                   <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
                     <button
                       type="button"
+                      aria-pressed={state.checked}
                       onClick={() =>
                         setSelectedMetricMap((prev) => ({
                           ...prev,
                           [m.id]: { ...state, checked: !state.checked },
                         }))
                       }
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      className="flex min-w-0 basis-full items-center gap-2 text-left sm:flex-1"
                     >
                       <span
                         className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
@@ -898,9 +918,10 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
                       <span className="text-[10.5px] text-slate-400">({m.unit})</span>
                     </button>
                     {state.checked && (
-                      <div className="flex items-center gap-1.5 tabular-nums">
+                      <div className="grid w-full grid-cols-3 gap-1.5 tabular-nums sm:flex sm:w-auto sm:items-center [&>span]:max-sm:row-start-1 [&>input]:max-sm:w-full [&>input]:min-w-0 [&>input]:px-1.5">
                         <span className="text-[10.5px] text-slate-400">权重</span>
                         <input
+                          aria-label={`${m.name}权重`}
                           type="number"
                           min={5}
                           max={100}
@@ -915,6 +936,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
                         />
                         <span className="text-[10.5px] text-slate-400">目标</span>
                         <input
+                          aria-label={`${m.name}目标`}
                           type="number"
                           min={0}
                           value={state.target}
@@ -928,6 +950,7 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
                         />
                         <span className="text-[10.5px] text-slate-400">实绩</span>
                         <input
+                          aria-label={`${m.name}实绩`}
                           type="number"
                           min={0}
                           value={state.actual}
@@ -976,15 +999,16 @@ export const GradedKpiPanel: React.FC<GradedKpiPanelProps> = ({
               </div>
             </div>
             <div className="divide-y divide-[#EDF2F7] rounded-xl border border-[#DCE4F0] bg-white">
+              {!inspectRow.items.length && <EmptyState title="暂无考核明细" />}
               {inspectRow.items.map((it) => (
                 <div key={it.metricId} className="flex items-center justify-between gap-2 px-3.5 py-2.5">
-                  <div>
+                  <div className="min-w-0 break-words">
                     <div className="font-semibold text-slate-900">{it.metricName}</div>
                     <div className="mt-0.5 text-[11px] tabular-nums text-slate-500">
                       权重 {it.weight}% · 目标 {it.target}{it.unit} · 实际 {it.actual}{it.unit}
                     </div>
                   </div>
-                  <span className="font-bold tabular-nums text-[#2356D8]">{it.score.toFixed(1)} 分</span>
+                  <span className="shrink-0 font-bold tabular-nums text-[#2356D8]">{it.score.toFixed(1)} 分</span>
                 </div>
               ))}
             </div>
