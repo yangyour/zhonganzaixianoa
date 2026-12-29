@@ -104,7 +104,9 @@ const InlineTagRow: React.FC<InlineTagRowProps> = ({
   );
 };
 
-export const SalesRenewalRulesTab: React.FC = () => {
+export const SalesRenewalRulesTab: React.FC<{
+  onDraftState?: (dirty: boolean, saving: boolean) => void;
+}> = ({ onDraftState }) => {
   const { pushToast } = useOAStore();
   const navigate = useNavigate();
   const [rule, setRule] = useState<SalesRenewalOpsRuleSet>(DEFAULT_SALES_RENEWAL_OPS_RULE_SET);
@@ -137,6 +139,10 @@ export const SalesRenewalRulesTab: React.FC = () => {
     () => JSON.stringify(rule) !== JSON.stringify(savedSnap),
     [rule, savedSnap]
   );
+
+  React.useEffect(() => {
+    onDraftState?.(isDirty, saving);
+  }, [onDraftState, isDirty, saving]);
 
   const handleSave = async () => {
     if (saving) return;

@@ -97,7 +97,9 @@ function createBlankTemplateDraft(): UpsertContractTemplatePayload {
   };
 }
 
-export const ContractCommerceRulesTab: React.FC = () => {
+export const ContractCommerceRulesTab: React.FC<{
+  onDraftState?: (dirty: boolean, saving: boolean) => void;
+}> = ({ onDraftState }) => {
   const { pushToast } = useOAStore();
   const navigate = useNavigate();
 
@@ -191,6 +193,10 @@ export const ContractCommerceRulesTab: React.FC = () => {
     () => JSON.stringify(commerceRule) !== JSON.stringify(savedCommerceSnapshot),
     [commerceRule, savedCommerceSnapshot]
   );
+
+  React.useEffect(() => {
+    onDraftState?.(isCommerceDirty, savingCommerce);
+  }, [onDraftState, isCommerceDirty, savingCommerce]);
 
   const filteredTemplates = useMemo(() => {
     const q = keyword.trim().toLowerCase();

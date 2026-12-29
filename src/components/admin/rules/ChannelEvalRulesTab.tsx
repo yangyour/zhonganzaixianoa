@@ -130,7 +130,9 @@ const SHARING_ITEMS: Array<{
   },
 ];
 
-export const ChannelEvalRulesTab: React.FC = () => {
+export const ChannelEvalRulesTab: React.FC<{
+  onDraftState?: (dirty: boolean, saving: boolean) => void;
+}> = ({ onDraftState }) => {
   const { pushToast } = useOAStore();
   const [section, setSection] = useState<SectionKey>('dicts');
   const [loading, setLoading] = useState(true);
@@ -202,6 +204,10 @@ export const ChannelEvalRulesTab: React.FC = () => {
     () => JSON.stringify(sharing) !== JSON.stringify(savedSharing),
     [sharing, savedSharing]
   );
+
+  React.useEffect(() => {
+    onDraftState?.(isMatrixDirty || isCrmDirty || isSharingDirty, savingMatrix || savingCrm || savingSharing);
+  }, [onDraftState, isMatrixDirty, isCrmDirty, isSharingDirty, savingMatrix, savingCrm, savingSharing]);
 
   const handleAddDictItem = async (code: ChannelCustomDictItem['dictionaryCode']) => {
     const name = (dictInputs[code] || '').trim();

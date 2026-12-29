@@ -181,7 +181,9 @@ const PRIORITY_TONE_CLASS: Record<'紧急' | '高优' | '常规', string> = {
   常规: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]',
 };
 
-export const DeliverySlaRulesTab: React.FC = () => {
+export const DeliverySlaRulesTab: React.FC<{
+  onDraftState?: (dirty: boolean, saving: boolean) => void;
+}> = ({ onDraftState }) => {
   const { user, pushToast, isFeatureEnabled } = useOAStore();
   const stageTemplateProps = {
     operatorName: user?.name || '管理员',
@@ -274,6 +276,10 @@ export const DeliverySlaRulesTab: React.FC = () => {
   }, [loadAllRules]);
 
   const hasAnyDirty = dirtyMap.delivery || dirtyMap.serviceticket || dirtyMap.crm;
+
+  React.useEffect(() => {
+    onDraftState?.(hasAnyDirty, Boolean(savingKey));
+  }, [onDraftState, hasAnyDirty, savingKey]);
 
   const updateDelivery = (updater: (prev: DeliveryRuleSet) => DeliveryRuleSet) => {
     setDeliveryRules(updater);

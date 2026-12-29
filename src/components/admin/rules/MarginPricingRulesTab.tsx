@@ -145,7 +145,9 @@ const TagEditorRow: React.FC<TagEditorRowProps> = ({
   );
 };
 
-export const MarginPricingRulesTab: React.FC = () => {
+export const MarginPricingRulesTab: React.FC<{
+  onDraftState?: (dirty: boolean, saving: boolean) => void;
+}> = ({ onDraftState }) => {
   const { pushToast } = useOAStore();
 
   const [pricingRule, setPricingRule] = useState<PricingRuleSet>(DEFAULT_PRICING_RULE_SET);
@@ -212,6 +214,10 @@ export const MarginPricingRulesTab: React.FC = () => {
     () => JSON.stringify(laborRates) !== JSON.stringify(savedLaborSnapshot),
     [laborRates, savedLaborSnapshot]
   );
+
+  React.useEffect(() => {
+    onDraftState?.(isPricingDirty || isLaborDirty, savingRule || savingLabor);
+  }, [onDraftState, isPricingDirty, isLaborDirty, savingRule, savingLabor]);
 
   const isSavedRate = (id: string) =>
     API_MODE === 'remote' && savedLaborSnapshot.some((rate) => rate.id === id);

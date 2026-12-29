@@ -384,7 +384,9 @@ function rebalanceTo100(values: number[]): number[] {
 
 type SectionKey = 'calendar' | 'hr' | 'kpi';
 
-export const WorkCalendarRulesTab: React.FC = () => {
+export const WorkCalendarRulesTab: React.FC<{
+  onDraftState?: (dirty: boolean, saving: boolean) => void;
+}> = ({ onDraftState }) => {
   const { pushToast } = useOAStore();
   const currentYear = new Date().getFullYear();
   const [section, setSection] = useState<SectionKey>('calendar');
@@ -482,6 +484,10 @@ export const WorkCalendarRulesTab: React.FC = () => {
   );
   const isCurrentDirty =
     section === 'calendar' ? isCalendarDirty : section === 'hr' ? isHrDirty : isKpiDirty;
+
+  React.useEffect(() => {
+    onDraftState?.(isCalendarDirty || isHrDirty || isKpiDirty, saving);
+  }, [onDraftState, isCalendarDirty, isHrDirty, isKpiDirty, saving]);
 
   const calendarDayMap = useMemo(() => {
     const map = new Map<string, WorkCalendarDay>();
