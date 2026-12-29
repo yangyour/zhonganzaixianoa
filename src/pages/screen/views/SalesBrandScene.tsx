@@ -223,7 +223,9 @@ export const SalesBrandScene: React.FC<SalesBrandSceneProps> = ({
       )}
 
       {effectiveSceneMode === 'distributor' ? (
-        <DistributorSalesScreenPanel darkMode={darkMode} defaultYear={year} />
+        <div className="min-h-0 flex-1 overscroll-contain lg:overflow-y-auto lg:pr-1">
+          <DistributorSalesScreenPanel darkMode={darkMode} defaultYear={year} />
+        </div>
       ) : (
       <>
       {/* 通栏玻璃指标带（手机/平板 2×2 星辉瓷卡 + 桌面通栏） */}
@@ -364,7 +366,20 @@ export const SalesBrandScene: React.FC<SalesBrandSceneProps> = ({
             focusId="sales-funnel"
             onFocus={onFocus}
             className="min-h-0 flex-[1.06]"
-            headerRight={<span className={`text-[10.5px] ${tokens.mutedTextClass}`}>点击阶段下钻</span>}
+            headerRight={snap.funnelStages.length > 0 && (
+              <select
+                aria-label="查看商机阶段明细"
+                className={`h-8 max-w-[100px] rounded-lg border py-0 pl-2 text-[11px] ${darkMode ? 'border-slate-600 bg-slate-900 text-slate-200' : 'border-slate-200 bg-white text-slate-700'}`}
+                value=""
+                onChange={(e) => {
+                  const stage = snap.funnelStages.find((s) => s.stage === e.target.value);
+                  if (stage) onDrilldown({ type: 'funnel', stage });
+                }}
+              >
+                <option value="" disabled>阶段明细</option>
+                {snap.funnelStages.map((s) => <option key={s.stage} value={s.stage}>{s.label} · {s.count} 项</option>)}
+              </select>
+            )}
           >
             {activeFunnelStage && (
               <div className="mb-1 flex shrink-0 items-center justify-between gap-2 text-[10.5px] tabular-nums">
@@ -418,7 +433,8 @@ export const SalesBrandScene: React.FC<SalesBrandSceneProps> = ({
           >
             {visibleOwners.length === 0 ? (
               <div className={`flex flex-1 items-center justify-center text-xs ${tokens.mutedTextClass}`}>
-                暂无销售达成数据
+                <span>暂无销售达成数据</span>
+                {ownerFilter !== 'all' && <button type="button" className="ml-2 rounded p-1 underline" onClick={() => setOwnerFilter('all')}>查看全部</button>}
               </div>
             ) : (
               <div
@@ -431,6 +447,8 @@ export const SalesBrandScene: React.FC<SalesBrandSceneProps> = ({
                     <button
                       key={o.ownerId}
                       type="button"
+                      onFocus={() => setHoveredOwnerId(o.ownerId)}
+                      onBlur={() => setHoveredOwnerId(null)}
                       onMouseEnter={() => setHoveredOwnerId(o.ownerId)}
                       onClick={() => onDrilldown({ type: 'owner', item: o })}
                       className="relative flex min-h-[44px] w-full items-center justify-between gap-2.5 rounded-lg px-2 py-2 text-left transition active:scale-[0.994] lg:min-h-0 lg:py-[6px] xl:py-2"
@@ -527,7 +545,8 @@ export const SalesBrandScene: React.FC<SalesBrandSceneProps> = ({
         >
           {visibleBrands.length === 0 ? (
             <div className={`flex flex-1 items-center justify-center text-xs ${tokens.mutedTextClass}`}>
-              暂无厂家品牌经营记录
+              <span>暂无厂家品牌经营记录</span>
+              {brandFilter !== 'all' && <button type="button" className="ml-2 rounded p-1 underline" onClick={() => setBrandFilter('all')}>查看全部</button>}
             </div>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col" onMouseLeave={() => setHoveredBrand(null)}>
@@ -546,7 +565,6 @@ export const SalesBrandScene: React.FC<SalesBrandSceneProps> = ({
                     在途管道
                   </span>
                 </div>
-                <span className="tabular-nums">按总产出降序 · 点击下钻</span>
               </div>
               <div className={`max-h-[400px] min-h-0 flex-1 overflow-y-auto pr-1 lg:max-h-none ${tokens.divideYClass}`}>
                 {visibleBrands.map((b) => {
@@ -562,6 +580,8 @@ export const SalesBrandScene: React.FC<SalesBrandSceneProps> = ({
                     <button
                       key={b.brand}
                       type="button"
+                      onFocus={() => setHoveredBrand(b.brand)}
+                      onBlur={() => setHoveredBrand(null)}
                       onMouseEnter={() => setHoveredBrand(b.brand)}
                       onClick={() =>
                         onDrilldown({
@@ -692,6 +712,8 @@ export const SalesBrandScene: React.FC<SalesBrandSceneProps> = ({
                   <button
                     key={ka.customerId}
                     type="button"
+                    onFocus={() => setHoveredKaId(ka.customerId)}
+                    onBlur={() => setHoveredKaId(null)}
                     onMouseEnter={() => setHoveredKaId(ka.customerId)}
                     onClick={() => onDrilldown({ type: 'ka', item: ka })}
                     className="relative flex w-full flex-col gap-1.5 rounded-lg px-2 py-2 text-left transition active:scale-[0.994]"

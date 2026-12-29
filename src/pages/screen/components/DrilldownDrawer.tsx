@@ -18,6 +18,7 @@ import {
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { IronTriangleGlyph } from '@/components/common/VisualBadges';
 import {
+  useScreenDialog,
   ScreenButton,
   formatWan,
   tonePillClass,
@@ -25,9 +26,22 @@ import {
   type ScreenTokens,
 } from '../screenTheme';
 
+// 旧版风险卡片仍可能携带早期菜单地址，跳往对应的现有业务页面。
+const SCREEN_LINKS: Record<string, string> = {
+  '/application/commerce/salesContract': '/application/commerce/contractsOverview',
+  '/application/operation/productBrand': '/application/operation/productManagementOperations',
+  '/application/crm/salesProjectBoard': '/application/sales/projectManage',
+  '/application/analysis/salesTargetBoard': '/application/target/application-list/lx_sales_target',
+  '/application/analysis/kaClientTarget': '/application/target/application-list/lx_client_target',
+  '/application/consign/pmpDeliveryBoard': '/application/consign/projectDeliveryOverview',
+  '/application/consign/serviceTicketHub': '/application/consign/serviceManagementOverview',
+  '/application/channel/manage': '/application/basics/channelManage',
+};
+
 interface DrilldownDrawerProps {
   payload: DrilldownPayload | null;
   tokens: ScreenTokens;
+  channelEnabled: boolean;
   onClose: () => void;
   onNavigate: (path: string) => void;
   onSelectRegion?: (region: string) => void;
@@ -37,10 +51,12 @@ export const DrilldownDrawer: React.FC<DrilldownDrawerProps> = ({
   payload,
   tokens,
   onClose,
+  channelEnabled,
   onNavigate,
   onSelectRegion,
 }) => {
   const { darkMode } = tokens;
+const dialogRef = useScreenDialog<HTMLElement>(!!payload);
 
   const meta = React.useMemo(() => {
     if (!payload) return null;
@@ -49,7 +65,7 @@ export const DrilldownDrawer: React.FC<DrilldownDrawerProps> = ({
         return {
           title: `${payload.month} 月签约与回款明细`,
           icon: <Calendar className="h-4 w-4 text-sky-400" />,
-          targetPath: '/application/commerce/salesContract',
+          targetPath: '/application/commerce/contractsOverview',
           targetLabel: '前往销售合同台账',
         };
       case 'region':
@@ -63,7 +79,7 @@ export const DrilldownDrawer: React.FC<DrilldownDrawerProps> = ({
         return {
           title: `${payload.item.brand} · 厂家品牌战情`,
           icon: <Layers className="h-4 w-4 text-sky-400" />,
-          targetPath: '/application/operation/productBrand',
+          targetPath: '/application/operation/productManagementOperations',
           targetLabel: '前往品牌运营看板',
         };
       case 'risk':
@@ -77,35 +93,35 @@ export const DrilldownDrawer: React.FC<DrilldownDrawerProps> = ({
         return {
           title: `销售阶段 · ${payload.stage.label}`,
           icon: <Filter className="h-4 w-4 text-sky-400" />,
-          targetPath: '/application/crm/salesProjectBoard',
+          targetPath: '/application/sales/projectManage',
           targetLabel: '前往销售项目看板',
         };
       case 'owner':
         return {
           title: `${payload.item.owner} · 目标达成透视`,
           icon: <UserCheck className="h-4 w-4 text-sky-400" />,
-          targetPath: '/application/analysis/salesTargetBoard',
+          targetPath: '/application/target/application-list/lx_sales_target',
           targetLabel: '前往销售目标沙盘',
         };
       case 'ka':
         return {
           title: payload.item.customerName,
           icon: <Building2 className="h-4 w-4 text-indigo-400" />,
-          targetPath: '/application/analysis/kaClientTarget',
+          targetPath: '/application/target/application-list/lx_client_target',
           targetLabel: '前往 KA 大客户目标',
         };
       case 'deliveryStage':
         return {
           title: `PMP 交付阶段 · ${payload.stage}`,
           icon: <PackageCheck className="h-4 w-4 text-emerald-400" />,
-          targetPath: '/application/consign/pmpDeliveryBoard',
+          targetPath: '/application/consign/projectDeliveryOverview',
           targetLabel: '前往 PMP 交付看板',
         };
       case 'ticket':
         return {
           title: `工单 ${payload.item.ticketNo}`,
           icon: <Headphones className="h-4 w-4 text-sky-400" />,
-          targetPath: '/application/consign/serviceTicketHub',
+          targetPath: '/application/consign/serviceManagementOverview',
           targetLabel: '前往 400 工单中心',
         };
     }
@@ -124,6 +140,11 @@ export const DrilldownDrawer: React.FC<DrilldownDrawerProps> = ({
             className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[2px]"
           />
           <motion.aside
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={meta.title}
+            tabIndex={-1}
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
@@ -138,7 +159,7 @@ export const DrilldownDrawer: React.FC<DrilldownDrawerProps> = ({
             <div className={`flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 sm:px-5 sm:py-3.5 ${tokens.dividerClass}`}>
               <div className="flex min-w-0 items-center gap-2">
                 {meta.icon}
-                <h2 className="truncate text-sm font-bold">{meta.title}</h2>
+                <h2 className="line-clamp-2 break-all text-sm font-bold" title={meta.title}>{meta.title}</h2>
               </div>
               <ScreenButton
                 variant="glass"
@@ -209,7 +230,7 @@ export const DrilldownDrawer: React.FC<DrilldownDrawerProps> = ({
                       { lbl: '区域总产出', val: `¥${formatWan(payload.item.amountWan)}万` },
                       { lbl: '目标达成率', val: `${payload.item.achieveRate.toFixed(1)}%` },
                       { lbl: '直签签约', val: `¥${formatWan(payload.item.directWan)}万` },
-                      { lbl: '渠道贡献', val: `¥${formatWan(payload.item.channelWan)}万` },
+                      ...(channelEnabled ? [{ lbl: '渠道贡献', val: `¥${formatWan(payload.item.channelWan)}万` }] : []),
                     ].map((k) => (
                       <div key={k.lbl} className={`rounded-xl border p-3 ${tokens.innerRowClass}`}>
                         <div className={`text-[10.5px] ${tokens.mutedTextClass}`}>{k.lbl}</div>
@@ -447,7 +468,7 @@ export const DrilldownDrawer: React.FC<DrilldownDrawerProps> = ({
                       <div className="mt-0.5 font-semibold">{payload.item.assignee || '待指派'}</div>
                     </div>
                     <div>
-                      <span className={tokens.mutedTextClass}>来源渠道</span>
+                      <span className={tokens.mutedTextClass}>工单来源</span>
                       <div className="mt-0.5 font-semibold">{payload.item.source}</div>
                     </div>
                     <div>
@@ -471,7 +492,7 @@ export const DrilldownDrawer: React.FC<DrilldownDrawerProps> = ({
                 variant="primary"
                 size="md"
                 darkMode={darkMode}
-                onClick={() => onNavigate(meta.targetPath)}
+                onClick={() => onNavigate(SCREEN_LINKS[meta.targetPath] ?? meta.targetPath)}
                 className="min-h-[36px]"
               >
                 <span>{meta.targetLabel}</span>

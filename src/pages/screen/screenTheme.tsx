@@ -1,3 +1,4 @@
+import { sanitizeCsvCell } from '@/utils/exportCsv';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Expand } from 'lucide-react';
@@ -405,6 +406,7 @@ export function SegmentedPill<T extends string>({
             type="button"
             whileTap={{ scale: 0.96 }}
             onMouseEnter={() => setHovered(opt.value)}
+            aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={`relative min-h-[26px] rounded-[6.5px] px-2 py-[3px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/70 sm:min-h-0 ${
               active
@@ -478,12 +480,42 @@ export const PrecisionBar: React.FC<{
   );
 };
 
+// 大屏浮层独立于 OA 布局，打开时保持键盘焦点在当前视图中，退出后回到触发项。
+export function useScreenDialog<T extends HTMLElement>(open: boolean) {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const panel = ref.current;
+    if (!open || !panel) return;
+    const trigger = document.activeElement;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    panel.focus({ preventScroll: true });
+    const keepFocus = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      const items = Array.from(panel.querySelectorAll<HTMLElement>('button:enabled, a[href], [tabindex="0"]'))
+        .filter((el) => el.getClientRects().length > 0);
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (document.activeElement === panel || document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    };
+    panel.addEventListener('keydown', keepFocus);
+    return () => {
+      panel.removeEventListener('keydown', keepFocus);
+      document.body.style.overflow = previousOverflow;
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, [open]);
+  return ref;
+}
+
 export function downloadCsvFile(filename: string, headers: string[], rows: (string | number)[][]) {
-  const esc = (cell: string | number) => {
-    const s = String(cell ?? '');
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const csv = '\uFEFF' + [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\r\n');
+  const csv = '\uFEFF' + [
+    headers.map(sanitizeCsvCell).join(','),
+    ...rows.map((row) => row.map((cell) => typeof cell === 'number' ? String(cell) : sanitizeCsvCell(cell)).join(',')),
+  ].join('\r\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -712,7 +744,8 @@ export const ScreenCard: React.FC<{
             <ScreenTooltip label="放大聚焦" darkMode={tokens.darkMode} align="end">
               <motion.button
                 type="button"
-                aria-label="放大聚焦"
+                aria-label={typeof title === 'string' ? `放大聚焦 · ${title}` : '放大聚焦'}
+                aria-haspopup="dialog"
                 whileTap={{ scale: 0.92 }}
                 onClick={() => onFocus(focusId)}
                 className={`group/exp inline-flex h-7 w-7 items-center justify-center rounded-lg transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 sm:h-6 sm:w-6 ${
