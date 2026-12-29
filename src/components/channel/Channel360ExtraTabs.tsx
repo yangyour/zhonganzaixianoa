@@ -112,7 +112,7 @@ export const ChannelBriefingsTab: React.FC<BriefingsTabProps> = ({
           </span>
         </div>
         {canManage && (
-          <button type="button" onClick={() => setAdding((v) => !v)} className="oa-btn-brand h-8 px-3 text-xs">
+          <button type="button" aria-expanded={adding} disabled={submitting} onClick={() => setAdding((v) => !v)} className="oa-btn-brand h-8 px-3 text-xs">
             <Plus className="h-3.5 w-3.5" />
             {adding ? '收起表单' : '新建汇报'}
           </button>
@@ -131,20 +131,20 @@ export const ChannelBriefingsTab: React.FC<BriefingsTabProps> = ({
             <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#C7D8FE] bg-white p-3.5 sm:grid-cols-4">
               <div>
                 <label className="mb-1 block text-[11px] text-slate-500">发送对象</label>
-                <input value={senderName} onChange={(e) => setSenderName(e.target.value)} className="oa-input h-8" />
+                <input aria-label="汇报人" value={senderName} onChange={(e) => setSenderName(e.target.value)} className="oa-input h-8" />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] text-slate-500">商机储备 · 万</label>
-                <InputNumber size="small" min={0} precision={0} value={oppPipe} onChange={(v) => setOppPipe(Math.max(0, Number(v) || 0))} className="w-full tabular-nums" />
+                <InputNumber aria-label="商机储备" min={0} precision={0} value={oppPipe} onChange={(v) => setOppPipe(Math.max(0, Number(v) || 0))} className="w-full tabular-nums" />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] text-slate-500">续费储备 · 万</label>
-                <InputNumber size="small" min={0} precision={0} value={renPipe} onChange={(v) => setRenPipe(Math.max(0, Number(v) || 0))} className="w-full tabular-nums" />
+                <InputNumber aria-label="续费储备" min={0} precision={0} value={renPipe} onChange={(v) => setRenPipe(Math.max(0, Number(v) || 0))} className="w-full tabular-nums" />
               </div>
               <div className="flex items-end gap-1.5">
                 <div className="flex-1">
                   <label className="mb-1 block text-[11px] text-slate-500">流失客户数</label>
-                  <InputNumber size="small" min={0} precision={0} value={lostCnt} onChange={(v) => setLostCnt(Math.max(0, Math.round(Number(v) || 0)))} className="w-full tabular-nums" />
+                  <InputNumber aria-label="流失客户数" min={0} precision={0} value={lostCnt} onChange={(v) => setLostCnt(Math.max(0, Math.round(Number(v) || 0)))} className="w-full tabular-nums" />
                 </div>
                 <button
                   type="button"
@@ -218,6 +218,7 @@ export const ChannelBriefingsTab: React.FC<BriefingsTabProps> = ({
                         ) : canManage ? (
                           <button
                             type="button"
+                            aria-expanded={replyTargetId === b.id} disabled={replying}
                             onClick={() => {
                               setReplyTargetId(replyTargetId === b.id ? null : b.id);
                               setReplyDraft('');
@@ -238,13 +239,21 @@ export const ChannelBriefingsTab: React.FC<BriefingsTabProps> = ({
                     {replyTargetId === b.id && (
                       <tr className="bg-[#F7F9FC]">
                         <td colSpan={8} className="px-4 py-2.5">
-                          <div className="flex items-center gap-2">
+                          <div className="flex max-w-[calc(100vw-104px)] flex-wrap items-center sm:max-w-none gap-2">
                             <input
+                              aria-label="管理层批复意见" disabled={replying}
                               value={replyDraft}
                               onChange={(e) => setReplyDraft(e.target.value)}
-                              onKeyDown={(e) => e.key === 'Enter' && void handleReplySubmit(b.id)}
+                              onKeyDown={(e) => {
+                                if (e.nativeEvent.isComposing) return;
+                                if (e.key === 'Enter') void handleReplySubmit(b.id);
+                                if (e.key === 'Escape') {
+                                  e.stopPropagation();
+                                  setReplyTargetId(null);
+                                }
+                              }}
                               placeholder="输入管理层批复意见..."
-                              className="oa-input h-8 flex-1 text-xs"
+                              className="oa-input h-9 min-w-0 basis-full sm:flex-1 text-xs"
                               autoFocus
                             />
                             <button
@@ -257,6 +266,7 @@ export const ChannelBriefingsTab: React.FC<BriefingsTabProps> = ({
                             </button>
                             <button
                               type="button"
+                              disabled={replying}
                               onClick={() => setReplyTargetId(null)}
                               className="oa-btn-ghost h-8 px-2.5 text-xs"
                             >
@@ -382,7 +392,7 @@ export const ChannelSalesContractsTab: React.FC<SalesContractsTabProps> = ({
                       ) : canManage ? (
                         <button
                           type="button"
-                          disabled={convertingId === ct.id}
+                          disabled={Boolean(convertingId)}
                           onClick={() => void handleConvert(ct)}
                           className="inline-flex items-center gap-1 rounded-md border border-[#C7D8FE] bg-[#EEF3FF] px-2 py-1 text-[11px] font-semibold text-[#2356D8] hover:bg-[#DCE7FE] disabled:opacity-50"
                         >
@@ -525,7 +535,15 @@ export const ChannelDomainTabView: React.FC<{
             <div className="h-8 animate-pulse rounded-lg bg-slate-100" />
           </div>
         ) : filtered.length === 0 ? (
-          <EmptyState title="暂无关联业务记录" />
+          <EmptyState
+            title="暂无匹配的业务记录"
+            action={((tab === 'opportunities' && oppFilter !== '全部') || (tab === 'renewals' && renWindow !== '全部')) && (
+              <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => {
+                setOppFilter('全部');
+                setRenWindow('全部');
+              }}>清空筛选</button>
+            )}
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] border-collapse text-left">
@@ -583,7 +601,7 @@ export const ChannelDomainTabView: React.FC<{
                     <tr key={it.id} className="hover:bg-[#FAFBFD]">
                       <td className="px-3.5 py-2.5 font-mono text-slate-700">{it.code}</td>
                       <td className="px-3 py-2.5">
-                        <div className="font-medium text-slate-900">{it.title}</div>
+                        <div className="min-w-28 break-words font-medium text-slate-900">{it.title}</div>
                         {it.extra && <div className="text-[10.5px] text-slate-400">{it.extra}</div>}
                       </td>
                       <td className="px-3 py-2.5 text-slate-700">{it.customerName}</td>
@@ -623,7 +641,7 @@ export const ChannelDomainTabView: React.FC<{
                                 type="button"
                                 disabled={Boolean(pushingId)}
                                 onClick={() => void handlePushMail(it)}
-                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-[#C7D8FE] bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#2356D8] transition hover:bg-[#DCE7FE] disabled:cursor-not-allowed disabled:opacity-50"
+                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-[#C7D8FE] bg-[#EEF3FF] px-2 min-h-8 py-1 text-[11px] font-semibold text-[#2356D8] transition hover:bg-[#DCE7FE] disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 <Mail className="h-3 w-3" />
                                 {pushingId === it.id ? '推送中...' : '邮件推送'}
@@ -722,7 +740,7 @@ export const ChannelGenericTabTable: React.FC<{
               <tr key={it.id} className="hover:bg-[#FAFBFD]">
                 <td className="px-3.5 py-2.5 font-mono text-slate-700">{it.code}</td>
                 <td className="px-3 py-2.5">
-                  <div className="font-medium text-slate-900">{it.title}</div>
+                  <div className="min-w-28 break-words font-medium text-slate-900">{it.title}</div>
                   {it.extra && <div className="text-[10.5px] text-slate-400">{it.extra}</div>}
                 </td>
                 <td className="px-3 py-2.5 text-slate-700">{it.customerName}</td>

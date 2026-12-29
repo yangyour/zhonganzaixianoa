@@ -10,7 +10,7 @@ import {
   MessageSquarePlus,
   PanelRightClose,
   PanelRightOpen,
-  Plus,
+  ArrowUpRight,
   RefreshCw,
   Send,
   Star,
@@ -66,6 +66,18 @@ interface Channel360DrawerProps {
   onToast: (msg: string, type?: 'success' | 'warning' | 'info' | 'error') => void;
 }
 
+function moveTabFocus(event: React.KeyboardEvent<HTMLDivElement>) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+  const index = buttons.findIndex((button) => button === event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+    : (index + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
+  buttons[next].focus({ preventScroll: true });
+  buttons[next].click();
+}
+
 export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
   partnerId,
   reloadKey = 0,
@@ -113,6 +125,8 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
   const [dispatchDays, setDispatchDays] = useState(1.5);
   const [togglingFollow, setTogglingFollow] = useState(false);
   const [loadingTab, setLoadingTab] = useState(false);
+  const [tabFailed, setTabFailed] = useState(false);
+  const tabRail = useRef<HTMLDivElement>(null);
   const reqSeqRef = useRef(0);
   const tabReqSeqRef = useRef(0);
 
@@ -134,13 +148,16 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
     if (!partnerId) return;
     const seq = ++tabReqSeqRef.current;
     setLoadingTab(true);
+    setTabFailed(false);
     try {
       if (activeTab === 'main' || activeTab === 'briefings') {
         const b = await assetChannelApi.listChannelTabRecords(partnerId, 'briefings');
+        if (seq === tabReqSeqRef.current && b.source === 'fallback') setTabFailed(true);
         if (seq === tabReqSeqRef.current) setBriefings(b.briefings || []);
       }
       if (activeTab === 'contracts') {
         const c = await assetChannelApi.listChannelTabRecords(partnerId, 'contracts');
+        if (seq === tabReqSeqRef.current && c.source === 'fallback') setTabFailed(true);
         if (seq === tabReqSeqRef.current) setContracts(c.contracts || []);
       }
       if (
@@ -152,10 +169,11 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
       ) {
         setTabItems([]);
         const res = await assetChannelApi.listChannelTabRecords(partnerId, activeTab as ChannelTabKey);
+        if (seq === tabReqSeqRef.current && res.source === 'fallback') setTabFailed(true);
         if (seq === tabReqSeqRef.current) setTabItems(res.items || []);
       }
     } catch {
-      // ignore
+      if (seq === tabReqSeqRef.current) setTabFailed(true);
     } finally {
       if (seq === tabReqSeqRef.current) setLoadingTab(false);
     }
@@ -167,6 +185,9 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
     setContracts([]);
     setTabItems([]);
     setRemarkInput('');
+    setEditOpen(false);
+    setDispatchOpen(false);
+    setTabFailed(false);
     if (!partnerId) return;
     setActiveTab('main');
     setMainSubTab('profile');
@@ -174,11 +195,23 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
 
   useEffect(() => {
     void load360();
+    return () => { reqSeqRef.current += 1; };
   }, [load360]);
 
   useEffect(() => {
     void loadTabData();
+    return () => { tabReqSeqRef.current += 1; };
   }, [loadTabData]);
+
+  useEffect(() => {
+    const rail = tabRail.current;
+    const tab = rail?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!tab || !rail || rail.scrollWidth <= rail.clientWidth) return;
+    rail.scrollBy({
+      left: tab.getBoundingClientRect().left - rail.getBoundingClientRect().left + (tab.offsetWidth - rail.clientWidth) / 2,
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
+  }, [activeTab, detail?.partner.id]);
 
   const handleSubmitRemark = async () => {
     if (!partnerId || !remarkInput.trim() || submittingRemark) return;
@@ -302,9 +335,10 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
     <>
       <Drawer
         open={Boolean(partnerId)}
-        onClose={onClose}
+        onClose={() => { if (!submittingRemark && !savingEdit && !dispatching) onClose(); }}
         title={p?.name || '渠道详情'}
         widthClass="max-w-[1180px]"
+        bodyClassName="!px-3 sm:!px-5 [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]"
         badge={
           p ? (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -326,10 +360,11 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
         }
         headerExtra={
           p ? (
-            <div className="hidden items-center gap-1.5 sm:flex">
+            <div className="hidden items-center gap-1.5 lg:flex">
               <button
                 type="button"
                 disabled={togglingFollow}
+                aria-pressed={Boolean(detail?.isFollowed)}
                 onClick={() => void handleToggleFollow()}
                 className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-[9px] border px-2.5 text-xs font-medium transition disabled:opacity-50 ${
                   detail?.isFollowed
@@ -382,7 +417,7 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
         }
       >
         {loading360 && !detail ? (
-          <div className="space-y-3 py-4">
+          <div role="status" aria-busy="true" aria-label="加载渠道档案" className="space-y-3 py-4">
             <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
             <div className="h-10 animate-pulse rounded-xl bg-slate-100" />
             <div className="h-64 animate-pulse rounded-xl bg-slate-100" />
@@ -397,11 +432,18 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
           </div>
         ) : (
           <div className="space-y-3">
+            {detail.source === 'fallback' && (
+              <div role="alert" className="flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                渠道档案未能更新
+                <button type="button" className="oa-btn-ghost h-8 text-xs" disabled={loading360} onClick={() => void load360()}>重新加载</button>
+              </div>
+            )}
             {/* 手机端快捷操作条 (<640px) */}
-            <div className="flex flex-wrap items-center gap-1.5 sm:hidden">
+            <div className="flex flex-wrap items-center gap-1.5 lg:hidden [&>button]:!h-9">
               <button
                 type="button"
                 disabled={togglingFollow}
+                aria-pressed={Boolean(detail.isFollowed)}
                 onClick={() => void handleToggleFollow()}
                 className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-medium transition disabled:opacity-50 ${
                   detail.isFollowed
@@ -447,6 +489,7 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] px-3.5 py-2">
                 <button
                   type="button"
+                  aria-expanded={briefOpen}
                   onClick={() => setBriefOpen((v) => !v)}
                   className="flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-900"
                 >
@@ -466,6 +509,7 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
                   />
                   <button
                     type="button"
+                    aria-expanded={activityOpen}
                     onClick={() => setActivityOpen((v) => !v)}
                     className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-[#F7F9FC] px-2 text-[11px] font-medium text-slate-600 hover:text-[#2356D8]"
                   >
@@ -484,7 +528,7 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
                     transition={{ duration: 0.16 }}
                     className="overflow-hidden"
                   >
-                    <div className="grid grid-cols-2 divide-y divide-[#EDF2F7] text-xs tabular-nums sm:grid-cols-6 sm:divide-x sm:divide-y-0">
+                    <div className="grid grid-cols-2 divide-y divide-[#EDF2F7] text-xs tabular-nums sm:grid-cols-3 lg:grid-cols-6 sm:divide-x sm:divide-y-0">
                       {[
                         ['目标业绩', `¥${sb.completedAmount}/${sb.targetAmount}万`, 'text-slate-900'],
                         ['业绩完成率', `${sb.completionRate}%`, 'text-[#2356D8]'],
@@ -494,12 +538,12 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
                         ['绩差流失', `¥${sb.gapLossAmount}万`, sb.gapLossAmount > 0 ? 'text-[#D97706]' : 'text-slate-500'],
                       ].map(([label, val, cls]) => (
                         <div key={label} className="px-3.5 py-2.5">
-                          <div className="text-[10.5px] text-slate-400">{label}</div>
-                          <div className={`mt-0.5 text-[13px] font-bold ${cls}`}>{val}</div>
+                          <div className="text-[11px] text-slate-500">{label}</div>
+                          <div className={`mt-0.5 break-all text-[13px] font-bold ${cls}`}>{val}</div>
                         </div>
                       ))}
                     </div>
-                    <div className="grid grid-cols-2 divide-y divide-[#EDF2F7] border-t border-[#EDF2F7] bg-[#FAFBFD] text-xs tabular-nums sm:grid-cols-6 sm:divide-x sm:divide-y-0">
+                    <div className="grid grid-cols-2 divide-y divide-[#EDF2F7] border-t border-[#EDF2F7] bg-[#FAFBFD] text-xs tabular-nums sm:grid-cols-3 lg:grid-cols-6 sm:divide-x sm:divide-y-0">
                       {[
                         ['客户运营数', `${sb.customerOpsCount} 家`],
                         ['客户运营商机', `¥${sb.customerOpsOppAmount}万`],
@@ -509,8 +553,8 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
                         ['客户流失率', `${sb.customerChurnRate}%`],
                       ].map(([label, val]) => (
                         <div key={label} className="px-3.5 py-2">
-                          <div className="text-[10.5px] text-slate-400">{label}</div>
-                          <div className="mt-0.5 text-[12.5px] font-semibold text-slate-800">{val}</div>
+                          <div className="text-[11px] text-slate-500">{label}</div>
+                          <div className="mt-0.5 break-all text-[12.5px] font-semibold text-slate-800">{val}</div>
                         </div>
                       ))}
                     </div>
@@ -520,13 +564,14 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
             </div>
 
             {/* 9 大主标签页导航 */}
-            <div className="flex items-center gap-1 overflow-x-auto rounded-xl border border-[#E2E8F0] bg-white p-1.5">
+            <div role="group" ref={tabRail} aria-label="渠道详情栏目" onKeyDown={moveTabFocus} className="flex items-center gap-1 overflow-x-auto rounded-xl border border-[#E2E8F0] bg-white p-1.5">
               {mainTabs.map((t) => {
                 const active = activeTab === t.key;
                 return (
                   <button
                     key={t.key}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setActiveTab(t.key)}
                     className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition ${
                       active
@@ -552,6 +597,12 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
             {/* 主内容区 + 右侧可折叠数据动态栏 */}
             <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
               <div className="min-w-0 flex-1">
+                {tabFailed && (
+                  <div role="alert" className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    {activeTab === 'main' ? '汇报记录未能更新' : '当前栏目未能更新'}
+                    <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => void loadTabData()}>重新加载</button>
+                  </div>
+                )}
                 {activeTab === 'main' && (
                   <ChannelMainInfoPanel
                     detail={detail}
@@ -569,7 +620,10 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
                     onToast={onToast}
                   />
                 )}
-                {activeTab === 'briefings' && (
+                {loadingTab && (activeTab === 'briefings' || activeTab === 'contracts') && (
+                  <div className="oa-skeleton h-36 rounded-xl" role="status"><span className="sr-only">加载渠道记录</span></div>
+                )}
+                {activeTab === 'briefings' && !loadingTab && (
                   <ChannelBriefingsTab
                     partnerId={p.id}
                     partnerName={p.name}
@@ -593,7 +647,7 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
                     onChanged={() => void load360()}
                   />
                 )}
-                {activeTab === 'contracts' && (
+                {activeTab === 'contracts' && !loadingTab && (
                   <ChannelSalesContractsTab
                     partnerId={p.id}
                     contracts={contracts}
@@ -635,7 +689,7 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
                     animate={{ opacity: 1, x: 0 }}
                     exit={{ opacity: 0, x: 16 }}
                     transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                    className="w-full shrink-0 space-y-3 rounded-xl border border-[#E2E8F0] bg-white p-3.5 text-xs lg:w-[276px]"
+                    className="w-full min-w-0 shrink-0 space-y-3 rounded-xl border border-[#E2E8F0] bg-white p-3.5 text-xs lg:w-[276px]"
                   >
                     <div className="flex items-center justify-between border-b border-[#EDF2F7] pb-2">
                       <span className="flex items-center gap-1.5 font-semibold text-slate-900">
@@ -650,8 +704,8 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
                         }}
                         className="inline-flex items-center gap-1 rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#2356D8] transition hover:bg-[#DCE7FE]"
                       >
-                        <Plus className="h-3 w-3" />
-                        新增商机
+                        <ArrowUpRight className="h-3 w-3" />
+                        查看商机
                       </button>
                     </div>
 
@@ -683,17 +737,18 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
 
                     <div className="space-y-2">
                       <textarea
+                        aria-label="渠道跟进备注" disabled={submittingRemark}
                         ref={remarkInputRef}
                         rows={2}
                         value={remarkInput}
                         onChange={(e) => setRemarkInput(e.target.value)}
                         onKeyDown={(e) => {
-                          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && remarkInput.trim()) {
+                          if (!e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key === 'Enter' && remarkInput.trim()) {
                             e.preventDefault();
                             void handleSubmitRemark();
                           }
                         }}
-                        placeholder="输入拜访纪要或沟通备注..."
+                        placeholder="填写跟进备注，Ctrl + Enter 提交"
                         className="oa-input min-h-[58px] resize-none py-1.5 text-xs"
                       />
                       <button
@@ -721,7 +776,7 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
                               <span className="font-semibold text-slate-800">{log.operator}</span>
                               <span className="tabular-nums">{log.date}</span>
                             </div>
-                            <p className="mt-0.5 leading-relaxed text-slate-600">{log.content}</p>
+                            <p className="mt-0.5 whitespace-pre-wrap break-words leading-relaxed text-slate-600">{log.content}</p>
                           </div>
                         ))
                       )}
@@ -752,27 +807,27 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
         <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
           <div>
             <label className="mb-1 block font-medium text-slate-600">合作阶段</label>
-            <Select value={editStage} onChange={setEditStage} className="w-full" options={dicts.coopStages.map((d) => ({ value: d.name, label: d.name }))} />
+            <Select aria-label="合作阶段" value={editStage} onChange={setEditStage} className="w-full" options={dicts.coopStages.map((d) => ({ value: d.name, label: d.name }))} />
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-600">合作等级</label>
-            <Select value={editLevel} onChange={setEditLevel} className="w-full" options={dicts.coopLevels.map((d) => ({ value: d.name, label: d.name }))} />
+            <Select aria-label="合作等级" value={editLevel} onChange={setEditLevel} className="w-full" options={dicts.coopLevels.map((d) => ({ value: d.name, label: d.name }))} />
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-600">运营分层</label>
-            <Select value={editTierGroup} onChange={setEditTierGroup} className="w-full" options={dicts.opsTiers.map((d) => ({ value: d.name, label: d.name }))} />
+            <Select aria-label="运营分层" value={editTierGroup} onChange={setEditTierGroup} className="w-full" options={dicts.opsTiers.map((d) => ({ value: d.name, label: d.name }))} />
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-600">企业规模</label>
-            <Select value={editScale} onChange={setEditScale} className="w-full" options={['50人以下', '50-99人', '100-299人', '300-499人', '500人以上'].map((v) => ({ value: v, label: v }))} />
+            <Select aria-label="企业规模" value={editScale} onChange={setEditScale} className="w-full" options={['50人以下', '50-99人', '100-299人', '300-499人', '500人以上'].map((v) => ({ value: v, label: v }))} />
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-600">上游渠道</label>
-            <input value={editUpstream} onChange={(e) => setEditUpstream(e.target.value)} placeholder="如：华南总代渠道线" className="oa-input" />
+            <input aria-label="上游渠道" value={editUpstream} onChange={(e) => setEditUpstream(e.target.value)} placeholder="如：华南总代渠道线" className="oa-input" />
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-600">主营业务</label>
-            <input value={editMainBiz} onChange={(e) => setEditMainBiz(e.target.value)} placeholder="政企网络安全集成" className="oa-input" />
+            <input aria-label="主营业务" value={editMainBiz} onChange={(e) => setEditMainBiz(e.target.value)} placeholder="政企网络安全集成" className="oa-input" />
           </div>
         </div>
       </Modal>
@@ -795,16 +850,17 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
         <div className="space-y-3 text-xs">
           <div>
             <label className="mb-1 block font-medium text-slate-600">支持主题 *</label>
-            <input value={dispatchTitle} onChange={(e) => setDispatchTitle(e.target.value)} className="oa-input" placeholder="如：深信服零信任 POC 联调支持" />
+            <input aria-label="工单标题" value={dispatchTitle} onChange={(e) => setDispatchTitle(e.target.value)} className="oa-input" placeholder="如：深信服零信任 POC 联调支持" />
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-600">关联终端客户</label>
-              <input value={dispatchCustomer} onChange={(e) => setDispatchCustomer(e.target.value)} className="oa-input" />
+              <input aria-label="终端客户" value={dispatchCustomer} onChange={(e) => setDispatchCustomer(e.target.value)} className="oa-input" />
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">原厂产品线</label>
               <Select
+                aria-label="原厂产品线"
                 value={dispatchBrand}
                 onChange={setDispatchBrand}
                 className="w-full"
@@ -817,6 +873,7 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
             <div>
               <label className="mb-1 block font-medium text-slate-600">服务方式</label>
               <Select
+                aria-label="服务方式"
                 value={dispatchMode}
                 onChange={setDispatchMode}
                 className="w-full"
@@ -825,7 +882,7 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">计划投入人天</label>
-              <InputNumber min={0.5} max={30} step={0.5} value={dispatchDays} onChange={(v) => setDispatchDays(Number(v) || 1)} className="w-full" />
+              <InputNumber aria-label="计划投入人天" min={0.5} max={30} step={0.5} value={dispatchDays} onChange={(v) => setDispatchDays(Number(v) || 1)} className="w-full" />
             </div>
           </div>
         </div>

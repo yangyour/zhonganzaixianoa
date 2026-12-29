@@ -66,6 +66,8 @@ export const ChannelRelatedCustomersTab: React.FC<ChannelRelatedCustomersTabProp
   const debouncedKeyword = useDebouncedValue(keyword, 220);
   const [rows, setRows] = useState<ChannelRelatedCustomerRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [contractErrors, setContractErrors] = useState<Record<string, boolean>>({});
   const [autoLinking, setAutoLinking] = useState(false);
 
   const [expandedCustomers, setExpandedCustomers] = useState<Record<string, boolean>>({});
@@ -91,20 +93,27 @@ export const ChannelRelatedCustomersTab: React.FC<ChannelRelatedCustomersTabProp
     setExpandedCustomers({});
     setExpandedContracts({});
     setLoadingContracts({});
+    setContractErrors({});
+    setContractsByCustomer({});
   }, [partnerId]);
 
   const loadCustomers = useCallback(async () => {
     const seq = ++loadSeqRef.current;
     setLoading(true);
+    setLoadFailed(false);
     try {
       const res = await assetChannelApi.listChannelRelatedCustomers(partnerId, {
         continuous3Years: continuousOnly,
         keyword: debouncedKeyword,
       });
-      if (seq === loadSeqRef.current) setRows(res.items);
+      if (seq === loadSeqRef.current) {
+        setRows(res.items);
+        setLoadFailed(res.source === 'fallback');
+      }
     } catch (err) {
       if (seq === loadSeqRef.current) {
         setRows([]);
+        setLoadFailed(true);
         onToast(err instanceof Error ? err.message : '加载关联客户失败', 'error');
       }
     } finally {
@@ -116,16 +125,19 @@ export const ChannelRelatedCustomersTab: React.FC<ChannelRelatedCustomersTabProp
     void loadCustomers();
   }, [loadCustomers]);
 
-  const toggleCustomer = async (customerId: string) => {
-    const nextOpen = !expandedCustomers[customerId];
+  const toggleCustomer = async (customerId: string, retry = false) => {
+    const nextOpen = retry || !expandedCustomers[customerId];
     setExpandedCustomers((prev) => ({ ...prev, [customerId]: nextOpen }));
     const cacheKey = `${partnerId}:${customerId}`;
-    if (nextOpen && !contractsByCustomer[cacheKey]) {
+    if (nextOpen && (!contractsByCustomer[cacheKey] || retry) && !loadingContracts[cacheKey]) {
+      setContractErrors((prev) => ({ ...prev, [cacheKey]: false }));
       setLoadingContracts((prev) => ({ ...prev, [cacheKey]: true }));
       try {
         const res = await assetChannelApi.listChannelCustomerContracts(partnerId, customerId);
         setContractsByCustomer((prev) => ({ ...prev, [cacheKey]: res.items }));
+        setContractErrors((prev) => ({ ...prev, [cacheKey]: res.source === 'fallback' }));
       } catch (err) {
+        setContractErrors((prev) => ({ ...prev, [cacheKey]: true }));
         onToast(err instanceof Error ? err.message : '加载合同明细失败', 'error');
       } finally {
         setLoadingContracts((prev) => ({ ...prev, [cacheKey]: false }));
@@ -251,6 +263,7 @@ export const ChannelRelatedCustomersTab: React.FC<ChannelRelatedCustomersTabProp
           />
           <button
             type="button"
+            aria-pressed={continuousOnly}
             onClick={() => setContinuousOnly((v) => !v)}
             className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium transition ${
               continuousOnly
@@ -304,12 +317,18 @@ export const ChannelRelatedCustomersTab: React.FC<ChannelRelatedCustomersTabProp
 
       {/* 三级下钻表格：客户 → 渠道名下合同 → 合同产品明细 */}
       <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+        {loadFailed && (
+          <div role="alert" className="flex items-center justify-between gap-2 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            关联客户未能更新
+            <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => void loadCustomers()}>重新加载</button>
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[780px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[#EDF2F7] bg-[#FAFBFD] text-[11px] font-semibold text-slate-500">
                 <th className="w-8 px-2.5 py-2.5" />
-                <th className="px-3 py-2.5">终端客户</th>
+                <th className="sticky left-0 bg-[#F8FAFC] px-3 py-2.5">终端客户</th>
                 <th className="px-2.5 py-2.5 text-right">2024年</th>
                 <th className="px-2.5 py-2.5 text-right">2025年</th>
                 <th className="px-2.5 py-2.5 text-right">2026年</th>
@@ -357,9 +376,9 @@ export const ChannelRelatedCustomersTab: React.FC<ChannelRelatedCustomersTabProp
                             <ChevronRight className="h-4 w-4" />
                           )}
                         </td>
-                        <td className="px-3 py-2.5">
+                        <td className={`sticky left-0 max-w-[200px] px-3 py-2.5 shadow-[1px_0_0_#E2E8F0] ${isOpen ? 'bg-[#EEF3FF]' : 'bg-white'}`}>
                           <div className="flex items-center gap-1.5">
-                            <span className="font-semibold text-slate-900">{row.customerName}</span>
+                            <button type="button" aria-expanded={isOpen} className="min-w-0 break-words rounded text-left font-semibold text-slate-900 hover:text-[#2356D8]">{row.customerName}</button>
                             {row.continuous3Years && (
                               <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#2356D8]">
                                 三年连续
@@ -439,9 +458,15 @@ export const ChannelRelatedCustomersTab: React.FC<ChannelRelatedCustomersTabProp
                                 <FileText className="h-3.5 w-3.5 text-[#2356D8]" />
                                 <span>本渠道名下销售合同</span>
                               </div>
+                              {contractErrors[cacheKey] && (
+                                <div role="alert" className="flex items-center gap-2 py-2 text-xs text-[#B45309]">
+                                  合同明细未能更新
+                                  <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => void toggleCustomer(row.customerId, true)}>重新加载</button>
+                                </div>
+                              )}
                               {contracts.length === 0 ? (
                                 <div className="py-3 text-center text-[11.5px] text-slate-400">
-                                  {isLoadingCt ? '正在加载合同记录...' : '暂无本渠道签约合同记录'}
+                                  {isLoadingCt ? '正在加载合同记录…' : !contractErrors[cacheKey] && '暂无本渠道签约合同记录'}
                                 </div>
                               ) : (
                                 <table className="w-full border-collapse text-left text-[11.5px]">
@@ -476,7 +501,7 @@ export const ChannelRelatedCustomersTab: React.FC<ChannelRelatedCustomersTabProp
                                               )}
                                             </td>
                                             <td className="px-2.5 py-2 font-mono font-semibold text-slate-800">
-                                              {ct.contractNo}
+                                              <button type="button" aria-expanded={ctOpen} className="rounded text-left hover:text-[#2356D8] hover:underline">{ct.contractNo}</button>
                                             </td>
                                             <td className="px-2.5 py-2">
                                               <VendorLogo brand={ct.brand} size="xs" variant="pill" />
@@ -584,6 +609,7 @@ export const ChannelRelatedCustomersTab: React.FC<ChannelRelatedCustomersTabProp
                 <input
                   value={newCustomerName}
                   onChange={(e) => setNewCustomerName(e.target.value)}
+                  aria-label="客户企业全称"
                   placeholder="输入客户企业全称"
                   className="oa-input"
                 />
@@ -593,6 +619,7 @@ export const ChannelRelatedCustomersTab: React.FC<ChannelRelatedCustomersTabProp
                 <input
                   value={newCustomerIndustry}
                   onChange={(e) => setNewCustomerIndustry(e.target.value)}
+                  aria-label="客户行业"
                   placeholder="例如：高端制造 / 医疗卫生"
                   className="oa-input"
                 />
@@ -604,6 +631,7 @@ export const ChannelRelatedCustomersTab: React.FC<ChannelRelatedCustomersTabProp
               <label className="mb-1 block font-medium text-slate-600">选择未关联终端客户</label>
               <Select
                 showSearch
+                aria-label="未关联终端客户"
                 value={targetCustomerId || undefined}
                 onChange={setTargetCustomerId}
                 className="w-full"
@@ -618,6 +646,7 @@ export const ChannelRelatedCustomersTab: React.FC<ChannelRelatedCustomersTabProp
               <label className="mb-1 block font-medium text-slate-600">终端客户</label>
               <Select
                 showSearch
+                aria-label="终端客户"
                 value={targetCustomerId}
                 onChange={(val) => {
                   const found = rows.find((r) => r.customerId === val);
@@ -638,20 +667,20 @@ export const ChannelRelatedCustomersTab: React.FC<ChannelRelatedCustomersTabProp
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block font-medium text-slate-600">客情强弱</label>
-              <Select value={relationStrength} onChange={setRelationStrength} className="w-full" options={RELATION_OPTIONS.map((v) => ({ value: v, label: v }))} />
+              <Select aria-label="客情强弱" value={relationStrength} onChange={setRelationStrength} className="w-full" options={RELATION_OPTIONS.map((v) => ({ value: v, label: v }))} />
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">客户运营状态</label>
-              <Select value={opsStatus} onChange={setOpsStatus} className="w-full" options={OPS_STATUS_OPTIONS.map((v) => ({ value: v, label: v }))} />
+              <Select aria-label="运营状态" value={opsStatus} onChange={setOpsStatus} className="w-full" options={OPS_STATUS_OPTIONS.map((v) => ({ value: v, label: v }))} />
             </div>
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-600">累计上门拜访次数</label>
-            <InputNumber min={0} max={999} value={onsiteVisits} onChange={(v) => setOnsiteVisits(Number(v) || 0)} className="w-full" />
+            <InputNumber aria-label="上门次数" min={0} max={999} value={onsiteVisits} onChange={(v) => setOnsiteVisits(Number(v) || 0)} className="w-full" />
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-600">客情备注</label>
-            <textarea rows={2} value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="记录关键决策链进展或续费计划" className="oa-input min-h-[60px] resize-none py-2" />
+            <textarea aria-label="客户关系备注" rows={2} value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="记录关键决策链进展或续费计划" className="oa-input min-h-[60px] resize-none py-2" />
           </div>
         </div>
       </Modal>

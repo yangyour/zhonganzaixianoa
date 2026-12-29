@@ -48,8 +48,10 @@ export const ChannelAiLifecyclePanel: React.FC<ChannelAiLifecyclePanelProps> = (
   const [loadError, setLoadError] = useState('');
   const [evaluating, setEvaluating] = useState(false);
   const [savingRules, setSavingRules] = useState(false);
+  const requestSeq = React.useRef(0);
 
   const loadAll = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     setLoadError('');
     setReport(null);
@@ -59,20 +61,23 @@ export const ChannelAiLifecyclePanel: React.FC<ChannelAiLifecyclePanelProps> = (
         assetChannelApi.evaluateChannelAiLifecycle(partnerId, operatorName, false),
         assetChannelApi.getLifecycleMatrixRules(),
       ]);
+      if (seq !== requestSeq.current) return;
       setReport(r);
       setRules(m);
       setDraftRules(m.map((x) => ({ ...x })));
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       const msg = err instanceof Error ? err.message : '加载生命周期评估失败';
       setLoadError(msg);
       onToast(msg, 'error');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   }, [partnerId, operatorName, onToast]);
 
   useEffect(() => {
     void loadAll();
+    return () => { requestSeq.current += 1; };
   }, [loadAll]);
 
   const handleRegenerate = async () => {
@@ -127,8 +132,10 @@ export const ChannelAiLifecyclePanel: React.FC<ChannelAiLifecyclePanelProps> = (
       return;
     }
     setSavingRules(true);
+    let rulesSaved = false;
     try {
       const saved = await assetChannelApi.saveLifecycleMatrixRules(draftRules);
+      rulesSaved = true;
       setRules(saved);
       setDraftRules(saved.map((x) => ({ ...x })));
       setEditingMatrix(false);
@@ -136,7 +143,7 @@ export const ChannelAiLifecyclePanel: React.FC<ChannelAiLifecyclePanelProps> = (
       setReport(nextReport);
       onToast('评估标准已保存', 'success');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '保存评估标准失败', 'error');
+      onToast(rulesSaved ? '规则已保存，请重新生成评估报告' : err instanceof Error ? err.message : '保存评估标准失败', 'error');
     } finally {
       setSavingRules(false);
     }
@@ -229,7 +236,7 @@ export const ChannelAiLifecyclePanel: React.FC<ChannelAiLifecyclePanelProps> = (
             {canManage && (
               <button
                 type="button"
-                disabled={evaluating}
+                disabled={evaluating || savingRules}
                 onClick={() => void handleRegenerate()}
                 className="oa-btn-brand h-8 whitespace-nowrap px-3 text-xs disabled:opacity-50"
               >
@@ -362,7 +369,7 @@ export const ChannelAiLifecyclePanel: React.FC<ChannelAiLifecyclePanelProps> = (
                   </button>
                   <button
                     type="button"
-                    disabled={savingRules}
+                    disabled={savingRules || evaluating}
                     onClick={() => void handleSaveMatrix()}
                     className="oa-btn-brand h-7 px-3 text-xs"
                   >
@@ -373,6 +380,7 @@ export const ChannelAiLifecyclePanel: React.FC<ChannelAiLifecyclePanelProps> = (
               ) : (
                 <button
                   type="button"
+                  disabled={evaluating}
                   onClick={() => setEditingMatrix(true)}
                   className="oa-btn-ghost h-7 px-2.5 text-xs"
                 >
@@ -398,7 +406,7 @@ export const ChannelAiLifecyclePanel: React.FC<ChannelAiLifecyclePanelProps> = (
             <tbody className="divide-y divide-[#EDF2F7]">
               {(editingMatrix ? draftRules : rules).map((rule, idx) => (
                 <tr key={rule.id} className="align-top hover:bg-[#FAFBFD]">
-                  <td className="px-3 py-2.5 font-semibold text-slate-900">{rule.dimensionName}</td>
+                  <td className="sticky left-0 bg-white px-3 py-2.5 font-semibold text-slate-900">{rule.dimensionName}</td>
                   <td className="px-2.5 py-2 text-center tabular-nums">
                     {editingMatrix ? (
                       <InputNumber
@@ -406,9 +414,10 @@ export const ChannelAiLifecyclePanel: React.FC<ChannelAiLifecyclePanelProps> = (
                         min={5}
                         max={40}
                         precision={0}
+                        aria-label={`${rule.dimensionName}权重`} disabled={savingRules}
                         value={rule.weightPct}
                         onChange={(v) => updateDraftRule(idx, 'weightPct', v === null ? 0 : Math.max(0, Number(v)))}
-                        className="w-14 tabular-nums"
+                        className="!w-16 tabular-nums"
                       />
                     ) : (
                       <span className="font-semibold text-slate-700">{rule.weightPct}%</span>
@@ -418,6 +427,7 @@ export const ChannelAiLifecyclePanel: React.FC<ChannelAiLifecyclePanelProps> = (
                     {editingMatrix ? (
                       <textarea
                         rows={2}
+                        aria-label={`${rule.dimensionName}引入期标准`} disabled={savingRules}
                         value={rule.introCriteria}
                         onChange={(e) => updateDraftRule(idx, 'introCriteria', e.target.value)}
                         className="oa-input min-h-[48px] resize-none py-1 text-[11px]"
@@ -430,6 +440,7 @@ export const ChannelAiLifecyclePanel: React.FC<ChannelAiLifecyclePanelProps> = (
                     {editingMatrix ? (
                       <textarea
                         rows={2}
+                        aria-label={`${rule.dimensionName}成熟期标准`} disabled={savingRules}
                         value={rule.matureCriteria}
                         onChange={(e) => updateDraftRule(idx, 'matureCriteria', e.target.value)}
                         className="oa-input min-h-[48px] resize-none py-1 text-[11px]"
@@ -442,6 +453,7 @@ export const ChannelAiLifecyclePanel: React.FC<ChannelAiLifecyclePanelProps> = (
                     {editingMatrix ? (
                       <textarea
                         rows={2}
+                        aria-label={`${rule.dimensionName}转型期标准`} disabled={savingRules}
                         value={rule.transformCriteria}
                         onChange={(e) => updateDraftRule(idx, 'transformCriteria', e.target.value)}
                         className="oa-input min-h-[48px] resize-none py-1 text-[11px]"
