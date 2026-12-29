@@ -78,6 +78,7 @@ const TreeGroup: React.FC<TreeGroupProps> = ({
     <div className="border-t border-[#EDF2F7] py-1.5">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-[11.5px] font-semibold text-slate-600 transition-colors hover:bg-[#F3F6FA] hover:text-slate-900"
       >
@@ -108,8 +109,9 @@ const TreeGroup: React.FC<TreeGroupProps> = ({
                   <button
                     key={item.label}
                     type="button"
+                    aria-pressed={active} title={item.label}
                     onClick={() => onSelect(active ? '全部' : item.label)}
-                    className={`relative flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors ${
+                    className={`relative flex w-full items-center justify-between gap-2 rounded-lg px-2.5 min-h-9 py-1.5 lg:min-h-8 text-left text-[12px] transition-colors ${
                       active
                         ? 'bg-[#EEF3FF] font-semibold text-[#2356D8]'
                         : 'text-slate-600 hover:bg-[#F7F9FC] hover:text-slate-900'
@@ -226,8 +228,9 @@ export const ChannelFacetTreeSidebar: React.FC<ChannelFacetTreeSidebarProps> = (
               <button
                 key={it.key}
                 type="button"
+                aria-pressed={active}
                 onClick={() => onChange({ ...EMPTY_FACET_SELECTION, viewScope: it.key })}
-                className={`relative flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors ${
+                className={`relative flex w-full items-center justify-between gap-2 rounded-lg px-2.5 min-h-9 py-1.5 lg:min-h-8 text-left text-[12px] transition-colors ${
                   active
                     ? 'bg-[#EEF3FF] font-semibold text-[#2356D8]'
                     : 'text-slate-700 hover:bg-[#F7F9FC] hover:text-slate-900'
