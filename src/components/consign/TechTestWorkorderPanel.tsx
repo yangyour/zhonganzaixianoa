@@ -330,7 +330,7 @@ export const TechTestWorkorderPanel: React.FC = () => {
                 <th className="px-3 py-2.5">测试结果 / 超时</th>
                 <th className="px-3 py-2.5">计划 / 实际周期</th>
                 <th className="px-3 py-2.5 text-right">投入人天</th>
-                <th className="py-2.5 pl-3 pr-5 text-right">操作</th>
+                <th scope="col" className="sticky right-0 z-10 bg-[#F6F8FB] py-2.5 pl-3 pr-5 text-right shadow-[inset_1px_0_0_#E2E8F0]">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -340,7 +340,7 @@ export const TechTestWorkorderPanel: React.FC = () => {
                 <TableEmptyState onReset={hasActiveFilter ? resetFilters : undefined} colSpan={9} title="暂无匹配的技术测试工单" />
               ) : (
                 rows.map((row) => (
-                  <tr key={row.id} className="oa-row">
+                  <tr key={row.id} className="oa-row group">
                     <td className="max-w-[240px] py-3 pl-5 pr-3">
                       <div className="truncate font-semibold text-slate-900" title={row.projectName}>
                         {row.projectName}
@@ -410,7 +410,7 @@ export const TechTestWorkorderPanel: React.FC = () => {
                       <div className="font-bold text-[#2356D8]">{row.actualManDays} 人天</div>
                       <div className="text-[11px] text-slate-400">计划 {row.plannedManDays} 人天</div>
                     </td>
-                    <td className="whitespace-nowrap py-3 pl-3 pr-5 text-right">
+                    <td className="sticky right-0 z-[1] whitespace-nowrap bg-white py-3 pl-3 pr-5 text-right shadow-[inset_1px_0_0_#E2E8F0,-8px_0_10px_-9px_rgba(15,23,42,0.16)] group-hover:bg-[#F7FAFF]">
                       <div className="inline-flex items-center gap-1.5">
                         {row.stage !== '完成' && (
                           <ActionPill variant="neutral" onClick={() => void handleQuickAdvance(row)}>

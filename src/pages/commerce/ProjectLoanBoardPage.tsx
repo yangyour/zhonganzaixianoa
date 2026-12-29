@@ -343,7 +343,7 @@ export const ProjectLoanBoardPage: React.FC = () => {
                     <th className="px-3 py-2.5 text-right">押金（已收/应收）</th>
                     <th className="px-3 py-2.5">预计归还</th>
                     <th className="px-3 py-2.5">负责人</th>
-                    <th className="py-2.5 pl-3 pr-5 text-right">操作</th>
+                    <th scope="col" className="sticky right-0 z-10 bg-[#F6F8FB] py-2.5 pl-3 pr-5 text-right shadow-[inset_1px_0_0_#E2E8F0]">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -401,7 +401,7 @@ export const ProjectLoanBoardPage: React.FC = () => {
                         <td className="whitespace-nowrap px-3 py-3">
                           <AvatarChip name={loan.ownerName} showName size="sm" />
                         </td>
-                        <td className="whitespace-nowrap py-3 pl-3 pr-5 text-right">
+                        <td className="sticky right-0 z-[1] whitespace-nowrap bg-white py-3 pl-3 pr-5 text-right shadow-[inset_1px_0_0_#E2E8F0,-8px_0_10px_-9px_rgba(15,23,42,0.16)] group-hover:bg-[#F7FAFF]">
                           <div className="inline-flex items-center gap-1.5">
                             {loan.stage !== '完成' && (
                               <ActionPill
