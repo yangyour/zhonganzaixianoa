@@ -159,7 +159,7 @@ export const CreateTestWorkorderModal: React.FC<{
         {IS_DMP && (
           <div className="sm:col-span-2">
             <label className="mb-1 block font-medium text-slate-700">关联借测单</label>
-            <select value={linkedLoanId} onChange={(e) => handleSelectLoan(e.target.value)} className="oa-input">
+            <select aria-label="关联借测单" value={linkedLoanId} onChange={(e) => handleSelectLoan(e.target.value)} className="oa-input">
               <option value="">不关联借测单</option>
               {loanOptions.map((l) => (
                 <option key={l.id} value={l.id}>{l.loanNo} · {l.projectName}</option>
@@ -169,19 +169,19 @@ export const CreateTestWorkorderModal: React.FC<{
         )}
         <div className="sm:col-span-2">
           <label className="mb-1 block font-medium text-slate-700">项目名称 <span className="text-[#DC2626]">*</span></label>
-          <input value={project} onChange={(e) => setProject(e.target.value)} placeholder="填写测试项目名称" className="oa-input" />
+          <input aria-label="项目名称" value={project} onChange={(e) => setProject(e.target.value)} placeholder="填写测试项目名称" className="oa-input" />
         </div>
         {IS_DMP && (
           <div>
             <label className="mb-1 block font-medium text-slate-700">关联渠道</label>
-            <select value={channel} onChange={(e) => setChannel(e.target.value)} className="oa-input">
+            <select aria-label="关联渠道" value={channel} onChange={(e) => setChannel(e.target.value)} className="oa-input">
               {channelOptions.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
         )}
         <div className={IS_DMP ? '' : 'sm:col-span-2'}>
           <label className="mb-1 block font-medium text-slate-700">{IS_DMP ? '最终客户' : '客户名称'} <span className="text-[#DC2626]">*</span></label>
-          <input value={customer} onChange={(e) => setCustomer(e.target.value)} placeholder={IS_DMP ? '填写终端客户' : '填写客户名称'} className="oa-input" />
+          <input aria-label={IS_DMP ? '最终客户' : '客户名称'} value={customer} onChange={(e) => setCustomer(e.target.value)} placeholder={IS_DMP ? '填写终端客户' : '填写客户名称'} className="oa-input" />
         </div>
         <div>
           <label className="mb-1 block font-medium text-slate-700">原厂品牌</label>
@@ -189,35 +189,36 @@ export const CreateTestWorkorderModal: React.FC<{
         </div>
         <div>
           <label className="mb-1 block font-medium text-slate-700">产品线</label>
-          <input value={productLine} onChange={(e) => setProductLine(e.target.value)} className="oa-input" />
+          <input aria-label="产品线" value={productLine} onChange={(e) => setProductLine(e.target.value)} className="oa-input" />
         </div>
         <div>
           <label className="mb-1 block font-medium text-slate-700">项目经理</label>
-          <input value={pm} onChange={(e) => setPm(e.target.value)} className="oa-input" />
+          <input aria-label="项目经理" value={pm} onChange={(e) => setPm(e.target.value)} className="oa-input" />
         </div>
         <div>
           <label className="mb-1 block font-medium text-slate-700">技术支持人</label>
-          <input value={tech} onChange={(e) => setTech(e.target.value)} className="oa-input" />
+          <input aria-label="技术支持人" value={tech} onChange={(e) => setTech(e.target.value)} className="oa-input" />
         </div>
         <div>
           <label className="mb-1 block font-medium text-slate-700">销售负责人</label>
-          <input value={salesOwner} onChange={(e) => setSalesOwner(e.target.value)} className="oa-input" />
+          <input aria-label="销售负责人" value={salesOwner} onChange={(e) => setSalesOwner(e.target.value)} className="oa-input" />
         </div>
         <div>
           <label className="mb-1 block font-medium text-slate-700">售前工程师</label>
-          <input value={presalesOwner} onChange={(e) => setPresalesOwner(e.target.value)} className="oa-input" />
+          <input aria-label="售前工程师" value={presalesOwner} onChange={(e) => setPresalesOwner(e.target.value)} className="oa-input" />
         </div>
         <div>
           <label className="mb-1 block font-medium text-slate-700">计划开始</label>
-          <input type="date" value={planStart} onChange={(e) => setPlanStart(e.target.value)} className="oa-input tabular-nums" />
+          <input aria-label="计划开始" type="date" value={planStart} onChange={(e) => setPlanStart(e.target.value)} className="oa-input tabular-nums" />
         </div>
         <div>
           <label className="mb-1 block font-medium text-slate-700">计划结束</label>
-          <input type="date" value={planEnd} onChange={(e) => setPlanEnd(e.target.value)} className="oa-input tabular-nums" />
+          <input aria-label="计划结束" type="date" min={planStart || undefined} aria-invalid={Boolean(planStart && planEnd && planEnd < planStart)} value={planEnd} onChange={(e) => setPlanEnd(e.target.value)} className="oa-input tabular-nums" />
+          {planStart && planEnd && planEnd < planStart && <div role="alert" className="mt-1 text-xs text-[#DC2626]">结束日期不能早于开始日期</div>}
         </div>
         <div className="sm:col-span-2">
           <label className="mb-1 block font-medium text-slate-700">计划投入人天</label>
-          <input type="number" step="0.5" min={0.5} value={plannedDays} onChange={(e) => setPlannedDays(e.target.value)} className="oa-input tabular-nums" />
+          <input aria-label="计划投入人天" type="number" step="0.5" min={0.5} value={plannedDays} onChange={(e) => setPlannedDays(e.target.value)} className="oa-input tabular-nums" />
         </div>
       </div>
     </Modal>
@@ -304,41 +305,43 @@ export const TestWorkorderReportModal: React.FC<{
       <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
         <div>
           <label className="mb-1 block font-medium text-slate-700">目标阶段</label>
-          <select value={nextStage} onChange={(e) => setNextStage(e.target.value as TestWorkorderStage)} className="oa-input">
+          <select aria-label="目标阶段" value={nextStage} onChange={(e) => setNextStage(e.target.value as TestWorkorderStage)} className="oa-input">
             {TEST_WORKORDER_STAGES.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </div>
         <div>
           <label className="mb-1 block font-medium text-slate-700">测试结果</label>
-          <select value={result} onChange={(e) => setResult(e.target.value as TestWorkorderResult)} className="oa-input">
+          <select aria-label="测试结果" value={result} onChange={(e) => setResult(e.target.value as TestWorkorderResult)} className="oa-input">
             <option value="进行中">进行中</option>
             <option value="测试成功">测试成功</option>
             <option value="测试失败">测试失败</option>
           </select>
+          {nextStage === '完成' && result === '进行中' && <div role="status" className="mt-1 text-xs text-[#B45309]">请选择测试成功或测试失败</div>}
         </div>
         <div>
           <label className="mb-1 block font-medium text-slate-700">实际开始日期</label>
-          <input type="date" value={actualStart} onChange={(e) => setActualStart(e.target.value)} className="oa-input tabular-nums" />
+          <input aria-label="实际开始日期" type="date" value={actualStart} onChange={(e) => setActualStart(e.target.value)} className="oa-input tabular-nums" />
         </div>
         <div>
           <label className="mb-1 block font-medium text-slate-700">实际结束日期</label>
-          <input type="date" value={actualEnd} onChange={(e) => setActualEnd(e.target.value)} className="oa-input tabular-nums" />
+          <input aria-label="实际结束日期" type="date" min={actualStart || undefined} aria-invalid={Boolean(actualStart && actualEnd && actualEnd < actualStart)} value={actualEnd} onChange={(e) => setActualEnd(e.target.value)} className="oa-input tabular-nums" />
+          {actualStart && actualEnd && actualEnd < actualStart && <div role="alert" className="mt-1 text-xs text-[#DC2626]">结束日期不能早于开始日期</div>}
         </div>
         <div className="sm:col-span-2">
           <label className="mb-1 block font-medium text-slate-700">实际投入人天</label>
-          <input type="number" step="0.5" min={0} value={actualDays} onChange={(e) => setActualDays(e.target.value)} className="oa-input tabular-nums" />
+          <input aria-label="实际投入人天" type="number" step="0.5" min={0} value={actualDays} onChange={(e) => setActualDays(e.target.value)} className="oa-input tabular-nums" />
         </div>
         <div className="sm:col-span-2">
           <label className="mb-1 block font-medium text-slate-700">测试报告附件</label>
           <div className="flex flex-wrap items-center gap-2">
-            <label className={`oa-btn-subtle h-8 px-3 text-xs ${submitting ? 'pointer-events-none opacity-50' : 'cursor-pointer'}`}>
+            <label className={`oa-btn-subtle min-h-9 focus-within:ring-2 focus-within:ring-[#2356D8] px-3 text-xs ${submitting ? 'pointer-events-none opacity-50' : 'cursor-pointer'}`}>
               <Upload className="h-3.5 w-3.5 text-[#2356D8]" />
               <span>{reportFileName ? '更换报告文件' : '上传测试报告'}</span>
               <input
                 type="file"
                 disabled={submitting}
                 accept=".pdf,.doc,.docx,.xlsx,.png,.jpg,.jpeg"
-                className="hidden"
+                className="sr-only"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (file) setReportFileName(file.name);
@@ -347,21 +350,21 @@ export const TestWorkorderReportModal: React.FC<{
               />
             </label>
             {reportFileName ? (
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8]">
+              <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8]">
                 <FileText className="h-3.5 w-3.5" />
-                <span className="max-w-[240px] truncate">{reportFileName}</span>
-                <button type="button" disabled={submitting} onClick={() => setReportFileName('')} className="text-[#1D46B8]/70 hover:text-[#DC2626] disabled:opacity-40" aria-label="移除报告">
+                <span title={reportFileName} className="min-w-0 max-w-[240px] truncate">{reportFileName}</span>
+                <button type="button" disabled={submitting} onClick={() => setReportFileName('')} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#2356D8] hover:text-[#DC2626] disabled:opacity-40" aria-label="移除报告">
                   <X className="h-3 w-3" />
                 </button>
               </span>
             ) : (
-              <span className="text-[11px] text-slate-400">支持 PDF / Word / Excel / 图片</span>
+              <span className="text-[11px] text-slate-400">PDF、Word、Excel 或图片</span>
             )}
           </div>
         </div>
         <div className="sm:col-span-2">
           <label className="mb-1 block font-medium text-slate-700">测试报告摘要</label>
-          <textarea rows={3} value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="记录关键指标验证结果与客户反馈" className="oa-input" />
+          <textarea aria-label="测试报告摘要" rows={3} value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="记录关键指标验证结果与客户反馈" className="oa-input" />
         </div>
       </div>
     </Modal>

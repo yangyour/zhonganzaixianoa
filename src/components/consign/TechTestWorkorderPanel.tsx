@@ -48,6 +48,7 @@ export const TechTestWorkorderPanel: React.FC = () => {
   const [onlyOverdue, setOnlyOverdue] = useState(false);
   const [keyword, setKeyword] = useState(() => searchParams.get('q') || '');
 
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [liveChannels, setLiveChannels] = useState<string[]>([]);
   const [rows, setRows] = useState<TechTestWorkorder[]>([]);
@@ -75,6 +76,7 @@ export const TechTestWorkorderPanel: React.FC = () => {
 
   const reload = useCallback(async () => {
     const seq = ++reloadSeqRef.current;
+    setFailed(false);
     setLoading(true);
     try {
       const res = await listTestWorkorders({ stage: stageTab, onlyOverdue, keyword });
@@ -92,6 +94,7 @@ export const TechTestWorkorderPanel: React.FC = () => {
       );
     } catch (err) {
       if (seq === reloadSeqRef.current) {
+        setFailed(true);
         pushToast(err instanceof Error ? err.message : '加载技术测试工单失败', 'error');
       }
     } finally {
@@ -170,7 +173,7 @@ export const TechTestWorkorderPanel: React.FC = () => {
       {/* 一体化 7 阶段与多维筛选控制条 */}
       <FilterToolbar className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="overflow-x-auto no-scrollbar">
+          <div className="min-w-0 flex-1 overflow-x-auto">
             <FilterPillGroup
               layoutId="tech-test-7stages"
               value={stageTab}
@@ -179,7 +182,7 @@ export const TechTestWorkorderPanel: React.FC = () => {
               className="!flex-nowrap w-max"
             />
           </div>
-          <button type="button" onClick={() => setCreateOpen(true)} className="oa-btn-brand h-8 shrink-0 whitespace-nowrap px-3 text-xs">
+          <button aria-haspopup="dialog" type="button" onClick={() => setCreateOpen(true)} className="oa-btn-brand min-h-9 shrink-0 whitespace-nowrap px-3 text-xs">
             <Plus className="h-3.5 w-3.5" />
             新增测试工单
           </button>
@@ -215,6 +218,7 @@ export const TechTestWorkorderPanel: React.FC = () => {
             </select>
             <button
               type="button"
+              aria-pressed={onlyOverdue}
               onClick={() => setOnlyOverdue((v) => !v)}
               className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-xs font-semibold transition ${
                 onlyOverdue
@@ -232,12 +236,12 @@ export const TechTestWorkorderPanel: React.FC = () => {
               </button>
             )}
           </div>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="flex w-full sm:ml-auto sm:w-auto items-center gap-2">
             <SearchPillInput
               value={keyword}
               onChange={setKeyword}
               placeholder="搜测试单号 / 项目 / 产品线 / 工程师"
-              widthClass="w-60"
+              widthClass="w-full sm:w-60" className="w-full"
             />
           </div>
         </div>
@@ -245,6 +249,12 @@ export const TechTestWorkorderPanel: React.FC = () => {
 
       {/* 7 阶段技术测试工单总览表（桌面表格 + 移动端卡片） */}
       <DataTableCard>
+        {failed && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-[#B45309]">
+            技术测试工单未能更新
+            <button type="button" onClick={() => void reload()} className="oa-btn-subtle min-h-8">重试</button>
+          </div>
+        )}
         <div className="divide-y divide-[#EDF2F7] md:hidden">
           {loading && rows.length === 0 ? (
             <div className="space-y-2 p-4">
@@ -252,19 +262,20 @@ export const TechTestWorkorderPanel: React.FC = () => {
               <div className="h-16 animate-pulse rounded-lg bg-slate-100" />
             </div>
           ) : rows.length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-400">暂无匹配的技术测试工单</div>
+            <div className="py-10 text-center text-xs text-slate-500">暂无匹配的技术测试工单{hasActiveFilter && <button type="button" onClick={resetFilters} className="mx-auto mt-3 block min-h-9 rounded-lg bg-[#EEF3FF] px-3 text-[#2356D8]">重置筛选</button>}</div>
           ) : (
             rows.map((row) => (
               <div key={row.id} className="space-y-2 px-4 py-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold text-slate-900">{row.projectName}</div>
+                    <div className="line-clamp-2 break-all text-sm font-semibold text-slate-900">{row.projectName}</div>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       <CodeChip value={row.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
                       <VendorLogo brand={row.vendorBrand} size="xs" variant="pill" />
                       {loanEnabled && row.loanNo && (
                         <button
                           type="button"
+                          aria-label={`查看借测单 ${row.loanNo}`}
                           onClick={() => navigate(`/application/commerce/loanContractsOverview?q=${encodeURIComponent(row.loanNo!)}`)}
                           className="rounded bg-[#EEF3FF] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#1D46B8]"
                         >
@@ -288,7 +299,7 @@ export const TechTestWorkorderPanel: React.FC = () => {
                   <span>·</span>
                   <span>销售：{row.salesOwner}</span>
                 </div>
-                <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
                   <div className="flex items-center gap-2">
                     <StatusBadge value={row.testResult} />
                     <span className="font-semibold text-[#2356D8]">{row.actualManDays} / {row.plannedManDays} 人天</span>
@@ -326,7 +337,7 @@ export const TechTestWorkorderPanel: React.FC = () => {
               {loading && rows.length === 0 ? (
                 <TableSkeletonRows cols={9} rows={5} />
               ) : rows.length === 0 ? (
-                <TableEmptyState colSpan={9} title="暂无匹配的技术测试工单" />
+                <TableEmptyState onReset={hasActiveFilter ? resetFilters : undefined} colSpan={9} title="暂无匹配的技术测试工单" />
               ) : (
                 rows.map((row) => (
                   <tr key={row.id} className="oa-row">
@@ -339,6 +350,7 @@ export const TechTestWorkorderPanel: React.FC = () => {
                         {loanEnabled && row.loanNo && (
                           <button
                             type="button"
+                            aria-label={`查看借测单 ${row.loanNo}`}
                             onClick={() => navigate(`/application/commerce/loanContractsOverview?q=${encodeURIComponent(row.loanNo || '')}`)}
                             className="rounded bg-[#EEF3FF] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#1D46B8] transition hover:bg-[#DCE7FF]"
                             title="查看关联借测单"
