@@ -1,3 +1,4 @@
+import { copyTextToClipboard } from '@/utils/clipboard';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Calendar, Check, Copy, Hash, RefreshCw, RotateCcw, Save, Sparkles } from 'lucide-react';
 import { TactileStepper } from '@/components/admin/AdminCraftKit';
@@ -72,14 +73,23 @@ export const NumberingRulesTab: React.FC = () => {
   });
   const [remotePreview, setRemotePreview] = useState<string>('');
   const [previewing, setPreviewing] = useState(false);
+  const previewVersion = React.useRef(0);
+  const invalidatePreview = () => {
+    ++previewVersion.current;
+    setRemotePreview('');
+    setPreviewing(false);
+  };
   const [saving, setSaving] = useState(false);
 
+  const [loadFailed, setLoadFailed] = useState(false);
   const loadRules = useCallback(async () => {
     setLoading(true);
     try {
       const list = await listNumberingRules();
       setRules(list);
+      setLoadFailed(false);
     } catch (err) {
+      setLoadFailed(true);
       pushToast(err instanceof Error ? err.message : '加载单号规则失败', 'error');
     } finally {
       setLoading(false);
@@ -129,16 +139,13 @@ export const NumberingRulesTab: React.FC = () => {
   }, [draft, editingRule]);
 
   const handleCopyText = async (text: string, key: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedBiz(key);
-      pushToast(`已复制样本 ${text}`, 'success');
-      window.setTimeout(() => {
-        setCopiedBiz((prev) => (prev === key ? null : prev));
-      }, 1500);
-    } catch {
+    if (!await copyTextToClipboard(text)) {
       pushToast('复制失败，请手动选中复制', 'warning');
+      return;
     }
+    setCopiedBiz(key);
+    pushToast(`已复制样本 ${text}`, 'success');
+    window.setTimeout(() => setCopiedBiz((prev) => prev === key ? null : prev), 1500);
   };
 
   const openEditor = (rule: NumberingRuleItem) => {
@@ -150,38 +157,32 @@ export const NumberingRulesTab: React.FC = () => {
       separator: rule.separator ?? '-',
       seqDigits: Math.max(4, Math.min(8, rule.seqDigits || 4)),
     });
-    setRemotePreview('');
+    invalidatePreview();
   };
 
-  const handleCopySample = async (rule: NumberingRuleItem) => {
-    try {
-      await navigator.clipboard.writeText(rule.samplePreview);
-      setCopiedBiz(rule.bizType);
-      pushToast(`已复制样本 ${rule.samplePreview}`, 'success');
-      window.setTimeout(() => {
-        setCopiedBiz((prev) => (prev === rule.bizType ? null : prev));
-      }, 1500);
-    } catch {
-      pushToast('复制失败，请手动选中复制', 'warning');
-    }
-  };
+  const handleCopySample = (rule: NumberingRuleItem) =>
+    handleCopyText(rule.samplePreview, rule.bizType);
 
   const handleServerPreview = async () => {
     if (!editingRule) return;
+    if (previewing || saving) return;
+    const request = ++previewVersion.current;
     setPreviewing(true);
     try {
       const res = await previewNumberingRule(editingRule.bizType, draft);
+      if (request !== previewVersion.current) return;
       setRemotePreview(res.sample || liveSample);
       pushToast(`预览样本：${res.sample || liveSample}`, 'info');
     } catch (err) {
+      if (request !== previewVersion.current) return;
       pushToast(err instanceof Error ? err.message : '预览生成失败', 'error');
     } finally {
-      setPreviewing(false);
+      if (request === previewVersion.current) setPreviewing(false);
     }
   };
 
   const handleSaveRule = async () => {
-    if (!editingRule) return;
+    if (!editingRule || saving || previewing) return;
     const cleanedPrefix = draft.prefix.trim().toUpperCase();
     if (!cleanedPrefix) {
       pushToast('请填写单据前缀', 'warning');
@@ -207,6 +208,15 @@ export const NumberingRulesTab: React.FC = () => {
       setSaving(false);
     }
   };
+
+  if (loadFailed && !loading) {
+    return (
+      <div role="alert" className="flex flex-col items-center gap-4 py-14 text-sm text-slate-600">
+        单号规则加载失败
+        <button type="button" className="oa-btn-ghost h-8 px-3 text-xs" onClick={() => void loadRules()}>重新加载</button>
+      </div>
+    );
+  }
 
   return (
     <div className="pb-6">
@@ -262,13 +272,14 @@ export const NumberingRulesTab: React.FC = () => {
                 { value: 'ALL', label: '全部', count: rules.length },
                 { value: 'YYYYMMDD', label: '按日', count: stats.daily },
                 { value: 'YYYYMM', label: '按月', count: rules.filter((r) => r.dateFormat === 'YYYYMM').length },
+                { value: 'YYYY', label: '按年', count: rules.filter((r) => r.dateFormat === 'YYYY').length },
                 { value: 'NONE', label: '无日期', count: stats.noDate },
               ]}
             />
           </div>
           <button
             type="button"
-            onClick={() => void loadRules()}
+            disabled={loading} onClick={() => void loadRules()}
             className="oa-btn-ghost h-8 px-2.5 text-xs"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -383,7 +394,13 @@ export const NumberingRulesTab: React.FC = () => {
               </div>
             ))
           ) : filteredRules.length === 0 ? (
-            <EmptyState icon={<Hash className="h-5 w-5 text-[#2356D8]" />} title="未找到匹配的编号规则" />
+            <EmptyState
+              icon={<Hash className="h-5 w-5 text-[#2356D8]" />}
+              title="未找到匹配的编号规则"
+              action={Boolean(keyword || dateFilter !== 'ALL') && (
+                <button type="button" className="oa-btn-ghost h-8 px-3" onClick={() => { setKeyword(''); setDateFilter('ALL'); }}>重置筛选</button>
+              )}
+            />
           ) : (
             filteredRules.map((row) => (
               <div key={row.bizType} className="space-y-2.5 p-3.5 text-xs">
@@ -422,7 +439,7 @@ export const NumberingRulesTab: React.FC = () => {
 
       <Drawer
         open={Boolean(editingRule)}
-        onClose={() => !saving && setEditingRule(null)}
+        onClose={() => { if (!saving) { invalidatePreview(); setEditingRule(null); } }}
         title={editingRule ? `配置编号规则 · ${editingRule.bizName}` : '配置编号规则'}
         subtitle={editingRule?.bizType}
         badge={
@@ -448,14 +465,14 @@ export const NumberingRulesTab: React.FC = () => {
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => setEditingRule(null)}
+                onClick={() => { invalidatePreview(); setEditingRule(null); }}
                 className="oa-btn-ghost h-8 px-3 text-xs"
               >
                 取消
               </button>
               <button
                 type="button"
-                disabled={saving}
+                disabled={saving || previewing}
                 onClick={() => void handleSaveRule()}
                 className="oa-btn-brand h-8 px-4 text-xs active:scale-[0.98]"
               >
@@ -518,9 +535,9 @@ export const NumberingRulesTab: React.FC = () => {
                 <input
                   type="text"
                   maxLength={16}
-                  value={draft.prefix}
+                  autoFocus aria-label="单据前缀" value={draft.prefix}
                   onChange={(e) => {
-                    setRemotePreview('');
+                    invalidatePreview();
                     setDraft((prev) => ({ ...prev, prefix: e.target.value.toUpperCase() }));
                   }}
                   placeholder="如 ZA-XS"
@@ -535,10 +552,10 @@ export const NumberingRulesTab: React.FC = () => {
                     const active = draft.dateFormat === opt.value;
                     return (
                       <button
-                        key={opt.value}
+                        aria-pressed={active} key={opt.value}
                         type="button"
                         onClick={() => {
-                          setRemotePreview('');
+                          invalidatePreview();
                           setDraft((prev) => ({ ...prev, dateFormat: opt.value }));
                         }}
                         className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition ${
@@ -563,10 +580,10 @@ export const NumberingRulesTab: React.FC = () => {
                       const active = draft.separator === opt.value;
                       return (
                         <button
-                          key={opt.label}
+                          aria-pressed={active} key={opt.label}
                           type="button"
                           onClick={() => {
-                            setRemotePreview('');
+                            invalidatePreview();
                             setDraft((prev) => ({ ...prev, separator: opt.value }));
                           }}
                           className={`rounded-lg border px-2 py-1.5 text-center text-xs transition ${
@@ -590,7 +607,7 @@ export const NumberingRulesTab: React.FC = () => {
                     max={8}
                     step={1}
                     onChange={(next) => {
-                      setRemotePreview('');
+                      invalidatePreview();
                       setDraft((prev) => ({ ...prev, seqDigits: next }));
                     }}
                     className="h-9"
