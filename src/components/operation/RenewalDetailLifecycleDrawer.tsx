@@ -102,6 +102,7 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
   const [lostModalOpen, setLostModalOpen] = useState(false);
   const [collabOpen, setCollabOpen] = useState(false);
   const [collabNote, setCollabNote] = useState('');
+  const [detailsFailed, setDetailsFailed] = useState(false);
   const [localTick, setLocalTick] = useState(0);
 
   useEffect(() => {
@@ -116,8 +117,11 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
   useEffect(() => {
     if (!open || !item) return;
     const ctrl = new AbortController();
+    setDetailsFailed(false);
     void getRenewalDetailTabs(item, ctrl.signal).then((res) => {
       if (!ctrl.signal.aborted) setTabsData(res.data);
+    }).catch(() => {
+      if (!ctrl.signal.aborted) setDetailsFailed(true);
     });
     return () => ctrl.abort();
   }, [open, item?.id, item?.coverageCount, item?.stagePct, localTick]);
@@ -265,7 +269,7 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
         title={item.title}
         subtitle={channelEnabled ? `${item.code} · ${item.channelName} → ${item.customer}` : `${item.code} · ${item.customer}`}
         badge={
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <VendorLogo brand={item.brand} size="xs" variant="pill" />
             <StatusBadge value={item.autoStage === '合同签约' ? '合同签约' : item.autoStage === '输单' ? '丢单' : item.pool} />
           </div>
@@ -296,7 +300,7 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
             <button type="button" disabled={pushingMail} onClick={() => void handlePushMail()} className="oa-btn-brand h-7 px-2.5 text-[11px]">
               <Mail className="h-3 w-3" />{pushingMail ? '推送中...' : '推送到期清单邮件'}
             </button>
-            <button type="button" onClick={() => setCollabOpen((v) => !v)} className={`oa-btn-ghost h-7 px-2.5 text-[11px] ${collabOpen ? '!bg-[#EEF3FF] !text-[#1D46B8]' : ''}`}>
+            <button type="button" aria-expanded={collabOpen} onClick={() => setCollabOpen((v) => !v)} className={`oa-btn-ghost h-7 px-2.5 text-[11px] ${collabOpen ? '!bg-[#EEF3FF] !text-[#1D46B8]' : ''}`}>
               <Users className="h-3 w-3 text-[#4338CA]" />协同
             </button>
           </div>
@@ -309,6 +313,7 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
                   key={tier}
                   type="button"
                   disabled={item.isWon || item.autoStage === '输单'}
+                  aria-pressed={item.pool === tier}
                   onClick={() => onMovePool(item, tier)}
                   className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-45 ${
                     item.pool === tier ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]' : 'border-[#E2E8F0] bg-white text-slate-600'
@@ -318,7 +323,7 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
                 </button>
               ))}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button type="button" disabled={downloadingReport} onClick={() => onDownloadReport(item)} className="oa-btn-ghost h-8 px-2.5 text-xs">
                 <FileDown className="h-3.5 w-3.5 text-[#2356D8]" />{downloadingReport ? '生成中...' : '年度服务报告'}
               </button>
@@ -355,7 +360,7 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
             <button type="button" disabled={pushingMail} onClick={() => void handlePushMail()} className="oa-btn-brand h-7 px-2.5 text-[11px]">
               <Mail className="h-3 w-3" />{pushingMail ? '推送中...' : '推送邮件'}
             </button>
-            <button type="button" onClick={() => setCollabOpen((v) => !v)} className={`oa-btn-ghost h-7 px-2.5 text-[11px] ${collabOpen ? '!bg-[#EEF3FF] !text-[#1D46B8]' : ''}`}>
+            <button type="button" aria-expanded={collabOpen} onClick={() => setCollabOpen((v) => !v)} className={`oa-btn-ghost h-7 px-2.5 text-[11px] ${collabOpen ? '!bg-[#EEF3FF] !text-[#1D46B8]' : ''}`}>
               <Users className="h-3 w-3 text-[#4338CA]" />协同
             </button>
           </div>
@@ -364,15 +369,16 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
             <div className="rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/60 p-3">
               <div className="mb-1.5 flex items-center justify-between text-[11.5px] font-semibold text-[#1D46B8]">
                 <span>发起内部协同（@{item.serviceSpecialistName} · 售前支持）</span>
-                <button type="button" onClick={() => setCollabOpen(false)} className="text-slate-400 hover:text-slate-700">收起</button>
+                <button type="button" onClick={() => setCollabOpen(false)} className="min-h-8 shrink-0 px-2 text-slate-600 hover:text-slate-700">收起</button>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <input
+                  aria-label="协同事项"
                   value={collabNote}
                   onChange={(e) => setCollabNote(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleSubmitCollab()}
+                  onKeyDown={(e) => !e.nativeEvent.isComposing && e.key === 'Enter' && handleSubmitCollab()}
                   placeholder="填写需要协助核对的配置清单、价格特批或巡检需求..."
-                  className="oa-input h-8 min-w-[200px] flex-1 bg-white text-xs"
+                  className="oa-input h-8 min-w-0 basis-full sm:basis-[200px] flex-1 bg-white text-xs"
                 />
                 <button type="button" onClick={handleSubmitCollab} className="oa-btn-brand h-8 px-3 text-xs">
                   <Send className="h-3 w-3" />发送协同
@@ -395,8 +401,8 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-3 tabular-nums">
-              <span className="text-slate-500">原合同 <strong className="font-mono text-slate-800">{item.origContractNo}</strong></span>
+            <div className="flex min-w-0 flex-wrap items-center gap-3 tabular-nums">
+              <span className="text-slate-500">原合同 <strong className="break-all font-mono text-slate-800">{item.origContractNo}</strong></span>
               <span className="font-bold text-[#2356D8]">{amountMasked ? '—' : `¥${(item.amount / 10000).toFixed(2)}万`}</span>
             </div>
           </div>
@@ -412,6 +418,8 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
                     key={node.key}
                     type="button"
                     disabled={node.key === '输单' && item.isWon}
+                    aria-pressed={node.key !== '输单' ? isSelected : undefined}
+                    aria-haspopup={node.key === '输单' ? 'dialog' : undefined}
                     onClick={() => (node.key === '输单' ? setLostModalOpen(true) : setInspectStage(node.key))}
                     className={`flex flex-col items-start rounded-lg border px-3 py-2 text-left transition disabled:cursor-not-allowed disabled:opacity-45 ${
                       node.key === '输单'
@@ -476,15 +484,15 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
                 })}
               </div>
               {inspectStage === '项目报价' && item.autoStage !== '输单' && (
-                <label className="oa-btn-brand inline-flex h-8 cursor-pointer items-center gap-1.5 px-3 text-xs">
+                <label className="oa-btn-brand inline-flex h-8 cursor-pointer focus-within:ring-2 focus-within:ring-[#2356D8] items-center gap-1.5 px-3 text-xs">
                   <Upload className="h-3.5 w-3.5" />
                   <span>{item.subSteps.quoteFileName ? '更新报价清单' : '上传报价清单'}</span>
-                  <input type="file" className="hidden" onChange={(e) => void handleUploadQuote(e)} />
+                  <input type="file" disabled={busyStep} className="sr-only" onChange={(e) => void handleUploadQuote(e)} />
                 </label>
               )}
             </div>
             {item.subSteps.quoteFileName && (
-              <div className="mt-2 text-[11px] text-[#0F8A5F]">
+              <div className="mt-2 break-all text-[11px] text-[#0F8A5F]">
                 <FileText className="mr-1 inline h-3 w-3" />已上传报价清单：{item.subSteps.quoteFileName}
               </div>
             )}
@@ -493,6 +501,7 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
           <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
             <div className="overflow-x-auto border-b border-[#EDF2F7] px-3 py-2">
               <SegmentedTabs
+                className="!flex-nowrap [&_button]:min-h-8 [&_button]:focus-visible:ring-inset"
                 layoutId="renew-detail-6tabs"
                 value={activeTab}
                 onChange={(v) => setActiveTab(v as RenewalDrawerTab)}
@@ -507,16 +516,24 @@ export const RenewalDetailLifecycleDrawer: React.FC<RenewalDetailLifecycleDrawer
               />
             </div>
             <div className="p-4">
-              <RenewalDetailTabsBody
-                activeTab={activeTab}
-                item={item}
-                tabsData={tabsData}
-                amountMasked={amountMasked}
-                pushingMail={pushingMail}
-                onCopyServiceSummary={() => void handleCopyServiceSummary()}
-                onAddFollow={handleAddFollow}
-                onPushMail={() => void handlePushMail()}
-              />
+                {detailsFailed && activeTab !== 'info' && (
+                  <div role="alert" className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[#B45309]">
+                    续费明细加载失败
+                    <button type="button" className="oa-btn-subtle min-h-8" onClick={() => setLocalTick((v) => v + 1)}>重试</button>
+                  </div>
+                )}
+                {(!detailsFailed || tabsData || activeTab === 'info') && (
+                <RenewalDetailTabsBody
+                  activeTab={activeTab}
+                  item={item}
+                  tabsData={tabsData}
+                  amountMasked={amountMasked}
+                  pushingMail={pushingMail}
+                  onCopyServiceSummary={() => void handleCopyServiceSummary()}
+                  onAddFollow={handleAddFollow}
+                  onPushMail={() => void handlePushMail()}
+                />
+                )}
             </div>
           </div>
         </div>
