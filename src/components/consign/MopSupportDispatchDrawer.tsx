@@ -186,7 +186,7 @@ export const MopSupportDispatchDrawer: React.FC<Props> = ({
             {IS_DMP && (
               <div className="sm:col-span-2">
                 <label className="mb-1 block font-medium text-slate-700">关联渠道 *</label>
-                <select value={channelId} onChange={(e) => setChannelId(e.target.value)} className="oa-input">
+                <select aria-label="关联渠道" value={channelId} onChange={(e) => setChannelId(e.target.value)} className="oa-input">
                   {channelOptions.map((ch) => (
                     <option key={ch.id} value={ch.id}>{ch.name}</option>
                   ))}
@@ -195,7 +195,8 @@ export const MopSupportDispatchDrawer: React.FC<Props> = ({
             )}
             <div className="sm:col-span-2">
               <label className="mb-1 block font-medium text-slate-700">{IS_DMP ? '最终客户 *' : '客户名称 *'}</label>
-              <select value={customerName} onChange={(e) => setCustomerName(e.target.value)} className="oa-input">
+              <select aria-label={IS_DMP ? '最终客户' : '客户名称'} value={customerName} onChange={(e) => setCustomerName(e.target.value)} className="oa-input">
+                {!customers.length && <option value="">暂无可选客户</option>}
                 {customers.map((c) => (
                   <option key={c.id} value={c.name}>{c.name}</option>
                 ))}
@@ -203,15 +204,15 @@ export const MopSupportDispatchDrawer: React.FC<Props> = ({
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-700">关联资产 SN</label>
-              <input value={assetSn} onChange={(e) => setAssetSn(e.target.value)} placeholder="输入设备 SN 码" className="oa-input font-mono" />
+              <input aria-label="关联资产 SN" value={assetSn} onChange={(e) => setAssetSn(e.target.value)} placeholder="输入设备 SN 码" className="oa-input font-mono" />
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-700">关联合同号</label>
-              <input value={contractNo} onChange={(e) => setContractNo(e.target.value)} placeholder="XSHT-2026-..." className="oa-input font-mono" />
+              <input aria-label="关联合同号" value={contractNo} onChange={(e) => setContractNo(e.target.value)} placeholder="XSHT-2026-..." className="oa-input font-mono" />
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-700">产品线</label>
-              <Select
+              <Select aria-label="产品线"
                 size="small"
                 value={productLine}
                 onChange={setProductLine}
@@ -235,8 +236,9 @@ export const MopSupportDispatchDrawer: React.FC<Props> = ({
                   <button
                     key={m}
                     type="button"
+                    aria-pressed={serviceMode === m}
                     onClick={() => setServiceMode(m)}
-                    className={`h-8 rounded-lg border text-xs font-semibold transition ${
+                    className={`min-h-9 rounded-lg border text-xs font-semibold transition ${
                       serviceMode === m
                         ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
                         : 'border-[#E2E8F0] bg-white text-slate-600 hover:border-slate-300'
@@ -254,7 +256,7 @@ export const MopSupportDispatchDrawer: React.FC<Props> = ({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <label className="mb-1 block font-medium text-slate-700">技术支持标题 *</label>
-              <input
+              <input aria-label="技术支持标题"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="例如：边界防火墙高危告警应急处置与策略复核"
@@ -263,7 +265,7 @@ export const MopSupportDispatchDrawer: React.FC<Props> = ({
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-700">服务分类</label>
-              <select
+              <select aria-label="服务分类"
                 value={category}
                 onChange={(e) => setCategory(e.target.value as MspSyncedTicket['category'])}
                 className="oa-input"
@@ -273,7 +275,7 @@ export const MopSupportDispatchDrawer: React.FC<Props> = ({
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-700">严重级别</label>
-              <select
+              <select aria-label="严重级别"
                 value={severity}
                 onChange={(e) => setSeverity(e.target.value as MspSyncedTicket['severity'])}
                 className="oa-input"
@@ -285,15 +287,18 @@ export const MopSupportDispatchDrawer: React.FC<Props> = ({
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-700">计划投入人天</label>
-              <input type="number" step="0.25" min={0.25} value={plannedManDays} onChange={(e) => setPlannedManDays(e.target.value)} className="oa-input tabular-nums" />
+              <input aria-label="计划投入人天" type="number" step="0.25" min={0.25} value={plannedManDays} onChange={(e) => setPlannedManDays(e.target.value)} className="oa-input tabular-nums" />
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-700">已投人天</label>
-              <input type="number" step="0.25" min={0} value={actualManDays} onChange={(e) => setActualManDays(e.target.value)} className="oa-input tabular-nums" />
+              <input aria-label="已投人天" type="number" step="0.25" min={0} value={actualManDays} onChange={(e) => setActualManDays(e.target.value)} className="oa-input tabular-nums" />
             </div>
+            {(Number(plannedManDays) <= 0 || Number(actualManDays) < 0) && (
+              <div role="alert" className="text-xs text-[#B45309] sm:col-span-2">计划人天须大于 0，已投人天不能为负数</div>
+            )}
             <div className="sm:col-span-2">
               <label className="mb-1 block font-medium text-slate-700">指派工程师</label>
-              <input value={engineer} onChange={(e) => setEngineer(e.target.value)} className="oa-input" />
+              <input aria-label="指派工程师" value={engineer} onChange={(e) => setEngineer(e.target.value)} className="oa-input" />
             </div>
           </div>
         </DrawerSection>

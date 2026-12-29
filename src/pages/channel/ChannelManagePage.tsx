@@ -120,6 +120,8 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
   // 数据状态
   const [channels, setChannels] = useState<AdaptedChannelPartnerRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [listFailed, setListFailed] = useState(false);
+  const [boardFailed, setBoardFailed] = useState(false);
   const [facets, setFacets] = useState<ChannelTreeFacetsResult | null>(null);
   const [opsBoard, setOpsBoard] = useState<ChannelOperationsBoardResult | null>(null);
   const [dicts, setDicts] = useState<ChannelCustomDictBundle>(EMPTY_DICTS);
@@ -215,6 +217,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
   useEffect(() => {
     if (activeMode !== 'operation') return;
     const ctrl = new AbortController();
+    setBoardFailed(false);
     void assetChannelApi
       .getChannelOperationsBoard(
         { year: opsYear, period: opsPeriod, month: opsMonth, pool: opsPool },
@@ -225,6 +228,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
       })
       .catch((err) => {
         if (!ctrl.signal.aborted) {
+          setBoardFailed(true);
           pushToast(err instanceof Error ? err.message : '加载渠道运营看板失败', 'error');
         }
       });
@@ -234,12 +238,13 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
   // 筛选条件切换时清空勾选，避免跨视图误操作
   useEffect(() => {
     setSelectedIds([]);
-  }, [activeMode, facetSel, onlyOverdue, opsTierGroup, opsPool, opsYear, opsPeriod, debouncedKw]);
+  }, [activeMode, facetSel, onlyOverdue, opsTierGroup, opsPool, opsYear, opsPeriod, opsMonth, keyword]);
 
   // 拉取渠道列表
   useEffect(() => {
     const ctrl = new AbortController();
     setLoading(true);
+    setListFailed(false);
     void assetChannelApi
       .listChannels(
         activeMode === 'archive'
@@ -269,6 +274,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
       })
       .catch((err) => {
         if (!ctrl.signal.aborted) {
+          setListFailed(true);
           setChannels([]);
           pushToast(err instanceof Error ? err.message : '加载渠道列表失败', 'error');
         }
@@ -402,6 +408,20 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
     setBatchModalKind(isPublicSea ? 'claim_sea' : 'to_sea');
   };
 
+  const selectionPending = loading || keyword !== debouncedKw;
+  const allSelected = channels.length > 0 && selectedChannels.length === channels.length;
+  const selectAll = (
+    <input
+      type="checkbox"
+      aria-label="全选当前渠道"
+      disabled={selectionPending || !channels.length}
+      checked={allSelected}
+      ref={(el) => { if (el) el.indeterminate = selectedChannels.length > 0 && !allSelected; }}
+      onChange={toggleAll}
+      className="h-4 w-4 cursor-pointer rounded border-[#CBD5E1] disabled:cursor-not-allowed"
+    />
+  );
+
   const hasSeaSelected = selectedChannels.length > 0 && selectedChannels.every((c) => c.isPublicSea);
 
   const visibleColCount = useMemo(() => {
@@ -414,7 +434,13 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
   }, [activeMode, canManage, columnGroups]);
 
   return (
-    <PageShell>
+    <PageShell className="[&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]">
+      {activeMode === 'operation' && boardFailed && (
+        <div role="alert" className="flex items-center justify-center gap-2 bg-amber-50 p-2 text-xs text-amber-900">
+          渠道经营数据更新失败
+          <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={refreshAll}>重新加载</button>
+        </div>
+      )}
       {activeMode === 'operation' ? (
         <ChannelOpsDashboardHeader
           board={opsBoard}
@@ -435,7 +461,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
           onToggleColumnGroup={toggleColumnGroup}
           keyword={keyword}
           onKeywordChange={setKeyword}
-          selectedCount={selectedIds.length}
+          selectedCount={selectionPending ? 0 : selectedChannels.length}
           hasSeaSelected={hasSeaSelected}
           canManage={canManage}
           canExport={canExport}
@@ -455,6 +481,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                aria-haspopup="dialog" aria-expanded={mobileFacetOpen}
                 onClick={() => setMobileFacetOpen(true)}
                 className="oa-btn-ghost h-8 px-2.5 text-xs lg:hidden"
               >
@@ -474,10 +501,11 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                 value={keyword}
                 onChange={setKeyword}
                 placeholder="搜渠道 / 编码 / 阶段 / 接口人"
-                widthClass="w-52 sm:w-60"
+                widthClass="w-full sm:w-60" className="max-sm:flex-1 max-sm:basis-36"
               />
               <button
                 type="button"
+                aria-pressed={onlyOverdue}
                 onClick={() => setOnlyOverdue((v) => !v)}
                 className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-[11.5px] font-semibold tabular-nums transition ${
                   onlyOverdue
@@ -491,7 +519,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {selectedIds.length > 0 && canManage && (
+              {!selectionPending && selectedChannels.length > 0 && canManage && (
                 <>
                   <button
                     type="button"
@@ -499,7 +527,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                     className="oa-btn-ghost h-8 px-2.5 text-xs"
                   >
                     <SlidersHorizontal className="h-3.5 w-3.5 text-[#2356D8]" />
-                    改阶段/等级 ({selectedIds.length})
+                    改阶段/等级 ({selectedChannels.length})
                   </button>
                   <button
                     type="button"
@@ -578,6 +606,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
               onClick={() => {
                 setFacetSel(EMPTY_FACET_SELECTION);
                 setOnlyOverdue(false);
+                setKeyword('');
               }}
             />
             <MetricTile
@@ -629,21 +658,22 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
         )}
 
         <DataTableCard className="!mx-0 !my-0 min-w-0 flex-1">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] border-collapse text-left text-xs">
-              <thead>
+          {canManage && channels.length > 0 && !loading && (
+            <div className="flex items-center justify-between border-b border-[#EDF2F7] bg-[#F8FAFC] px-3 py-1 text-xs text-slate-600 md:hidden">
+              <label className="flex min-h-9 items-center gap-2">{selectAll} 全选</label>
+              <span role="status">{selectedChannels.length ? `已选 ${selectedChannels.length} 家` : `共 ${channels.length} 家`}</span>
+            </div>
+          )}
+          <div className="overflow-x-auto" aria-busy={selectionPending}>
+            <table aria-label={activeMode === 'archive' ? '渠道档案' : '渠道经营'} className="block w-full border-collapse text-left text-xs md:table md:min-w-[920px]">
+              <thead className="hidden md:table-header-group">
                 <tr className="border-b border-[#EDF2F7] bg-[#FAFBFD] text-[11px] font-semibold text-slate-500">
                   {canManage && (
                     <th className="w-9 px-3 py-2.5">
-                      <input
-                        type="checkbox"
-                        checked={channels.length > 0 && channels.every((c) => selectedIds.includes(c.id))}
-                        onChange={toggleAll}
-                        className="h-3.5 w-3.5 rounded border-[#CBD5E1]"
-                      />
+                      {selectAll}
                     </th>
                   )}
-                  <th className="px-3 py-2.5">渠道伙伴</th>
+                  <th className="sticky left-0 z-10 min-w-[185px] bg-[#FAFBFD] px-3 py-2.5">渠道伙伴</th>
                   {(activeMode === 'archive' || columnGroups.basic) && (
                     <>
                       <th className="px-2.5 py-2.5">阶段 / 等级</th>
@@ -675,13 +705,15 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                   <th className="px-3 py-2.5 text-right">操作</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EDF2F7]">
+              <tbody className="max-md:block divide-y divide-[#EDF2F7]">
                 {loading ? (
                   <TableSkeletonRows cols={visibleColCount} rows={6} />
+                ) : listFailed ? (
+                  <TableEmptyState colSpan={visibleColCount} title="渠道列表加载失败" onReset={refreshAll} resetLabel="重新加载" />
                 ) : channels.length === 0 ? (
                   <TableEmptyState
                     colSpan={visibleColCount}
-                    title="当前筛选条件下暂无渠道伙伴"
+                    title="暂无匹配的渠道伙伴"
                     resetLabel="重置筛选"
                     onReset={() => {
                       setFacetSel(EMPTY_FACET_SELECTION);
@@ -699,27 +731,31 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                       <tr
                         key={ch.id}
                         onClick={() => setDetailPartnerId(ch.id)}
-                        className={`cursor-pointer transition-colors hover:bg-[#F7F9FC] ${
+                        className={`group cursor-pointer transition-colors hover:bg-[#F7F9FC] focus-within:bg-[#F5F8FF] max-md:relative max-md:grid max-md:grid-cols-2 max-md:gap-x-2 max-md:gap-y-3 max-md:p-3 max-md:[&>td]:min-w-0 max-md:[&>td]:!p-0 ${
                           checked ? 'bg-[#EEF3FF]/50' : ''
                         }`}
                       >
                         {canManage && (
-                          <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
+                          <td className="px-3 py-2.5 max-md:absolute max-md:right-3 max-md:top-3 max-md:z-10" onClick={(e) => e.stopPropagation()}>
                             <input
                               type="checkbox"
+                              aria-label={`选择${ch.name}`}
+                            disabled={selectionPending}
                               checked={checked}
                               onChange={(e) =>
                                 setSelectedIds((prev) =>
                                   e.target.checked ? [...prev, ch.id] : prev.filter((id) => id !== ch.id)
                                 )
                               }
-                              className="h-3.5 w-3.5 rounded border-[#CBD5E1]"
+                              className="h-4 w-4 cursor-pointer rounded border-[#CBD5E1]"
                             />
                           </td>
                         )}
-                        <td className="px-3 py-2.5">
-                          <div className="font-semibold text-slate-900">{ch.name}</div>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
+                        <td className={`px-3 py-2.5 max-md:col-span-2 md:sticky md:left-0 md:z-[1] md:max-w-[230px] md:shadow-[1px_0_0_#E2E8F0] ${checked ? 'md:bg-[#EEF3FF]' : 'md:bg-white md:group-hover:bg-[#F7F9FC]'}`}>
+                          <button type="button" aria-haspopup="dialog" className="w-full break-words rounded text-left text-[13px] font-semibold text-slate-900 hover:text-[#2356D8] max-md:pr-7">
+                            {ch.name}
+                          </button>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
                             <CodeChip value={ch.code} />
                             <span>{ch.region}</span>
                             {ch.tierGroup && (
@@ -731,7 +767,8 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                         </td>
                         {(activeMode === 'archive' || columnGroups.basic) && (
                           <>
-                            <td className="px-2.5 py-2.5">
+                            <td className="max-md:!max-w-none max-md:!whitespace-normal max-md:!text-left px-2.5 py-2.5">
+                              <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">阶段与等级</span>
                               <div className="flex flex-wrap items-center gap-1">
                                 <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#2356D8]">
                                   {ch.coopStage || '合作运营'}
@@ -741,7 +778,8 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                                 </span>
                               </div>
                             </td>
-                            <td className="px-2.5 py-2.5">
+                            <td className="max-md:!max-w-none max-md:!whitespace-normal max-md:!text-left px-2.5 py-2.5">
+                              <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">授权原厂</span>
                               <div className="flex flex-wrap items-center gap-1">
                                 {(ch.brands || []).slice(0, 3).map((b) => (
                                   <VendorLogo
@@ -762,7 +800,8 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                                 )}
                               </div>
                             </td>
-                            <td className="px-2.5 py-2.5">
+                            <td className="max-md:!max-w-none max-md:!whitespace-normal max-md:!text-left px-2.5 py-2.5">
+                              <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">业务接口人</span>
                               <AvatarChip name={ch.owner} showName size="sm" />
                               <div className="mt-0.5 text-[10.5px] text-slate-400">
                                 专员：{ch.serviceSpecialistName || '-'}
@@ -772,22 +811,25 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                         )}
                         {activeMode === 'archive' && (
                           <>
-                            <td className="whitespace-nowrap px-2.5 py-2.5 text-center tabular-nums text-slate-700">
+                            <td className="max-md:!max-w-none max-md:!whitespace-normal max-md:!text-left whitespace-nowrap px-2.5 py-2.5 text-center tabular-nums text-slate-700">
+                              <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">客户 / 商机 / 合同</span>
                               <span className="font-semibold text-slate-900">{ch.customerCount ?? ch.activeCustomers}</span>
                               <span className="mx-1 text-slate-300">/</span>
                               <span>{ch.oppCount ?? 0}</span>
                               <span className="mx-1 text-slate-300">/</span>
                               <span className="text-[#2356D8]">{ch.contractCount}</span>
                             </td>
-                            <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums">
+                            <td className="max-md:col-span-2 max-md:!max-w-none max-md:!whitespace-normal max-md:!text-left whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums">
+                              <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">年度签约</span>
                               <div className="font-bold text-[#2356D8]">
                                 ¥{ch.actualAmount.toLocaleString('zh-CN')}万
                               </div>
                               <div className="text-[10.5px] text-slate-400">
-                                目标 {ch.annualTarget > 0 ? `¥${ch.annualTarget.toLocaleString('zh-CN')}万 (${pct}%)` : '未定制'}
+                                目标 {ch.annualTarget > 0 ? `¥${ch.annualTarget.toLocaleString('zh-CN')}万 (${pct}%)` : '未定标'}
                               </div>
                             </td>
-                            <td className="whitespace-nowrap px-2.5 py-2.5 text-center tabular-nums">
+                            <td className="max-md:!max-w-none max-md:!whitespace-normal max-md:!text-left whitespace-nowrap px-2.5 py-2.5 text-center tabular-nums">
+                              <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">未访</span>
                               <span
                                 className={`font-semibold ${
                                   ch.overdueFollowDays >= 30
@@ -800,18 +842,20 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                                 {ch.overdueFollowDays} 天
                               </span>
                             </td>
-                            <td className="whitespace-nowrap px-2.5 py-2.5">
+                            <td className="max-md:!max-w-none max-md:!whitespace-normal max-md:!text-left whitespace-nowrap px-2.5 py-2.5">
+                              <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">状态</span>
                               <StatusBadge value={ch.isPublicSea ? '待认领' : ch.status === '合作中' ? '生效中' : ch.status} />
                             </td>
                           </>
                         )}
                         {activeMode === 'operation' && columnGroups.targets && (
                           <>
-                            <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums">
+                            <td className="max-md:col-span-2 max-md:!max-w-none max-md:!whitespace-normal max-md:!text-left whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums">
+                              <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">年度签约 / 目标</span>
                               <div className="font-bold text-[#2356D8]">
                                 ¥{ch.actualAmount.toLocaleString('zh-CN')} / {ch.annualTarget.toLocaleString('zh-CN')}万
                               </div>
-                              <div className="mt-1 flex items-center justify-end gap-1.5">
+                              <div className="mt-1 flex items-center md:justify-end gap-1.5">
                                 <div className="h-1.5 w-16 overflow-hidden rounded-full bg-[#EDF2F7]">
                                   <div
                                     className={`h-full rounded-full transition-all duration-300 ${
@@ -823,15 +867,17 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                                 <span className="text-[10.5px] font-semibold text-slate-700">{pct}%</span>
                               </div>
                               {ch.qTargets && (
-                                <div className="mt-1 whitespace-nowrap text-[10px] text-slate-400">
+                                <div className="mt-1 md:whitespace-nowrap text-[11px] text-slate-500">
                                   Q1 {ch.qTargets.Q1} · Q2 {ch.qTargets.Q2} · Q3 {ch.qTargets.Q3} · Q4 {ch.qTargets.Q4}
                                 </div>
                               )}
                             </td>
-                            <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-slate-700">
+                            <td className="max-md:!max-w-none max-md:!whitespace-normal max-md:!text-left whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-slate-700">
+                              <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">商机储备 / 目标</span>
                               ¥{(ch.oppActual ?? 0).toLocaleString('zh-CN')} / {(ch.oppTarget ?? 0).toLocaleString('zh-CN')}万
                             </td>
-                            <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums">
+                            <td className="max-md:!max-w-none max-md:!whitespace-normal max-md:!text-left whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums">
+                              <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">同比</span>
                               <span className={`font-semibold ${yoy >= 0 ? 'text-[#0F8A5F]' : 'text-[#DC2626]'}`}>
                                 {yoy >= 0 ? '+' : ''}
                                 {yoy}%
@@ -841,16 +887,18 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                         )}
                         {activeMode === 'operation' && columnGroups.workPlan && (
                           <>
-                            <td className="max-w-[180px] truncate px-2.5 py-2.5 text-slate-600" title={ch.devGoalNote}>
+                            <td className="max-md:col-span-2 max-md:!max-w-none max-md:!whitespace-normal max-md:!text-left max-w-[180px] truncate px-2.5 py-2.5 text-slate-600" title={ch.devGoalNote}>
+                              <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">发展目标</span>
                               {ch.devGoalNote || '-'}
                             </td>
-                            <td className="max-w-[180px] truncate px-2.5 py-2.5 text-slate-600" title={ch.workPlanNote}>
+                            <td className="max-md:col-span-2 max-md:!max-w-none max-md:!whitespace-normal max-md:!text-left max-w-[180px] truncate px-2.5 py-2.5 text-slate-600" title={ch.workPlanNote}>
+                              <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">工作计划</span>
                               {ch.workPlanNote || '-'}
                             </td>
                           </>
                         )}
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
-                          <div className="inline-flex items-center gap-2">
+                        <td className="max-md:col-span-2 max-md:border-t max-md:border-[#EDF2F7] whitespace-nowrap px-3 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex items-center gap-2 max-md:mt-1 max-md:gap-4 max-md:[&>button]:min-h-9">
                             {activeMode === 'operation' && canManage && (
                               <button
                                 type="button"
@@ -891,7 +939,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
           </div>
           <TableFooter
             total={channels.length}
-            selectedCount={selectedIds.length}
+            selectedCount={selectedChannels.length}
             summaryMetrics={[
               {
                 label: '签约总额',
@@ -963,6 +1011,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
         selectedChannels={selectedChannels}
         dicts={dicts}
         staffNames={staffNames}
+        onError={(msg) => pushToast(msg, 'error')}
         currentUserName={currentUserName}
         onDone={(msg) => {
           setSelectedIds([]);
@@ -1023,10 +1072,11 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
           <div>
             <label className="mb-1 block font-medium text-slate-600">渠道企业全称 *</label>
             <input
+              aria-label="渠道企业全称"
               value={draftName}
               onChange={(e) => setDraftName(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && draftName.trim()) void handleCreateChannel();
+                if (!e.nativeEvent.isComposing && e.key === 'Enter' && draftName.trim()) void handleCreateChannel();
               }}
               placeholder="输入企业全称"
               className="oa-input"
@@ -1036,6 +1086,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             <div>
               <label className="mb-1 block font-medium text-slate-600">合作阶段</label>
               <Select
+                aria-label="合作阶段"
                 value={draftStage}
                 onChange={setDraftStage}
                 className="w-full"
@@ -1045,6 +1096,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             <div>
               <label className="mb-1 block font-medium text-slate-600">合作等级</label>
               <Select
+                aria-label="合作等级"
                 value={draftLevel}
                 onChange={setDraftLevel}
                 className="w-full"
@@ -1054,6 +1106,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             <div>
               <label className="mb-1 block font-medium text-slate-600">运营分层</label>
               <Select
+                aria-label="运营分层"
                 value={draftTierGroup}
                 onChange={setDraftTierGroup}
                 className="w-full"
@@ -1065,6 +1118,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             <div>
               <label className="mb-1 block font-medium text-slate-600">归属大区</label>
               <Select
+                aria-label="归属大区"
                 value={draftRegion}
                 onChange={(v) => setDraftRegion(v as ChannelPartnerRecord['region'])}
                 className="w-full"
@@ -1075,6 +1129,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
               <label className="mb-1 block font-medium text-slate-600">业务接口人</label>
               <Select
                 showSearch
+                aria-label="业务接口人"
                 value={draftOwner}
                 onChange={setDraftOwner}
                 className="w-full"
@@ -1085,6 +1140,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
               <label className="mb-1 block font-medium text-slate-600">服务专员</label>
               <Select
                 showSearch
+                aria-label="渠道专员"
                 value={draftSpec}
                 onChange={setDraftSpec}
                 className="w-full"
@@ -1096,6 +1152,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             <label className="mb-1 block font-medium text-slate-600">授权原厂品牌</label>
             <Select
               mode="multiple"
+              aria-label="授权品牌"
               value={draftBrands}
               onChange={setDraftBrands}
               className="w-full"
@@ -1119,6 +1176,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             <div>
               <label className="mb-1 block font-medium text-slate-600">资信评级</label>
               <Select
+                aria-label="信用等级"
                 value={draftCredit}
                 onChange={(v) => setDraftCredit(v as ChannelPartnerRecord['creditLevel'])}
                 className="w-full"
@@ -1128,8 +1186,8 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             <div>
               <label className="mb-1 block font-medium text-slate-600">联系人 / 电话</label>
               <div className="flex gap-1.5">
-                <input value={draftContact} onChange={(e) => setDraftContact(e.target.value)} placeholder="姓名" className="oa-input w-1/2" />
-                <input value={draftPhone} onChange={(e) => setDraftPhone(e.target.value)} placeholder="手机号" className="oa-input w-1/2 font-mono" />
+                <input aria-label="联系人姓名" value={draftContact} onChange={(e) => setDraftContact(e.target.value)} placeholder="姓名" className="oa-input w-1/2" />
+                <input aria-label="联系人手机号" inputMode="tel" value={draftPhone} onChange={(e) => setDraftPhone(e.target.value)} placeholder="手机号" className="oa-input w-1/2 font-mono" />
               </div>
             </div>
           </div>

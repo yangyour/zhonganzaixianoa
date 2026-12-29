@@ -78,6 +78,8 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
   const channelEnabled = isFeatureEnabled('basics.channel');
   const [subView, setSubView] = useState<'ledger' | 'coverage'>('ledger');
   const [expiryWindow, setExpiryWindow] = useState<RenewalExpiryWindow>('all');
+  const [refreshState, setRefreshState] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const [retry, setRetry] = useState(0);
   const [advOpen, setAdvOpen] = useState(false);
   const [channelId, setChannelId] = useState('全部');
   const [channelLevel, setChannelLevel] = useState('全部');
@@ -130,17 +132,26 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
       return;
     }
     const ctrl = new AbortController();
+    setRefreshState('loading');
     void listServiceMarketingRenewals(
       { expiryWindow, brand: brandFilter, keyword, channelId, channelLevel, origContractNo, vendorOrderNo, snCode, isOrphan, renewedLastYear },
       { renewRows, assets, salesContracts },
       ctrl.signal
     )
       .then((res) => {
-        if (!ctrl.signal.aborted && res.source === 'remote') setRemoteSnapshot(res.data);
+        if (ctrl.signal.aborted) return;
+        if (res.source === 'remote') {
+          setRemoteSnapshot(res.data);
+          setRefreshState('idle');
+        } else {
+          setRefreshState('failed');
+        }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!ctrl.signal.aborted) setRefreshState('failed');
+      });
     return () => ctrl.abort();
-  }, [expiryWindow, brandFilter, keyword, channelId, channelLevel, origContractNo, vendorOrderNo, snCode, isOrphan, renewedLastYear, renewRows, assets, salesContracts, refreshVersion]);
+  }, [retry, expiryWindow, brandFilter, keyword, channelId, channelLevel, origContractNo, vendorOrderNo, snCode, isOrphan, renewedLastYear, renewRows, assets, salesContracts, refreshVersion]);
 
   const snapshot = API_MODE === 'remote' && remoteSnapshot ? remoteSnapshot : localSnapshot;
 
@@ -216,8 +227,24 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
 
   const { weightedHoldings, weightedForecast, coverageAnalysis } = snapshot;
 
+  const emptyLedger = (
+    <EmptyState title="当前筛选条件下暂无续费商机"
+      action={(advCount > 0 || expiryWindow !== 'all') && (
+        <button type="button" onClick={() => {
+          resetAdv();
+          setExpiryWindow('all');
+        }} className="oa-btn-subtle min-h-9 text-xs">重置台账筛选</button>
+      )}
+    />
+  );
   return (
     <div className="space-y-3.5 px-3.5 pb-6 pt-3.5 sm:px-4 lg:px-6">
+      {refreshState === 'failed' && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-[#92400E]">
+          续费台账未能更新
+          <button type="button" onClick={() => setRetry((n) => n + 1)} className="oa-btn-subtle min-h-8">重试</button>
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
         <SurfaceCard
           title="加权保有量"
@@ -288,8 +315,9 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
                     <button
                       key={t.key}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setExpiryWindow(t.key)}
-                      className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium transition ${
+                      className={`inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium transition ${
                         active ? 'bg-[#2356D8] font-semibold text-white shadow-sm' : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#E7ECF4]'
                       }`}
                     >
@@ -308,13 +336,13 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
                   aria-label="批量调整把握度"
                   value={batchPool}
                   onChange={(e) => setBatchPool(e.target.value as RenewalPoolKey)}
-                  className="h-6 bg-transparent text-[11px] font-medium text-slate-700 outline-none"
+                  className="min-h-8 bg-transparent text-[11px] font-medium text-slate-700 outline-none"
                 >
                   <option value="必签">必签</option>
                   <option value="可控">可控</option>
                   <option value="参与">参与</option>
                 </select>
-                <button type="button" disabled={batchSaving} onClick={() => void handleBatchSavePool()} className="oa-btn-subtle h-6 px-2 text-[11px]">
+                <button type="button" disabled={batchSaving} onClick={() => void handleBatchSavePool()} className="oa-btn-subtle min-h-8 px-2 text-[11px]">
                   <Save className="h-3 w-3 text-[#2356D8]" />{batchSaving ? '保存中' : `批量保存 (${selectedItems.length})`}
                 </button>
               </div>
@@ -324,7 +352,7 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
                 <GitMerge className="h-3.5 w-3.5" />合并商机 ({selectedItems.length})
               </button>
             )}
-            <button type="button" onClick={() => setAdvOpen((v) => !v)} className={`oa-btn-filter h-7 px-2.5 text-[11.5px] ${advOpen || advCount > 0 ? 'is-on' : ''}`}>
+            <button aria-expanded={advOpen} type="button" onClick={() => setAdvOpen((v) => !v)} className={`oa-btn-filter min-h-8 px-2.5 text-[11.5px] ${advOpen || advCount > 0 ? 'is-on' : ''}`}>
               <SlidersHorizontal className="h-3 w-3" /><span>高级筛选</span>
               {advCount > 0 && <span className="oa-filter-cnt">{advCount}</span>}
             </button>
@@ -339,28 +367,28 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
         <AnimatePresence initial={false}>
           {advOpen && (
             <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18 }} className="overflow-hidden border-t border-[#EDF2F7] bg-[#FAFBFD]">
-              <div className={`grid grid-cols-2 gap-2 px-3.5 py-2.5 text-xs sm:grid-cols-4 ${channelEnabled ? 'lg:grid-cols-7' : 'lg:grid-cols-5'}`}>
+              <div className={`grid grid-cols-2 gap-2 px-3.5 py-2.5 text-xs sm:grid-cols-4 ${channelEnabled ? 'xl:grid-cols-7' : 'lg:grid-cols-5'}`}>
                 {channelEnabled && (
                   <>
-                    <select value={channelId} onChange={(e) => setChannelId(e.target.value)} className="oa-input h-8 py-0 text-xs">
+                    <select aria-label="渠道伙伴" value={channelId} onChange={(e) => setChannelId(e.target.value)} className="oa-input h-8 py-0 text-xs">
                       <option value="全部">全部渠道伙伴</option>
-                      {snapshot.channels.map((c) => <option key={c.id} value={c.id}>{c.name.slice(0, 12)}</option>)}
+                      {snapshot.channels.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                     </select>
-                    <select value={channelLevel} onChange={(e) => setChannelLevel(e.target.value)} className="oa-input h-8 py-0 text-xs">
+                    <select aria-label="渠道等级" value={channelLevel} onChange={(e) => setChannelLevel(e.target.value)} className="oa-input h-8 py-0 text-xs">
                       <option value="全部">渠道等级：全部</option>
                       {channelLevelOptions.map((lv) => <option key={lv} value={lv}>{lv}</option>)}
                     </select>
                   </>
                 )}
-                <input value={origContractNo} onChange={(e) => setOrigContractNo(e.target.value)} placeholder="原合同号" className="oa-input h-8 py-0 text-xs" />
-                <input value={vendorOrderNo} onChange={(e) => setVendorOrderNo(e.target.value)} placeholder="原厂订单号" className="oa-input h-8 py-0 text-xs" />
-                <input value={snCode} onChange={(e) => setSnCode(e.target.value)} placeholder="设备 SN 码" className="oa-input h-8 py-0 text-xs" />
-                <select value={isOrphan} onChange={(e) => setIsOrphan(e.target.value as 'all' | 'yes' | 'no')} className="oa-input h-8 py-0 text-xs">
+                <input aria-label="原合同号" value={origContractNo} onChange={(e) => setOrigContractNo(e.target.value)} placeholder="原合同号" className="oa-input h-8 py-0 text-xs" />
+                <input aria-label="原厂订单号" value={vendorOrderNo} onChange={(e) => setVendorOrderNo(e.target.value)} placeholder="原厂订单号" className="oa-input h-8 py-0 text-xs" />
+                <input aria-label="设备 SN 码" value={snCode} onChange={(e) => setSnCode(e.target.value)} placeholder="设备 SN 码" className="oa-input h-8 py-0 text-xs" />
+                <select aria-label="客户归属" value={isOrphan} onChange={(e) => setIsOrphan(e.target.value as 'all' | 'yes' | 'no')} className="oa-input h-8 py-0 text-xs">
                   <option value="all">孤儿客户：全部</option>
                   <option value="yes">仅孤儿客户</option>
                   <option value="no">非孤儿客户</option>
                 </select>
-                <select value={renewedLastYear} onChange={(e) => setRenewedLastYear(e.target.value as 'all' | 'yes' | 'no')} className="oa-input h-8 py-0 text-xs">
+                <select aria-label="去年续费情况" value={renewedLastYear} onChange={(e) => setRenewedLastYear(e.target.value as 'all' | 'yes' | 'no')} className="oa-input h-8 py-0 text-xs">
                   <option value="all">去年续费：全部</option>
                   <option value="yes">去年已续费</option>
                   <option value="no">去年未续费</option>
@@ -372,12 +400,12 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
       </SurfaceCard>
 
       {subView === 'coverage' ? (
-        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+        <div aria-busy={refreshState === 'loading'} className={`grid grid-cols-1 gap-3.5 ${channelEnabled ? 'lg:grid-cols-12' : ''}`}>
           <SurfaceCard
             title="覆盖率与 4 阶段推进分布"
             icon={<BarChart3 className="h-3.5 w-3.5" />}
             tone="brand"
-            className="lg:col-span-5"
+            className={channelEnabled ? 'lg:col-span-5' : ''}
             extra={<span className="text-xs font-bold tabular-nums text-[#2356D8]">已覆盖 {coverageAnalysis.coverageRatePct}%</span>}
           >
             <div className="grid grid-cols-3 divide-x divide-[#EDF2F7] pb-3.5 text-center tabular-nums">
@@ -396,7 +424,7 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
             </div>
             <div className="space-y-2.5 border-t border-[#EDF2F7] pt-3.5 text-xs">
               {coverageAnalysis.stageBreakdown.map((st) => (
-                <div key={st.stage} className="space-y-1">
+                <div key={st.stage} className="space-y-1 [&>div:last-child]:!flex">
                   <div className="flex items-center justify-between tabular-nums">
                     <span className="font-semibold text-slate-800">{st.stage}</span>
                     <span className="text-slate-500">
@@ -414,60 +442,62 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
             </div>
           </SurfaceCard>
 
-          <SurfaceCard
-            title="渠道覆盖与续费金额排行"
-            icon={<Building2 className="h-3.5 w-3.5" />}
-            tone="emerald"
-            className="lg:col-span-7"
-            noPadding
-          >
-            <div className="overflow-x-auto">
-              <table className="oa-table w-full min-w-[460px] text-xs">
-                <thead>
-                  <tr>
-                    <th className="py-2.5 pl-4 pr-3">渠道伙伴</th>
-                    <th className="px-3 py-2.5 text-right">续费商机</th>
-                    <th className="px-3 py-2.5 text-right">覆盖进度</th>
-                    <th className="py-2.5 pl-3 pr-4 text-right">续费金额</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#EDF2F7]">
-                  {coverageAnalysis.topChannels.length === 0 ? (
-                    <tr><td colSpan={4} className="py-8"><EmptyState title="暂无渠道覆盖数据" /></td></tr>
-                  ) : (
-                    coverageAnalysis.topChannels.map((ch) => (
-                      <tr
-                        key={ch.channelId}
-                        onClick={() => {
-                          setChannelId(ch.channelId);
-                          setSubView('ledger');
-                        }}
-                        className="oa-row cursor-pointer"
-                      >
-                        <td className="py-2.5 pl-4 pr-3 font-medium text-slate-900">{ch.channelName}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">{ch.coveredCount} / {ch.totalCount}</td>
-                        <td className="w-36 px-3 py-2.5">
-                          <div className="flex items-center justify-end gap-2">
-                            <ProgressBar value={ch.coverageRatePct} tone={ch.coverageRatePct >= 80 ? 'emerald' : 'brand'} showLabel={false} widthClass="w-20" />
-                            <span className="w-9 text-right font-semibold tabular-nums text-slate-700">{ch.coverageRatePct}%</span>
-                          </div>
-                        </td>
-                        <td className="py-2.5 pl-3 pr-4 text-right font-bold tabular-nums text-[#2356D8]">
-                          {amountMasked ? '—' : `¥${ch.amountWan.toFixed(1)}万`}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </SurfaceCard>
+          {channelEnabled && (
+            <SurfaceCard
+              title="渠道覆盖与续费金额排行"
+              icon={<Building2 className="h-3.5 w-3.5" />}
+              tone="emerald"
+              className="lg:col-span-7"
+              noPadding
+            >
+              <div className="overflow-x-auto">
+                <table className="oa-table w-full min-w-[460px] text-xs">
+                  <thead>
+                    <tr>
+                      <th className="py-2.5 pl-4 pr-3">渠道伙伴</th>
+                      <th className="px-3 py-2.5 text-right">续费商机</th>
+                      <th className="px-3 py-2.5 text-right">覆盖进度</th>
+                      <th className="py-2.5 pl-3 pr-4 text-right">续费金额</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EDF2F7]">
+                    {coverageAnalysis.topChannels.length === 0 ? (
+                      <tr><td colSpan={4} className="py-8"><EmptyState title="暂无渠道覆盖数据" /></td></tr>
+                    ) : (
+                      coverageAnalysis.topChannels.map((ch) => (
+                        <tr
+                          key={ch.channelId}
+                          onClick={() => {
+                            setChannelId(ch.channelId);
+                            setSubView('ledger');
+                          }}
+                          className="oa-row cursor-pointer"
+                        >
+                          <td className="py-2.5 pl-4 pr-3 font-medium text-slate-900"><button type="button" className="rounded text-left hover:text-[#2356D8]" title={`查看${ch.channelName}的续费台账`}>{ch.channelName}</button></td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">{ch.coveredCount} / {ch.totalCount}</td>
+                          <td className="w-36 px-3 py-2.5">
+                            <div className="flex items-center justify-end gap-2">
+                              <ProgressBar value={ch.coverageRatePct} tone={ch.coverageRatePct >= 80 ? 'emerald' : 'brand'} showLabel={false} widthClass="w-20" />
+                              <span className="w-9 text-right font-semibold tabular-nums text-slate-700">{ch.coverageRatePct}%</span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 pl-3 pr-4 text-right font-bold tabular-nums text-[#2356D8]">
+                            {amountMasked ? '—' : `¥${ch.amountWan.toFixed(1)}万`}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </SurfaceCard>
+          )}
         </div>
       ) : (
       <DataTableCard className="!mx-0 !my-0">
         <div className="divide-y divide-[#EDF2F7] md:hidden">
           {snapshot.items.length === 0 ? (
-            <div className="py-8"><EmptyState title="当前筛选条件下暂无续费商机" /></div>
+            <div className="py-8">{emptyLedger}</div>
           ) : (
             snapshot.items.map((item) => (
               <div key={item.id} onClick={() => onOpenDetail(item, 'info')} className={`cursor-pointer space-y-2 px-4 py-3 ${item.staleDays >= 10 ? 'bg-rose-50/25' : 'bg-white'}`}>
@@ -484,7 +514,7 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <VendorLogo brand={item.brand} size="xs" variant="glyph" />
-                        <span className="truncate text-sm font-semibold text-slate-900">{item.customer}</span>
+                        <button type="button" aria-haspopup="dialog" className="rounded text-left line-clamp-2 break-all text-sm font-semibold text-slate-900">{item.customer}</button>
                       </div>
                       {channelEnabled && (
                         <div className="mt-0.5 truncate text-xs text-slate-500">{item.channelName}</div>
@@ -516,7 +546,7 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
                         e.stopPropagation();
                         onOpenDetail(item, 'service');
                       }}
-                      className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200"
+                      className="inline-flex min-h-8 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200"
                     >
                       <Wrench className="h-2.5 w-2.5" />服务 {item.serviceCount} 次
                     </button>
@@ -533,7 +563,7 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
                           e.stopPropagation();
                           void handleClaim(item);
                         }}
-                        className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-md bg-[#0F8A5F] px-2 text-[10.5px] font-semibold text-white disabled:opacity-50"
+                        className="inline-flex min-h-8 items-center gap-1 whitespace-nowrap rounded-md bg-[#0F8A5F] px-2 text-[10.5px] font-semibold text-white disabled:opacity-50"
                       >
                         <UserPlus className="h-3 w-3" />{claimingId === item.id ? '认领中...' : '认领'}
                       </button>
@@ -544,7 +574,7 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
             ))
           )}
         </div>
-        <div className="hidden overflow-x-auto md:block">
+        <div role="region" tabIndex={0} aria-label="续费台账" aria-busy={refreshState === 'loading'} className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[1060px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[#E2E8F0] bg-[#FAFBFD] text-[11.5px] font-semibold text-slate-500">
@@ -561,7 +591,7 @@ export const ServiceMarketingTableView: React.FC<ServiceMarketingTableViewProps>
             </thead>
             <tbody className="divide-y divide-[#EDF2F7]">
               {snapshot.items.length === 0 ? (
-                <tr><td colSpan={channelEnabled ? 9 : 8} className="py-8"><EmptyState title="当前筛选条件下暂无续费商机" /></td></tr>
+                <tr><td colSpan={channelEnabled ? 9 : 8} className="py-8">{emptyLedger}</td></tr>
               ) : (
                 snapshot.items.map((item) => (
                   <tr key={item.id} className={`transition-colors hover:bg-[#F5F8FF]/70 ${item.staleDays >= 10 ? 'bg-rose-50/25' : 'bg-white'}`}>

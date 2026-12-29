@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
+import { registerOverlay } from '@/utils/overlayStack';
 import { copyText } from '@/utils/copyText';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -366,7 +368,7 @@ const AssistantReplyCard: React.FC<{
   ) => void;
   onActionConfirmError?: (message: string) => void;
   busyActionType?: string | null;
-  onCopied: () => void;
+  onCopied: (ok: boolean) => void;
   onRegenerate?: () => void;
   onOpenConfig?: () => void;
   probationChecked?: string[];
@@ -401,8 +403,9 @@ const AssistantReplyCard: React.FC<{
       : msg.content.length
   );
   const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<number>();
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
   const [vote, setVote] = useState<'up' | 'down' | null>(null);
-  const [voteAck, setVoteAck] = useState(false);
 
   useEffect(() => {
     if (msg.isLiveStreaming || !shouldStream) {
@@ -439,21 +442,19 @@ const AssistantReplyCard: React.FC<{
     copyText(full)
       .then(() => {
         setCopied(true);
-        onCopied();
-        window.setTimeout(() => setCopied(false), 1800);
+        onCopied(true);
+        window.clearTimeout(copyTimer.current);
+        copyTimer.current = window.setTimeout(() => setCopied(false), 1800);
       })
-      .catch(() => {});
+      .catch(() => {
+        setCopied(false);
+        onCopied(false);
+      });
   };
 
   const handleVote = (dir: 'up' | 'down') => {
-    setVote((prev) => {
-      const next = prev === dir ? null : dir;
-      if (next) {
-        setVoteAck(true);
-        window.setTimeout(() => setVoteAck(false), 1600);
-      }
-      return next;
-    });
+    setVote((prev) => prev === dir ? null : dir);
+
   };
 
   return (
@@ -461,7 +462,7 @@ const AssistantReplyCard: React.FC<{
       initial={{ opacity: 0, y: 10, scale: 0.992 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ duration: 0.24, ease: EASE_OUT }}
-      className={`group relative w-full overflow-hidden rounded-2xl border bg-white shadow-[0_2px_10px_rgba(15,23,42,0.04)] transition-shadow hover:shadow-[0_6px_20px_rgba(15,23,42,0.06)] ${
+      className={`group relative min-w-0 [overflow-wrap:anywhere] w-full overflow-hidden rounded-2xl border bg-white shadow-[0_2px_10px_rgba(15,23,42,0.04)] transition-shadow hover:shadow-[0_6px_20px_rgba(15,23,42,0.06)] ${
         isRestricted ? 'border-rose-200/90' : 'border-[#E2E8F0]'
       }`}
     >
@@ -539,7 +540,7 @@ const AssistantReplyCard: React.FC<{
 
         {/* 实时工具核查进度条 */}
         {msg.isLiveStreaming && msg.streamStatusLabel && (
-          <div className="mb-3 flex items-center gap-2 rounded-lg border border-[#DCE7FE] bg-[#F5F8FF] px-3 py-2 text-[11.5px] font-medium text-[#1D46B8]">
+          <div role="status" className="mb-3 flex items-center gap-2 rounded-lg border border-[#DCE7FE] bg-[#F5F8FF] px-3 py-2 text-[11.5px] font-medium text-[#1D46B8]">
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#2356D8]" />
             <span className="truncate">{msg.streamStatusLabel}</span>
           </div>
@@ -686,12 +687,12 @@ const AssistantReplyCard: React.FC<{
 
         {/* 回复底栏：复制 / 重新生成 / 有帮助反馈 */}
         {!isStreaming && (
-          <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2">
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-slate-400 transition hover:bg-[#F3F6FA] hover:text-slate-700"
+                className="inline-flex h-9 sm:h-7 items-center gap-1 rounded-md px-2 text-[11px] text-slate-400 transition hover:bg-[#F3F6FA] hover:text-slate-700"
                 title="复制回答"
               >
                 {copied ? (
@@ -710,7 +711,7 @@ const AssistantReplyCard: React.FC<{
                 <button
                   type="button"
                   onClick={onRegenerate}
-                  className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-slate-400 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
+                  className="inline-flex h-9 sm:h-7 items-center gap-1 rounded-md px-2 text-[11px] text-slate-400 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
                   title="重新生成"
                 >
                   <RotateCcw className="h-3 w-3" />
@@ -724,23 +725,13 @@ const AssistantReplyCard: React.FC<{
               )}
             </div>
             <div className="flex items-center gap-1">
-              <AnimatePresence>
-                {voteAck && (
-                  <motion.span
-                    initial={{ opacity: 0, x: 4 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: 4 }}
-                    transition={{ duration: 0.16 }}
-                    className="mr-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-[#0F8A5F]"
-                  >
-                    已记录反馈
-                  </motion.span>
-                )}
-              </AnimatePresence>
+
               <button
                 type="button"
+                aria-label="有帮助"
+                aria-pressed={vote === 'up'}
                 onClick={() => handleVote('up')}
-                className={`flex h-7 w-7 items-center justify-center rounded-md transition active:scale-90 ${
+                className={`flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-md transition active:scale-90 ${
                   vote === 'up'
                     ? 'bg-emerald-50 text-[#0F8A5F]'
                     : 'text-slate-400 hover:bg-[#F3F6FA] hover:text-slate-700'
@@ -751,8 +742,10 @@ const AssistantReplyCard: React.FC<{
               </button>
               <button
                 type="button"
+                aria-label="待优化"
+                aria-pressed={vote === 'down'}
                 onClick={() => handleVote('down')}
-                className={`flex h-7 w-7 items-center justify-center rounded-md transition active:scale-90 ${
+                className={`flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-md transition active:scale-90 ${
                   vote === 'down'
                     ? 'bg-rose-50 text-[#DC2626]'
                     : 'text-slate-400 hover:bg-[#F3F6FA] hover:text-slate-700'
@@ -906,7 +899,11 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   const [remoteTodos, setRemoteTodos] = useState<{ items: WorkflowTaskItem[]; total: number } | null>(null);
   const [todoError, setTodoError] = useState(false);
   const [latestStreamId, setLatestStreamId] = useState<string | null>(null);
-  const [inputText, setInputText] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const inputText = activeAgent ? drafts[activeAgent.id] ?? '' : '';
+  const setInputText = (text: string, agentId = activeAgent?.id) => {
+    if (agentId) setDrafts((prev) => ({ ...prev, [agentId]: text }));
+  };
   const [thinking, setThinking] = useState(false);
   const [activeStreamMsgId, setActiveStreamMsgId] = useState<string | null>(null);
   const [busyActionType, setBusyActionType] = useState<string | null>(null);
@@ -922,6 +919,18 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   const chatAbortRef = useRef<AbortController | null>(null);
   const { width: viewportWidth } = useViewport();
   const isXlDesktop = viewportWidth >= 1280;
+  const railHost = useRef<HTMLDivElement>(null);
+  const inspectorHost = useRef<HTMLDivElement>(null);
+  const overlayId = React.useId();
+  useEffect(() => {
+    if (isXlDesktop || !activeAgent || mode !== 'page') return;
+    if (mobileRailOpen && railHost.current) {
+      return registerOverlay(overlayId, railHost.current, () => setMobileRailOpen(false));
+    }
+    if (mobileInspectorOpen && inspectorHost.current) {
+      return registerOverlay(overlayId, inspectorHost.current, () => setMobileInspectorOpen(false));
+    }
+  }, [isXlDesktop, mode, mobileRailOpen, mobileInspectorOpen, overlayId, activeAgent?.id]);
 
   useEffect(() => {
     if (isXlDesktop) {
@@ -994,7 +1003,8 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   }, []);
 
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
-  const streamContentRef = useRef<HTMLDivElement | null>(null);
+  const streamObserver = useRef<ResizeObserver | null>(null);
+  const [showLatest, setShowLatest] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const pinnedBottomRef = useRef(true);
 
@@ -1005,38 +1015,42 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     pinnedBottomRef.current = distanceFromBottom < 84;
+    setShowLatest(!pinnedBottomRef.current);
   }, []);
 
   const scrollToBottom = useCallback((smooth = true) => {
     const el = scrollAreaRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });
   }, []);
 
-  // 流式内容逐行增高时自动柔和跟滚（若用户手动上滚则尊重其阅读位置）
-  useEffect(() => {
-    const contentEl = streamContentRef.current;
-    if (!contentEl) return;
-    const ro = new ResizeObserver(() => {
-      if (pinnedBottomRef.current) {
-        scrollToBottom(false);
-      }
+  // 欢迎页切到对话时会替换内容节点，观察器也跟随新节点。
+  const attachStreamContent = useCallback((node: HTMLDivElement | null) => {
+    streamObserver.current?.disconnect();
+    if (!node) return;
+    streamObserver.current = new ResizeObserver(() => {
+      if (pinnedBottomRef.current) scrollToBottom(false);
     });
-    ro.observe(contentEl);
-    return () => ro.disconnect();
-  }, [activeAgent?.id, scrollToBottom]);
+    streamObserver.current.observe(node);
+  }, [scrollToBottom]);
 
   useEffect(() => {
     pinnedBottomRef.current = true;
-    window.requestAnimationFrame(() => scrollToBottom(true));
-  }, [currentMessages.length, thinking, activeAgent?.id, scrollToBottom]);
+    setShowLatest(false);
+  }, [activeAgent?.id]);
+
+  useEffect(() => {
+    if (!currentMessages.length || !pinnedBottomRef.current) return;
+    const frame = window.requestAnimationFrame(() => scrollToBottom(false));
+    return () => window.cancelAnimationFrame(frame);
+  }, [currentMessages.length, activeAgent?.id, scrollToBottom]);
 
   // 自适应多行输入高度
   useEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
     ta.style.height = 'auto';
-    ta.style.height = `${Math.min(112, Math.max(36, ta.scrollHeight))}px`;
+    ta.style.height = `${Math.min(112, Math.max(38, ta.scrollHeight))}px`;
   }, [inputText]);
 
   const myPendingTodos = useMemo(() => {
@@ -1102,7 +1116,11 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   const sendQuestion = async (rawQuestion: string, targetAgentOverride?: AiAgentProfile) => {
     const q = rawQuestion.trim();
     const targetAgent = targetAgentOverride || activeAgent;
-    if (!q || !targetAgent || thinking || chatAbortRef.current) return;
+    if (!q || !targetAgent) return;
+    if (thinking || chatAbortRef.current) {
+      pushToast('请等待当前回答完成，或停止生成', 'info');
+      return;
+    }
 
     if (targetAgentOverride && targetAgentOverride.id !== activeAgent?.id) {
       setActiveAiAgentId(targetAgentOverride.id);
@@ -1133,11 +1151,12 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
       content: m.content,
     }));
     pinnedBottomRef.current = true;
+    setShowLatest(false);
     setHistories((prev) => ({
       ...prev,
       [agentId]: [...(prev[agentId] || []), userMsg, placeholderMsg],
     }));
-    setInputText('');
+    if (drafts[agentId]?.trim() === q) setInputText('', agentId);
     setThinking(true);
     setActiveStreamMsgId(streamMsgId);
 
@@ -1269,7 +1288,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
             (msg) => msg.id !== userMsg.id && msg.id !== streamMsgId
           ),
         }));
-        setInputText(q);
+        setDrafts((prev) => ({ ...prev, [agentId]: prev[agentId] || q }));
       } else {
         patchStreamMsg((m) => ({
           ...m,
@@ -1288,7 +1307,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   };
 
   const chooseAgent = (id: string) => {
-    if (id !== activeAgent?.id) setInputText('');
+
     setActiveAiAgentId(id);
   };
 
@@ -1296,7 +1315,12 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     chatAbortRef.current?.abort();
     chatAbortRef.current = null;
     setThinking(false);
-    setInputText('');
+    setActiveStreamMsgId(null);
+    setLatestStreamId(null);
+    setShowLatest(false);
+    pinnedBottomRef.current = true;
+    setInputText('', agentId);
+    textareaRef.current?.focus({ preventScroll: true });
     setHistories((prev) => ({ ...prev, [agentId]: [] }));
   };
 
@@ -1413,8 +1437,8 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   if (!activeAgent) {
     return (
       <div role="status" className="flex items-center justify-center gap-3 p-8 text-sm text-slate-600">
-        {loadFailed ? '助理加载失败' : remoteAgents === null ? '正在加载助理…' : '暂无可用助理'}
-        {(loadFailed || remoteAgents !== null) && (
+        {loadFailed ? '助理加载失败' : isRemoteApiMode() && remoteAgents === null ? '正在加载助理…' : '暂无可用助理'}
+        {isRemoteApiMode() && (loadFailed || remoteAgents !== null) && (
           <button className="oa-btn-ghost" type="button" onClick={() => setRevision((v) => v + 1)}>重新加载</button>
         )}
       </div>
@@ -1456,7 +1480,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   })();
 
   const chatBody = (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F7F9FC]">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#F7F9FC]">
       {/* 按当前智能体柔和切换的顶缘微环境光 */}
       <motion.div
         key={`ambient-${activeAgent.accent}`}
@@ -1474,6 +1498,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
           {mode === 'page' && isXlDesktop && (
             <button
               type="button"
+              aria-expanded={leftRailOpen}
               onClick={() => setLeftRailOpen((v) => !v)}
               title={leftRailOpen ? '收起智能体列表' : '展开智能体列表'}
               className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition ${
@@ -1488,6 +1513,8 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
           {mode === 'page' && !isXlDesktop ? (
             <button
               type="button"
+              aria-haspopup="dialog"
+              aria-expanded={mobileRailOpen}
               onClick={() => setMobileRailOpen(true)}
               aria-label="切换数字助理与历史会话"
               className="flex min-h-[36px] min-w-0 items-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] pl-1.5 pr-2.5 transition hover:border-[#9BB8FD] hover:bg-white active:scale-[0.98]"
@@ -1547,6 +1574,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                 type="button"
                 onClick={() => clearConversation(activeAgent.id)}
                 className="oa-btn-ghost min-h-[34px] px-2 text-[11px] sm:h-7 sm:min-h-0 sm:px-2.5"
+                aria-label="新对话"
                 title="新对话"
               >
                 <RotateCcw className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
@@ -1559,12 +1587,13 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
               type="button"
               onClick={openAgentConfig}
               className="oa-btn-ghost min-h-[34px] px-2 text-[11px] sm:h-7 sm:min-h-0 sm:px-2.5"
+              aria-label="自定义知识"
               title="自定义知识"
             >
               <Settings2 className="h-3.5 w-3.5 text-[#2356D8] sm:h-3 sm:w-3" />
               <span className="hidden sm:inline">自定义知识</span>
               {activeKnowledgeItems.length > 0 && (
-                <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.2 text-[10px] font-semibold tabular-nums text-[#1D46B8]">
+                <span className="hidden sm:inline rounded-full bg-[#EEF3FF] px-1.5 py-0.2 text-[10px] font-semibold tabular-nums text-[#1D46B8]">
                   {activeKnowledgeItems.length}
                 </span>
               )}
@@ -1580,11 +1609,12 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
               title={
                 isXlDesktop
                   ? rightPanelOpen
-                    ? '收起实时参考面板（专注模式）'
+                    ? '收起实时参考面板'
                     : '展开实时参考面板'
                   : '打开业务速览与制度词条'
               }
-              aria-label="打开业务速览与制度词条"
+              aria-expanded={isXlDesktop ? rightPanelOpen : mobileInspectorOpen}
+              aria-label={isXlDesktop && rightPanelOpen ? '收起业务速览与制度词条' : '打开业务速览与制度词条'}
               className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition sm:h-7 sm:w-7 ${
                 (isXlDesktop && rightPanelOpen) || (!isXlDesktop && mobileInspectorOpen)
                   ? 'bg-[#EEF3FF] text-[#2356D8]'
@@ -1613,13 +1643,16 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
       {/* 主对话画布（零态居中欢迎 + 对话态沉浸流式卡片） */}
       <div
         ref={scrollAreaRef}
+        aria-label="对话记录"
+        role="region"
+        tabIndex={0}
         onScroll={handleScroll}
-        className="relative z-10 min-h-0 flex-1 overflow-y-auto px-3 py-3.5 sm:px-5 sm:py-5"
+        className="relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-[#2356D8] px-3 py-3.5 sm:px-5 sm:py-5"
       >
         <AnimatePresence mode="wait">
           <motion.div
             key={`${activeAgent.id}-${hasConversation ? 'chat' : 'welcome'}`}
-            ref={streamContentRef}
+            ref={hasConversation ? attachStreamContent : undefined}
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
@@ -1736,7 +1769,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                         initial={{ opacity: 0, y: 8, scale: 0.96 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         transition={{ duration: 0.18, ease: EASE_OUT }}
-                        className="max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-gradient-to-br from-[#2356D8] to-[#1D46B8] px-3.5 py-2.5 text-[13px] leading-relaxed text-white shadow-[0_4px_14px_rgba(35,86,216,0.22)] sm:max-w-[80%] sm:px-4 sm:text-[12.5px]"
+                        className="max-w-[88%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-tr-sm bg-gradient-to-br from-[#2356D8] to-[#1D46B8] px-3.5 py-2.5 text-[13px] leading-relaxed text-white shadow-[0_4px_14px_rgba(35,86,216,0.22)] sm:max-w-[80%] sm:px-4 sm:text-[12.5px]"
                       >
                         {msg.content}
                       </motion.div>
@@ -1813,8 +1846,8 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                         }}
                         onActionConfirmError={(errMsg) => pushToast(errMsg, 'error')}
                         busyActionType={busyActionType}
-                        onCopied={() => pushToast('已复制回复内容', 'info')}
-                        onRegenerate={() => void regenerateReply(msg.id)}
+                        onCopied={(ok) => pushToast(ok ? '已复制回复内容' : '复制失败，请手动复制', ok ? 'info' : 'error')}
+                        onRegenerate={thinking ? undefined : () => void regenerateReply(msg.id)}
                         onOpenConfig={user?.isAdmin ? openAgentConfig : undefined}
                         probationChecked={probationChecked}
                         onToggleProbationCheck={toggleProbationCheck}
@@ -1851,9 +1884,23 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
 
       {/* 底部悬浮感自适应多行输入舱 + 安全区留白 + 弹性追问建议胶囊 */}
       <div className="relative z-10 shrink-0 border-t border-[#E8EDF5] bg-gradient-to-t from-[#F7F9FC] via-[#F7F9FC] to-[#F7F9FC]/85 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 sm:px-5 sm:pb-4 sm:pt-2.5">
+        {showLatest && hasConversation && (
+          <button
+            type="button"
+            onClick={() => {
+              pinnedBottomRef.current = true;
+              setShowLatest(false);
+              scrollToBottom(false);
+              textareaRef.current?.focus({ preventScroll: true });
+            }}
+            className="absolute bottom-full left-1/2 mb-2 inline-flex min-h-9 -translate-x-1/2 items-center gap-1 rounded-full border border-[#C7D8FE] bg-white px-3 text-xs font-medium text-[#2356D8] shadow-sm hover:bg-[#EEF3FF] focus-visible:outline-[#2356D8]"
+          >
+            <ChevronDown className="h-4 w-4" />回到最新
+          </button>
+        )}
         <div className="mx-auto max-w-3xl space-y-2">
           <AnimatePresence initial={false}>
-            {hasConversation && unaskedFollowUps.length > 0 && (
+            {hasConversation && !thinking && unaskedFollowUps.length > 0 && (
               <motion.div
                 layout
                 initial={{ opacity: 0, y: 4 }}
@@ -1899,18 +1946,19 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
           >
             <textarea
               ref={textareaRef}
+              aria-label="向数字助理提问"
               rows={1}
               value={inputText}
               readOnly={thinking}
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (e.key === 'Enter' && !e.shiftKey && !e.repeat && !e.nativeEvent.isComposing && !thinking) {
                   e.preventDefault();
                   void sendQuestion(inputText);
                 }
               }}
               placeholder={composerPlaceholder}
-              className="max-h-[112px] min-h-[38px] flex-1 resize-none bg-transparent py-2 text-[13.5px] leading-5 text-slate-900 placeholder:text-slate-400 focus:outline-none sm:min-h-[36px] sm:text-xs"
+              className="max-h-[112px] min-h-[38px] min-w-0 flex-1 resize-none bg-transparent py-2 text-[13.5px] leading-5 text-slate-900 placeholder:text-slate-400 focus:outline-none sm:min-h-[36px] sm:text-xs"
             />
             {!inputText.trim() && !thinking && (
               <span className="mb-2.5 hidden shrink-0 select-none text-[10.5px] leading-none text-slate-300 xl:inline">
@@ -1970,7 +2018,11 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                   key={ag.id}
                   type="button"
                   disabled={thinking}
-                  onClick={() => chooseAgent(ag.id)}
+                  aria-pressed={active}
+                  onClick={(event) => {
+                    chooseAgent(ag.id);
+                    event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                  }}
                   title={ag.name}
                   className={`relative inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors sm:min-h-0 ${
                     active
@@ -2018,6 +2070,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
       <button
         key={ag.id}
         type="button"
+        aria-pressed={active}
         disabled={thinking}
         onClick={() => {
           chooseAgent(ag.id);
@@ -2140,6 +2193,8 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
           <input
+            type="search"
+            aria-label="搜索助理或制度"
             value={railSearch}
             onChange={(e) => setRailSearch(e.target.value)}
             placeholder="搜索助理或制度..."
@@ -2158,7 +2213,13 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-2.5">
+      <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto overscroll-contain p-2.5">
+        {railQ && !filteredPersonalAgents.length && !filteredDeptAgents.length && !matchedGlobalKnowledge.length && (
+          <div role="status" className="space-y-3 px-2 py-8 text-center text-xs text-slate-600">
+            <p>未找到匹配的助理或制度</p>
+            <button type="button" className="oa-btn-ghost h-9" onClick={() => setRailSearch('')}>清除搜索</button>
+          </div>
+        )}
         {filteredPersonalAgents.length > 0 && (
           <div>
             <div className="mb-1 px-2 text-[10.5px] font-semibold tracking-wide text-slate-400">
@@ -2191,7 +2252,8 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
             <div className="space-y-1">
               {matchedGlobalKnowledge.map(({ agent, entry }) => (
                 <button
-                  key={entry.id}
+                  key={`${agent.id}-${entry.id}`}
+                  disabled={thinking}
                   type="button"
                   onClick={() => {
                     setRailSearch('');
@@ -2224,6 +2286,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                 <button
                   key={sc.label}
                   type="button"
+                  disabled={thinking}
                   onClick={() => {
                     const target = enabledAgents.find((a) => a.id === sc.agentId);
                     if (inOverlay) setMobileRailOpen(false);
@@ -2311,9 +2374,9 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
       </AnimatePresence>
 
       {/* 手机 / 平板（<1280px）滑出式智能体与历史会话抽屉 */}
-      <AnimatePresence>
+      {createPortal(<AnimatePresence>
         {!isXlDesktop && mobileRailOpen && (
-          <div className="fixed inset-0 z-[75] flex justify-start">
+          <div ref={railHost} className="fixed inset-0 z-[75] flex justify-start">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -2324,6 +2387,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
             />
             <motion.aside
               role="dialog"
+              tabIndex={-1}
               aria-modal="true"
               aria-label="选择数字助理"
               initial={{ x: '-100%' }}
@@ -2336,12 +2400,12 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
             </motion.aside>
           </div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>, document.body)}
 
       {/* 手机 / 平板（<1280px）滑出式业务速览与制度词条参考抽屉 */}
-      <AnimatePresence>
+      {createPortal(<AnimatePresence>
         {!isXlDesktop && mobileInspectorOpen && (
-          <div className="fixed inset-0 z-[75] flex justify-end">
+          <div ref={inspectorHost} className="fixed inset-0 z-[75] flex justify-end">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -2350,7 +2414,8 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
               onClick={() => setMobileInspectorOpen(false)}
               className="fixed inset-0 bg-slate-900/30 backdrop-blur-[1.5px]"
             />
-            <AiContextInspector
+            <div role="dialog" aria-modal="true" aria-label="业务速览与制度词条" tabIndex={-1} className="relative z-10 flex h-full w-full max-w-[340px]">
+              <AiContextInspector
               mode="drawer"
               onClose={() => setMobileInspectorOpen(false)}
               activeAgent={activeAgent}
@@ -2369,8 +2434,9 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
               }}
             />
           </div>
+          </div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>, document.body)}
     </div>
   );
 };

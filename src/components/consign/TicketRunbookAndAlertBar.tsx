@@ -73,7 +73,7 @@ export const TicketRunbookCard: React.FC<TicketRunbookCardProps> = ({
               type="button"
               disabled={closing}
               onClick={onQuickClose}
-              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#0F8A5F] px-3 text-[11px] font-semibold text-white transition hover:bg-[#0B6E4B] disabled:opacity-50"
+              className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-[#0F8A5F] px-3 text-[11px] font-semibold text-white transition hover:bg-[#0B6E4B] disabled:opacity-50"
             >
               {closing ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />}
               确认已恢复并结单
@@ -86,6 +86,7 @@ export const TicketRunbookCard: React.FC<TicketRunbookCardProps> = ({
         <div className="overflow-hidden rounded-xl border border-[#DCE4F0] bg-white">
           <button
             type="button"
+            aria-expanded={open}
             onClick={() => setOpen((v) => !v)}
             className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition hover:bg-[#F8FAFC]"
           >
@@ -93,7 +94,7 @@ export const TicketRunbookCard: React.FC<TicketRunbookCardProps> = ({
               <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8]">
                 <BookOpen className="h-3.5 w-3.5" />
               </span>
-              <span className="font-semibold text-slate-900">历史同类排障步骤参考</span>
+              <span className="font-semibold text-slate-900">同类故障排查步骤</span>
               <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#2356D8]">
                 {runbooks.length} 份
               </span>
@@ -161,10 +162,12 @@ export const AlertStormSimulateModal: React.FC<{
     severity: 'P1' as 'P1' | 'P2' | 'P3' | 'P4',
     title: SIM_PRESETS[0].title,
   });
+  const [pendingAction, setPendingAction] = useState<'resolve' | 'single' | 'burst' | null>(null);
   const [running, setRunning] = useState(false);
   const [lastResult, setLastResult] = useState<SimulateMonitorAlertResult | null>(null);
 
   const runAlert = async (status: 'firing' | 'resolved', burstCount = 1) => {
+    setPendingAction(status === 'resolved' ? 'resolve' : burstCount === 1 ? 'single' : 'burst');
     setRunning(true);
     try {
       let res: SimulateMonitorAlertResult | null = null;
@@ -186,6 +189,7 @@ export const AlertStormSimulateModal: React.FC<{
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '告警演练失败', 'warning');
     } finally {
+      setPendingAction(null);
       setRunning(false);
     }
   };
@@ -193,30 +197,31 @@ export const AlertStormSimulateModal: React.FC<{
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!running) onClose(); }}
       title="告警收敛演练"
       icon={<BellRing className="h-4 w-4" />}
       tone="amber"
       maxWidthClass="max-w-xl"
       footer={
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <button type="button" disabled={running} onClick={() => void runAlert('resolved', 1)} className="oa-btn-ghost h-8 px-3 text-xs text-[#0F8A5F]">发送恢复报文</button>
-          <button type="button" disabled={running} onClick={() => void runAlert('firing', 1)} className="oa-btn-ghost h-8 px-3 text-xs">单次告警</button>
+          <button type="button" disabled={running} onClick={() => void runAlert('resolved', 1)} className="oa-btn-ghost h-8 px-3 text-xs text-[#0F8A5F]">{pendingAction === 'resolve' ? '发送中' : '发送恢复报文'}</button>
+          <button type="button" disabled={running} onClick={() => void runAlert('firing', 1)} className="oa-btn-ghost h-8 px-3 text-xs">{pendingAction === 'single' ? '发送中' : '单次告警'}</button>
           <button type="button" disabled={running} onClick={() => void runAlert('firing', 5)} className="oa-btn-brand h-8 px-3.5 text-xs">
-            {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+            {pendingAction === 'burst' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
             连发 5 次测试合并
           </button>
         </div>
       }
     >
-      <div className="space-y-3.5 text-xs">
+      <fieldset disabled={running} className="space-y-3.5 text-xs">
         <div className="flex flex-wrap gap-1.5">
           {SIM_PRESETS.map((p) => (
             <button
               key={p.alertCode}
               type="button"
+              aria-pressed={form.alertCode === p.alertCode}
               onClick={() => setForm({ snCode: p.snCode, customerName: p.customerName, vendorBrand: p.vendorBrand, alertCode: p.alertCode, severity: p.severity, title: p.title })}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+              className={`inline-flex min-h-8 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                 form.alertCode === p.alertCode ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]' : 'bg-[#F1F5F9] text-slate-600 hover:bg-slate-200/70'
               }`}
             >
@@ -228,34 +233,34 @@ export const AlertStormSimulateModal: React.FC<{
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-500">设备 SN 码</label>
-            <input value={form.snCode} onChange={(e) => setForm({ ...form, snCode: e.target.value })} placeholder="设备 SN 码" className="oa-input h-8 font-mono text-xs" />
+            <input aria-label="设备 SN 码" value={form.snCode} onChange={(e) => setForm({ ...form, snCode: e.target.value })} placeholder="设备 SN 码" className="oa-input h-8 font-mono text-xs" />
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-500">告警编码</label>
-            <input value={form.alertCode} onChange={(e) => setForm({ ...form, alertCode: e.target.value })} placeholder="告警编码" className="oa-input h-8 font-mono text-xs" />
+            <input aria-label="告警编码" value={form.alertCode} onChange={(e) => setForm({ ...form, alertCode: e.target.value })} placeholder="告警编码" className="oa-input h-8 font-mono text-xs" />
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-500">关联客户</label>
-            <input value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} placeholder="客户名称" className="oa-input h-8 text-xs" />
+            <input aria-label="关联客户" value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} placeholder="客户名称" className="oa-input h-8 text-xs" />
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-500">告警级别</label>
-            <select value={form.severity} onChange={(e) => setForm({ ...form, severity: e.target.value as 'P1' | 'P2' | 'P3' | 'P4' })} className="oa-input h-8 text-xs">
+            <select aria-label="告警级别" value={form.severity} onChange={(e) => setForm({ ...form, severity: e.target.value as 'P1' | 'P2' | 'P3' | 'P4' })} className="oa-input h-8 text-xs">
               <option value="P1">P1 紧急</option><option value="P2">P2 高优</option><option value="P3">P3 常规</option><option value="P4">P4 提示</option>
             </select>
           </div>
           <div className="sm:col-span-2">
             <label className="mb-1 block text-[11px] font-medium text-slate-500">告警标题</label>
-            <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="告警标题" className="oa-input h-8 text-xs" />
+            <input aria-label="告警标题" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="告警标题" className="oa-input h-8 text-xs" />
           </div>
         </div>
         {lastResult && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#F8FAFC] px-3 py-2 text-[11px] ring-1 ring-[#E2E8F0]">
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#F8FAFC] px-3 py-2 text-[11px] ring-1 ring-[#E2E8F0]">
             <span className="font-semibold text-slate-800">最近结果：{lastResult.ticketNo || '无匹配工单'}</span>
             <TicketAlertBadges mergedAlertCount={lastResult.mergedAlertCount} autoRecovered={lastResult.action === 'auto_recovered'} />
           </div>
         )}
-      </div>
+      </fieldset>
     </Modal>
   );
 };

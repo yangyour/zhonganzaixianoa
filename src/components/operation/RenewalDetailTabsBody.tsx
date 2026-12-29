@@ -44,7 +44,7 @@ export const RenewalDetailTabsBody: React.FC<RenewalDetailTabsBodyProps> = ({
 
   if (activeTab !== 'info' && !tabsData) {
     return (
-      <div className="space-y-2 py-2">
+      <div aria-busy="true" aria-label="加载续费明细" className="space-y-2 py-2">
         <div className="h-8 animate-pulse rounded-lg bg-slate-100" />
         <div className="h-8 animate-pulse rounded-lg bg-slate-100" />
         <div className="h-8 animate-pulse rounded-lg bg-slate-100" />
@@ -86,7 +86,7 @@ export const RenewalDetailTabsBody: React.FC<RenewalDetailTabsBodyProps> = ({
       return <EmptyState title="暂无关联原销售合同记录" />;
     }
     return (
-      <div className="overflow-x-auto">
+      <div role="region" tabIndex={0} aria-label="原销售合同" className="overflow-x-auto">
         <table className="w-full min-w-[600px] border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-[#EDF2F7] text-[11px] text-slate-500">
@@ -129,10 +129,10 @@ export const RenewalDetailTabsBody: React.FC<RenewalDetailTabsBodyProps> = ({
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-slate-600 tabular-nums">
-            维保期内累计完成 <strong className="text-[#0F8A5F]">{records.length}</strong> 次技术服务支撑 · 累计 <strong className="text-[#2356D8]">{totalHours}</strong> 工时
+            维保期内 <strong className="text-[#0F8A5F]">{records.length}</strong> 次技术服务支撑 · 累计 <strong className="text-[#2356D8]">{totalHours}</strong> 工时
           </span>
           {records.length > 0 && (
-            <button type="button" onClick={onCopyServiceSummary} className="oa-btn-brand h-7 whitespace-nowrap px-2.5 text-[11px]">
+            <button type="button" onClick={onCopyServiceSummary} className="oa-btn-brand min-h-8 whitespace-nowrap px-2.5 text-[11px]">
               <Copy className="h-3 w-3" />复制服务摘要
             </button>
           )}
@@ -140,7 +140,7 @@ export const RenewalDetailTabsBody: React.FC<RenewalDetailTabsBodyProps> = ({
         {records.length === 0 ? (
           <EmptyState title="维保期内暂无关联服务支撑工单" />
         ) : (
-          <div className="overflow-x-auto">
+          <div role="region" tabIndex={0} aria-label="技术服务明细" className="overflow-x-auto">
             <table className="w-full min-w-[660px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-[#EDF2F7] text-[11px] text-slate-500">
@@ -183,13 +183,14 @@ export const RenewalDetailTabsBody: React.FC<RenewalDetailTabsBodyProps> = ({
       <div className="space-y-3">
         <div className="flex gap-2">
           <input
+            aria-label="新增跟进内容"
             value={followInput}
             onChange={(e) => setFollowInput(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && submitFollow()}
+            onKeyDown={(e) => !e.nativeEvent.isComposing && e.key === 'Enter' && submitFollow()}
             placeholder={channelEnabled ? '录入最新渠道沟通或客户预算进展...' : '录入最新客户沟通或预算进展...'}
-            className="oa-input h-8 flex-1 text-xs"
+            className="oa-input min-w-0 flex-1 h-9 text-xs"
           />
-          <button type="button" disabled={!followInput.trim()} onClick={submitFollow} className="oa-btn-brand h-8 whitespace-nowrap px-3 text-xs disabled:opacity-45">
+          <button type="button" disabled={!followInput.trim()} onClick={submitFollow} className="oa-btn-brand min-h-9 whitespace-nowrap px-3 text-xs disabled:opacity-45">
             <Send className="h-3 w-3" />记录跟进
           </button>
         </div>

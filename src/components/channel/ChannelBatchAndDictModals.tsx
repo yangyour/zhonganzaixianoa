@@ -181,9 +181,10 @@ export const ChannelDictConfigModal: React.FC<ChannelDictConfigModalProps> = ({
 
         <div className="flex items-center gap-2">
           <input
+            aria-label="新分类名称" disabled={busy}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && void handleAdd()}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleAdd(); }}
             placeholder="输入新分类名称后回车添加"
             className="oa-input flex-1"
           />
@@ -205,9 +206,11 @@ export const ChannelDictConfigModal: React.FC<ChannelDictConfigModalProps> = ({
                 <span className="w-5 text-center font-mono text-[11px] text-slate-400 tabular-nums">{idx + 1}</span>
                 {editingId === item.id ? (
                   <input
+                    aria-label="编辑分类名称" disabled={busy}
                     value={editingName}
                     onChange={(e) => setEditingName(e.target.value)}
                     onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return;
                       if (e.key === 'Enter') void handleSaveEdit(item);
                       if (e.key === 'Escape') {
                         e.stopPropagation();
@@ -248,6 +251,7 @@ export const ChannelDictConfigModal: React.FC<ChannelDictConfigModalProps> = ({
                 ) : (
                   <button
                     type="button"
+                    aria-label={`重命名${item.name}`} disabled={busy}
                     onClick={() => {
                       setEditingId(item.id);
                       setEditingName(item.name);
@@ -261,6 +265,7 @@ export const ChannelDictConfigModal: React.FC<ChannelDictConfigModalProps> = ({
                 <button
                   type="button"
                   disabled={idx === 0 || busy}
+                  aria-label={`上移${item.name}`}
                   onClick={() => void handleMove(idx, -1)}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-[#F3F6FA] hover:text-slate-700 disabled:opacity-30"
                   title="上移"
@@ -270,6 +275,7 @@ export const ChannelDictConfigModal: React.FC<ChannelDictConfigModalProps> = ({
                 <button
                   type="button"
                   disabled={idx === items.length - 1 || busy}
+                  aria-label={`下移${item.name}`}
                   onClick={() => void handleMove(idx, 1)}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-[#F3F6FA] hover:text-slate-700 disabled:opacity-30"
                   title="下移"
@@ -425,19 +431,18 @@ export const ChannelBatchActionModal: React.FC<ChannelBatchActionModalProps> = (
       }
     >
       <div className="space-y-3.5 text-xs">
-        <div className="flex flex-wrap gap-1.5">
-          {selectedChannels.slice(0, 6).map((c) => (
-            <span
-              key={c.id}
-              className="rounded-full bg-[#F3F6FA] px-2.5 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-inset ring-[#DCE3EE]"
-            >
-              {c.name}
-            </span>
+        <ul
+          aria-label="本次操作的渠道"
+          tabIndex={selectedChannels.length > 4 ? 0 : undefined}
+          className="max-h-36 divide-y divide-[#EDF2F7] overflow-y-auto border-b border-[#E2E8F0] pb-1"
+        >
+          {selectedChannels.map((c) => (
+            <li key={c.id} className="flex items-baseline justify-between gap-3 py-2">
+              <span className="min-w-0 break-words font-medium text-slate-800">{c.name}</span>
+              <span className="shrink-0 text-slate-500">{c.owner}</span>
+            </li>
           ))}
-          {selectedChannels.length > 6 && (
-            <span className="text-[11px] text-slate-400">等共 {selectedChannels.length} 家</span>
-          )}
-        </div>
+        </ul>
 
         {(kind === 'assign' || kind === 'handover' || kind === 'claim_sea') && (
           <div>
@@ -446,6 +451,7 @@ export const ChannelBatchActionModal: React.FC<ChannelBatchActionModalProps> = (
             </label>
             <Select
               showSearch
+              aria-label="业务接口人"
               value={targetOwner}
               onChange={setTargetOwner}
               className="w-full"
@@ -459,6 +465,7 @@ export const ChannelBatchActionModal: React.FC<ChannelBatchActionModalProps> = (
             <label className="mb-1 block font-medium text-slate-600">协同服务专员</label>
             <Select
               showSearch
+              aria-label="协同服务专员"
               value={specialist}
               onChange={setSpecialist}
               className="w-full"
@@ -474,6 +481,7 @@ export const ChannelBatchActionModal: React.FC<ChannelBatchActionModalProps> = (
               <Select
                 allowClear={kind === 'batch_update'}
                 placeholder="保持不变"
+                aria-label="合作阶段"
                 value={coopStage || undefined}
                 onChange={(v) => setCoopStage(v || '')}
                 className="w-full"
@@ -486,6 +494,7 @@ export const ChannelBatchActionModal: React.FC<ChannelBatchActionModalProps> = (
                 <Select
                   allowClear
                   placeholder="保持不变"
+                  aria-label="合作等级"
                   value={level || undefined}
                   onChange={(v) => setLevel(v || '')}
                   className="w-full"
@@ -498,6 +507,7 @@ export const ChannelBatchActionModal: React.FC<ChannelBatchActionModalProps> = (
               <Select
                 allowClear={kind === 'batch_update'}
                 placeholder="保持不变"
+                aria-label="运营分层"
                 value={tierGroup || undefined}
                 onChange={(v) => setTierGroup(v || '')}
                 className="w-full"
@@ -513,6 +523,7 @@ export const ChannelBatchActionModal: React.FC<ChannelBatchActionModalProps> = (
               {kind === 'to_sea' ? '转入公海原因' : '交接说明'}
             </label>
             <input
+              aria-label="流转原因"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder="填写流转原因"
@@ -563,12 +574,18 @@ export const ChannelCsvImportModal: React.FC<ChannelCsvImportModalProps> = ({
   const [rawText, setRawText] = useState('');
   const [rows, setRows] = useState<ParsedChannelImportRow[]>([]);
   const [importing, setImporting] = useState(false);
+  const csvInput = React.useRef<HTMLInputElement>(null);
+  const csvReader = React.useRef<FileReader | null>(null);
+  const [reading, setReading] = useState(false);
 
   useEffect(() => {
     if (!open) {
+      csvReader.current?.abort();
+      setReading(false);
       setRawText('');
       setRows([]);
     }
+  return () => csvReader.current?.abort();
   }, [open]);
 
   const defaultStage = dicts.coopStages.find((d) => d.name !== '公海渠道')?.name || '合作孵化';
@@ -648,8 +665,15 @@ export const ChannelCsvImportModal: React.FC<ChannelCsvImportModalProps> = ({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    csvReader.current?.abort();
     const reader = new FileReader();
+    csvReader.current = reader;
+    setReading(true);
     reader.onload = () => parseCsvText(String(reader.result || ''));
+    reader.onerror = () => onToast('文件读取失败，请重新选择', 'warning');
+    reader.onloadend = () => {
+      if (csvReader.current === reader) setReading(false);
+    };
     reader.readAsText(file, 'utf-8');
     e.target.value = '';
   };
@@ -687,6 +711,11 @@ export const ChannelCsvImportModal: React.FC<ChannelCsvImportModalProps> = ({
         onClose();
       } else {
         setRows(failed);
+        // 编辑后再次解析时也只保留失败的记录，避免重提已经成功的渠道。
+        setRawText(failed.map((r) => [
+          r.name, r.coopStage, r.level, r.tierGroup, r.region, r.owner,
+          r.annualTarget, r.contactName, r.contactPhone,
+        ].join('\t')).join('\n'));
         onToast(`成功导入 ${succeeded} 家，${failed.length} 家失败已保留待重试`, 'warning');
       }
     } finally {
@@ -708,7 +737,7 @@ export const ChannelCsvImportModal: React.FC<ChannelCsvImportModalProps> = ({
           </button>
           <button
             type="button"
-            disabled={importing || rows.length === 0}
+            disabled={reading || importing || rows.length === 0}
             onClick={() => void handleImport()}
             className="oa-btn-brand text-xs disabled:opacity-45"
           >
@@ -719,11 +748,11 @@ export const ChannelCsvImportModal: React.FC<ChannelCsvImportModalProps> = ({
     >
       <div className="space-y-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="oa-btn-ghost h-8 cursor-pointer px-3 text-xs">
+          <button type="button" disabled={importing || reading} className="oa-btn-ghost h-8 px-3 text-xs" onClick={() => csvInput.current?.click()}>
             <Upload className="h-3.5 w-3.5 text-[#2356D8]" />
-            <span>选择 CSV 文件</span>
-            <input type="file" accept=".csv,.txt" onChange={handleFileChange} className="hidden" />
-          </label>
+              <span>{reading ? '读取中…' : '选择 CSV 文件'}</span>
+            </button>
+            <input ref={csvInput} type="file" disabled={importing || reading} accept=".csv,.txt" onChange={handleFileChange} className="hidden" />
           <button type="button" onClick={handleDownloadTemplate} className="oa-btn-ghost h-8 px-3 text-xs">
             <Download className="h-3.5 w-3.5" />
             <span>下载标准模板</span>
@@ -731,6 +760,7 @@ export const ChannelCsvImportModal: React.FC<ChannelCsvImportModalProps> = ({
         </div>
 
         <textarea
+          aria-label="渠道导入内容" disabled={reading || importing}
           rows={5}
           value={rawText}
           onChange={(e) => parseCsvText(e.target.value)}
@@ -738,10 +768,13 @@ export const ChannelCsvImportModal: React.FC<ChannelCsvImportModalProps> = ({
           className="oa-input min-h-[112px] w-full font-mono text-[11.5px]"
         />
 
+        {rawText.trim() && !reading && rows.length === 0 && (
+          <div role="status" className="text-[#B45309]">未识别到渠道，请检查首列名称和分隔符</div>
+        )}
         {rows.length > 0 && (
           <div className="max-h-[200px] overflow-auto rounded-lg border border-[#E2E8F0]">
-            <table className="w-full border-collapse text-left text-[11.5px]">
-              <thead>
+            <table className="w-full min-w-[500px] border-collapse text-left text-[11.5px]">
+              <thead className="sticky top-0 bg-white">
                 <tr className="border-b border-[#EDF2F7] bg-[#FAFBFD] text-[10.5px] text-slate-500">
                   <th className="px-2.5 py-1.5">渠道名称</th>
                   <th className="px-2 py-1.5">阶段 / 等级</th>

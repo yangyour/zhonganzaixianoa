@@ -69,19 +69,24 @@ export const TenantQuotaPanel: React.FC = () => {
   const [editing, setEditing] = useState<TenantSummary | null>(null);
   const [form, setForm] = useState<TenantFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [listFailed, setListFailed] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | TenantStatus>('all');
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setListFailed(false);
     try {
       const [u, list] = await Promise.all([
         tenantApi.getTenantUsage(),
-        isPlatformAdmin ? tenantApi.listTenants().catch(() => []) : Promise.resolve([]),
+        isPlatformAdmin ? tenantApi.listTenants().catch(() => { setListFailed(true); return []; }) : Promise.resolve([]),
       ]);
       setUsage(u);
+      setLoadFailed(false);
       setTenants(list);
     } catch (e) {
+      setLoadFailed(true);
       pushToast(e instanceof Error ? e.message : '加载企业配额失败', 'error');
     } finally {
       setLoading(false);
@@ -179,7 +184,7 @@ export const TenantQuotaPanel: React.FC = () => {
 
   return (
     <div className="min-w-0 pb-6">
-      <FilterToolbar className="flex items-center justify-between gap-2">
+      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           {usage && (
             <>
@@ -205,6 +210,11 @@ export const TenantQuotaPanel: React.FC = () => {
           )}
         </div>
       </FilterToolbar>
+      {(loadFailed || listFailed) && (
+        <div role="alert" className="bg-amber-50 px-4 py-2 text-xs text-amber-900">
+          {loadFailed ? '企业配额加载失败，请刷新' : '企业空间列表加载失败，请刷新'}
+        </div>
+      )}
 
       {usage && (
         <MetricBand cols={4}>
@@ -257,26 +267,37 @@ export const TenantQuotaPanel: React.FC = () => {
                   { value: 'all', label: '全部企业', count: tenantCounts.all },
                   { value: 'active', label: '生效中', count: tenantCounts.active },
                   { value: 'suspended', label: '已停用', count: tenants.filter((t) => t.status === 'suspended').length },
+                  { value: 'expired', label: '已过期', count: tenants.filter((t) => t.status === 'expired').length },
                 ]}
               />
             </div>
             <SearchPillInput
               value={keyword}
               onChange={setKeyword}
-              placeholder="搜企业名称或编码..."
+              className="w-full sm:w-auto"
+              placeholder="搜企业名称或编码"
               widthClass="w-full sm:w-52"
             />
           </div>
 
-          {filteredTenants.length === 0 ? (
+          {listFailed || (loadFailed && !tenants.length) ? (
+            <EmptyState title="暂时无法显示企业列表" action={
+              <button type="button" className="oa-btn-ghost h-8 px-3 text-xs" disabled={loading} onClick={() => void loadData()}>重新加载</button>
+            } />
+          ) : filteredTenants.length === 0 ? (
             <EmptyState
               icon={<Building2 className="h-5 w-5 text-[#2356D8]" />}
+              action={(keyword || statusFilter !== 'all') && (
+                <button type="button" className="oa-btn-ghost h-8 px-3 text-xs" onClick={() => { setKeyword(''); setStatusFilter('all'); }}>
+                  清空筛选
+                </button>
+              )}
               title={keyword || statusFilter !== 'all' ? '未找到匹配的企业空间' : '暂无已开通的企业租户'}
             />
           ) : (
             <>
               <div className="hidden overflow-x-auto md:block">
-                <table className="oa-table w-full text-xs">
+                <table aria-label="企业空间及配额" className="oa-table w-full min-w-[880px] text-xs">
                   <thead>
                     <tr>
                       <th className="py-2.5 pl-5 pr-3">企业名称与空间编码</th>
@@ -371,33 +392,33 @@ export const TenantQuotaPanel: React.FC = () => {
 
       <Drawer
         open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
+        onClose={() => !saving && setDrawerOpen(false)}
         title={editing ? `调整配额 · ${editing.name}` : '新增企业租户'}
         subtitle={editing ? `空间编码 ${editing.code}` : undefined}
         widthClass="max-w-lg"
         footer={
           <div className="flex w-full items-center justify-end gap-2">
-            <button type="button" onClick={() => setDrawerOpen(false)} className="oa-btn-ghost h-8 px-3 text-xs">取消</button>
+            <button type="button" disabled={saving} onClick={() => setDrawerOpen(false)} className="oa-btn-ghost h-8 px-3 text-xs">取消</button>
             <button type="submit" form="tenant-quota-form" disabled={saving} className="oa-btn-brand h-8 px-4 text-xs">
               {saving ? '提交中...' : editing ? '保存变更' : '立即开通'}
             </button>
           </div>
         }
       >
-        <form id="tenant-quota-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+        <form id="tenant-quota-form" aria-busy={saving} onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <DrawerSection title="企业空间与套餐" icon={<Building2 className="h-3.5 w-3.5" />} tone="brand">
             <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <label className="mb-1 block font-medium text-slate-600">企业名称</label>
-                <input required value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} placeholder="如：华东网安系统集成有限公司" className="oa-input h-9" />
+                <label htmlFor="tenant-name" className="mb-1 block font-medium text-slate-600">企业名称</label>
+                <input required id="tenant-name" autoFocus value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} placeholder="如：华东网安系统集成有限公司" className="oa-input h-9" />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-600">租户编码</label>
-                <input required disabled={Boolean(editing)} value={form.code} onChange={(e) => setForm((p) => ({ ...p, code: e.target.value.toLowerCase().trim() }))} placeholder="如 huadong-sec" className="oa-input h-9 font-mono disabled:bg-slate-50 disabled:text-slate-400" />
+                <label htmlFor="tenant-code" className="mb-1 block font-medium text-slate-600">租户编码</label>
+                <input required disabled={Boolean(editing)} id="tenant-code" value={form.code} onChange={(e) => setForm((p) => ({ ...p, code: e.target.value.toLowerCase().trim() }))} placeholder="如 huadong-sec" className="oa-input h-9 font-mono disabled:bg-slate-50 disabled:text-slate-400" />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-600">套餐版本</label>
-                <select value={form.editionId} onChange={(e) => setForm((p) => ({ ...p, editionId: e.target.value as EditionId }))} className="oa-input h-9">
+                <label htmlFor="tenant-editionId" className="mb-1 block font-medium text-slate-600">套餐版本</label>
+                <select id="tenant-editionId" value={form.editionId} onChange={(e) => setForm((p) => ({ ...p, editionId: e.target.value as EditionId }))} className="oa-input h-9">
                   <option value="basic">基础版</option>
                   <option value="elite">精锐版</option>
                   <option value="pro">专业版</option>
@@ -405,28 +426,28 @@ export const TenantQuotaPanel: React.FC = () => {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-600">在职席位上限</label>
-                <input type="number" min={1} required value={form.maxSeats} onChange={(e) => setForm((p) => ({ ...p, maxSeats: Number(e.target.value) }))} className="oa-input h-9 tabular-nums" />
+                <label htmlFor="tenant-maxSeats" className="mb-1 block font-medium text-slate-600">在职席位上限</label>
+                <input type="number" min={1} required id="tenant-maxSeats" value={form.maxSeats} onChange={(e) => setForm((p) => ({ ...p, maxSeats: Number(e.target.value) }))} className="oa-input h-9 tabular-nums" />
               </div>
               <div>
                 <div className="mb-1 flex items-center justify-between gap-1">
-                  <label className="font-medium text-slate-600">智能体每日上限</label>
+                  <label htmlFor="tenant-dailyAiTokenLimit" className="font-medium text-slate-600">智能体每日上限</label>
                   <span className="text-[11px] font-medium tabular-nums text-[#2356D8]">{fmtQuota(Number(form.dailyAiTokenLimit) || 0)}</span>
                 </div>
-                <input type="number" min={0} step={1} required value={form.dailyAiTokenLimit} onChange={(e) => setForm((p) => ({ ...p, dailyAiTokenLimit: Number(e.target.value) }))} className="oa-input h-9 tabular-nums" />
+                <input type="number" min={0} step={1} required id="tenant-dailyAiTokenLimit" value={form.dailyAiTokenLimit} onChange={(e) => setForm((p) => ({ ...p, dailyAiTokenLimit: Number(e.target.value) }))} className="oa-input h-9 tabular-nums" />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-600">存储配额（GB）</label>
-                <input type="number" min={1} required value={form.storageQuotaGb} onChange={(e) => setForm((p) => ({ ...p, storageQuotaGb: Number(e.target.value) }))} className="oa-input h-9 tabular-nums" />
+                <label htmlFor="tenant-storageQuotaGb" className="mb-1 block font-medium text-slate-600">存储配额（GB）</label>
+                <input type="number" min={1} required id="tenant-storageQuotaGb" value={form.storageQuotaGb} onChange={(e) => setForm((p) => ({ ...p, storageQuotaGb: Number(e.target.value) }))} className="oa-input h-9 tabular-nums" />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-slate-600">套餐有效期</label>
-                <input type="date" disabled={editing?.id === 'default'} value={form.expireDate} onChange={(e) => setForm((p) => ({ ...p, expireDate: e.target.value }))} className="oa-input h-9 tabular-nums" />
+                <label htmlFor="tenant-expireDate" className="mb-1 block font-medium text-slate-600">套餐有效期</label>
+                <input type="date" disabled={editing?.id === 'default'} id="tenant-expireDate" value={form.expireDate} onChange={(e) => setForm((p) => ({ ...p, expireDate: e.target.value }))} className="oa-input h-9 tabular-nums" />
               </div>
               {editing && editing.id !== 'default' && (
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block font-medium text-slate-600">空间状态</label>
-                  <select value={form.status} onChange={(e) => setForm((p) => ({ ...p, status: e.target.value as TenantStatus }))} className="oa-input h-9">
+                  <label htmlFor="tenant-status" className="mb-1 block font-medium text-slate-600">空间状态</label>
+                  <select id="tenant-status" value={form.status} onChange={(e) => setForm((p) => ({ ...p, status: e.target.value as TenantStatus }))} className="oa-input h-9">
                     <option value="active">生效中</option>
                     <option value="suspended">已停用</option>
                     <option value="expired">已到期</option>
@@ -439,16 +460,16 @@ export const TenantQuotaPanel: React.FC = () => {
             <DrawerSection title="初始管理员账号" icon={<Users className="h-3.5 w-3.5" />} tone="emerald">
               <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block font-medium text-slate-600">管理员姓名</label>
-                  <input required value={form.adminName} onChange={(e) => setForm((p) => ({ ...p, adminName: e.target.value }))} placeholder="如：周明远" className="oa-input h-9" />
+                  <label htmlFor="tenant-adminName" className="mb-1 block font-medium text-slate-600">管理员姓名</label>
+                  <input required id="tenant-adminName" value={form.adminName} onChange={(e) => setForm((p) => ({ ...p, adminName: e.target.value }))} placeholder="如：周明远" className="oa-input h-9" />
                 </div>
                 <div>
-                  <label className="mb-1 block font-medium text-slate-600">登录账号</label>
-                  <input required value={form.adminUsername} onChange={(e) => setForm((p) => ({ ...p, adminUsername: e.target.value }))} placeholder="如：zhoumy" className="oa-input h-9 font-mono" />
+                  <label htmlFor="tenant-adminUsername" className="mb-1 block font-medium text-slate-600">登录账号</label>
+                  <input required id="tenant-adminUsername" value={form.adminUsername} onChange={(e) => setForm((p) => ({ ...p, adminUsername: e.target.value }))} placeholder="如：zhoumy" className="oa-input h-9 font-mono" />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block font-medium text-slate-600">初始登录密码</label>
-                  <input type="password" required minLength={6} autoComplete="new-password" value={form.adminPassword} onChange={(e) => setForm((p) => ({ ...p, adminPassword: e.target.value }))} placeholder="至少 6 位字符" className="oa-input h-9" />
+                  <label htmlFor="tenant-adminPassword" className="mb-1 block font-medium text-slate-600">初始登录密码</label>
+                  <input type="password" required minLength={6} autoComplete="new-password" id="tenant-adminPassword" value={form.adminPassword} onChange={(e) => setForm((p) => ({ ...p, adminPassword: e.target.value }))} placeholder="至少 6 位字符" className="oa-input h-9" />
                 </div>
               </div>
             </DrawerSection>

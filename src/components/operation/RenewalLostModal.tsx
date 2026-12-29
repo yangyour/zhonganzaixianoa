@@ -75,8 +75,9 @@ export const RenewalLostModal: React.FC<RenewalLostModalProps> = ({
                 key={t}
                 type="button"
                 disabled={submitting}
+                aria-pressed={lostType === t}
                 onClick={() => setLostType(t)}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition disabled:opacity-50 ${
+                className={`min-h-9 rounded-lg px-3 py-1 text-xs font-medium transition disabled:opacity-50 ${
                   lostType === t
                     ? 'bg-rose-50 font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-300'
                     : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#E7ECF4]'
@@ -93,6 +94,8 @@ export const RenewalLostModal: React.FC<RenewalLostModalProps> = ({
             客户联系人 <span className="text-[#DC2626]">*</span>
           </label>
           <input
+            aria-label="客户联系人"
+            required
             disabled={submitting}
             value={lostContactName}
             onChange={(e) => setLostContactName(e.target.value)}
@@ -106,12 +109,14 @@ export const RenewalLostModal: React.FC<RenewalLostModalProps> = ({
             输单说明 <span className="text-[#DC2626]">*</span>
           </label>
           <textarea
+            aria-label="输单说明"
+            required
             disabled={submitting}
             rows={3}
             value={lostRemark}
             onChange={(e) => setLostRemark(e.target.value)}
             placeholder="说明价格差距、竞品替代方案或后续重新激活窗口"
-            className="oa-input w-full resize-none text-xs leading-relaxed"
+            className="oa-input w-full resize-y text-xs leading-relaxed"
           />
         </div>
       </div>

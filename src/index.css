@@ -780,29 +780,19 @@ select:not(.oa-input)[class*='border'] {
     transition: transform 250ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms ease;
   }
 
-  /* 01 · 核心主按钮 & 发起流程（蓝宝石 + 天青折射光） */
   .oa-btn-primary,
   .oa-btn-brand,
   .oa-btn-create {
-    @apply border border-[#1A48C4] px-3.5 py-2 text-white;
-    background:
-      radial-gradient(85% 95% at 10% 0%, rgba(56, 189, 248, 0.44) 0%, transparent 62%),
-      radial-gradient(60% 80% at 95% 100%, rgba(99, 102, 241, 0.28) 0%, transparent 60%),
-      linear-gradient(135deg, #2B6CF6 0%, #2356D8 55%, #1A46BA 100%);
-    box-shadow:
-      0 1px 1px rgba(15, 23, 42, 0.16),
-      0 5px 14px -4px rgba(35, 86, 216, 0.46),
-      inset 0 1px 0 rgba(224, 242, 254, 0.44),
-      inset 0 -2px 0 rgba(14, 36, 102, 0.36);
+    @apply border border-[#2356D8] px-3.5 py-2 text-white;
+    background: #2356D8;
+    box-shadow: 0 1px 3px rgba(35, 86, 216, .18);
   }
   .oa-btn-primary:hover:not(:disabled),
   .oa-btn-brand:hover:not(:disabled),
   .oa-btn-create:hover:not(:disabled) {
-    box-shadow:
-      0 2px 4px rgba(15, 23, 42, 0.18),
-      0 8px 20px -4px rgba(14, 165, 233, 0.42),
-      inset 0 1px 0 rgba(224, 242, 254, 0.54),
-      inset 0 -2px 0 rgba(14, 36, 102, 0.38);
+    border-color: #1B44B0;
+    background: #1B44B0;
+    box-shadow: 0 2px 5px rgba(35, 86, 216, .22);
   }
   .oa-btn-create {
     @apply pl-2 pr-3.5;
@@ -1163,23 +1153,16 @@ select:not(.oa-input)[class*='border'] {
   .oa-btn-filter,
   .oa-btn-refresh,
   .oa-btn-print {
-    @apply border border-[#CBD5E1] px-3 py-1.5 text-slate-800;
-    background: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 56%, #EDF2F7 100%);
-    box-shadow:
-      0 1px 2px rgba(15, 23, 42, 0.055),
-      0 3px 8px -3px rgba(15, 23, 42, 0.08),
-      inset 0 1px 0 #FFFFFF,
-      inset 0 -2px 0 rgba(15, 23, 42, 0.075);
+    @apply border border-[#CBD5E1] px-3 py-1.5 text-slate-700;
+    background: white;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .045);
   }
   .oa-btn-ghost:hover:not(:disabled),
   .oa-btn-filter:hover:not(:disabled),
   .oa-btn-print:hover:not(:disabled) {
-    @apply border-[#94A3B8] text-slate-950;
-    background: linear-gradient(180deg, #FFFFFF 0%, #F1F5F9 56%, #E3EAF2 100%);
-    box-shadow:
-      0 4px 11px -4px rgba(15, 23, 42, 0.13),
-      inset 0 1px 0 #FFFFFF,
-      inset 0 -2px 0 rgba(15, 23, 42, 0.09);
+    border-color: #94A3B8;
+    background: #F7F9FC;
+    color: #0F172A;
   }
 
   .oa-btn-filter .oa-sl-1,
@@ -2301,7 +2284,8 @@ select:not(.oa-input)[class*='border'] {
 .oa-panel-extra:empty { display: none; }
 .oa-panel-footer { max-height: 36dvh; overflow: auto; overscroll-behavior: contain; }
 .oa-panel-footer > *, .oa-panel-content > form { max-width: 100%; }
-.oa-panel-footer > .flex { flex-wrap: wrap; }
+.oa-panel-footer > * { min-width: 0; }
+.oa-panel-footer > .flex:not(.flex-col) { flex-wrap: wrap; }
 .oa-panel-content { scroll-padding-block: 20px; }
 .oa-panel-content :is(input, select, textarea) { scroll-margin-block: 8px; }
 [data-oa-panel] :is(button, a, [tabindex="0"]):focus-visible {

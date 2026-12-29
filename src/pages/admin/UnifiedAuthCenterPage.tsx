@@ -195,6 +195,9 @@ export const UnifiedAuthCenterPage: React.FC = () => {
   const [apps, setApps] = useState<PortalAppItem[]>(INITIAL_PORTAL_APPS);
   const [sessions, setSessions] = useState<OnlineSessionRecord[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionError, setSessionError] = useState(false);
+  const [licenseError, setLicenseError] = useState(false);
+  const [kickingId, setKickingId] = useState<string | null>(null);
   const [batchKicking, setBatchKicking] = useState(false);
   const [sessionKeyword, setSessionKeyword] = useState('');
   const [sessionPage, setSessionPage] = useState(1);
@@ -211,10 +214,11 @@ export const UnifiedAuthCenterPage: React.FC = () => {
         getLicenseStatus(),
         getLocalUpdateStatus().catch(() => null),
       ]);
+      setLicenseError(false);
       setLicenseStatus(lic);
       setLocalUpdate(upd);
     } catch {
-      // 静默忽略
+      setLicenseError(true);
     }
   }, []);
 
@@ -270,8 +274,10 @@ export const UnifiedAuthCenterPage: React.FC = () => {
     setSessionsLoading(true);
     try {
       const res = await authApi.listOnlineSessions();
+      setSessionError(false);
       setSessions(res.data || []);
     } catch (err) {
+      setSessionError(true);
       setSessions([]);
       pushToast(err instanceof Error ? err.message : '会话列表加载失败', 'error');
     } finally {
@@ -409,19 +415,22 @@ export const UnifiedAuthCenterPage: React.FC = () => {
   );
 
   const handleKickSession = async (session: OnlineSessionRecord) => {
-    if (session.isCurrent) return;
+    if (session.isCurrent || batchKicking || kickingId || sessionsLoading) return;
+    setKickingId(session.id);
     try {
       await authApi.kickSession(session.id);
       setSessions((prev) => prev.filter((item) => item.id !== session.id));
       pushToast(`已强制下线 ${session.user}（${session.ip}）`, 'warning');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '强制下线失败', 'error');
+    } finally {
+      setKickingId(null);
     }
   };
 
   const handleKickOtherSessions = async () => {
     const targets = sessions.filter((item) => !item.isCurrent);
-    if (targets.length === 0 || batchKicking) return;
+    if (targets.length === 0 || batchKicking || kickingId || sessionsLoading) return;
     setBatchKicking(true);
     const kickedIds = new Set<string>();
     let failedCount = 0;
@@ -472,6 +481,19 @@ export const UnifiedAuthCenterPage: React.FC = () => {
     const start = (safeSessionPage - 1) * 6;
     return filteredSessions.slice(start, start + 6);
   }, [filteredSessions, safeSessionPage]);
+
+  const emptySession = (
+    <Empty
+      image={Empty.PRESENTED_IMAGE_SIMPLE}
+      description={sessionError ? '会话列表加载失败' : sessionKeyword.trim() ? '没有匹配的会话' : '当前无在线会话记录'}
+    >
+      {sessionError ? (
+        <button type="button" className="oa-btn-ghost h-8 px-3 text-xs" onClick={() => void loadSessions()}>重试</button>
+      ) : sessionKeyword.trim() ? (
+        <button type="button" className="oa-btn-ghost h-8 px-3 text-xs" onClick={() => { setSessionKeyword(''); setSessionPage(1); }}>清空搜索</button>
+      ) : null}
+    </Empty>
+  );
 
   const sessionColumns: TableProps<OnlineSessionRecord>['columns'] = [
     {
@@ -557,14 +579,14 @@ export const UnifiedAuthCenterPage: React.FC = () => {
             okText="确认下线"
             cancelText="取消"
             okButtonProps={{ danger: true }}
-            onConfirm={() => handleKickSession(s)}
+            disabled={Boolean(kickingId || batchKicking || sessionsLoading)} onConfirm={() => handleKickSession(s)}
           >
             <button
-              type="button"
+              type="button" disabled={Boolean(kickingId || batchKicking || sessionsLoading)}
               className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-md border border-[#DCE3EE] bg-white px-2 text-[11.5px] font-medium text-slate-600 transition-colors duration-150 hover:border-rose-300 hover:bg-rose-50 hover:text-[#DC2626]"
             >
               <LogOut className="h-3 w-3" />
-              <span>强制下线</span>
+              <span>{kickingId === s.id ? '下线中…' : '强制下线'}</span>
             </button>
           </Popconfirm>
         ),
@@ -575,15 +597,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
     <PageShell>
       {/* 单行工具条承载 3 个清晰视角，顶部零大标题横幅 */}
       <FilterToolbar className="flex items-center gap-2.5 overflow-hidden">
-        <div
-          style={{
-            maskImage:
-              'linear-gradient(to right, black 0%, black calc(100% - 24px), transparent 100%)',
-            WebkitMaskImage:
-              'linear-gradient(to right, black 0%, black calc(100% - 24px), transparent 100%)',
-          }}
-          className="no-scrollbar -mx-1 flex w-full overflow-x-auto px-1 pr-6 md:mx-0 md:w-auto md:px-0 md:pr-0"
-        >
+        <div className="sidebar-scroll flex min-w-0 max-w-full overflow-x-auto py-0.5">
           <SegmentedTabs
             layoutId="unified-auth-tabs"
             className="!flex-nowrap shrink-0"
@@ -633,6 +647,12 @@ export const UnifiedAuthCenterPage: React.FC = () => {
           transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
           className="space-y-4 p-3 pb-6 sm:px-4 sm:py-4 lg:px-6"
         >
+          {licenseError && (
+            <div role="alert" className="flex items-center justify-between gap-3 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+              授权信息加载失败
+              <button type="button" className="oa-btn-ghost h-8 px-3" onClick={() => void loadLicenseOverview()}>重试</button>
+            </div>
+          )}
           {/* 授权与版本升级概览白卡 */}
           {licenseStatus && (
             <SurfaceCard
@@ -729,10 +749,10 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                   <div className="mt-1.5 flex items-center gap-1.5">
                     <input
                       type="text"
-                      value={quickLicenseInput}
+                      aria-label="授权码" disabled={quickActivating} autoComplete="off" value={quickLicenseInput}
                       onChange={(e) => setQuickLicenseInput(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') void handleQuickActivate();
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleQuickActivate();
                       }}
                       placeholder="粘贴授权码激活"
                       className="oa-input h-7 min-w-0 flex-1 font-mono text-xs"
@@ -763,7 +783,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                   key={ed.id}
                   type="button"
                   disabled={!!syncingKey || (remote && !matrix)}
-                  onClick={() => void handleSwitchEdition(ed.id)}
+                  aria-pressed={active} aria-busy={isLoading} onClick={() => void handleSwitchEdition(ed.id)}
                   className={`group flex flex-col justify-between rounded-xl border p-4 text-left transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-60 ${
                     active
                       ? 'border-[#2356D8] bg-[#EEF3FF]/55 shadow-[0_4px_14px_rgba(35,86,216,0.08)] ring-1 ring-[#2356D8]'
@@ -909,7 +929,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                                     checked={on}
                                     disabled={!!syncingKey || (remote && !matrix)}
                                     loading={loading}
-                                    onChange={() => void handleToggleFeature(item.key)}
+                                    aria-label={item.label} onChange={() => void handleToggleFeature(item.key)}
                                   />
                                 </span>
                               </div>
@@ -939,7 +959,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
           {/* 在线登录会话（当前会话置顶保护） */}
           <SurfaceCard
             title="在线登录会话"
-            badge={`${filteredSessions.length} 在线`}
+            badge={sessionError ? '加载失败' : sessionsLoading ? '加载中…' : `${filteredSessions.length} 在线`}
             icon={<ShieldCheck className="h-3.5 w-3.5" />}
             noPadding
             className="[&_.ant-table-thead_th::before]:!hidden [&_.ant-table-tbody>tr>td]:!py-1.5 [&_.ant-table-pagination]:!my-2 [&_.ant-table-pagination]:!px-4"
@@ -962,14 +982,14 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                   okText="确认下线"
                   cancelText="取消"
                   okButtonProps={{ danger: true }}
-                  disabled={otherSessions.length === 0 || batchKicking || sessionsLoading}
-                  onConfirm={() => void handleKickOtherSessions()}
+                  disabled={!!kickingId || otherSessions.length === 0 || batchKicking || sessionsLoading}
+                  onConfirm={() => handleKickOtherSessions()}
                 >
                   <Button
                     size="small"
                     icon={<LogOut className="h-3 w-3" />}
                     loading={batchKicking}
-                    disabled={otherSessions.length === 0 || sessionsLoading}
+                    disabled={!!kickingId || otherSessions.length === 0 || sessionsLoading}
                     className="inline-flex min-h-[32px] items-center hover:!border-rose-300 hover:!bg-rose-50 hover:!text-[#DC2626] disabled:hover:!border-[#d9d9d9] disabled:hover:!bg-transparent disabled:hover:!text-[rgba(0,0,0,0.25)] sm:min-h-0"
                   >
                     下线其他会话
@@ -979,6 +999,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                   size="small"
                   icon={<ReloadOutlined />}
                   loading={sessionsLoading}
+                  disabled={Boolean(kickingId || batchKicking)}
                   onClick={() => void loadSessions()}
                   className="min-h-[32px] sm:min-h-0"
                 >
@@ -989,9 +1010,11 @@ export const UnifiedAuthCenterPage: React.FC = () => {
           >
             {/* 手机端在线会话操作卡片流 (<768px) */}
             <div className="divide-y divide-[#EDF2F7] md:hidden">
-              {mobilePagedSessions.length === 0 ? (
+              {sessionsLoading && !sessions.length ? (
+                <div aria-busy="true" className="oa-skeleton m-4 h-28 rounded-lg" />
+              ) : mobilePagedSessions.length === 0 ? (
                 <div className="py-10">
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前无在线会话记录" />
+                  {emptySession}
                 </div>
               ) : (
                 <>
@@ -1028,14 +1051,14 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                               okText="确认下线"
                               cancelText="取消"
                               okButtonProps={{ danger: true }}
-                              onConfirm={() => handleKickSession(s)}
+                              disabled={Boolean(kickingId || batchKicking || sessionsLoading)} onConfirm={() => handleKickSession(s)}
                             >
                               <button
-                                type="button"
+                                type="button" disabled={Boolean(kickingId || batchKicking || sessionsLoading)}
                                 className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 text-xs font-medium text-[#DC2626] transition active:scale-[0.98]"
                               >
                                 <LogOut className="h-3.5 w-3.5" />
-                                <span>强制下线</span>
+                                <span>{kickingId === s.id ? '下线中…' : '强制下线'}</span>
                               </button>
                             </Popconfirm>
                           )}
@@ -1108,9 +1131,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                 }
                 scroll={{ x: 960 }}
                 locale={{
-                  emptyText: (
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前无在线会话记录" />
-                  ),
+                  emptyText: emptySession,
                 }}
               />
             </div>
@@ -1162,7 +1183,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="flex min-h-[44px] min-w-[44px] items-center justify-center sm:min-h-0 sm:min-w-0">
-                        <Switch size="small" checked={app.enabled} onChange={() => toggleApp(app.id)} />
+                        <Switch size="small" aria-label={app.name} checked={app.enabled} onChange={() => toggleApp(app.id)} />
                       </span>
                       {app.entryUrl.startsWith('/') && (
                         <button

@@ -201,6 +201,7 @@ export const ChannelOpsDashboardHeader: React.FC<ChannelOpsDashboardHeaderProps>
           <span className="h-4 w-px bg-[#DCE3EE]" aria-hidden="true" />
           <Select
             size="small"
+            aria-label="经营年度"
             value={year}
             onChange={onYearChange}
             className="w-[84px]"
@@ -234,8 +235,9 @@ export const ChannelOpsDashboardHeader: React.FC<ChannelOpsDashboardHeaderProps>
                   <button
                     key={m}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => onMonthChange(active ? null : m)}
-                    className={`rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums transition ${
+                    className={`rounded-full px-2 min-h-8 py-1 text-[11px] font-medium tabular-nums transition ${
                       active
                         ? 'bg-[#2356D8] text-white'
                         : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#E2E8F0]'
@@ -382,9 +384,10 @@ export const ChannelOpsDashboardHeader: React.FC<ChannelOpsDashboardHeaderProps>
       {/* 下半部：6 层自定义运营分层页签 + 单行控制条 */}
       <div className="mx-3 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:mx-4 lg:mx-6">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-2">
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto py-0.5 md:flex-wrap">
             <button
               type="button"
+              aria-pressed={activeTierGroup === '全部'}
               onClick={() => onTierGroupChange('全部')}
               className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-[12px] font-medium transition ${
                 activeTierGroup === '全部'
@@ -400,6 +403,7 @@ export const ChannelOpsDashboardHeader: React.FC<ChannelOpsDashboardHeaderProps>
                 <button
                   key={tg.name}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => onTierGroupChange(tg.name)}
                   className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1 text-[12px] font-medium transition ${
                     active
@@ -432,8 +436,9 @@ export const ChannelOpsDashboardHeader: React.FC<ChannelOpsDashboardHeaderProps>
                   type="button"
                   disabled={isOnlyChecked}
                   title={isOnlyChecked ? '至少保留一组展示列' : undefined}
+                  aria-pressed={checked}
                   onClick={() => onToggleColumnGroup(g.key)}
-                  className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-65 ${
+                  className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 min-h-8 py-1 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-65 ${
                     checked
                       ? 'border-[#C7D8FE] bg-[#EEF3FF] text-[#2356D8]'
                       : 'border-[#DCE3EE] bg-white text-slate-500 hover:border-slate-300'
@@ -452,7 +457,7 @@ export const ChannelOpsDashboardHeader: React.FC<ChannelOpsDashboardHeaderProps>
             value={keyword}
             onChange={onKeywordChange}
             placeholder="搜渠道名称 / 编码 / 接口人 / 工作计划"
-            widthClass="w-56 sm:w-64"
+            widthClass="w-full sm:w-64" className="w-full sm:w-auto"
           />
           <div className="flex flex-wrap items-center gap-1.5">
             {canManage && selectedCount > 0 && (

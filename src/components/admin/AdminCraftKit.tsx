@@ -976,7 +976,8 @@ export const MenuCommandPalette: React.FC<MenuCommandPaletteProps> = ({
               {query && (
                 <button
                   type="button"
-                  onClick={() => setQuery('')}
+                  aria-label="清空菜单搜索"
+                  onClick={() => { setQuery(''); searchField.current?.focus(); }}
                   className="text-slate-400 hover:text-slate-700"
                 >
                   <X className="h-4 w-4" />
@@ -1535,8 +1536,8 @@ export const RoleMultiPicker: React.FC<RoleMultiPickerProps> = ({
                 {query && (
                   <button
                     type="button"
-                    aria-label="清空菜单搜索"
-                    onClick={() => { setQuery(''); searchField.current?.focus(); }}
+                    aria-label="清空角色搜索"
+                    onClick={() => { setQuery(''); panelRef.current?.querySelector('input')?.focus(); }}
                     className="text-slate-400 hover:text-slate-600"
                   >
                     <X className="h-3 w-3" />

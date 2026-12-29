@@ -98,8 +98,10 @@ export const ResumeSmartParseBox: React.FC<{
   const runParse = async (text: string) => {
     if (!text.trim() || parsing) return;
     setParsing(true);
-    const res = await hrApi.parseResumeAi(text, recruitmentMolds || portraitMolds).finally(() => setParsing(false));
-    if (res.source === 'fallback') {
+    const res = await hrApi.parseResumeAi(text, recruitmentMolds || portraitMolds)
+      .catch(() => null)
+      .finally(() => setParsing(false));
+    if (!res || res.source === 'fallback') {
       pushToast('简历提取失败，请稍后重试', 'error');
       return;
     }
@@ -123,6 +125,8 @@ export const ResumeSmartParseBox: React.FC<{
               <button
                 key={s.id}
                 type="button"
+                aria-pressed={active}
+                disabled={parsing}
                 onClick={() => {
                   setActiveSampleId(s.id);
                   setRawText(s.rawText);
@@ -141,6 +145,7 @@ export const ResumeSmartParseBox: React.FC<{
           {rawText && (
             <button
               type="button"
+              disabled={parsing}
               onClick={() => {
                 setRawText('');
                 setActiveSampleId(null);
@@ -158,13 +163,16 @@ export const ResumeSmartParseBox: React.FC<{
       <div className="p-3">
         <div className="flex flex-col gap-2 sm:flex-row">
           <textarea
+            aria-label="简历文本"
+            readOnly={parsing}
             rows={2}
             value={rawText}
             onChange={(e) => {
               setRawText(e.target.value);
+              setLastParsed(null);
               setActiveSampleId(null);
             }}
-            placeholder="粘贴姓名、院校、工作年限、原厂认证与履历段落，一键预填表单..."
+            placeholder="粘贴简历中的个人信息、学历和工作经历"
             className="oa-input flex-1 py-1.5 text-xs"
           />
           <button
@@ -262,13 +270,20 @@ export const OrgCredentialAndRetentionDrawer: React.FC<{
 
   const highRiskCount = retentionPlans.filter((p) => p.retentionLevel === '重点保留').length;
 
-  const handleRenewAll = () => {
-    expiringCerts.forEach((item) => {
-      const nextTwoYears = `${Number(item.cert.expireDate?.slice(0, 4) || 2027) + 2}${
-        item.cert.expireDate?.slice(4) || '-12-31'
-      }`;
-      renewEmployeeCertificate(item.empId, item.cert.id, nextTwoYears);
-    });
+  const [renewing, setRenewing] = useState(false);
+  const handleRenewAll = async () => {
+    if (renewing) return;
+    setRenewing(true);
+    try {
+      await Promise.all(expiringCerts.map((item) => {
+        const nextTwoYears = `${Number(item.cert.expireDate?.slice(0, 4) || 2027) + 2}${
+          item.cert.expireDate?.slice(4) || '-12-31'
+        }`;
+        return renewEmployeeCertificate(item.empId, item.cert.id, nextTwoYears);
+      }));
+    } finally {
+      setRenewing(false);
+    }
   };
 
   return (
@@ -290,11 +305,12 @@ export const OrgCredentialAndRetentionDrawer: React.FC<{
             {tab === 'certs' && expiringCerts.length > 1 && (
               <button
                 type="button"
+                disabled={renewing}
                 onClick={handleRenewAll}
                 className="oa-btn-subtle h-9 px-3 text-xs sm:h-8"
               >
                 <CheckCheck className="h-3.5 w-3.5 shrink-0" />
-                全部续期 ({expiringCerts.length})
+                {renewing ? '续期中…' : `全部续期 (${expiringCerts.length})`}
               </button>
             )}
             <button type="button" onClick={onClose} className="oa-btn-ghost h-9 px-3 text-xs sm:h-8">
@@ -430,13 +446,11 @@ export const OrgCredentialAndRetentionDrawer: React.FC<{
                               </span>
                               <ActionPill
                                 className={`!h-9 !px-3 ${HR_PILL_INLINE_CLS}`}
-                                onClick={() =>
-                                  renewEmployeeCertificate(
-                                    item.empId,
-                                    item.cert.id,
-                                    nextTwoYears
-                                  )
-                                }
+                                disabled={renewing}
+                                onClick={() => {
+                                  setRenewing(true);
+                                  void renewEmployeeCertificate(item.empId, item.cert.id, nextTwoYears).finally(() => setRenewing(false));
+                                }}
                               >
                                 <RefreshCw className="h-3 w-3 shrink-0" />
                                 续期两年
@@ -513,13 +527,11 @@ export const OrgCredentialAndRetentionDrawer: React.FC<{
                                 <td className="whitespace-nowrap px-4 py-3 text-right">
                                   <ActionPill
                                     className={HR_PILL_INLINE_CLS}
-                                    onClick={() =>
-                                      renewEmployeeCertificate(
-                                        item.empId,
-                                        item.cert.id,
-                                        nextTwoYears
-                                      )
-                                    }
+                                    disabled={renewing}
+                                    onClick={() => {
+                                      setRenewing(true);
+                                      void renewEmployeeCertificate(item.empId, item.cert.id, nextTwoYears).finally(() => setRenewing(false));
+                                    }}
                                   >
                                     <RefreshCw className="h-3 w-3 shrink-0" />
                                     续期两年
@@ -733,6 +745,7 @@ export const CandidateInterviewDrawer: React.FC<{
   const [rawMemo, setRawMemo] = useState('');
   const [noteDraft, setNoteDraft] = useState(candidate?.interviewNote || '');
   const [interviewerDraft, setInterviewerDraft] = useState(candidate?.interviewer || '李嘉豪');
+  const [saving, setSaving] = useState(false);
   const [checkedQIds, setCheckedQIds] = useState<string[]>([]);
 
   useEffect(() => {
@@ -796,12 +809,14 @@ export const CandidateInterviewDrawer: React.FC<{
   };
 
   const handleSave = async (advanceStage: boolean) => {
+    if (saving) return false;
+    setSaving(true);
     const saved = await updateCandidateInterview(candidate.id, {
       candScores: scoresDraft,
       interviewNote: noteDraft,
       interviewer: interviewerDraft,
       advanceStage,
-    });
+    }).finally(() => setSaving(false));
     if (saved) onClose();
     return saved;
   };
@@ -815,7 +830,7 @@ export const CandidateInterviewDrawer: React.FC<{
   return (
     <Drawer
       open={Boolean(candidate)}
-      onClose={onClose}
+      onClose={() => !saving && onClose()}
       title={`${candidate.name} · 面试评估与画像诊断`}
       subtitle={`${candidate.code} · ${candidate.applyTitle} · ${candidate.education} / ${candidate.school}（${candidate.workYears}年）`}
       badge={isMobile ? <StatusBadge value={candidate.stage} /> : <RecruitStageTrack stage={candidate.stage} />}
@@ -845,21 +860,22 @@ export const CandidateInterviewDrawer: React.FC<{
             </span>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <button type="button" onClick={onClose} className="oa-btn-ghost h-9 text-xs sm:h-8">
+            <button type="button" disabled={saving} onClick={onClose} className="oa-btn-ghost h-9 text-xs sm:h-8">
               关闭
             </button>
             <button
               type="button"
-              disabled={candidate.stage === '已入职'}
+              disabled={saving || candidate.stage === '已入职'}
               onClick={() => handleSave(false)}
               className="oa-btn-subtle h-9 text-xs sm:h-8"
             >
               <Save className="h-3.5 w-3.5 shrink-0" />
-              保存复评
+              {saving ? '保存中…' : '保存复评'}
             </button>
             {candidate.stage === 'Offer待入职' ? (
               <button
                 type="button"
+                disabled={saving}
                 onClick={async () => {
                   if (await handleSave(false)) onOnboard(candidate.id);
                 }}
@@ -872,6 +888,7 @@ export const CandidateInterviewDrawer: React.FC<{
               candidate.stage !== '已入职' && (
                 <button
                   type="button"
+                  disabled={saving}
                   onClick={() => handleSave(true)}
                   className="oa-btn-brand h-9 text-xs sm:h-8"
                 >
@@ -1047,6 +1064,7 @@ export const CandidateInterviewDrawer: React.FC<{
                 <div key={item.id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
                   <button
                     type="button"
+                    aria-pressed={verified}
                     onClick={() => toggleQuestion(item.id)}
                     title={verified ? '取消已核验标记' : '标记此题已追问核验'}
                     className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono text-[11px] font-bold transition active:scale-95 sm:h-6 sm:w-6 ${
@@ -1135,7 +1153,7 @@ export const CandidateInterviewDrawer: React.FC<{
               })}
               <div className="pt-1">
                 <FormField label="主面试官">
-                  <input
+                  <input aria-label="主面试官"
                     value={interviewerDraft}
                     onChange={(e) => setInterviewerDraft(e.target.value)}
                     className="oa-input w-full"
@@ -1164,6 +1182,7 @@ export const CandidateInterviewDrawer: React.FC<{
                     <button
                       key={tag}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => toggleTag(tag)}
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.97] ${
                         active
@@ -1179,14 +1198,15 @@ export const CandidateInterviewDrawer: React.FC<{
               </div>
 
               <input
+                aria-label="面试速记"
                 value={rawMemo}
                 onChange={(e) => setRawMemo(e.target.value)}
-                placeholder="补充手写速记，再点「整理为规范评语」一键生成结构化面评..."
+                placeholder="补充面试速记"
                 className="oa-input w-full"
               />
 
               <FormField label="正式评估结论">
-                <textarea
+                <textarea aria-label="正式评估结论"
                   rows={3}
                   value={noteDraft}
                   onChange={(e) => setNoteDraft(e.target.value)}
@@ -1348,7 +1368,10 @@ export const TeamMeritMatrixDrawer: React.FC<{
           {/* 手机端扁平细线清单 (<768px，单层白卡零套盒) */}
           <div className="divide-y divide-[#EDF2F7] md:hidden">
             {filteredPlans.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-400">当前筛选条件下暂无员工</div>
+              <div className="py-8 text-center text-xs text-slate-500">
+                当前筛选条件下暂无员工
+                {filterTab !== 'all' && <button type="button" className="oa-btn-ghost ml-2 h-8" onClick={() => setFilterTab('all')}>查看全部</button>}
+              </div>
             ) : (
               filteredPlans.map((p) => {
                 const emp = employees.find((e) => e.id === p.empId);
@@ -1440,6 +1463,7 @@ export const TeamMeritMatrixDrawer: React.FC<{
                   <tr>
                     <td colSpan={7} className="py-10 text-center text-xs text-slate-400">
                       当前筛选条件下暂无员工
+                    {filterTab !== 'all' && <button type="button" className="oa-btn-ghost ml-2 h-8" onClick={() => setFilterTab('all')}>查看全部</button>}
                     </td>
                   </tr>
                 ) : (
@@ -1583,6 +1607,7 @@ export const EmployeeIdpDrawer: React.FC<{
   const { employees, portraitMolds, getLiveOaMetrics, saveEmployeeIdp } = useHRStore();
 
   const [planDraft, setPlanDraft] = useState<EmployeeIdpPlan | null>(null);
+const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!employee) {
@@ -1615,13 +1640,19 @@ export const EmployeeIdpDrawer: React.FC<{
   };
 
   const handleSave = async () => {
-    if (await saveEmployeeIdp(employee.id, planDraft)) onClose();
+    if (saving) return;
+    setSaving(true);
+    try {
+      if (await saveEmployeeIdp(employee.id, planDraft)) onClose();
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <Drawer
       open={Boolean(employee)}
-      onClose={onClose}
+      onClose={() => !saving && onClose()}
       zIndexClass="z-[55]"
       title={`${employee.name} · 个人培养与导师带教`}
       subtitle={`${employee.dept} · ${employee.title}`}
@@ -1639,17 +1670,17 @@ export const EmployeeIdpDrawer: React.FC<{
       bodyClassName={HR_DRAWER_BODY_CLS}
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <button type="button" onClick={handleRegenerate} className="oa-btn-ghost h-9 text-xs sm:h-8">
+          <button type="button" disabled={saving} onClick={handleRegenerate} className="oa-btn-ghost h-9 text-xs sm:h-8">
             <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
             按能力短板重算
           </button>
           <div className="ml-auto flex items-center gap-2">
-            <button type="button" onClick={onClose} className="oa-btn-ghost h-9 text-xs sm:h-8">
+            <button type="button" disabled={saving} onClick={onClose} className="oa-btn-ghost h-9 text-xs sm:h-8">
               取消
             </button>
-            <button type="button" onClick={handleSave} className="oa-btn-brand h-9 text-xs sm:h-8">
+            <button type="button" disabled={saving} onClick={handleSave} className="oa-btn-brand h-9 text-xs sm:h-8">
               <Save className="h-3.5 w-3.5 shrink-0" />
-              保存至员工档案
+              {saving ? '保存中…' : '保存至员工档案'}
             </button>
           </div>
         </div>
@@ -1687,7 +1718,7 @@ export const EmployeeIdpDrawer: React.FC<{
         >
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <FormField label="配对带教导师" required>
-              <select
+              <select aria-label="配对带教导师"
                 value={planDraft.mentorName}
                 onChange={(e) => {
                   const found = mentorOptions.find((m) => m.name === e.target.value);
@@ -1703,6 +1734,9 @@ export const EmployeeIdpDrawer: React.FC<{
                 }}
                 className="oa-input w-full"
               >
+                {!mentorOptions.some((m) => m.name === planDraft.mentorName) && (
+                  <option value={planDraft.mentorName}>{planDraft.mentorName || '暂无可选导师'}</option>
+                )}
                 {mentorOptions.map((m) => (
                   <option key={m.id} value={m.name}>
                     {m.name}（{m.title} · {m.currentPerfGrade}级）
@@ -1711,7 +1745,7 @@ export const EmployeeIdpDrawer: React.FC<{
               </select>
             </FormField>
             <FormField label="目标攻克认证">
-              <input
+              <input aria-label="目标攻克认证"
                 value={planDraft.targetCert}
                 onChange={(e) =>
                   setPlanDraft((prev) => (prev ? { ...prev, targetCert: e.target.value } : prev))
@@ -1743,6 +1777,7 @@ export const EmployeeIdpDrawer: React.FC<{
                   <span className="font-semibold text-slate-800">{st.title}</span>
                 </div>
                 <textarea
+                  aria-label={`${st.tag} ${st.title}`}
                   rows={2}
                   value={planDraft.milestones[st.key]}
                   onChange={(e) =>
@@ -2268,6 +2303,9 @@ export const TalentRoiAnalyticsDrawer: React.FC<{
                       <button
                         key={q}
                         type="button"
+                        aria-pressed={quadFilter === q}
+                        onFocus={() => setHoveredQuad(q)}
+                        onBlur={() => setHoveredQuad(null)}
                         onMouseEnter={() => setHoveredQuad(q)}
                         onMouseLeave={() => setHoveredQuad(null)}
                         onClick={() => setQuadFilter((prev) => (prev === q ? '全部' : q))}
@@ -2393,7 +2431,10 @@ export const TalentRoiAnalyticsDrawer: React.FC<{
           {/* 手机端极简细线清单 (<768px) */}
           <div className="divide-y divide-[#F1F5F9] md:hidden">
             {visibleRows.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-400">暂无匹配员工</div>
+              <div className="py-10 text-center text-xs text-slate-500">
+                暂无匹配员工
+                {(searchText || trackFilter !== '全部' || quadFilter !== '全部') && <button type="button" className="oa-btn-ghost ml-2 h-8" onClick={resetFilters}>清空筛选</button>}
+              </div>
             ) : (
               visibleRows.map((row) => {
                 const meta = ROI_QUADRANT_META[row.quadrant];
@@ -2510,6 +2551,7 @@ export const TalentRoiAnalyticsDrawer: React.FC<{
                   <tr>
                     <td colSpan={7} className="py-10 text-center text-xs text-slate-400">
                       暂无匹配员工
+                    {(searchText || trackFilter !== '全部' || quadFilter !== '全部') && <button type="button" className="oa-btn-ghost ml-2 h-8" onClick={resetFilters}>清空筛选</button>}
                     </td>
                   </tr>
                 ) : (
@@ -2542,7 +2584,7 @@ export const TalentRoiAnalyticsDrawer: React.FC<{
                             <AvatarChip name={row.name} size="sm" />
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
-                                <span className="font-semibold text-slate-900">{row.name}</span>
+                                <button type="button" aria-haspopup="dialog" onFocus={() => setFocusedEmpId(row.empId)} onBlur={() => setFocusedEmpId(null)} className="rounded font-semibold text-slate-900 hover:text-brand-500 focus-visible:ring-2 focus-visible:ring-brand-500">{row.name}</button>
                                 <span
                                   className={`rounded px-1.5 py-[1px] text-[10px] font-semibold leading-tight ${
                                     GRADE_PILL_CLS[row.perfGrade] || 'bg-slate-100 text-slate-600'

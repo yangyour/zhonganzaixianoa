@@ -788,7 +788,7 @@ export const PerfNormalDistChart: React.FC<{
       <svg
         viewBox={`0 0 ${W} ${H}`}
         className="w-full rounded-xl oa-chart-dot-grid-subtle"
-        role="img"
+        role="group"
         aria-label="绩效正态分布实际柱状与建议曲线对照图"
       >
         <defs>
@@ -858,6 +858,17 @@ export const PerfNormalDistChart: React.FC<{
           return (
             <g
               key={s.grade}
+              tabIndex={0}
+              role="button"
+              aria-pressed={isSelected}
+              aria-label={`${s.grade} 级 ${s.count} 人，占 ${s.actualPct}%`}
+              onFocus={() => setHovered(s.grade)}
+              onBlur={() => setHovered(null)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                onSelectGrade(isSelected ? '全部' : s.grade);
+              }}
               className="cursor-pointer transition-opacity duration-150"
               style={{ opacity: isDimmed ? 0.42 : 1 }}
               onMouseEnter={() => setHovered(s.grade)}
@@ -1002,7 +1013,7 @@ export const EmployeeGrowthDualChart: React.FC<{
   const sorted = useMemo(() => [...records].sort((a, b) => a.year - b.year), [records]);
   const [hoveredYear, setHoveredYear] = useState<number | null>(null);
 
-  if (sorted.length === 0) return null;
+  if (sorted.length === 0) return <div role="status" className="py-8 text-center text-xs text-slate-500">暂无年度成长记录</div>;
 
   const W = isMobile ? 420 : 740;
   const H = isMobile ? 172 : 168;
@@ -1182,6 +1193,11 @@ export const EmployeeGrowthDualChart: React.FC<{
             <g
               key={r.year}
               className="cursor-pointer"
+              tabIndex={0}
+              role="group"
+              aria-label={`${r.year} 年，月薪 ${r.salaryMonthlyAfter} 元，绩效 ${r.perfScore} 分`}
+              onFocus={() => setHoveredYear(r.year)}
+              onBlur={() => setHoveredYear(null)}
               onMouseEnter={() => setHoveredYear(r.year)}
               onMouseLeave={() => setHoveredYear(null)}
               onClick={() => setHoveredYear(r.year)}
@@ -1349,6 +1365,7 @@ export const DeptPayrollStackedChart: React.FC<{
               >
                 <button
                   type="button"
+                  aria-expanded={expanded}
                   onClick={() => setExpandedDept((prev) => (prev === d.dept ? null : d.dept))}
                   className="w-full text-left"
                 >
@@ -1427,6 +1444,9 @@ export const DeptPayrollStackedChart: React.FC<{
           return (
             <div
               key={d.dept}
+              tabIndex={0}
+              onFocus={() => setHoveredDept(d.dept)}
+              onBlur={() => setHoveredDept(null)}
               onMouseEnter={() => setHoveredDept(d.dept)}
               onMouseLeave={() => setHoveredDept(null)}
               className={`group flex items-center gap-3 rounded-lg px-2 py-1.5 transition-all ${

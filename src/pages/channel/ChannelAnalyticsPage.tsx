@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import {
   DonutBreakdown,
@@ -89,6 +90,8 @@ export const ChannelAnalyticsPage: React.FC = () => {
   const [brandFilter, setBrandFilter] = useState('全部');
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [remoteSnapshot, setRemoteSnapshot] = useState<ChannelAnalyticsResult | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [refresh, setRefresh] = useState(0);
   const activeFilterCount =
     (region !== '全部大区' ? 1 : 0) +
     (tier !== '全部' ? 1 : 0) +
@@ -97,6 +100,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
   // remote 模式下自动拉取 GET /api/v1/channels/analytics（同步按当前登录态权限隔离刷新）
   useEffect(() => {
     const controller = new AbortController();
+    setLoadFailed(false);
     void assetChannelApi
       .getChannelAnalytics(
         { region, quarter, tier, brand: brandFilter },
@@ -104,6 +108,8 @@ export const ChannelAnalyticsPage: React.FC = () => {
         controller.signal
       )
       .then((res) => {
+        if (controller.signal.aborted) return;
+        setLoadFailed(res.source === 'fallback');
         if (res.source === 'remote') {
           setRemoteSnapshot(res);
         } else {
@@ -111,10 +117,12 @@ export const ChannelAnalyticsPage: React.FC = () => {
         }
       })
       .catch(() => {
+        if (controller.signal.aborted) return;
+        setLoadFailed(true);
         setRemoteSnapshot(null);
       });
     return () => controller.abort();
-  }, [user?.id, region, quarter, tier, brandFilter, channels]);
+  }, [refresh, user?.id, region, quarter, tier, brandFilter, channels]);
 
   const localSnapshot = useMemo(
     () =>
@@ -492,10 +500,10 @@ export const ChannelAnalyticsPage: React.FC = () => {
   };
 
   return (
-    <PageShell>
+    <PageShell className="[&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]">
       {/* 单行筛选与导出工具条（手机端季度横滑 + 可折叠大区/等级筛选） */}
       <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between xl:flex-nowrap">
-        <div className="flex min-w-0 items-center justify-between gap-2 md:flex-wrap md:justify-start xl:flex-nowrap">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 md:flex-wrap md:justify-start xl:flex-nowrap">
           <SegmentedTabs
             layoutId="channel-board-mode"
             value={channelBoardMode}
@@ -507,12 +515,12 @@ export const ChannelAnalyticsPage: React.FC = () => {
             ]}
           />
           {channelBoardMode === 'detail' && (
-          <div className="-mx-1 flex min-w-0 flex-1 overflow-x-auto px-1 no-scrollbar md:mx-0 md:flex-none md:overflow-visible md:px-0">
+          <div className="order-last flex min-w-0 flex-1 basis-full md:order-none md:basis-auto overflow-x-auto px-1 no-scrollbar md:mx-0 md:flex-none md:overflow-visible md:px-0">
             <SegmentedTabs
               layoutId="channel-ana-q"
               value={quarter}
               onChange={(v) => setQuarter(v as ChannelQuarterFilter)}
-              className="!flex-nowrap shrink-0 [&>button]:!px-2.5"
+              className="!flex-nowrap w-full max-md:[&>button]:flex-1 md:w-auto [&>button]:!px-2.5"
               options={(['ALL', 'Q1', 'Q2', 'Q3', 'Q4'] as const).map((q) => ({
                 value: q,
                 label: q === 'ALL' ? '全年' : q,
@@ -527,7 +535,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setMobileFilterOpen((v) => !v)}
-              aria-label="展开筛选"
+              aria-label="筛选渠道" aria-expanded={mobileFilterOpen}
               className={`relative inline-flex h-9 w-9 items-center justify-center rounded-lg border transition ${
                 mobileFilterOpen || activeFilterCount > 0
                   ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]'
@@ -543,6 +551,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
             </button>
             <button
               type="button"
+              disabled={!canExport} title={canExport ? '导出渠道明细' : '暂无导出权限'}
               onClick={handleExport}
               className={`oa-btn-primary h-9 px-2.5 text-xs ${!canExport ? 'opacity-55' : ''}`}
             >
@@ -555,6 +564,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
           {channelBoardMode !== 'distributor' && (
           <div className="hidden items-center gap-2 md:flex">
             <Select
+              aria-label="区域筛选"
               value={region}
               onChange={setRegion}
               size="small"
@@ -569,6 +579,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
               ]}
             />
             <Select
+              aria-label="级别筛选"
               value={tier}
               onChange={(v) => setTier(v as '全部' | ChannelPartnerRecord['tier'])}
               size="small"
@@ -584,12 +595,13 @@ export const ChannelAnalyticsPage: React.FC = () => {
             {brandFilter !== '全部' && (
               <button
                 type="button"
+                aria-label="清除品牌筛选"
                 onClick={() => setBrandFilter('全部')}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#EEF3FF] px-2.5 text-xs font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#93B4FD] transition hover:bg-[#DCE7FF]"
               >
                 <VendorLogo brand={brandFilter} size="xs" />
                 <span>{brandFilter}</span>
-                <span className="text-slate-400">×</span>
+                <X className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
@@ -609,6 +621,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
               <div className="space-y-2 border-t border-[#EDF2F7] pt-2.5">
                 <div className="grid grid-cols-2 gap-2">
                   <Select
+                    aria-label="区域筛选"
                     value={region}
                     onChange={setRegion}
                     size="small"
@@ -623,6 +636,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
                     ]}
                   />
                   <Select
+                    aria-label="级别筛选"
                     value={tier}
                     onChange={(v) => setTier(v as '全部' | ChannelPartnerRecord['tier'])}
                     size="small"
@@ -640,12 +654,13 @@ export const ChannelAnalyticsPage: React.FC = () => {
                   {brandFilter !== '全部' ? (
                     <button
                       type="button"
+                      aria-label="清除品牌筛选"
                       onClick={() => setBrandFilter('全部')}
                       className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#EEF3FF] px-2.5 text-xs font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#93B4FD]"
                     >
                       <VendorLogo brand={brandFilter} size="xs" />
                       <span>{brandFilter}</span>
-                      <span className="text-slate-400">×</span>
+                      <X className="h-3.5 w-3.5" />
                     </button>
                   ) : (
                     <span />
@@ -676,6 +691,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
           {channelBoardMode !== 'distributor' && (
             <button
               type="button"
+              disabled={!canExport} title={canExport ? '导出渠道明细' : '暂无导出权限'}
               onClick={handleExport}
               className={`oa-btn-primary h-8 px-3.5 text-xs ${!canExport ? 'opacity-55' : ''}`}
             >
@@ -692,6 +708,12 @@ export const ChannelAnalyticsPage: React.FC = () => {
         </div>
       ) : (
       <>
+      {loadFailed && (
+            <div role="alert" className="flex items-center justify-center gap-3 bg-amber-50 p-2 text-xs text-amber-900">
+              渠道分析数据更新失败
+              <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => setRefresh((v) => v + 1)}>重新加载</button>
+            </div>
+          )}
       {/* 核心指标带（手机紧凑 2 列，平板与桌面 4 列一行；四格同基准线齐平、绝不截断数字） */}
       <MetricBand
         cols={4}
@@ -765,7 +787,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
             tone="brand"
             className="lg:col-span-7"
           >
-            <EChart option={brandDistOption} height={isMobile ? 204 : 192} dotGrid />
+            <EChart option={brandDistOption} height={isMobile ? 204 : 192} empty={!brandBreakdown.length} emptyText="暂无品牌数据" dotGrid />
             {brandBreakdown.length > 0 && (
               <div className="mt-2.5 grid grid-cols-2 gap-1.5 border-t border-[#EDF2F7] pt-2.5 sm:flex sm:flex-wrap sm:items-center">
                 {brandBreakdown.map((b) => {
@@ -775,6 +797,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
                     <button
                       key={b.brand}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() =>
                         setBrandFilter((prev) => (prev === b.brand ? '全部' : b.brand))
                       }
@@ -807,7 +830,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
             tone="brand"
             className="lg:col-span-7"
           >
-            <EChart option={partnerCompareOption} height={isMobile ? 228 : 240} dotGrid />
+            <EChart option={partnerCompareOption} height={isMobile ? 228 : 240} empty={!partnerRows.length} emptyText="暂无渠道伙伴" dotGrid />
           </SurfaceCard>
 
           <SurfaceCard
@@ -883,7 +906,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
                   <div key={c.id} className="space-y-2.5 px-3.5 py-3 text-xs">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13.5px] font-bold text-slate-900">
+                        <div className="break-words text-[13.5px] font-bold text-slate-900">
                           {c.name}
                         </div>
                         <div className="mt-0.5 text-[11px] text-slate-500">

@@ -1,3 +1,4 @@
+import { copyTextToClipboard } from '@/utils/clipboard';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Tooltip } from 'antd';
@@ -162,7 +163,13 @@ export const IntegrationMonitorPage: React.FC = () => {
     successRate: 100,
   });
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadErrors, setLoadErrors] = useState({ erp: false, events: false });
+  const loadVersion = React.useRef(0);
+  const copyError = async (value: string, success: string) => {
+    const ok = await copyTextToClipboard(value);
+    pushToast(ok ? success : '复制失败，请手动复制', ok ? 'success' : 'warning');
+  };
   const [retryingErpId, setRetryingErpId] = useState<string | null>(null);
   const [retryingInstanceId, setRetryingInstanceId] = useState<string | null>(null);
 
@@ -171,14 +178,18 @@ export const IntegrationMonitorPage: React.FC = () => {
 
   const loadAll = useCallback(
     async (opts?: { silent?: boolean }) => {
+      const request = ++loadVersion.current;
       if (!opts?.silent) setLoading(true);
       try {
         const [erpRes, evtRes] = await Promise.allSettled([
           listErpOutbox(),
           listMonitorEvents(80),
         ]);
+        if (request !== loadVersion.current) return;
+        setLoadErrors({ erp: erpRes.status === 'rejected', events: evtRes.status === 'rejected' });
         if (erpRes.status === 'fulfilled') {
           setErpItems(erpRes.value);
+          setDetailErp((current) => current ? erpRes.value.find((row) => row.id === current.id) ?? current : null);
         } else if (!opts?.silent) {
           pushToast(
             erpRes.reason instanceof Error ? erpRes.reason.message : '加载 ERP 同步队列失败',
@@ -187,6 +198,7 @@ export const IntegrationMonitorPage: React.FC = () => {
         }
         if (evtRes.status === 'fulfilled') {
           setEvents(evtRes.value.items);
+          setDetailEvent((current) => current ? evtRes.value.items.find((row) => row.id === current.id) ?? current : null);
           setEventSummary(evtRes.value.summary);
         } else if (!opts?.silent) {
           pushToast(
@@ -195,7 +207,7 @@ export const IntegrationMonitorPage: React.FC = () => {
           );
         }
       } finally {
-        if (!opts?.silent) setLoading(false);
+        if (request === loadVersion.current) setLoading(false);
       }
     },
     [pushToast]
@@ -281,14 +293,14 @@ export const IntegrationMonitorPage: React.FC = () => {
       );
       if (detailErp?.id === item.id) {
         setDetailErp((prev) =>
-          prev
+          prev?.id === item.id
             ? {
                 ...prev,
                 status: res.status || 'pending',
                 retryCount: prev.retryCount + 1,
                 lastError: res.status === 'sent' ? '' : prev.lastError,
               }
-            : null
+            : prev
         );
       }
       pushToast(
@@ -320,7 +332,7 @@ export const IntegrationMonitorPage: React.FC = () => {
       );
       if (detailEvent?.instanceId === instId) {
         setDetailEvent((prev) =>
-          prev ? { ...prev, status: 'sent', retryCount: prev.retryCount + 1, lastError: '' } : null
+          prev?.instanceId === instId ? { ...prev, status: 'sent', retryCount: prev.retryCount + 1, lastError: '' } : prev
         );
       }
       pushToast(`流程事件 ${instId} 已重发`, 'success');
@@ -390,7 +402,7 @@ export const IntegrationMonitorPage: React.FC = () => {
       <FilterToolbar className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5 xl:flex-nowrap">
           <SegmentedTabs
-            layoutId="integration-monitor-tab"
+            layoutId="integration-monitor-tab" className="!flex-nowrap shrink-0"
             value={activeTab}
             onChange={(v) => setActiveTab(v as MonitorTabKey)}
             options={[
@@ -407,10 +419,10 @@ export const IntegrationMonitorPage: React.FC = () => {
             ]}
           />
 
-          <div className="no-scrollbar overflow-x-auto">
+          <div className="sidebar-scroll min-w-0 max-w-full overflow-x-auto py-1">
             {activeTab === 'erp' ? (
               <FilterPillGroup
-                layoutId="erp-outbox-status-filter"
+                layoutId="erp-outbox-status-filter" className="!flex-nowrap"
                 value={erpStatus}
                 onChange={(v) => setErpStatus(v as ErpStatusFilter)}
                 options={[
@@ -422,7 +434,7 @@ export const IntegrationMonitorPage: React.FC = () => {
               />
             ) : (
               <FilterPillGroup
-                layoutId="monitor-events-status-filter"
+                layoutId="monitor-events-status-filter" className="!flex-nowrap"
                 value={eventStatus}
                 onChange={(v) => setEventStatus(v as EventStatusFilter)}
                 options={[
@@ -443,7 +455,7 @@ export const IntegrationMonitorPage: React.FC = () => {
             placeholder={
               activeTab === 'erp' ? '搜单号、类型或失败原因' : '搜事件类型、通道或对象'
             }
-            widthClass="flex-1 sm:w-52 lg:w-56"
+            className="flex-1" widthClass="w-full sm:w-52 lg:w-56"
           />
           <button
             type="button"
@@ -458,6 +470,12 @@ export const IntegrationMonitorPage: React.FC = () => {
         </div>
       </FilterToolbar>
 
+      {loadErrors[activeTab] && (
+        <div role="alert" className="flex items-center justify-between gap-2 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+          {activeTab === 'erp' ? 'ERP 同步队列加载失败' : '事件投递日志加载失败'}
+          <button type="button" className="oa-btn-ghost h-8 px-3" onClick={() => void loadAll()} disabled={loading}>重新加载</button>
+        </div>
+      )}
       {/* 主内容切换区 */}
       <div className="px-3 pb-6 pt-2.5 sm:px-4 lg:px-6">
         <AnimatePresence mode="wait">
@@ -556,7 +574,7 @@ export const IntegrationMonitorPage: React.FC = () => {
                             {canRetry && (
                               <ActionPill
                                 variant="brand"
-                                disabled={retryingErpId === item.id}
+                                disabled={Boolean(retryingErpId)}
                                 onClick={() => void handleRetryErp(item)}
                               >
                                 {retryingErpId === item.id ? '重试中...' : '立即重试'}
@@ -573,7 +591,7 @@ export const IntegrationMonitorPage: React.FC = () => {
               {/* 桌面端表格 (>=768px) */}
               <DataTableCard className="hidden md:block">
                 <div className="overflow-x-auto">
-                  <table className="oa-table w-full text-[13px]">
+                  <table aria-label="ERP 同步队列" className="oa-table w-full min-w-[920px] text-[13px]">
                     <thead>
                       <tr>
                         <th className="w-[100px] pl-4 pr-2 py-2.5">单据类型</th>
@@ -679,7 +697,7 @@ export const IntegrationMonitorPage: React.FC = () => {
                                   {canRetry && (
                                     <ActionPill
                                       variant="brand"
-                                      disabled={retryingErpId === item.id}
+                                      disabled={Boolean(retryingErpId)}
                                       className="!px-2.5 !py-0.5 !text-[11.5px]"
                                       onClick={() => void handleRetryErp(item)}
                                     >
@@ -806,7 +824,7 @@ export const IntegrationMonitorPage: React.FC = () => {
                             {canRetry && (
                               <ActionPill
                                 variant="brand"
-                                disabled={retryingInstanceId === item.instanceId}
+                                disabled={Boolean(retryingInstanceId)}
                                 onClick={() => void handleRetryWorkflow(item)}
                               >
                                 {retryingInstanceId === item.instanceId ? '重发中...' : '重发事件'}
@@ -823,7 +841,7 @@ export const IntegrationMonitorPage: React.FC = () => {
               {/* 桌面端事件日志表 (>=768px) */}
               <DataTableCard className="hidden md:block">
                 <div className="overflow-x-auto">
-                  <table className="oa-table w-full text-[13px]">
+                  <table aria-label="事件投递日志" className="oa-table w-full min-w-[1100px] text-[13px]">
                     <thead>
                       <tr>
                         <th className="w-[104px] pl-4 pr-2 py-2.5">来源</th>
@@ -944,7 +962,7 @@ export const IntegrationMonitorPage: React.FC = () => {
                                   {canRetry && (
                                     <ActionPill
                                       variant="brand"
-                                      disabled={retryingInstanceId === item.instanceId}
+                                      disabled={Boolean(retryingInstanceId)}
                                       className="!px-2.5 !py-0.5 !text-[11.5px]"
                                       onClick={() => void handleRetryWorkflow(item)}
                                     >
@@ -998,7 +1016,7 @@ export const IntegrationMonitorPage: React.FC = () => {
               {detailErp.status.toLowerCase() !== 'sent' && (
                 <button
                   type="button"
-                  disabled={retryingErpId === detailErp.id}
+                  disabled={Boolean(retryingErpId)}
                   onClick={() => void handleRetryErp(detailErp)}
                   className="oa-btn-brand text-xs"
                 >
@@ -1056,10 +1074,7 @@ export const IntegrationMonitorPage: React.FC = () => {
                 extra={
                   <button
                     type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(detailErp.lastError).catch(() => {});
-                      pushToast('已复制失败原因', 'info');
-                    }}
+                    onClick={() => void copyError(detailErp.lastError || '', '已复制失败原因')}
                     className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
                   >
                     <Copy className="h-3 w-3" />
@@ -1099,7 +1114,7 @@ export const IntegrationMonitorPage: React.FC = () => {
                 !isSkipped(detailEvent.status) && !isMonitorEventSuccess(detailEvent.status) && (
                   <button
                     type="button"
-                    disabled={retryingInstanceId === detailEvent.instanceId}
+                    disabled={Boolean(retryingInstanceId)}
                     onClick={() => void handleRetryWorkflow(detailEvent)}
                     className="oa-btn-brand text-xs"
                   >
@@ -1157,10 +1172,7 @@ export const IntegrationMonitorPage: React.FC = () => {
                 extra={
                   <button
                     type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(detailEvent.lastError).catch(() => {});
-                      pushToast('已复制异常详情', 'info');
-                    }}
+                    onClick={() => void copyError(detailEvent.lastError || '', '已复制异常详情')}
                     className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
                   >
                     <Copy className="h-3 w-3" />

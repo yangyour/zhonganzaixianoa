@@ -367,18 +367,18 @@ export const DrawerKvGrid: React.FC<{
       ? 'grid-cols-2 sm:grid-cols-4'
       : 'grid-cols-2 sm:grid-cols-3';
   return (
-    <div className={`grid gap-3 ${colCls} ${className}`}>
+    <dl className={`grid gap-x-5 gap-y-4 ${colCls} ${className}`}>
       {items.map((it) => (
         <div
           key={it.label}
-          className={`rounded-[9px] border border-[#E6ECF5] bg-gradient-to-b from-[#FAFBFD] to-[#F5F8FC]/65 px-3.5 py-2.5 shadow-[inset_0_1px_0_#FFFFFF] ${
-            it.span2 ? 'sm:col-span-2' : ''
+          className={`min-w-0 ${
+            it.span2 ? 'col-span-full sm:col-span-2' : ''
           }`}
         >
-          <div className="text-[11px] font-medium text-slate-400">{it.label}</div>
-          <div className="mt-1 text-xs font-semibold text-slate-900">{it.value}</div>
+          <dt className="text-xs font-medium leading-5 text-slate-500">{it.label}</dt>
+          <dd className="mt-0.5 min-w-0 text-[13px] font-semibold leading-5 text-slate-900 [overflow-wrap:anywhere]">{it.value}</dd>
         </div>
       ))}
-    </div>
+    </dl>
   );
 };

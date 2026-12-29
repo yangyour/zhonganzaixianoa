@@ -6,7 +6,7 @@ import { useOAStore } from '@/store/OAStoreContext';
 
 export const AiAssistantPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { setActiveAiAgentId } = useOAStore();
+  const { user, setActiveAiAgentId } = useOAStore();
   const [configOpen, setConfigOpen] = useState(false);
   const [configAgentId, setConfigAgentId] = useState<string | undefined>(undefined);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
@@ -17,8 +17,8 @@ export const AiAssistantPage: React.FC = () => {
     if (agentParam) {
       setActiveAiAgentId(agentParam);
     }
-    if (promptParam) {
-      setPendingPrompt(promptParam);
+    if (promptParam !== null) {
+      setPendingPrompt(promptParam.trim() || null);
       const next = new URLSearchParams(searchParams);
       next.delete('q');
       setSearchParams(next, { replace: true });
@@ -26,8 +26,9 @@ export const AiAssistantPage: React.FC = () => {
   }, [searchParams, setActiveAiAgentId, setSearchParams]);
 
   return (
-    <div className="h-[calc(100dvh-107px-env(safe-area-inset-bottom))] w-full overflow-hidden md:h-[calc(100dvh-48px)]">
+    <div className="h-[calc(100dvh-108px-env(safe-area-inset-bottom,0px))] min-h-0 w-full overflow-hidden md:h-[calc(100dvh-50px)]">
       <AiAssistantWorkspace
+        key={user?.id}
         mode="page"
         initialPrompt={pendingPrompt}
         onInitialPromptConsumed={() => setPendingPrompt(null)}

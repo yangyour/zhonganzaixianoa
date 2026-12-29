@@ -337,6 +337,7 @@ export const AttendanceCalendarMatrix: React.FC<{
               <button
                 key={opt.key}
                 type="button"
+                aria-pressed={active}
                 onClick={() => setSpotlight(opt.key)}
                 className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.97] ${
                   active
@@ -422,6 +423,7 @@ export const AttendanceCalendarMatrix: React.FC<{
                   <div key={dept}>
                     <button
                       type="button"
+                      aria-expanded={!collapsed}
                       onClick={() =>
                         setCollapsedDepts((prev) => ({ ...prev, [dept]: !prev[dept] }))
                       }
@@ -541,6 +543,7 @@ export const AttendanceCalendarMatrix: React.FC<{
                 <div key={dept}>
                   <button
                     type="button"
+                    aria-expanded={!collapsed}
                     onClick={() =>
                       setCollapsedDepts((prev) => ({ ...prev, [dept]: !prev[dept] }))
                     }
@@ -599,6 +602,7 @@ export const AttendanceCalendarMatrix: React.FC<{
                               >
                                 <button
                                   type="button"
+                                  aria-label={`${row.empName} 12/${d.day} ${style.label}`}
                                   onClick={() => onQuickRegister(d.dateStr)}
                                   onMouseEnter={(e) =>
                                     setTip({
@@ -746,6 +750,10 @@ export const OrgArchiveTreeView: React.FC<{
     0
   );
 
+  if (!activeEmps.length) {
+    return <p role="status" className="py-12 text-center text-sm text-slate-500">暂无匹配的在岗员工</p>;
+  }
+
   return (
     <div className="mx-3 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:mx-4 lg:mx-6">
       {/* 公司根节点与组织总览条（单层无套盒） */}
@@ -791,6 +799,7 @@ export const OrgArchiveTreeView: React.FC<{
 
               <button
                 type="button"
+                aria-expanded={!collapsed}
                 onClick={() => setCollapsedDepts((p) => ({ ...p, [dept]: !p[dept] }))}
                 className="flex items-center justify-between gap-2 bg-[#FAFBFD] px-3.5 py-2.5 text-left transition hover:bg-[#F4F7FF] md:border-b md:border-[#EDF2F7] md:bg-white md:px-4 md:py-3"
               >
@@ -1054,6 +1063,10 @@ export const VendorCertMatrixView: React.FC<{
       ? { memberCount: activeEmps.length, coverPct: companyCoverPct }
       : matrix.find((r) => r.track === mobileTrack) || { memberCount: 0, coverPct: 0 };
 
+  if (!activeEmps.length) {
+    return <p role="status" className="py-12 text-center text-sm text-slate-500">暂无匹配的在岗员工</p>;
+  }
+
   return (
     <div className="mx-3 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:mx-4 lg:mx-6">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#F8FAFC]/85 px-3.5 py-3 sm:px-5">
@@ -1216,7 +1229,14 @@ export const VendorCertMatrixView: React.FC<{
                       ) : (
                         <button
                           type="button"
-                          onClick={() => onOpenEmployee(hits[0].emp.id)}
+                          aria-label={`${row.track}，${vendor}证书 ${hits.length} 张，查看${hits[0].emp.name}的档案`}
+                          aria-haspopup="dialog"
+                          onClick={() => { setTip(null); onOpenEmployee(hits[0].emp.id); }}
+                          onFocus={(e) => {
+                            setHoveredVendor(vendor);
+                            setTip({ track: row.track, vendor, hits, rect: e.currentTarget.getBoundingClientRect() });
+                          }}
+                          onBlur={() => { setHoveredVendor(null); setTip(null); }}
                           onMouseEnter={(e) => {
                             setHoveredVendor(vendor);
                             setTip({
@@ -1391,9 +1411,7 @@ export const RecruitmentKanbanBoard: React.FC<{
                         <AvatarChip name={c.name} size="md" />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="truncate text-[13.5px] font-bold text-slate-900">
-                              {c.name}
-                            </span>
+                            <button type="button" aria-haspopup="dialog" className="truncate rounded text-left text-[13.5px] font-bold text-slate-900 focus-visible:ring-2 focus-visible:ring-brand-500">{c.name}</button>
                             <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
                               {c.expectedSalaryK}
                             </span>
@@ -1524,9 +1542,7 @@ export const RecruitmentKanbanBoard: React.FC<{
                           <div className="flex min-w-0 items-center gap-2">
                             <AvatarChip name={c.name} size="sm" />
                             <div className="min-w-0">
-                              <div className="truncate text-xs font-bold text-slate-900 group-hover:text-[#2356D8]">
-                                {c.name}
-                              </div>
+                              <button type="button" aria-haspopup="dialog" className="max-w-full truncate rounded text-left text-xs font-bold text-slate-900 group-hover:text-brand-500 focus-visible:ring-2 focus-visible:ring-brand-500">{c.name}</button>
                               <div className="truncate text-[10.5px] text-slate-500">
                                 {c.applyTitle}
                               </div>

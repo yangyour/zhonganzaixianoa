@@ -108,15 +108,15 @@ export const ChannelTargetEditDrawer: React.FC<ChannelTargetEditDrawerProps> = (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-slate-500">年度业绩目标</label>
-              <InputNumber min={0} precision={0} value={annualTarget} onChange={(v) => handleAnnualChange(Number(v) || 0)} className="w-full tabular-nums" />
+              <InputNumber aria-label="年度业绩目标（万元）" disabled={saving} min={0} precision={0} value={annualTarget} onChange={(v) => handleAnnualChange(Number(v) || 0)} className="!w-full tabular-nums" />
             </div>
             <div>
               <label className="mb-1 block text-slate-500">商机储备目标</label>
-              <InputNumber min={0} precision={0} value={oppTarget} onChange={(v) => setOppTarget(Math.max(0, Number(v) || 0))} className="w-full tabular-nums" />
+              <InputNumber aria-label="商机储备目标（万元）" disabled={saving} min={0} precision={0} value={oppTarget} onChange={(v) => setOppTarget(Math.max(0, Number(v) || 0))} className="!w-full tabular-nums" />
             </div>
             <div>
               <label className="mb-1 block text-slate-500">新签拓展目标</label>
-              <InputNumber min={0} precision={0} value={newSignTarget} onChange={(v) => setNewSignTarget(Math.max(0, Number(v) || 0))} className="w-full tabular-nums" />
+              <InputNumber aria-label="新签拓展目标（万元）" disabled={saving} min={0} precision={0} value={newSignTarget} onChange={(v) => setNewSignTarget(Math.max(0, Number(v) || 0))} className="!w-full tabular-nums" />
             </div>
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-[#EDF2F7] pt-3 sm:grid-cols-4">
@@ -124,12 +124,13 @@ export const ChannelTargetEditDrawer: React.FC<ChannelTargetEditDrawerProps> = (
               <div key={q}>
                 <label className="mb-1 block text-[11px] text-slate-500">{q} 目标</label>
                 <InputNumber
-                  size="small"
+                  aria-label={`${q} 目标（万元）`}
+                  disabled={saving}
                   min={0}
                   precision={0}
                   value={qTargets[q]}
                   onChange={(v) => handleQuarterChange(q, Number(v) || 0)}
-                  className="w-full tabular-nums"
+                  className="!w-full tabular-nums"
                 />
               </div>
             ))}
@@ -141,6 +142,7 @@ export const ChannelTargetEditDrawer: React.FC<ChannelTargetEditDrawerProps> = (
               <label className="mb-1 block font-medium text-slate-600">发展目标</label>
               <textarea
                 rows={3}
+                aria-label="发展目标" disabled={saving}
                 value={devGoalNote}
                 onChange={(e) => setDevGoalNote(e.target.value)}
                 placeholder="明确年度续费底盘与战略新品突破目标"
@@ -151,6 +153,7 @@ export const ChannelTargetEditDrawer: React.FC<ChannelTargetEditDrawerProps> = (
               <label className="mb-1 block font-medium text-slate-600">阶段工作计划</label>
               <textarea
                 rows={3}
+                aria-label="阶段工作计划" disabled={saving}
                 value={workPlanNote}
                 onChange={(e) => setWorkPlanNote(e.target.value)}
                 placeholder="填写月度高层互访、联合沙龙或重点大单跟进排期"

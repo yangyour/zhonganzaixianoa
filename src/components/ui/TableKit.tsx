@@ -1,5 +1,6 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import React, { useId, useState } from 'react';
+import { copyTextToClipboard } from '@/utils/clipboard';
+import { motion } from 'framer-motion';
 import {
   AlignJustify,
   ArrowDown,
@@ -45,6 +46,7 @@ export const DensityToggle: React.FC<{
           <button
             key={id}
             type="button"
+            aria-pressed={active}
             onClick={() => onChange(id)}
             title={title}
             className={`relative flex h-[25px] w-7 items-center justify-center rounded-[6.5px] transition-colors ${
@@ -93,7 +95,7 @@ export const SortableTh: React.FC<{
     align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left';
 
   return (
-    <th className={`whitespace-nowrap py-2.5 ${textAlign} ${className}`}>
+    <th scope="col" aria-sort={active ? (sortState.dir === 'asc' ? 'ascending' : 'descending') : undefined} className={`whitespace-nowrap py-2.5 ${textAlign} ${className}`}>
       <button
         type="button"
         onClick={() => onSort(sortKey)}
@@ -123,7 +125,8 @@ export const CodeChip: React.FC<{
   onCopied?: (val: string) => void;
   className?: string;
 }> = ({ value, copyable = true, onCopied, className = '' }) => {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copied = copyState === 'copied';
   const timerRef = React.useRef<number | null>(null);
 
   React.useEffect(() => {
@@ -132,13 +135,13 @@ export const CodeChip: React.FC<{
     };
   }, []);
 
-  const handleCopy = (e: React.MouseEvent) => {
+  const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    navigator.clipboard?.writeText(value).catch(() => {});
-    setCopied(true);
-    onCopied?.(value);
+    const success = await copyTextToClipboard(value);
+    setCopyState(success ? 'copied' : 'failed');
+    if (success) onCopied?.(value);
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => setCopied(false), 1200);
+    timerRef.current = window.setTimeout(() => setCopyState('idle'), 1800);
   };
 
   if (!copyable) {
@@ -155,7 +158,8 @@ export const CodeChip: React.FC<{
     <button
       type="button"
       onClick={handleCopy}
-      title={copied ? '已复制' : `复制 ${value}`}
+      aria-label={`复制 ${value}`}
+      title={copied ? '已复制' : copyState === 'failed' ? '复制失败，请手动复制' : `复制 ${value}`}
       className={`group/code relative inline-flex max-w-full min-w-0 items-center whitespace-nowrap rounded-[6px] border px-1.5 py-[2px] font-mono text-[11px] font-medium shadow-[inset_0_1px_0_#FFFFFF] transition ${
         copied
           ? 'border-[#86DFBE] bg-gradient-to-b from-[#F0FDF9] to-[#D1FAE5] text-[#047857]'
@@ -163,6 +167,9 @@ export const CodeChip: React.FC<{
       } ${className}`}
     >
       <span className="min-w-0 truncate">{value}</span>
+      {copyState === 'failed' && (
+        <span role="status" className="absolute inset-0 z-10 grid place-items-center rounded-md bg-red-50 text-[10px] text-red-700">复制失败</span>
+      )}
       <span
         aria-hidden="true"
         className={`pointer-events-none absolute right-1 top-1/2 flex -translate-y-1/2 items-center rounded-[4px] pl-1 transition-opacity ${
@@ -236,81 +243,18 @@ const PageSizeSelector: React.FC<{
   options: number[];
   onChange: (size: number) => void;
 }> = ({ value, options, onChange }) => {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const onOutside = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onOutside);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onOutside);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-
   return (
-    <div ref={rootRef} className="relative hidden sm:inline-flex">
-      <button
-        type="button"
+    <label className="relative hidden shrink-0 sm:inline-flex">
+      <select
         aria-label="每页条数"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className={`inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[7px] border px-2.5 text-[11.5px] font-medium shadow-[inset_0_1px_0_#FFFFFF,inset_0_-1px_0_rgba(15,23,42,0.04)] transition ${
-          open
-            ? 'border-[#2356D8] bg-white text-[#1D46B8] ring-2 ring-[#2356D8]/15'
-            : 'border-[#D2DCE9] bg-gradient-to-b from-white to-[#F6F8FC] text-slate-600 hover:border-[#94A3B8] hover:text-slate-900'
-        }`}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="h-8 cursor-pointer appearance-none rounded-lg border border-[#CBD5E1] bg-white pl-2.5 pr-7 text-xs tabular-nums text-slate-700 transition-colors hover:border-[#94A3B8] focus-visible:border-[#2356D8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C7D8FE]"
       >
-        <span className="tabular-nums">{value} 条/页</span>
-        <ChevronDown
-          className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-150 ${
-            open ? 'rotate-180 text-[#2356D8]' : ''
-          }`}
-        />
-      </button>
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            initial={{ opacity: 0, y: 4, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 3, scale: 0.96 }}
-            transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute bottom-full right-0 z-40 mb-1.5 min-w-[96px] overflow-hidden rounded-[9px] border border-[#DCE3EE] bg-white p-1 shadow-ax-high"
-          >
-            {options.map((sz) => {
-              const active = sz === value;
-              return (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() => {
-                    onChange(sz);
-                    setOpen(false);
-                  }}
-                  className={`flex w-full items-center justify-between gap-2 whitespace-nowrap rounded-[6px] px-2.5 py-1.5 text-left text-[11.5px] tabular-nums transition ${
-                    active
-                      ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8]'
-                      : 'font-medium text-slate-600 hover:bg-[#F3F6FA] hover:text-slate-900'
-                  }`}
-                >
-                  <span>{sz} 条/页</span>
-                  {active && <Check className="h-3 w-3 shrink-0 text-[#2356D8]" />}
-                </button>
-              );
-            })}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
+        {options.map((size) => <option key={size} value={size}>{size} 条/页</option>)}
+      </select>
+      <ChevronDown aria-hidden className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+    </label>
   );
 };
 

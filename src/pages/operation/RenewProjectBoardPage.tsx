@@ -64,6 +64,7 @@ import {
   type RenewalPoolKey,
   type UpdateRenewalPayload,
 } from '@/services/api/operation.api';
+import { copyText } from '@/utils/copyText';
 import { IS_DMP } from '@/config/productLine';
 import { API_MODE } from '@/services/http';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
@@ -148,6 +149,7 @@ export const RenewProjectBoardPage: React.FC = () => {
   const [confirmingWin, setConfirmingWin] = useState(false);
   const [remoteBoard, setRemoteBoard] = useState<RenewalBoardData | null>(null);
   const [loadingBoard, setLoadingBoard] = useState(API_MODE === 'remote');
+  const [loadFailed, setLoadFailed] = useState(false);
   const [forbiddenReason, setForbiddenReason] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [cachedActiveItem, setCachedActiveItem] = useState<RenewalItemView | null>(null);
@@ -192,6 +194,7 @@ export const RenewProjectBoardPage: React.FC = () => {
 
   // remote 模式下同步服务端续费三栏快照；遇 403 权限受限时严禁降级展示本地静态他人 Mock 续费单
   useEffect(() => {
+    setLoadFailed(false);
     if (API_MODE !== 'remote') {
       setRemoteBoard(null);
       setLoadingBoard(false);
@@ -214,12 +217,14 @@ export const RenewProjectBoardPage: React.FC = () => {
           setForbiddenReason(res.fallbackReason || '请联系管理员开通续费管理查看权限');
           setRemoteBoard(createEmptyRenewalBoardData());
         } else {
+          setLoadFailed(true);
           setForbiddenReason('续费项目加载失败，请刷新重试');
           setRemoteBoard(createEmptyRenewalBoardData());
         }
       })
       .catch(() => {
         if (controller.signal.aborted) return;
+        setLoadFailed(true);
         setForbiddenReason('续费项目加载失败，请刷新重试');
         setRemoteBoard(createEmptyRenewalBoardData());
       })
@@ -311,10 +316,14 @@ export const RenewProjectBoardPage: React.FC = () => {
     });
   };
 
-  const copyInlineCode = (e: React.MouseEvent, value: string, label: string) => {
+  const copyInlineCode = async (e: React.MouseEvent, value: string, label: string) => {
     e.stopPropagation();
-    navigator.clipboard?.writeText(value).catch(() => {});
-    pushToast(`已复制${label} ${value}`, 'info');
+    try {
+      await copyText(value);
+      pushToast(`已复制${label} ${value}`, 'info');
+    } catch {
+      pushToast(`复制失败，请手动复制${label}`, 'warning');
+    }
   };
 
   const hasActiveFilter = expiryFilter !== '全部' || brandFilter !== '全部' || keyword.trim() !== '';
@@ -875,7 +884,7 @@ export const RenewProjectBoardPage: React.FC = () => {
               }}
               className="oa-btn-create h-9 shrink-0 px-3 text-xs disabled:opacity-45"
             >
-              <span>+ 续费</span>
+              <DuoPlusStarIcon className="h-3 w-3" /><span>续费</span>
             </button>
           </div>
 
@@ -930,13 +939,13 @@ export const RenewProjectBoardPage: React.FC = () => {
                 transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                 className="overflow-hidden"
               >
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-3 py-1.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-3 py-1.5 text-xs">
                   <span className="truncate font-semibold text-[#1D46B8] tabular-nums">
                     已选 {selectedIds.length} 项
                     {!amountMasked &&
                       ` · ¥${(selectedItems.reduce((s, i) => s + i.amount, 0) / 10000).toFixed(1)}万`}
                   </span>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="ml-auto flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => setSelectedIds([])}
@@ -1013,7 +1022,7 @@ export const RenewProjectBoardPage: React.FC = () => {
             )}
           </div>
 
-          <div className="flex w-full items-center gap-1.5 xl:w-auto xl:flex-nowrap">
+          <div className="flex w-full flex-wrap xl:flex-nowrap items-center gap-1.5 xl:w-auto xl:flex-nowrap">
             <SearchPillInput
               value={keyword}
               onChange={setKeyword}
@@ -1102,8 +1111,13 @@ export const RenewProjectBoardPage: React.FC = () => {
         <DataTableCard>
           <EmptyState
             icon={<Lock className="h-5 w-5 text-slate-400" />}
-            title="暂无续费看板访问权限"
-            description={forbiddenReason}
+            title={loadFailed ? '续费项目加载失败' : '暂无续费看板访问权限'}
+            description={loadFailed ? undefined : forbiddenReason}
+            action={loadFailed && (
+              <button type="button" onClick={() => setRefreshNonce((n) => n + 1)} className="oa-btn-subtle min-h-9 text-xs">
+                <RefreshCw className="h-3.5 w-3.5" />重试
+              </button>
+            )}
           />
         </DataTableCard>
       ) : viewMode === 'table' ? (
@@ -1132,7 +1146,7 @@ export const RenewProjectBoardPage: React.FC = () => {
           {/* 手机端（<768px）：三档带条数与待续费总额的 SegmentedTabs + 单栏聚焦流 */}
           <div className="space-y-3 px-3.5 pb-6 pt-3 md:hidden">
             <div
-              role="tablist"
+              role="group"
               aria-label="续费池切换"
               className="grid grid-cols-3 gap-1 rounded-xl border border-[#D8E1EE] bg-[#EDF2F7]/85 p-1"
             >
@@ -1143,8 +1157,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                   <button
                     key={col.key}
                     type="button"
-                    role="tab"
-                    aria-selected={active}
+                  aria-pressed={active}
                     onClick={() => setExpandedCol(col.key)}
                     className={`relative min-h-[54px] rounded-[9px] px-2 py-1.5 text-left transition ${
                       active ? 'text-slate-900' : 'text-slate-500'
@@ -1245,9 +1258,9 @@ export const RenewProjectBoardPage: React.FC = () => {
                                     className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#CBD5E1] accent-[#2356D8]"
                                   />
                                   <div className="min-w-0 flex-1">
-                                    <div className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
+                                    <button type="button" aria-haspopup="dialog" className="max-w-full rounded text-left hover:text-[#2356D8] line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
                                       {item.title}
-                                    </div>
+                                    </button>
                                     <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
                                       <span className="truncate font-medium text-slate-700">
                                         {item.customer}
@@ -1409,12 +1422,12 @@ export const RenewProjectBoardPage: React.FC = () => {
                                   onChange={() => toggleSelect(item.id)}
                                   className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-[#CBD5E1] accent-[#2356D8]"
                                 />
-                                <span
-                                  className="line-clamp-2 font-semibold leading-snug text-slate-900"
+                                <button type="button" aria-haspopup="dialog"
+                                  className="max-w-full rounded text-left hover:text-[#2356D8] line-clamp-2 font-semibold leading-snug text-slate-900"
                                   title={item.title}
                                 >
                                   {item.title}
-                                </span>
+                                </button>
                               </div>
                               <div className="shrink-0">
                                 {renderExpiryChip(item.daysToExpiry, true)}
@@ -1496,6 +1509,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                     {/* 栏顶条：点击平滑展开为主工作区 */}
                     <button
                       type="button"
+                      aria-pressed={isExpanded}
                       onClick={() => setExpandedCol(col.key)}
                       className={`flex w-full items-center justify-between gap-2 border-b border-[#EDF2F7] px-4 py-3 text-left transition-colors ${col.headerBg}`}
                     >
@@ -1563,12 +1577,12 @@ export const RenewProjectBoardPage: React.FC = () => {
                               <div className="min-w-0 flex-1">
                                 {/* 第一行：完整标题 + 到期预警 + 已转合同 */}
                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                  <span
-                                    className="text-[13.5px] font-semibold leading-snug text-slate-900 group-hover:text-[#2356D8]"
+                                  <button type="button" aria-haspopup="dialog"
+                                    className="max-w-full rounded text-left hover:text-[#2356D8] text-[13.5px] font-semibold leading-snug text-slate-900 group-hover:text-[#2356D8]"
                                     title={item.title}
                                   >
                                     {item.title}
-                                  </span>
+                                  </button>
                                   <div className="flex shrink-0 items-center gap-1.5">
                                     {renderExpiryChip(item.daysToExpiry)}
                                     {item.isWon && (
@@ -1596,7 +1610,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                                     type="button"
                                     onClick={(e) => copyInlineCode(e, item.code, '单号')}
                                     title={`点击复制单号 ${item.code}`}
-                                    className="font-mono text-slate-500 transition-colors hover:text-[#2356D8]"
+                                    className="max-w-full break-all rounded text-left font-mono text-slate-500 transition-colors hover:text-[#2356D8]"
                                   >
                                     {item.code}
                                   </button>
@@ -1605,7 +1619,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                                       type="button"
                                       onClick={(e) => copyInlineCode(e, item.snCode, '设备 SN')}
                                       title={`点击复制 SN ${item.snCode}`}
-                                      className="font-mono text-slate-500 transition-colors hover:text-[#2356D8]"
+                                      className="max-w-full break-all rounded text-left font-mono text-slate-500 transition-colors hover:text-[#2356D8]"
                                     >
                                       SN {item.snCode}
                                     </button>
@@ -1617,7 +1631,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                                         copyInlineCode(e, item.originalContractCode, '原合同号')
                                       }
                                       title={`点击复制原合同号 ${item.originalContractCode}`}
-                                      className="font-mono text-slate-500 transition-colors hover:text-[#2356D8]"
+                                      className="max-w-full break-all rounded text-left font-mono text-slate-500 transition-colors hover:text-[#2356D8]"
                                     >
                                       原合同 {item.originalContractCode}
                                     </button>
@@ -1721,9 +1735,9 @@ export const RenewProjectBoardPage: React.FC = () => {
                             <div className="flex items-center justify-between gap-2.5">
                               <div className="flex min-w-0 items-center gap-1.5">
                                 <VendorLogo brand={item.brand} size="xs" />
-                                <span className="truncate font-semibold text-slate-900" title={item.title}>
+                                <button type="button" aria-haspopup="dialog" className="max-w-full rounded text-left hover:text-[#2356D8] truncate font-semibold text-slate-900" title={item.title}>
                                   {item.title}
-                                </span>
+                                </button>
                               </div>
                               <div className="shrink-0">
                                 {renderExpiryChip(item.daysToExpiry, true)}
@@ -1798,12 +1812,12 @@ export const RenewProjectBoardPage: React.FC = () => {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 16 }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed bottom-5 left-1/2 z-40 hidden -translate-x-1/2 items-center gap-3 rounded-2xl border border-[#93B4FD] bg-white/95 px-4 py-2.5 text-xs shadow-[0_12px_32px_rgba(15,23,42,0.14)] backdrop-blur-md md:flex"
+            className="fixed bottom-5 inset-x-4 z-40 mx-auto hidden w-fit max-w-[calc(100%-2rem)] flex-wrap justify-center items-center gap-3 rounded-2xl border border-[#93B4FD] bg-white/95 px-4 py-2.5 text-xs shadow-[0_12px_32px_rgba(15,23,42,0.14)] backdrop-blur-md md:flex"
           >
             <span className="max-w-[180px] truncate font-semibold text-slate-800">
               {canCotermSelected
                 ? selectedItems[0]?.customer
-                : `跨 ${selectedCustomerCount} 家客户`}
+                : selectedCustomerCount > 1 ? `跨 ${selectedCustomerCount} 家客户` : '含已续签项目'}
             </span>
             <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 font-semibold text-[#1D46B8] tabular-nums">
               已选 {selectedItems.length} 项
@@ -1836,6 +1850,7 @@ export const RenewProjectBoardPage: React.FC = () => {
       <CotermMergeModal
         open={cotermOpen}
         items={cotermTargets}
+        amountMasked={amountMasked}
         onClose={() => setCotermOpen(false)}
         onMerged={handleCotermMerged}
       />
