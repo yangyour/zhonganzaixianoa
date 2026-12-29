@@ -573,12 +573,19 @@ export const Channel360Drawer: React.FC<Channel360DrawerProps> = ({
                     type="button"
                     aria-pressed={active}
                     onClick={() => setActiveTab(t.key)}
-                    className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition ${
+                    className={`relative isolate inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors sm:min-h-8 ${
                       active
-                        ? 'bg-[#2356D8] font-semibold text-white'
+                        ? 'font-semibold text-white'
                         : 'text-slate-600 hover:bg-[#F3F6FA] hover:text-slate-900'
                     }`}
                   >
+                    {active && (
+                      <motion.span
+                        layoutId="channel-detail-active-tab"
+                        className="absolute inset-0 -z-10 rounded-lg bg-[#2356D8]"
+                        transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                      />
+                    )}
                     <span>{t.label}</span>
                     {t.count !== undefined && (
                       <span

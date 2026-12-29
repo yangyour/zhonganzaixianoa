@@ -1546,7 +1546,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                         type="button"
                         aria-pressed={active}
                         onClick={() => setMainTab(t.key)}
-                        className={`relative inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap transition md:min-h-[30px] md:gap-0.5 md:px-[6px] md:text-[10.5px] xl:gap-1 xl:px-2 xl:text-[11px] ${
+                        className={`relative inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap transition md:min-h-[30px] md:gap-0.5 md:px-[6px] md:text-[11.5px] xl:gap-1 xl:px-2 xl:text-xs ${
                           active
                             ? 'font-semibold text-white'
                             : 'text-slate-600 hover:bg-[#F3F6FA] hover:text-slate-900'
@@ -1579,6 +1579,13 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                 />
               </div>
 
+              <motion.div
+                key={mainTab}
+                initial={{ opacity: 0.6, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="min-w-0 space-y-3"
+              >
               {/* TAB 1: 主信息 */}
               {mainTab === 'main' && (
                 <div className="space-y-3">
@@ -1612,6 +1619,12 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                     />
                   </div>
 
+                  <motion.div
+                    key={mainSubTab}
+                    initial={{ opacity: 0.72, y: 3 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+                  >
                   {mainSubTab === 'info' && (
                     <div className="space-y-3">
                       <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 rounded-xl border border-[#E2E8F0] bg-white p-3.5 sm:grid-cols-3 sm:gap-3 sm:p-4">
@@ -2471,6 +2484,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                       </div>
                     </div>
                   )}
+                  </motion.div>
                 </div>
               )}
 
@@ -3553,6 +3567,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                   )}
                 </div>
               )}
+              </motion.div>
             </div>
 
             {/* 右侧动态时间轴 */}
@@ -3622,7 +3637,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
           <div>
             <label className="mb-1.5 block font-medium text-slate-600">工单标题 *</label>
             <Input
-              aria-label="400 工单标题"
+              aria-label="400 工单标题" disabled={dispatching}
               value={ticket400Title}
               onChange={(e) => setTicket400Title(e.target.value)}
               placeholder="如：核心防火墙策略割接支持"
@@ -3632,7 +3647,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
             <label className="mb-1.5 block font-medium text-slate-600">服务说明</label>
             <Input.TextArea
               rows={3}
-              aria-label="服务说明"
+              aria-label="服务说明" disabled={dispatching}
               value={ticket400Note}
               onChange={(e) => setTicket400Note(e.target.value)}
               placeholder="设备 SN 码、期望到场时间或远程接入方式"
@@ -3671,7 +3686,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
           <div>
             <label className="mb-1.5 block font-medium text-slate-600">工单标题 *</label>
             <Input
-              aria-label="MSP 工单标题"
+              aria-label="MSP 工单标题" disabled={dispatching}
               value={mspTitle}
               onChange={(e) => setMspTitle(e.target.value)}
               placeholder="如：出口防火墙策略排查与应急封禁"
@@ -3682,7 +3697,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               <label className="mb-1.5 block font-medium text-slate-600">技服分类</label>
               <Select
                 className="w-full"
-                aria-label="技服分类"
+                aria-label="技服分类" disabled={dispatching}
                 value={mspCategory}
                 onChange={(v) => setMspCategory(v)}
                 options={MSP_CATEGORY_OPTIONS}
@@ -3692,7 +3707,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               <label className="mb-1.5 block font-medium text-slate-600">紧急级别</label>
               <Select
                 className="w-full"
-                aria-label="紧急级别"
+                aria-label="紧急级别" disabled={dispatching}
                 value={mspSeverity}
                 onChange={(v) => setMspSeverity(v)}
                 options={MSP_SEVERITY_OPTIONS}
@@ -3854,7 +3869,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               <div>
                 <label className="mb-1 block font-medium text-slate-600">绑定联系人</label>
                 <Select
-                  aria-label="绑定联系人"
+                  aria-label="绑定联系人" disabled={spaceIssuing}
                   className="w-full"
                   placeholder="选择在职联系人"
                   allowClear
@@ -3873,7 +3888,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               <div>
                 <label className="mb-1 block font-medium text-slate-600">核验手机后 4 位 *</label>
                 <Input
-                  aria-label="核验手机后四位" inputMode="numeric"
+                  aria-label="核验手机后四位" disabled={spaceIssuing} inputMode="numeric"
                   maxLength={4}
                   value={spacePhoneTail}
                   onChange={(e) => setSpacePhoneTail(e.target.value.replace(/\D/g, '').slice(0, 4))}
@@ -3885,7 +3900,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                 <label className="mb-1 block font-medium text-slate-600">有效期</label>
                 <Select
                   className="w-full"
-                  aria-label="有效期"
+                  aria-label="有效期" disabled={spaceIssuing}
                   value={spaceExpiresDays}
                   onChange={(v) => setSpaceExpiresDays(v)}
                   options={[
@@ -4102,7 +4117,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
         <div className="space-y-2 text-xs">
           <label className="block font-medium text-slate-600">年度产值目标（万元）</label>
           <InputNumber
-            aria-label="年度产值目标（万元）"
+            aria-label="年度产值目标（万元）" disabled={Boolean(savingAction)}
             className="!w-full tabular-nums"
             min={1}
             step={50}

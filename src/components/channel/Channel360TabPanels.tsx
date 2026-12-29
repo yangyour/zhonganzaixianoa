@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Select } from 'antd';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   Award,
   Briefcase,
@@ -257,28 +258,38 @@ export const ChannelMainInfoPanel: React.FC<MainInfoPanelProps> = ({
                       )}
                       <span className="font-semibold text-slate-800">{sec.title}</span>
                     </div>
-                    <span className="truncate text-[11px] text-slate-400">{sec.summary}</span>
+                    <span className="min-w-0 truncate text-[11px] text-slate-500" title={sec.summary}>{sec.summary}</span>
                   </button>
-                  {open && (
-                    <div className="grid grid-cols-2 gap-3 border-t border-[#EDF2F7] bg-[#FAFBFD] px-4 py-3 sm:grid-cols-4">
-                      {sec.rows.map(([rk, rv]) => (
-                        <div key={rk}>
-                          <div className="text-[10.5px] text-slate-400">{rk}</div>
-                          {rv === '__BRANDS__' ? (
-                            <div className="mt-1 flex flex-wrap gap-1">
-                              {p.brands.length > 0 ? (
-                                p.brands.map((b) => <VendorLogo key={b} brand={b} size="xs" variant="pill" />)
+                  <AnimatePresence initial={false}>
+                    {open && (
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                        className="overflow-hidden"
+                      >
+                        <div className="grid grid-cols-2 gap-3 border-t border-[#EDF2F7] bg-[#FAFBFD] px-4 py-3 sm:grid-cols-4">
+                          {sec.rows.map(([rk, rv]) => (
+                            <div key={rk}>
+                              <div className="text-[10.5px] text-slate-400">{rk}</div>
+                              {rv === '__BRANDS__' ? (
+                                <div className="mt-1 flex flex-wrap gap-1">
+                                  {p.brands.length > 0 ? (
+                                    p.brands.map((b) => <VendorLogo key={b} brand={b} size="xs" variant="pill" />)
+                                  ) : (
+                                    <span className="font-medium text-slate-500">-</span>
+                                  )}
+                                </div>
                               ) : (
-                                <span className="font-medium text-slate-500">-</span>
+                                <div className="mt-0.5 font-medium tabular-nums text-slate-800">{rv}</div>
                               )}
                             </div>
-                          ) : (
-                            <div className="mt-0.5 font-medium tabular-nums text-slate-800">{rv}</div>
-                          )}
+                          ))}
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               );
             })}
