@@ -182,7 +182,11 @@ const PRIORITY_TONE_CLASS: Record<'紧急' | '高优' | '常规', string> = {
 };
 
 export const DeliverySlaRulesTab: React.FC = () => {
-  const { user, pushToast } = useOAStore();
+  const { user, pushToast, isFeatureEnabled } = useOAStore();
+  const stageTemplateProps = {
+    operatorName: user?.name || '管理员',
+    channelEnabled: IS_DMP && isFeatureEnabled('basics.channel'),
+  };
   const { staff, loading: staffLoading } = useStaffDirectory(true);
   const [stageModalOpen, setStageModalOpen] = useState(false);
 
@@ -307,7 +311,7 @@ export const DeliverySlaRulesTab: React.FC = () => {
         setSavedSnapshots((prev) => ({ ...prev, crm: crmRules }));
         setDirtyMap((prev) => ({ ...prev, crm: false }));
         triggerSavedFlash('crm');
-        pushToast('客户与渠道规则已保存', 'success');
+        pushToast(IS_DMP ? '客户与渠道规则已保存' : '客户规则已保存', 'success');
       }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '规则保存失败', 'error');
@@ -328,7 +332,7 @@ export const DeliverySlaRulesTab: React.FC = () => {
       setSavedSnapshots({ delivery: deliveryRules, serviceticket: ticketRules, crm: crmRules });
       setDirtyMap({ delivery: false, serviceticket: false, crm: false });
       triggerSavedFlash('all');
-      pushToast('全部交付、工单与渠道规则已保存', 'success');
+      pushToast('全部规则已保存', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '保存失败，请稍后重试', 'error');
     } finally {
@@ -477,7 +481,7 @@ export const DeliverySlaRulesTab: React.FC = () => {
                 { value: 'all', label: '全部规则' },
                 { value: 'delivery', label: '交付与测试', count: deliveryRequiredCount + testRequiredCount },
                 { value: 'serviceticket', label: '工单 SLA', count: ticketRules.slaByPriority.length },
-                { value: 'crm', label: '客户与渠道', count: crmRules.channelRebateRates.length },
+                { value: 'crm', label: IS_DMP ? '客户与渠道' : '客户与线索', count: IS_DMP ? crmRules.channelRebateRates.length : undefined },
               ]}
             />
           </div>
@@ -1408,7 +1412,7 @@ export const DeliverySlaRulesTab: React.FC = () => {
       <DeliveryStageTemplateModal
         open={stageModalOpen}
         onClose={() => setStageModalOpen(false)}
-        operatorName={user?.name || '管理员'}
+        {...stageTemplateProps}
         onNotify={(msg, type) => pushToast(msg, type)}
       />
     </div>
