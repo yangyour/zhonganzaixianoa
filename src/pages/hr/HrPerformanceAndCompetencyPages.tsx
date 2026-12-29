@@ -1591,7 +1591,7 @@ export const CompetencyAssessPage: React.FC = () => {
       </FilterToolbar>
 
       {/* 平板单行紧凑 + 桌面完整工具条 (>=768px) */}
-      <FilterToolbar className="hidden items-center justify-between gap-2 md:flex">
+      <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2 md:flex">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <select
             value={trackTab}
@@ -1644,7 +1644,7 @@ export const CompetencyAssessPage: React.FC = () => {
               </span>
             )}
           </button>
-          <button type="button" onClick={openContribModal} className="oa-btn-create h-8 whitespace-nowrap text-xs">
+          <button type="button" disabled={!selectedEmp || savingContribution} onClick={openContribModal} className="oa-btn-create h-8 whitespace-nowrap text-xs">
             <span className="oa-btn-orb">
               <DuoPlusStarIcon className="h-3 w-3" />
             </span>
@@ -2022,7 +2022,10 @@ export const CompetencyAssessPage: React.FC = () => {
                       draftScores,
                       draftNote,
                       draftAction
-                    ).finally(() => setSavingScores(false));
+                    ).catch(() => {
+                            pushToast('评估保存失败，请重试', 'error');
+                            return false;
+                          }).finally(() => setSavingScores(false));
                     if (ok) setAnchoredAdvisory(false);
                   }}
                   className="oa-btn-brand h-8 shrink-0 whitespace-nowrap px-3 text-xs sm:h-7 sm:px-2.5"
