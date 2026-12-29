@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ConfigProvider } from 'antd';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
 import { X } from 'lucide-react';
 import { registerOverlay } from '@/utils/overlayStack';
 import { useMediaQuery } from '@/hooks/useViewport';
@@ -69,7 +69,8 @@ export const Modal: React.FC<ModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    return registerOverlay(`modal-${overlayId}`, () => closeRef.current());
+    const host = popupHostRef.current;
+    if (host) return registerOverlay(`modal-${overlayId}`, host, () => closeRef.current());
   }, [open, overlayId]);
 
   return createPortal(
@@ -77,6 +78,7 @@ export const Modal: React.FC<ModalProps> = ({
       {open && (
         <div ref={popupHostRef} className="fixed inset-0 z-[60] flex items-end justify-center p-0 sm:items-center sm:p-4">
           <ConfigProvider getPopupContainer={() => popupHostRef.current || document.body}>
+          <MotionConfig reducedMotion="user">
           <motion.div
             data-overlay-backdrop="true"
             initial={{ opacity: 0 }}
@@ -88,6 +90,8 @@ export const Modal: React.FC<ModalProps> = ({
           />
           <motion.div
             role="dialog"
+            tabIndex={-1}
+            data-oa-panel="modal"
             aria-modal="true"
             aria-label={title}
             initial={
@@ -106,19 +110,14 @@ export const Modal: React.FC<ModalProps> = ({
                 : { opacity: 0, scale: 0.975, y: 6, transition: { duration: 0.13, ease: [0.22, 1, 0.36, 1] } }
             }
             transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-            className={`relative z-10 flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-b-0 border-[#DCE3EE] bg-white shadow-[0_24px_64px_rgba(15,23,42,0.18)] sm:max-h-[88vh] sm:rounded-2xl sm:border-b ${maxWidthClass}`}
+            className={`relative z-10 flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-b-0 border-[#DCE3EE] bg-white shadow-[0_24px_64px_rgba(15,23,42,0.18)] sm:max-h-[90dvh] sm:rounded-2xl sm:border-b ${maxWidthClass}`}
           >
             <span
               aria-hidden="true"
               className={`pointer-events-none absolute inset-x-0 top-0 z-20 h-[2.5px] bg-gradient-to-r ${MODAL_TOP_BAR[tone]}`}
             />
-            {/* 手机端底部 Sheet 拖拽提示条 */}
-            <div className="flex shrink-0 justify-center bg-white pb-0.5 pt-2.5 sm:hidden" aria-hidden="true">
-              <span className="h-1 w-10 rounded-full bg-slate-300/85" />
-            </div>
-
             {/* 简洁顶栏 */}
-            <div className="relative flex shrink-0 items-center justify-between gap-3 border-b border-[#E2E8F0] bg-white px-4 py-3 sm:px-6 sm:py-4">
+            <div className="oa-panel-head relative flex shrink-0 items-center justify-between gap-3 border-b border-[#E2E8F0] bg-white px-4 py-3 sm:px-6 sm:py-4">
               <div className="flex min-w-0 items-center gap-2.5">
                 {icon && (
                   <span
@@ -129,13 +128,13 @@ export const Modal: React.FC<ModalProps> = ({
                 )}
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="truncate text-[15px] font-bold tracking-tight text-slate-900 sm:text-[15.5px]">
+                    <h3 title={title} className="line-clamp-2 break-words text-[15px] font-bold tracking-tight text-slate-900 sm:text-[15.5px]">
                       {title}
                     </h3>
                     {badge}
                   </div>
                   {subtitle && (
-                    <p className="mt-0.5 truncate text-xs text-slate-500">{subtitle}</p>
+                    <p title={subtitle} className="mt-0.5 line-clamp-2 break-words text-xs text-slate-500">{subtitle}</p>
                   )}
                 </div>
               </div>
@@ -152,7 +151,7 @@ export const Modal: React.FC<ModalProps> = ({
 
             {/* 内容主画布 */}
             <div
-              className={`flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5 ${
+              className={`oa-panel-content min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5 ${
                 canvas ? 'bg-[#F7F9FC]' : 'bg-white'
               }`}
             >
@@ -161,12 +160,13 @@ export const Modal: React.FC<ModalProps> = ({
 
             {/* 固定磨砂操作底栏 */}
             {(footer || footerLeft) && (
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-[#E2E8F0] bg-[#FAFBFD] px-4 pb-[max(16px,env(safe-area-inset-bottom,0px))] pt-3 sm:gap-3 sm:px-6 sm:py-3.5">
+              <div className="oa-panel-footer flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-[#E2E8F0] bg-[#FAFBFD] px-4 pb-[max(16px,env(safe-area-inset-bottom,0px))] pt-3 sm:gap-3 sm:px-6 sm:py-3.5">
                 {footerLeft && <div className="min-w-0 text-xs text-slate-500">{footerLeft}</div>}
                 <div className="ml-auto flex flex-wrap items-center justify-end gap-2">{footer}</div>
               </div>
             )}
           </motion.div>
+          </MotionConfig>
           </ConfigProvider>
         </div>
       )}

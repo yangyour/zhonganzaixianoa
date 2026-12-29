@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { QRCode } from 'antd';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -201,7 +202,8 @@ function loadTablePref(schema: ModuleSchema): { hiddenCols: Record<string, boole
     if (raw) {
       const parsed = JSON.parse(raw) as { hiddenCols?: Record<string, boolean>; density?: TableDensity };
       return {
-        hiddenCols: parsed.hiddenCols || buildDefaultHiddenCols(schema),
+        hiddenCols: parsed.hiddenCols && schema.columns.some((column) => !parsed.hiddenCols?.[column.key])
+          ? parsed.hiddenCols : buildDefaultHiddenCols(schema),
         density: parsed.density === 'compact' ? 'compact' : 'comfortable',
       };
     }
@@ -264,6 +266,9 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
   const [editDraft, setEditDraft] = useState<Record<string, string>>({});
   const [editSubmitting, setEditSubmitting] = useState(false);
 
+  const formId = useId();
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [formValues, setFormValues] = useState<Record<string, string>>({});
   const [createSubmitting, setCreateSubmitting] = useState(false);
@@ -286,6 +291,10 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
     setDetailRowId(null);
     setEditingDetail(false);
     setEditSubmitting(false);
+    setDeleteOpen(false);
+    setImportOpen(false);
+    setImportText('');
+    setQrOpen(false);
     setCreateOpen(false);
     setFormValues({});
     setCreateSubmitting(false);
@@ -367,6 +376,34 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
     });
   }, [rows, schema.statusKey, schema.columns, activeStatus, debouncedKeyword, filterVals, sortState]);
 
+  const selectedRows = useMemo(() => {
+    const ids = new Set(selectedIds);
+    return filteredRows.filter((row) => ids.has(row.id));
+  }, [filteredRows, selectedIds]);
+
+  useEffect(() => {
+    if (selectedRows.length !== selectedIds.length) setSelectedIds(selectedRows.map((row) => row.id));
+    if (!selectedRows.length) setDeleteOpen(false);
+    const lastPage = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+    if (page > lastPage) setPage(lastPage);
+  }, [filteredRows.length, page, pageSize, selectedIds.length, selectedRows]);
+
+  const deleteSelected = async () => {
+    if (!onDelete || deleting || !selectedRows.length || !hasPermission('data:batchDelete')) return;
+    setDeleting(true);
+    try {
+      const result = await onDelete(selectedRows.map((row) => row.id));
+      if (result !== false) {
+        setDeleteOpen(false);
+        setSelectedIds([]);
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '删除失败，请稍后重试', 'error');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const toggleSort = (key: string) => {
     setSortState((prev) => cycleSort(prev, key));
     setPage(1);
@@ -413,13 +450,17 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
       pushToast('当前角色未授予表格导出权限', 'warning');
       return;
     }
-    const source = subset && subset.length ? subset : filteredRows;
+    const source = subset ?? filteredRows;
+    if (!source.length) {
+      pushToast('没有可导出的记录', 'info');
+      return;
+    }
     exportSafeCsv(
       schema.title,
       visibleCols.map((c) => c.label),
       source.map((row) => visibleCols.map((c) => row[c.key] ?? ''))
     );
-    pushToast(`已安全导出 ${source.length} 条记录`, 'success');
+    pushToast(`已导出 ${source.length} 条记录`, 'success');
   };
 
   const openCreateDrawer = () => {
@@ -441,6 +482,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
       if (f.required) {
         const val = formValues[f.key];
         if (val === undefined || val === null || String(val).trim() === '') {
+          document.getElementById(`${formId}-${f.key}`)?.focus();
           pushToast(`请填写${f.label}`, 'warning');
           return;
         }
@@ -470,13 +512,47 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
     }
   };
 
+  const editField = (col: SchemaColumn) => {
+    const field = schema.formFields.find((item) => item.key === col.key);
+    const value = editDraft[col.key] ?? '';
+    const options = col.type === 'boolean' ? ['是', '否']
+      : field?.options || schema.filters.find((filter) => filter.key === col.key)?.options
+        || (col.key === schema.statusKey ? schema.statusTabs?.filter((item) => item !== '全部') : undefined);
+    const props = {
+      'aria-label': col.label,
+      value,
+      disabled: editSubmitting,
+      className: 'oa-input text-sm sm:text-left',
+      onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+        const next = event.target.value;
+        setEditDraft((prev) => ({ ...prev, [col.key]: next }));
+      },
+    };
+    if (options?.length) {
+      return (
+        <select {...props}>
+          <option value="">请选择</option>
+          {value && !options.includes(value) && <option value={value}>{value}</option>}
+          {options.map((item) => <option key={item} value={item}>{item}</option>)}
+        </select>
+      );
+    }
+    if (field?.type === 'textarea') return <textarea {...props} rows={3} className="oa-input min-h-24 resize-y text-sm" />;
+    const numeric = field?.type === 'number' || ['currency', 'progress', 'stars'].includes(col.type ?? '');
+    const date = col.type === 'date' && (!value || /^\d{4}-\d{2}-\d{2}$/.test(value));
+    return <input {...props} type={date ? 'date' : numeric ? 'number' : 'text'} step={numeric ? 'any' : undefined} />;
+  };
+
   const startDetailEdit = (row: GenericRow) => {
     const initial: Record<string, string> = {};
     schema.columns.forEach((col) => {
-      initial[col.key] = row[col.key] === undefined || row[col.key] === null ? '' : String(row[col.key]);
+      initial[col.key] = col.type === 'boolean' && typeof row[col.key] === 'boolean'
+        ? (row[col.key] ? '是' : '否')
+        : row[col.key] === undefined || row[col.key] === null ? '' : String(row[col.key]);
     });
     setEditDraft(initial);
     setEditingDetail(true);
+    requestAnimationFrame(() => document.getElementById(formId + '-detail')?.querySelector<HTMLElement>('.oa-input')?.focus());
   };
 
   const saveDetailEdit = async () => {
@@ -494,6 +570,11 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
         patch[col.key] = val;
       }
     });
+    const invalid = schema.columns.find(({ key }) => typeof patch[key] === 'number' && !Number.isFinite(patch[key]));
+    if (invalid) {
+      pushToast(`请检查${invalid.label}`, 'warning');
+      return;
+    }
     setEditSubmitting(true);
     try {
       const result = await onUpdate(detailRow.id, patch);
@@ -523,6 +604,14 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
     try {
       for (const line of lines) {
         const parts = line.split(/[,\t]/).map((s) => s.trim());
+        if (parts.length > schema.columns.length || parts.some((part, i) => {
+          const kind = schema.columns[i]?.type;
+          return (kind === 'currency' || kind === 'progress') && !Number.isFinite(Number(part));
+        })) {
+          failedLines.push(line);
+          firstErr ||= '请检查列数与数字格式';
+          continue;
+        }
         const obj: Record<string, unknown> = {};
         schema.columns.slice(0, parts.length).forEach((col, i) => {
           obj[col.key] = col.type === 'currency' || col.type === 'progress' ? Number(parts[i]) || 0 : parts[i];
@@ -544,6 +633,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
       if (failedLines.length === 0) {
         setImportText('');
         setImportOpen(false);
+        pushToast(`已导入 ${succeeded} 条`, 'success');
       } else {
         setImportText(failedLines.join('\n'));
         pushToast(
@@ -698,8 +788,22 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
     const positiveCount = schema.statusKey
       ? filteredRows.filter((r) => positiveStatusSet.has(String(r[schema.statusKey!] || ''))).length
       : filteredRows.length;
+    const unique = (key: string) => new Set(filteredRows.map(row => String(row[key] ?? '').trim()).filter(Boolean)).size;
+    const extra = schema.code === 'lx_expense_account'
+      ? { label: '审批中', value: filteredRows.filter(row => row.status === '审批中').length, unit: '笔' }
+      : schema.code === 'lx_business_cultivate'
+      ? { label: '培训讲师', value: unique('lecturer'), unit: '人' }
+      : schema.code === 'lx_product_info'
+      ? { label: '产品型号', value: unique('model'), unit: '种' }
+      : schema.code === 'lx_supplier_info'
+      ? { label: '合作类型', value: unique('tier'), unit: '种' }
+      : schema.code === 'lx_receipt_list'
+      ? { label: '付款合计', value: '¥' + filteredRows.reduce((sum, row) => sum + (Number(row.debit) || 0), 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 }), unit: '' }
+      : null;
     const filterRatio = rows.length ? Math.round((filteredRows.length / rows.length) * 100) : 0;
     return {
+      extra,
+      brandCount: unique('brand'),
       currencyCol,
       totalAmount,
       attendeesCol,
@@ -711,7 +815,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
       positiveCount,
       filterRatio,
     };
-  }, [filteredRows, rows.length, schema.columns, schema.statusKey]);
+  }, [filteredRows, rows.length, schema.columns, schema.statusKey, schema.code]);
 
   const activeFilterEntries = useMemo(
     () =>
@@ -725,33 +829,31 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
     [filterVals, schema.filters]
   );
 
-  const qrRows = selectedIds.length
-    ? filteredRows.filter((r) => selectedIds.includes(r.id)).slice(0, 6)
-    : filteredRows.slice(0, 4);
+  const qrRows = selectedRows.length ? selectedRows : pagedRows;
+  const importCount = importText.split(/\r?\n/).filter((line) => line.trim()).length;
 
   return (
     <PageShell className={selectedIds.length > 0 ? 'pb-20 md:pb-16' : 'pb-3 md:pb-2'}>
       {/* 指标概览带（手机端无进度列时自动收敛为紧致 2 列，释放首屏给业务卡片流） */}
       <MetricBand cols={3}>
         <MetricTile
-          label="当前筛选单据"
+          label={schema.code === 'lx_business_cultivate' ? '培训场次' : schema.code === 'lx_expense_account' ? '报销单' : '记录数'}
           value={filteredRows.length}
-          unit="条"
+          unit={schema.code === 'lx_business_cultivate' ? '场' : '条'}
           meta={
             filteredRows.length !== rows.length ? (
-              `全量 ${rows.length} 条`
-            ) : summaryStats.avgProgress === null ? (
-              <span className="sm:hidden">{summaryStats.filterRatio}%</span>
+              `共 ${rows.length} 条`
             ) : undefined
           }
           icon={<FileText className="h-3.5 w-3.5" />}
           tone="brand"
         />
-        {summaryStats.currencyCol ? (
+        {schema.code === 'lx_product_info' ? (
+          <MetricTile label="品牌系列" value={summaryStats.brandCount} unit="个" icon={<Columns3 className="h-3.5 w-3.5" />} tone="emerald" />
+        ) : summaryStats.currencyCol ? (
           <MetricTile
-            label={`合计${summaryStats.currencyCol.label}`}
-            value={`¥${(summaryStats.totalAmount / 10000).toFixed(1)}`}
-            unit="万"
+            label={schema.code === 'lx_receipt_list' ? '收款合计' : summaryStats.currencyCol.label}
+            value={'¥' + summaryStats.totalAmount.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
             icon={<Wallet className="h-3.5 w-3.5" />}
             tone="emerald"
           />
@@ -787,6 +889,9 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
             tone="emerald"
           />
         )}
+        {summaryStats.extra ? (
+          <MetricTile {...summaryStats.extra} icon={<TrendingUp className="h-3.5 w-3.5" />} tone="amber" className="hidden sm:flex" />
+        ) : (
         <MetricTile
           label={summaryStats.avgProgress !== null ? '平均推进进度' : '当前筛选占比'}
           value={`${summaryStats.avgProgress !== null ? summaryStats.avgProgress : summaryStats.filterRatio}%`}
@@ -795,6 +900,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
           progress={summaryStats.avgProgress !== null ? summaryStats.avgProgress : summaryStats.filterRatio}
           className={summaryStats.avgProgress === null ? 'hidden sm:flex' : ''}
         />
+        )}
       </MetricBand>
 
       {/* 单行筛选、搜索与主行动工具带（手机端自动收敛为黄金双行；桌面端主操作右置锚定） */}
@@ -821,11 +927,8 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
             <div className="flex min-w-0 flex-1 items-center gap-1.5 md:flex-none md:gap-2">
               <SearchPillInput
                 value={keyword}
-                onChange={(val) => {
-                  setKeyword(val);
-                  if (searchParams.has('q')) setSearchParams({}, { replace: true });
-                }}
-                placeholder="搜索列表内容..."
+                onChange={setKeyword}
+                placeholder="搜索关键词"
                 widthClass="w-full md:w-48 md:focus:w-60"
                 className="flex-1 md:flex-none"
               />
@@ -833,6 +936,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
               {schema.filters.length > 0 && (
                 <button
                   type="button"
+                  aria-expanded={filterOpen}
                   onClick={() => setFilterOpen((v) => !v)}
                   className={`oa-btn-filter h-9 shrink-0 px-2.5 text-xs md:h-8 md:px-3 ${
                     filterOpen || activeFilterEntries.length > 0 ? 'is-on' : ''
@@ -864,6 +968,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                     ? '!border-[#2356D8] !bg-[#EEF3FF] !text-[#1D46B8]'
                     : ''
                 }`}
+                aria-expanded={colMenuOpen}
                 title="自定义显示列"
               >
                 <Columns3 className="h-3.5 w-3.5" />
@@ -909,6 +1014,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                           >
                             <input
                               type="checkbox"
+                              disabled={!hiddenCols[col.key] && visibleCols.length === 1}
                               checked={!hiddenCols[col.key]}
                               onChange={() =>
                                 setHiddenCols((prev) => ({ ...prev, [col.key]: !prev[col.key] }))
@@ -951,6 +1057,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                 }}
                 className="oa-btn-ghost h-9 w-9 p-0 md:h-8 md:w-8"
                 title="更多操作"
+                aria-expanded={moreOpen}
                 aria-label="更多操作"
               >
                 <MoreHorizontal className="h-4 w-4" />
@@ -999,7 +1106,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-medium text-slate-800 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
                       >
                         <QrCode className="h-3.5 w-3.5 text-slate-500" />
-                        打印二维码
+                        打印标签
                       </button>
                       <button
                         type="button"
@@ -1323,6 +1430,12 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                 <th className={`w-9 py-2.5 ${visibleCols.length >= 7 ? 'pl-3.5 pr-1.5' : 'pl-5 pr-2'}`}>
                   <input
                     type="checkbox"
+                    aria-label="全选当前页"
+                    ref={(node) => {
+                      if (!node) return;
+                      const count = pagedRows.filter((row) => selectedIds.includes(row.id)).length;
+                      node.indeterminate = count > 0 && count < pagedRows.length;
+                    }}
                     checked={pagedRows.length > 0 && pagedRows.every((r) => selectedIds.includes(r.id))}
                     onChange={toggleAll}
                     className="rounded border-[#CBD5E1]"
@@ -1384,6 +1497,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                       <td className={`${visibleCols.length >= 7 ? 'pl-3.5 pr-1.5' : 'pl-5 pr-2'} ${cellPy}`} onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
+                          aria-label={`选择第 ${rowNum} 条`}
                           checked={selected}
                           onChange={() =>
                             setSelectedIds((prev) =>
@@ -1503,7 +1617,8 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 16 }}
             transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-            className="fixed bottom-[70px] left-1/2 z-40 flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-2.5 overflow-x-auto no-scrollbar rounded-full bg-[#0F172A] px-4 py-2.5 text-xs text-white shadow-ax-high md:bottom-5 md:gap-3 md:px-5"
+            style={{ x: '-50%' }}
+            className="fixed bottom-[calc(70px+env(safe-area-inset-bottom))] left-1/2 z-40 flex w-max max-w-[calc(100vw-24px)] flex-wrap items-center justify-center gap-2.5 rounded-xl md:rounded-full bg-[#0F172A] px-4 py-2.5 text-xs text-white shadow-ax-high md:bottom-5 md:gap-3 md:px-5"
           >
             <span className="font-semibold text-[#93C5FD] tabular-nums">已选 {selectedIds.length} 项</span>
             {selectedIds.length < filteredRows.length && (
@@ -1512,13 +1627,14 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                 onClick={() => setSelectedIds(filteredRows.map((r) => r.id))}
                 className="text-[11px] text-sky-300 underline-offset-2 hover:underline"
               >
-                全选全部 {filteredRows.length} 条
+                全选 {filteredRows.length} 条
               </button>
             )}
             <span className="h-3.5 w-px bg-slate-700" />
             <button
               type="button"
-              onClick={() => exportCsv(filteredRows.filter((r) => selectedIds.includes(r.id)))}
+              disabled={!hasPermission('data:export')}
+              onClick={() => exportCsv(selectedRows)}
               className="inline-flex items-center gap-1 text-slate-200 transition hover:text-white"
             >
               <Download className="h-3.5 w-3.5" /> 导出
@@ -1533,16 +1649,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
             {onDelete && hasPermission('data:batchDelete') && (
               <button
                 type="button"
-                onClick={() => {
-                  void (async () => {
-                    try {
-                      const result = await onDelete(selectedIds);
-                      if (result !== false) setSelectedIds([]);
-                    } catch (err) {
-                      pushToast(err instanceof Error ? err.message : '删除失败，请稍后重试', 'error');
-                    }
-                  })();
-                }}
+                onClick={() => setDeleteOpen(true)}
                 className="inline-flex items-center gap-1 font-medium text-rose-400 transition hover:text-rose-300"
               >
                 <Trash2 className="h-3.5 w-3.5" /> 删除
@@ -1561,14 +1668,33 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
       </AnimatePresence>
 
       {/* 详情与在线编辑抽屉（单层白卡 + 极细分割线，杜绝卡片套卡片） */}
+      <Modal
+        open={deleteOpen}
+        onClose={() => { if (!deleting) setDeleteOpen(false); }}
+        title="删除所选记录？"
+        tone="rose"
+        icon={<Trash2 className="h-4 w-4" />}
+        footer={
+          <>
+            <button type="button" className="oa-btn-ghost" disabled={deleting} onClick={() => setDeleteOpen(false)}>取消</button>
+            <button type="button" className="oa-btn-reject" disabled={deleting} onClick={() => void deleteSelected()}>
+              {deleting ? '删除中…' : '确认删除'}
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-700">{schema.title}中已选 {selectedRows.length} 条记录，删除后无法恢复。</p>
+      </Modal>
+
       <Drawer
         open={Boolean(detailRow)}
         onClose={() => {
+          if (editSubmitting) return;
           setDetailRowId(null);
           setEditingDetail(false);
         }}
         title={schema.title}
-        subtitle={editingDetail ? '修改后点击底部保存' : undefined}
+        subtitle={detailRow ? String(detailRow[schema.columns[0]?.key] ?? detailRow.id) : undefined}
         badge={
           editingDetail ? (
             <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200">
@@ -1615,7 +1741,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
       >
         {detailRow && (
           <div className="overflow-hidden rounded-xl border border-[#DCE4F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-            <dl className="divide-y divide-[#EDF2F7]">
+            <dl id={formId + '-detail'} className="divide-y divide-[#EDF2F7]">
               {schema.columns.map((col) => (
                 <div
                   key={col.key}
@@ -1626,11 +1752,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                   </dt>
                   <dd className="min-w-0 flex-1 sm:text-right">
                     {editingDetail && !readonlyKeySet.has(col.key) ? (
-                      <input
-                        value={editDraft[col.key] ?? ''}
-                        onChange={(e) => setEditDraft((prev) => ({ ...prev, [col.key]: e.target.value }))}
-                        className="oa-input h-8 py-1 text-xs sm:text-left"
-                      />
+                      editField(col)
                     ) : (
                       <div className="font-semibold text-slate-900">
                         {renderCell(col, detailRow[col.key])}
@@ -1664,9 +1786,9 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
               取消
             </button>
             <button
-              type="button"
+              type="submit"
+              form={formId}
               disabled={createSubmitting}
-              onClick={() => void handleCreateSubmit()}
               className="oa-btn-brand text-xs disabled:opacity-60"
             >
               {createSubmitting ? '保存中...' : '保存'}
@@ -1675,14 +1797,15 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
         }
       >
         <div className="rounded-xl border border-[#DCE4F0] bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:p-5">
-          <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-4">
+          <form id={formId} onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-4">
             {schema.formFields.map((field) => (
               <div key={field.key}>
-                <label className="mb-1.5 block text-xs font-medium text-slate-600">
+                <label htmlFor={`${formId}-${field.key}`} className="mb-1.5 block text-xs font-medium text-slate-600">
                   {field.label} {field.required && <span className="text-rose-500">*</span>}
                 </label>
                 {field.type === 'select' ? (
                   <select
+                    id={`${formId}-${field.key}`}
                     required={field.required}
                     value={formValues[field.key] || ''}
                     onChange={(e) => setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
@@ -1698,6 +1821,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                 ) : field.type === 'textarea' ? (
                   <textarea
                     rows={3}
+                    id={`${formId}-${field.key}`}
                     required={field.required}
                     value={formValues[field.key] || ''}
                     placeholder={field.placeholder}
@@ -1707,6 +1831,8 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                 ) : (
                   <input
                     type={field.type}
+                    step={field.type === 'number' ? 'any' : undefined}
+                    id={`${formId}-${field.key}`}
                     required={field.required}
                     value={formValues[field.key] || ''}
                     placeholder={field.placeholder || field.label}
@@ -1727,13 +1853,13 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
           if (!importSubmitting) setImportOpen(false);
         }}
         title={`批量导入 · ${schema.title}`}
-        subtitle={`每行一条记录，按顺序以逗号分隔：${schema.columns.slice(0, 4).map((c) => c.label).join(' / ')}`}
+        footerLeft={`${importCount} 条记录`}
         icon={<Upload className="h-4 w-4" />}
         tone="brand"
         footer={
           <button
             type="button"
-            disabled={importSubmitting}
+            disabled={importSubmitting || importCount === 0}
             onClick={() => void handleBatchImport()}
             className="oa-btn-brand text-xs disabled:opacity-60"
           >
@@ -1741,12 +1867,18 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
           </button>
         }
       >
+        <label htmlFor={`${formId}-batch`} className="mb-2 block text-xs leading-5 text-slate-600">
+          每行一条，按以下顺序用逗号或制表符分隔
+          <span className="mt-1 block font-medium text-slate-800">{schema.columns.map((col) => col.label).join(' / ')}</span>
+        </label>
         <textarea
-          rows={5}
+          id={`${formId}-batch`}
+          disabled={importSubmitting}
+          rows={6}
           value={importText}
           onChange={(e) => setImportText(e.target.value)}
           placeholder={schema.columns.slice(0, 4).map((c) => c.label).join(', ')}
-          className="oa-input font-mono text-xs"
+          className="oa-input min-h-36 resize-y font-mono text-xs"
         />
       </Modal>
 
@@ -1755,28 +1887,28 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
         open={qrOpen}
         onClose={() => setQrOpen(false)}
         title={`二维码标签 · ${schema.title}`}
+        footerLeft={`共 ${qrRows.length} 张`}
         icon={<QrCode className="h-4 w-4" />}
         tone="brand"
-        maxWidthClass="max-w-lg"
+        maxWidthClass="max-w-2xl"
         footer={
-          <button type="button" onClick={() => window.print()} className="oa-btn-brand text-xs">
+          <button type="button" disabled={!qrRows.length} onClick={() => window.print()} className="oa-btn-brand text-xs">
             <Printer className="h-3.5 w-3.5" />
             打印标签
           </button>
         }
       >
-        <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+        {!qrRows.length && <p className="py-6 text-center text-sm text-slate-500">暂无可打印的记录</p>}
+        <div className="oa-label-sheet grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
           {qrRows.map((row) => {
             const primary = String(row[schema.columns[0]?.key] ?? row.id);
             const secondary = String(row[schema.columns[1]?.key] ?? '');
             return (
               <div key={row.id} className="flex items-center gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#2356D8] text-white">
-                  <QrCode className="h-7 w-7" />
-                </div>
+                <QRCode type="svg" bordered={false} size={74} value={String(row.id)} className="shrink-0 bg-white p-1" />
                 <div className="min-w-0">
-                  <div className="truncate font-semibold text-slate-900">{primary}</div>
-                  {secondary && <div className="mt-0.5 truncate text-[11px] text-slate-400">{secondary}</div>}
+                  <div className="break-all font-semibold text-slate-900">{primary}</div>
+                  {secondary && <div className="mt-0.5 break-words text-[11px] text-slate-500">{secondary}</div>}
                 </div>
               </div>
             );

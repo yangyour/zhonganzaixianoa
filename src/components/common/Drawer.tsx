@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ConfigProvider } from 'antd';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
 import { Check, Lock, Maximize2, Minimize2, X } from 'lucide-react';
 import { registerOverlay } from '@/utils/overlayStack';
 import { useViewport } from '@/hooks/useViewport';
@@ -81,7 +81,8 @@ export const Drawer: React.FC<DrawerProps> = ({
       setFullscreen(false);
       return;
     }
-    return registerOverlay(`drawer-${overlayId}`, () => closeRef.current());
+    const host = popupHostRef.current;
+    if (host) return registerOverlay(`drawer-${overlayId}`, host, () => closeRef.current());
   }, [open, overlayId]);
 
   return createPortal(
@@ -89,6 +90,7 @@ export const Drawer: React.FC<DrawerProps> = ({
       {open && (
         <div ref={popupHostRef} className={`fixed inset-0 ${zIndexClass} flex justify-end`}>
           <ConfigProvider getPopupContainer={() => popupHostRef.current || document.body}>
+          <MotionConfig reducedMotion="user">
           <motion.div
             data-overlay-backdrop="true"
             initial={{ opacity: 0 }}
@@ -100,6 +102,8 @@ export const Drawer: React.FC<DrawerProps> = ({
           />
           <motion.div
             role="dialog"
+            tabIndex={-1}
+            data-oa-panel="drawer"
             aria-modal="true"
             aria-label={title}
             initial={{ x: '100%' }}
@@ -111,31 +115,31 @@ export const Drawer: React.FC<DrawerProps> = ({
             }`}
           >
             {/* 精工顶部标题与动作条 */}
-            <div className="relative flex shrink-0 items-center justify-between gap-2.5 border-b border-[#E2E8F0] bg-white/95 px-4 pb-3 pt-[calc(12px+env(safe-area-inset-top,0px))] backdrop-blur-md md:gap-4 md:px-6 md:py-3.5">
+            <div className="oa-panel-head relative flex shrink-0 items-center justify-between gap-2.5 border-b border-[#E2E8F0] bg-white/95 px-4 pb-3 pt-[calc(12px+env(safe-area-inset-top,0px))] backdrop-blur-md md:gap-4 md:px-6 md:py-3.5">
               <span
                 aria-hidden="true"
                 className={`hidden md:block absolute bottom-3 left-0 top-3 w-[3.5px] rounded-r-full ${HEADER_ACCENT_BAR[tone]}`}
               />
               <div className="min-w-0 flex-1 md:pl-1">
                 <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
-                  <h2 className="truncate text-[15px] font-bold tracking-tight text-slate-900 md:text-[16px]">
+                  <h2 title={title} className="line-clamp-2 break-words text-[15px] font-bold tracking-tight text-slate-900 md:text-[16px]">
                     {title}
                   </h2>
                   {badge}
                 </div>
                 {subtitle && (
-                  <p className="mt-0.5 truncate text-[11.5px] text-slate-500 tabular-nums md:text-xs">{subtitle}</p>
+                  <p title={subtitle} className="mt-0.5 line-clamp-2 break-words text-[11.5px] text-slate-500 tabular-nums md:text-xs">{subtitle}</p>
                 )}
               </div>
 
+              {headerExtra && <div className="oa-panel-extra">{headerExtra}</div>}
               <div className="flex shrink-0 items-center gap-1 md:gap-1.5">
-                {headerExtra}
-                {headerExtra && <span className="mx-0.5 h-4 w-px bg-[#E2E8F0] md:mx-1" aria-hidden="true" />}
                 {allowFullscreen && !isMobile && (
                   <button
                     type="button"
                     onClick={() => setFullscreen((v) => !v)}
                     className="oa-icon-key hidden md:inline-flex"
+                    aria-pressed={fullscreen}
                     title={fullscreen ? '还原宽度' : '全屏展开'}
                   >
                     {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
@@ -154,15 +158,16 @@ export const Drawer: React.FC<DrawerProps> = ({
             </div>
 
             {/* 冷铂浅灰滚动主内容区 */}
-            <div className={`flex-1 overflow-y-auto px-3.5 py-4 md:px-6 md:py-5 ${bodyClassName}`}>{children}</div>
+            <div className={`oa-panel-content min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-4 md:px-6 md:py-5 ${bodyClassName}`}>{children}</div>
 
             {/* 固定磨砂操作底栏 */}
             {footer && (
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] bg-white/95 px-4 pb-[max(16px,env(safe-area-inset-bottom,0px))] pt-3 shadow-[0_-4px_16px_rgba(15,23,42,0.03)] backdrop-blur-md md:gap-3 md:px-6 md:py-3">
+              <div className="oa-panel-footer flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] bg-white/95 px-4 pb-[max(16px,env(safe-area-inset-bottom,0px))] pt-3 shadow-[0_-4px_16px_rgba(15,23,42,0.03)] backdrop-blur-md md:gap-3 md:px-6 md:py-3">
                 {footer}
               </div>
             )}
           </motion.div>
+          </MotionConfig>
           </ConfigProvider>
         </div>
       )}
@@ -231,6 +236,16 @@ export const DrawerStepRail: React.FC<{
   onStepClick,
   className = '',
 }) => {
+  const railRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!rail || rail.scrollWidth <= rail.clientWidth) return;
+    const active = rail.querySelector<HTMLElement>('[aria-pressed="true"]') ??
+      rail.querySelector<HTMLElement>('[aria-current="step"]');
+    if (!active) return;
+    const delta = active.getBoundingClientRect().left - rail.getBoundingClientRect().left;
+    rail.scrollLeft += delta - (rail.clientWidth - active.offsetWidth) / 2;
+  }, [activeViewKey, currentIndex, steps.length]);
   const safeIdx = Math.max(0, Math.min(steps.length - 1, currentIndex));
   const fillPct =
     steps.length <= 1
@@ -241,6 +256,7 @@ export const DrawerStepRail: React.FC<{
 
   return (
     <div
+      ref={railRef}
       className={`overflow-x-auto no-scrollbar rounded-xl border px-3 py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4 sm:py-4 ${
         locked ? 'border-rose-200 bg-rose-50/40' : 'border-[#E2E8F0] bg-white'
       } ${className}`}
@@ -252,7 +268,8 @@ export const DrawerStepRail: React.FC<{
         {/* 背景底轨 + 动态渐变填充轨 */}
         <div
           aria-hidden="true"
-          className="absolute left-6 right-6 top-[13px] h-[2.5px] rounded-full bg-[#E8EDF5]"
+          style={{ insetInline: `calc(50% / ${Math.max(1, steps.length)})` }}
+          className="absolute top-[15px] h-[2.5px] rounded-full bg-[#E8EDF5]"
         >
           <motion.div
             initial={{ width: 0 }}
@@ -282,9 +299,12 @@ export const DrawerStepRail: React.FC<{
               <button
                 key={step.key}
                 type="button"
+                aria-current={isCurrent ? 'step' : undefined}
+                aria-pressed={clickable && activeViewKey ? isViewing : undefined}
+                title={step.label}
                 disabled={!clickable}
                 onClick={() => onStepClick?.(step.key)}
-                className={`group flex flex-col items-center rounded-lg px-1 py-0.5 text-center transition ${
+                className={`group flex min-w-0 flex-col items-center rounded-lg px-1 py-0.5 text-center transition ${
                   clickable ? 'cursor-pointer hover:bg-[#F5F8FF]' : 'cursor-default'
                 } ${isViewing ? 'bg-[#EEF3FF]/80 ring-1 ring-[#C7D8FE]' : ''}`}
               >
@@ -308,7 +328,7 @@ export const DrawerStepRail: React.FC<{
                   )}
                 </span>
                 <span
-                  className={`mt-2 truncate text-[11.5px] leading-tight ${
+                  className={`mt-2 max-w-full truncate text-[11.5px] leading-tight ${
                     locked
                       ? 'font-semibold text-[#DC2626]'
                       : isCurrent || isViewing
@@ -321,7 +341,7 @@ export const DrawerStepRail: React.FC<{
                   {step.label}
                 </span>
                 {step.subLabel && (
-                  <span className="mt-0.5 font-mono text-[10px] tabular-nums text-slate-400">
+                  <span className="mt-0.5 max-w-full truncate font-mono text-[10px] tabular-nums text-slate-400">
                     {step.subLabel}
                   </span>
                 )}

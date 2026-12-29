@@ -614,6 +614,20 @@ export interface TabOption {
   icon?: React.ReactNode;
 }
 
+function navigateOptions(event: React.KeyboardEvent<HTMLDivElement>) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+  const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(':scope > button:not(:disabled)'));
+  const current = buttons.indexOf(event.target as HTMLButtonElement);
+  if (current < 0) return;
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+    : event.key === 'ArrowRight' ? (current + 1) % buttons.length
+    : event.key === 'ArrowLeft' ? (current + buttons.length - 1) % buttons.length : null;
+  if (next === null) return;
+  event.preventDefault();
+  buttons[next].focus();
+  buttons[next].click();
+}
+
 interface SegmentedTabsProps {
   options: TabOption[];
   value: string;
@@ -629,13 +643,14 @@ export const SegmentedTabs: React.FC<SegmentedTabsProps> = ({
   layoutId,
   className = '',
 }) => (
-  <div className={`ax-segmented no-scrollbar max-w-full flex-nowrap overflow-x-auto md:flex-wrap ${className}`}>
+  <div role="group" onKeyDown={navigateOptions} className={`ax-segmented no-scrollbar max-w-full flex-nowrap overflow-x-auto md:flex-wrap ${className}`}>
     {options.map((opt) => {
       const active = value === opt.value;
       return (
         <button
           key={opt.value}
           type="button"
+          aria-pressed={active}
           onClick={() => onChange(opt.value)}
           className={`relative shrink-0 whitespace-nowrap rounded-[7px] px-2.5 py-1.5 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/45 md:py-1 ${
             active ? 'font-semibold text-slate-900' : 'font-medium text-slate-500 hover:text-slate-800'
@@ -686,13 +701,14 @@ export const FilterPillGroup: React.FC<FilterPillGroupProps> = ({
   layoutId,
   className = '',
 }) => (
-  <div className={`no-scrollbar flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto md:flex-wrap ${className}`}>
+  <div role="group" onKeyDown={navigateOptions} className={`no-scrollbar flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto md:flex-wrap ${className}`}>
     {options.map((opt) => {
       const active = value === opt.value;
       return (
         <button
           key={opt.value}
           type="button"
+          aria-pressed={active}
           onClick={() => onChange(opt.value)}
           className={`relative inline-flex h-[34px] shrink-0 items-center whitespace-nowrap rounded-[8.5px] px-2.5 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/45 md:h-[30px] ${
             active
@@ -747,6 +763,8 @@ export const SearchPillInput: React.FC<SearchPillInputProps> = ({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
+      aria-label={placeholder.replace(/\.{3}$/, '')}
+      enterKeyHint="search"
       className={`h-9 max-w-full min-w-0 md:h-8 ${widthClass} rounded-[9px] border border-[#D2DCE9] bg-gradient-to-b from-[#FAFBFD] to-white pl-8 ${
         value ? 'pr-7' : 'pr-2.5'
       } text-xs text-slate-900 shadow-[inset_0_1.5px_2px_rgba(15,23,42,0.035),0_1px_0_rgba(255,255,255,0.85)] outline-none transition placeholder:text-slate-400 hover:border-[#A8B8CF] focus:border-[#2356D8] focus:bg-white focus:shadow-[0_0_0_3px_rgba(35,86,216,0.12)]`}
@@ -754,8 +772,11 @@ export const SearchPillInput: React.FC<SearchPillInputProps> = ({
     {value && (
       <button
         type="button"
-        onClick={() => onChange('')}
-        className="absolute right-2 top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-[5px] text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700"
+        onClick={(event) => {
+          event.currentTarget.parentElement?.querySelector('input')?.focus();
+          onChange('');
+        }}
+        className="absolute right-0.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-[5px] text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700"
         aria-label="清空搜索"
       >
         <X className="h-3 w-3" />
@@ -856,11 +877,14 @@ export const ProgressBar: React.FC<{
   widthClass?: string;
   tone?: StripeTone;
 }> = ({ value, showLabel = true, widthClass = 'w-16', tone }) => {
-  const pct = Math.min(100, Math.max(0, Math.round(value)));
+  const pct = Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value))) : 0;
   const resolvedTone: StripeTone = tone || (pct >= 100 ? 'emerald' : 'brand');
   return (
     <div className="inline-flex items-center gap-2">
       <div
+        role="progressbar"
+        aria-valuenow={pct}
+        aria-label="完成进度"
         className={`h-[6.5px] ${widthClass} overflow-hidden rounded-full bg-[#E8EEF6] shadow-[inset_0_1px_1.5px_rgba(15,23,42,0.09)]`}
       >
         <div
