@@ -2893,7 +2893,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
               onClick={handleSubmitOverride}
               className="h-8 rounded-lg bg-[#2356D8] px-4 text-xs font-semibold text-white transition hover:bg-[#1B44B0] disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-slate-400 disabled:ring-1 disabled:ring-inset disabled:ring-[#E2E8F0]"
             >
-              确认保存
+              {overrideSaving ? '保存中…' : '确认保存'}
             </button>
           </>
         }
@@ -2904,6 +2904,8 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             <label className="mb-1.5 block text-xs font-semibold text-slate-700">选择员工</label>
             <Select
               showSearch
+              aria-label="选择员工"
+              disabled={overrideSaving}
               value={overrideUserId || undefined}
               onChange={(val) => setOverrideUserId(val)}
               placeholder="搜索姓名、账号或部门"
@@ -2928,6 +2930,8 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                   <button
                     key={act.code}
                     type="button"
+                    disabled={overrideSaving}
+                    aria-pressed={active}
                     onClick={() => setOverridePerm(act.code)}
                     className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs transition ${
                       active
@@ -2949,6 +2953,8 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
+                disabled={overrideSaving}
+                aria-pressed={overrideEffect === 'ALLOW'}
                 onClick={() => setOverrideEffect('ALLOW')}
                 className={`flex items-center justify-center gap-1.5 rounded-lg border py-2.5 text-xs font-semibold transition ${
                   overrideEffect === 'ALLOW'
@@ -2961,6 +2967,8 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
               </button>
               <button
                 type="button"
+                disabled={overrideSaving}
+                aria-pressed={overrideEffect === 'DENY'}
                 onClick={() => setOverrideEffect('DENY')}
                 className={`flex items-center justify-center gap-1.5 rounded-lg border py-2.5 text-xs font-semibold transition ${
                   overrideEffect === 'DENY'
@@ -2981,6 +2989,8 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             </label>
             <input
               type="text"
+              aria-label="原因说明"
+              disabled={overrideSaving}
               value={overrideReason}
               onChange={(e) => setOverrideReason(e.target.value)}
               placeholder="例如：专项审计临时开放导出"
@@ -2993,7 +3003,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
       {/* ======================== 弹窗 2：管理角色成员 ======================== */}
       <Modal
         open={memberModalOpen}
-        onClose={() => setMemberModalOpen(false)}
+        onClose={() => { if (!memberSaving) setMemberModalOpen(false); }}
         title={`管理成员 · ${selectedRole?.name || ''}`}
         icon={<Users className="h-4 w-4" />}
         badge={
@@ -3006,6 +3016,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
           <button
             type="button"
             onClick={() => {
+              if (memberSaving) return;
               setMemberModalOpen(false);
               navigate('/admin/organization/orgrole');
             }}
@@ -3019,6 +3030,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
           <>
             <button
               type="button"
+              disabled={memberSaving}
               onClick={() => setMemberModalOpen(false)}
               className="h-8 rounded-lg border border-[#E2E8F0] bg-white px-3.5 text-xs font-medium text-slate-600 transition hover:bg-[#F8FAFC]"
             >
@@ -3041,6 +3053,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
+              aria-label="搜索在职员工"
               value={memberModalSearch}
               onChange={(e) => setMemberModalSearch(e.target.value)}
               placeholder="搜索姓名、账号、部门或职务"
@@ -3049,6 +3062,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             {memberModalSearch && (
               <button
                 type="button"
+                aria-label="清空员工搜索"
                 onClick={() => setMemberModalSearch('')}
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
               >
@@ -3070,6 +3084,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                   ? '内置主管理员不可移出'
                   : '超级管理员至少需保留 1 位成员';
                 const toggleUser = () => {
+                  if (memberSaving) return;
                   if (isLockedSuperMember) {
                     notify(lockReason, 'warning');
                     return;
@@ -3097,7 +3112,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                     <div className="flex min-w-0 items-center gap-2.5">
                       <MatrixCheckbox
                         state={checked ? 'checked' : 'unchecked'}
-                        disabled={isLockedSuperMember}
+                        disabled={isLockedSuperMember || memberSaving}
                         onChange={toggleUser}
                         ariaLabel={`选择成员 ${u.name}`}
                       />
