@@ -229,6 +229,7 @@ export const CommandScreenPage: React.FC = () => {
     liveEvents,
     todoCount,
     isFeatureEnabled,
+    pushToast,
   } = useOAStore();
 
   const currentYear = useMemo(() => new Date().getFullYear(), []);
@@ -365,13 +366,15 @@ export const CommandScreenPage: React.FC = () => {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  const toggleFullscreen = useCallback(() => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else if (document.fullscreenEnabled) await document.documentElement.requestFullscreen();
+      else pushToast('当前浏览器不支持全屏', 'info');
+    } catch {
+      pushToast('全屏切换失败，请重试', 'warning');
     }
-  }, []);
+  }, [pushToast]);
 
   // 快捷键指挥：1/2/3 切视窗 · F 全屏 · L 深浅模式 · P 轮巡 · A 速报 · ? 帮助 · Space 暂停/恢复 · Esc 关闭浮层
   useEffect(() => {
@@ -529,7 +532,7 @@ export const CommandScreenPage: React.FC = () => {
         {remoteError && (
           <div className="flex gap-3">
             <button type="button" className="text-sm" onClick={() => navigate('/application/synergy/enterprisePortal')}>返回企业门户</button>
-            <button type="button" className="oa-btn-brand" onClick={triggerRefresh}>重新加载</button>
+            <button type="button" className="oa-btn-brand" disabled={loadingRemote} onClick={triggerRefresh}>重新加载</button>
           </div>
         )}
       </main>

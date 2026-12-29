@@ -463,7 +463,7 @@ const exportCounts: Record<FocusWidgetId, number> = {
                       )}
                     </motion.span>
                   </AnimatePresence>
-                  <span>{exported ? '已导出' : '导出'}</span>
+                  <span>{exported ? '已导出' : focusId === 'overview-ranking' ? '导出大区' : focusId === 'sales-brands' ? '导出品牌' : '导出'}</span>
                 </ScreenButton>
                 <ScreenButton
                   variant="glass"
