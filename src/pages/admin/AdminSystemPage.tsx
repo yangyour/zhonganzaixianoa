@@ -428,6 +428,9 @@ export const AdminSystemPage: React.FC = () => {
   const [auditSummary, setAuditSummary] = useState<AuditChainSummary | null>(null);
   const [loginLogs, setLoginLogs] = useState<LoginLogRecord[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
+  const [logsFailed, setLogsFailed] = useState(false);
+  const [loginPage, setLoginPage] = useState(1);
+  const [licenseFailed, setLicenseFailed] = useState(false);
   const [verifyingChain, setVerifyingChain] = useState(false);
   const [auditDetail, setAuditDetail] = useState<AuditLogRecord | null>(null);
   const [diffMode, setDiffMode] = useState<'table' | 'raw'>('table');
@@ -520,6 +523,7 @@ export const AdminSystemPage: React.FC = () => {
   const loadLogs = useCallback(async (verify = false) => {
     const seq = ++logSeq.current;
     setLogsLoading(true);
+    setLogsFailed(false);
     try {
       if (logTab === 'audit') {
         const result = await listAuditLogs(auditQuery);
@@ -534,6 +538,7 @@ export const AdminSystemPage: React.FC = () => {
       }
     } catch {
       if (seq !== logSeq.current) return;
+      setLogsFailed(true);
       setAuditLogs([]);
       setAuditTotal(0);
       setAuditSummary(null);
@@ -579,9 +584,10 @@ export const AdminSystemPage: React.FC = () => {
     try {
       const [lic, upd] = await Promise.all([getLicenseStatus(), getLocalUpdateStatus()]);
       setLicenseInfo(lic);
+      setLicenseFailed(false);
       setLocalUpdateInfo(upd);
     } catch {
-      // 忽略静默拉取失败
+      setLicenseFailed(true);
     }
   }, []);
 
@@ -1952,9 +1958,41 @@ export const AdminSystemPage: React.FC = () => {
     return visibleOAuthClients.slice(start, start + MOBILE_OAUTH_SIZE);
   }, [visibleOAuthClients, safeOauthMobilePage]);
 
+  const switchLogTab = (value: string) => {
+    setLogTab(value as 'audit' | 'login');
+    setAuditPage(1);
+    setAuditMobilePage(1);
+    setLoginMobilePage(1);
+    setLoginPage(1);
+  };
+
+  const resetLogFilters = () => {
+    setDateRangeVal(null);
+    setDateRangeStr(['', '']);
+    setAuditModuleFilter(undefined);
+    setLoginSourceFilter(undefined);
+    setLogKw('');
+    switchLogTab(logTab);
+  };
+
+  useEffect(() => {
+    setLoginPage(1);
+    setLoginMobilePage(1);
+  }, [loginSourceFilter, logKw, dateRangeStr]);
+
   const activeLogFilterCount =
     (dateRangeStr[0] || dateRangeStr[1] ? 1 : 0) +
     (logTab === 'audit' ? (auditModuleFilter ? 1 : 0) : loginSourceFilter ? 1 : 0);
+
+  const logEmpty = (
+    <div className="flex flex-col items-center gap-2 py-4 text-xs text-slate-500">
+      {logsFailed ? '暂时无法显示日志' : (activeLogFilterCount || logKw.trim())
+        ? '没有匹配的日志' : logTab === 'audit' ? '暂无操作审计记录' : '暂无登录日志记录'}
+      {(activeLogFilterCount > 0 || logKw.trim()) && (
+        <button type="button" className="oa-btn-ghost h-8 px-3" onClick={resetLogFilters}>清空筛选</button>
+      )}
+    </div>
+  );
 
   const showSystemSidebar =
     !isMenuDomain &&
@@ -3260,17 +3298,19 @@ export const AdminSystemPage: React.FC = () => {
         {/* 6. 防篡改审计日志 & 登录日志 */}
         {sub === 'log' && (
           <div>
+            {logsFailed && (
+              <div role="alert" className="flex items-center justify-between gap-2 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+                日志加载失败
+                <button type="button" className="oa-btn-ghost h-8 px-3" onClick={() => void loadLogs()}>重试</button>
+              </div>
+            )}
             {/* 手机端黄金双行工具条 + 可折叠高级筛选 */}
             <FilterToolbar className="flex flex-col gap-2 md:hidden">
               <div className="flex w-full items-center justify-between gap-2">
                 <SegmentedTabs
                   layoutId="admin-log-tab-m"
                   value={logTab}
-                  onChange={(v) => {
-                    setLogTab(v as 'audit' | 'login');
-                    setAuditMobilePage(1);
-                    setLoginMobilePage(1);
-                  }}
+                  onChange={switchLogTab}
                   options={[
                     { value: 'audit', label: '操作审计', count: auditTotal },
                     { value: 'login', label: '登录日志', count: logTab === 'login' ? loginLogs.length : undefined },
@@ -3318,7 +3358,7 @@ export const AdminSystemPage: React.FC = () => {
                 />
                 <button
                   type="button"
-                  onClick={() => setMobileLogFilterOpen((v) => !v)}
+                  aria-expanded={mobileLogFilterOpen} onClick={() => setMobileLogFilterOpen((v) => !v)}
                   className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition ${
                     mobileLogFilterOpen || activeLogFilterCount > 0
                       ? 'border-[#93B4FD] bg-[#EEF3FF] font-semibold text-[#1D46B8]'
@@ -3409,7 +3449,7 @@ export const AdminSystemPage: React.FC = () => {
               <SegmentedTabs
                 layoutId="admin-log-tab"
                 value={logTab}
-                onChange={(v) => setLogTab(v as 'audit' | 'login')}
+                onChange={switchLogTab}
                 options={[
                   { value: 'audit', label: '操作审计', count: auditTotal },
                   { value: 'login', label: '登录日志', count: logTab === 'login' ? loginLogs.length : undefined },
@@ -3502,7 +3542,7 @@ export const AdminSystemPage: React.FC = () => {
               {logTab === 'audit' ? (
                 mobilePagedAuditLogs.length === 0 && !logsLoading ? (
                   <div className="rounded-xl border border-[#E2E8F0] bg-white py-10 text-center text-xs text-slate-400">
-                    暂无操作审计记录
+                    {logEmpty}
                   </div>
                 ) : (
                   <>
@@ -3583,7 +3623,7 @@ export const AdminSystemPage: React.FC = () => {
                 )
               ) : mobilePagedLoginLogs.length === 0 && !logsLoading ? (
                 <div className="rounded-xl border border-[#E2E8F0] bg-white py-10 text-center text-xs text-slate-400">
-                  暂无登录日志记录
+                  {logEmpty}
                 </div>
               ) : (
                 <>
@@ -3661,8 +3701,9 @@ export const AdminSystemPage: React.FC = () => {
                   tableLayout="fixed"
                   loading={logsLoading}
                   columns={auditColumns}
+                  locale={{ emptyText: logEmpty }}
                   dataSource={auditLogs}
-                  scroll={isWideDesktop ? { x: 1080 } : undefined}
+                  scroll={{ x: 1080 }}
                   onRow={(rec) => ({
                     onClick: () => {
                       setDiffMode('table');
@@ -3683,9 +3724,12 @@ export const AdminSystemPage: React.FC = () => {
                   size="small"
                   loading={logsLoading}
                   columns={loginColumns}
+                  locale={{ emptyText: logEmpty }}
                   dataSource={loginLogs}
-                  scroll={isWideDesktop ? { x: 960 } : undefined}
+                  scroll={{ x: 960 }}
                   pagination={{
+                    current: loginPage,
+                    onChange: setLoginPage,
                     defaultPageSize: 12,
                     showSizeChanger: true,
                     showTotal: (t) => `共 ${t} 条`,
@@ -3696,7 +3740,13 @@ export const AdminSystemPage: React.FC = () => {
           </div>
         )}
 
-        {/* 7. 运行信息 & 阿里云隔离组件健康面板 */}
+        {sub === 'license' && licenseFailed && (
+          <div role="alert" className="flex items-center justify-between gap-2 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+            授权和版本信息加载失败
+            <button type="button" className="oa-btn-ghost h-8 px-3" onClick={() => void loadLicenseAndUpdate()}>重试</button>
+          </div>
+        )}
+        {/* 运行信息 */}
         {sub === 'license' && !runtime && runtimeLoading && <PageSkeleton variant="cards" />}
         {sub === 'license' && !runtime && !runtimeLoading && (
           <div className="space-y-4">
@@ -3731,7 +3781,7 @@ export const AdminSystemPage: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-1.5">
                         <span className="text-slate-400">识别码</span>
-                        <span className="font-mono font-semibold text-slate-800">{licenseInfo.instanceFingerprint}</span>
+                        <span className="break-all font-mono font-semibold text-slate-800">{licenseInfo.instanceFingerprint}</span>
                         <button
                           type="button"
                           onClick={async () => {
@@ -3755,10 +3805,10 @@ export const AdminSystemPage: React.FC = () => {
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                       <input
                         type="text"
-                        value={licenseCodeInput}
+                        aria-label="授权码" autoComplete="off" disabled={activatingLicense} value={licenseCodeInput}
                         onChange={(e) => setLicenseCodeInput(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleActivateLicenseInline();
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleActivateLicenseInline();
                         }}
                         placeholder="粘贴年度授权码或升版授权码"
                         className="oa-input h-9 flex-1 font-mono text-xs"
@@ -3985,10 +4035,10 @@ export const AdminSystemPage: React.FC = () => {
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                       <input
                         type="text"
-                        value={licenseCodeInput}
+                        aria-label="授权码" autoComplete="off" disabled={activatingLicense} value={licenseCodeInput}
                         onChange={(e) => setLicenseCodeInput(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleActivateLicenseInline();
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleActivateLicenseInline();
                         }}
                         placeholder="粘贴年度授权码或升版授权码（例如：ZAOA-DISTRIBUTOR-2027）"
                         className="oa-input h-9 flex-1 font-mono text-xs"
@@ -4231,7 +4281,7 @@ export const AdminSystemPage: React.FC = () => {
                     columns={runtimeColumns}
                     dataSource={runtime.components}
                     pagination={false}
-                    scroll={isWideDesktop ? { x: 860 } : undefined}
+                    scroll={{ x: 860 }}
                   />
                 </div>
               </SurfaceCard>
@@ -4857,13 +4907,13 @@ export const AdminSystemPage: React.FC = () => {
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <div className="mb-1.5 font-medium text-slate-500">变更前</div>
-                    <pre className="max-h-64 overflow-auto rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 font-mono text-[11px] leading-relaxed text-slate-700">
+                    <pre tabIndex={0} className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 font-mono text-[11px] leading-relaxed text-slate-700">
                       {JSON.stringify(auditDetail.beforeData, null, 2)}
                     </pre>
                   </div>
                   <div>
                     <div className="mb-1.5 font-medium text-slate-500">变更后</div>
-                    <pre className="max-h-64 overflow-auto rounded-lg border border-[#C7D8FE] bg-[#F5F8FF] p-3 font-mono text-[11px] leading-relaxed text-slate-800">
+                    <pre tabIndex={0} className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[#C7D8FE] bg-[#F5F8FF] p-3 font-mono text-[11px] leading-relaxed text-slate-800">
                       {JSON.stringify(auditDetail.afterData, null, 2)}
                     </pre>
                   </div>
