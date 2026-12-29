@@ -374,6 +374,7 @@ const CustomerArchiveContent: React.FC = () => {
       setRemoteFilteredRows(null);
       return;
     }
+    setRemoteFilteredRows(null);
     void customerApi
       .searchCustomerDirectory(
         {
@@ -575,6 +576,36 @@ const CustomerArchiveContent: React.FC = () => {
     [archiveCustomers, meName, canApproveOrHandoverAll, remoteScopedIds]
   );
 
+  const eligibleIds = useMemo(() => new Set(handoverEligibleCustomers.map((c) => c.id)), [handoverEligibleCustomers]);
+  const selectableIds = useMemo(
+    () => scopeTab === 'publicSea' ? [] : filtered.filter((c) => eligibleIds.has(c.id)).map((c) => c.id),
+    [scopeTab, filtered, eligibleIds]
+  );
+  const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const checkedIds = selectableIds.filter((id) => selected.has(id));
+  useEffect(() => {
+    const visible = new Set(selectableIds);
+    setSelectedIds((ids) => ids.every((id) => visible.has(id)) ? ids : ids.filter((id) => visible.has(id)));
+  }, [selectableIds]);
+
+  const selectCustomer = (c: RemoteCustomerRecord) => eligibleIds.has(c.id) && scopeTab !== 'publicSea' ? (
+    <label
+      className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-[#EEF3FF]"
+      onClick={(event) => event.stopPropagation()}
+    >
+      <input
+        type="checkbox"
+        aria-label={`选择交接${c.name}`}
+        checked={selected.has(c.id)}
+        className="h-4 w-4 cursor-pointer"
+        onChange={(event) => {
+          const checked = event.target.checked;
+          setSelectedIds((ids) => checked ? [...ids, c.id] : ids.filter((id) => id !== c.id));
+        }}
+      />
+    </label>
+  ) : null;
+
   const openClaimModal = (c: CustomerRecord) => {
     setClaimTarget(c);
     setClaimReasonType(isResignedOwner(c.salesOwner) ? '原负责人长期未跟进' : '已有关键人关系');
@@ -634,9 +665,7 @@ const CustomerArchiveContent: React.FC = () => {
   };
 
   const openBatchHandover = () => {
-    const eligibleSelected = selectedIds.filter((id) =>
-      handoverEligibleCustomers.some((c) => c.id === id)
-    );
+    const eligibleSelected = checkedIds;
     if (eligibleSelected.length > 0) {
       setHandoverMode('selected');
       setHandoverCustomerIds(eligibleSelected);
@@ -909,7 +938,7 @@ const CustomerArchiveContent: React.FC = () => {
   const tierDisplay = (t: CustomerRecord['tier']) => methodologyConfig.tierLabels?.[t] || t;
 
   return (
-    <PageShell>
+    <PageShell className="[&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]">
       {/* 顶部指标带（手机紧凑 2 列，平板与桌面 4 列一行） */}
       <MetricBand
         cols={4}
@@ -978,6 +1007,7 @@ const CustomerArchiveContent: React.FC = () => {
             type="button"
             onClick={() => setMobileFilterOpen((v) => !v)}
             aria-label="筛选部门与负责人"
+            aria-expanded={mobileFilterOpen}
             className={`relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition ${
               mobileFilterOpen || archiveAdvFilterCount > 0
                 ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]'
@@ -1217,7 +1247,7 @@ const CustomerArchiveContent: React.FC = () => {
               className="oa-btn-ghost h-8 px-2 text-xs whitespace-nowrap xl:px-2.5"
             >
               <ArrowRightLeft className="h-3.5 w-3.5 text-[#0E7490]" />
-              <span>交接{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
+              <span>交接{checkedIds.length > 0 ? ` (${checkedIds.length})` : ''}</span>
             </button>
             )}
             <button
@@ -1241,7 +1271,6 @@ const CustomerArchiveContent: React.FC = () => {
       <Modal
         open={policies !== null}
         title="公海回收规则"
-        subtitle="按客户层级配置超期自动回收与冷却期"
         icon={<SlidersHorizontal className="h-4 w-4" />}
         tone="brand"
         maxWidthClass="max-w-lg"
@@ -1356,6 +1385,12 @@ const CustomerArchiveContent: React.FC = () => {
 
       {/* 全司客户台账：SavedViewBar + 手机端商业档案卡片流 + 平板列分层 + 桌面全列 */}
       <DataTableCard className="!mx-3 sm:!mx-4 lg:!mx-6">
+        {remote && !directoryLoading && (!remoteDirectoryBase || !remoteScopedIds) && scopeTab !== 'publicSea' && (
+          <div role="alert" className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+            {remoteDirectoryBase ? '客户详情加载失败' : '客户目录加载失败'}
+            <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => setReloadSeq((n) => n + 1)}>重新加载</button>
+          </div>
+        )}
         <div className="border-b border-[#EDF2F7] bg-[#FAFBFD]/75 px-3.5 py-1.5 sm:px-4">
           <SavedViewBar
             pageCode="customer-archive"
@@ -1384,10 +1419,10 @@ const CustomerArchiveContent: React.FC = () => {
           />
         </div>
         {/* 手机端批量选择交接条 */}
-        {isMobile && selectedIds.length > 0 && (
+        {isMobile && checkedIds.length > 0 && (
           <div className="flex items-center justify-between gap-2 border-b border-[#C7D8FE] bg-[#EEF3FF] px-3.5 py-2 text-xs">
             <span className="font-semibold tabular-nums text-[#1D46B8]">
-              已选 {selectedIds.length} 家客户
+              已选 {checkedIds.length} 家客户
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -1427,7 +1462,7 @@ const CustomerArchiveContent: React.FC = () => {
             ))
           ) : filtered.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2.5 px-4 py-12 text-center text-xs text-slate-400">
-              <span>未查到匹配客户，可直接新建建档</span>
+              <span>暂无匹配的客户</span>
               {(keyword ||
                 deptFilter !== '全部部门' ||
                 ownerFilter !== '全部负责人' ||
@@ -1460,7 +1495,7 @@ const CustomerArchiveContent: React.FC = () => {
                     (p) => p.customerName === c.name && p.projectStatus === '跟单中'
                   ).length;
               const pendingReq = pendingClaimMap.get(c.id);
-              const isSelected = selectedIds.includes(c.id);
+              const isSelected = selected.has(c.id);
               const health = computeCustomerHealth(c);
               const inPublicSea = isPublicSeaCustomer(c);
 
@@ -1481,21 +1516,9 @@ const CustomerArchiveContent: React.FC = () => {
                   {/* 顶行：勾选 + 完整公司名 + 活跃状态 */}
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex min-w-0 flex-1 items-start gap-2">
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) =>
-                          setSelectedIds((prev) =>
-                            e.target.checked
-                              ? [...prev, c.id]
-                              : prev.filter((id) => id !== c.id)
-                          )
-                        }
-                        className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#CBD5E1]"
-                      />
+                      {selectCustomer(c)}
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-[14px] font-bold text-slate-900">
+                        <div className="break-words text-sm font-semibold text-slate-900">
                           {c.name}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-400">
@@ -1676,14 +1699,19 @@ const CustomerArchiveContent: React.FC = () => {
             <thead>
               <tr>
                 <th className="w-8 pl-3.5 pr-1 py-2.5">
-                  <input
-                    type="checkbox"
-                    checked={filtered.length > 0 && selectedIds.length === filtered.length}
-                    onChange={(e) =>
-                      setSelectedIds(e.target.checked ? filtered.map((c) => c.id) : [])
-                    }
-                    className="rounded border-[#CBD5E1]"
-                  />
+                  {scopeTab !== 'publicSea' && (
+                    <input
+                      type="checkbox"
+                      aria-label="全选当前可交接客户"
+                      disabled={!selectableIds.length}
+                      checked={selectableIds.length > 0 && checkedIds.length === selectableIds.length}
+                      ref={(el) => {
+                        if (el) el.indeterminate = checkedIds.length > 0 && checkedIds.length < selectableIds.length;
+                      }}
+                      onChange={(event) => setSelectedIds(event.target.checked ? selectableIds : [])}
+                      className="h-4 w-4 cursor-pointer disabled:cursor-not-allowed"
+                    />
+                  )}
                 </th>
                 <th className="whitespace-nowrap px-2 py-2.5">客户名称与行业</th>
                 <th className="whitespace-nowrap px-2 py-2.5">归属人与部门</th>
@@ -1728,7 +1756,7 @@ const CustomerArchiveContent: React.FC = () => {
               ) : filtered.length === 0 ? (
                 <TableEmptyState
                   colSpan={8}
-                  title="未查到匹配客户，可直接新建建档"
+                  title="暂无匹配的客户"
                   onReset={
                     keyword || deptFilter !== '全部部门' || ownerFilter !== '全部负责人' || scopeTab !== 'all'
                       ? () => {
@@ -1770,28 +1798,23 @@ const CustomerArchiveContent: React.FC = () => {
                           openClaimModal(c);
                         }
                       }}
-                      className="oa-row group cursor-pointer"
+                      className={`oa-row group cursor-pointer focus-within:bg-[#F5F8FF] ${selected.has(c.id) ? 'oa-row-selected' : ''}`}
                     >
                       <td className="pl-3.5 pr-1 py-2.5" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.includes(c.id)}
-                          onChange={(e) =>
-                            setSelectedIds((prev) =>
-                              e.target.checked
-                                ? [...prev, c.id]
-                                : prev.filter((id) => id !== c.id)
-                            )
-                          }
-                          className="rounded border-[#CBD5E1]"
-                        />
+                        {selectCustomer(c)}
                       </td>
 
                       <td className="max-w-[230px] px-2 py-2.5 lg:max-w-[250px]">
                         <div className="flex items-center gap-1 font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                          <span className="truncate" title={c.name}>
+                          <button
+                            type="button"
+                            className="min-w-0 truncate rounded text-left"
+                            title={c.name}
+                            aria-haspopup="dialog"
+                            aria-label={`${canViewDetail ? '查看客户' : '申请划转'}${c.name}`}
+                          >
                             {c.name}
-                          </span>
+                          </button>
                           <span className="hidden shrink-0 items-center gap-1 xl:inline-flex">
                             {canViewDetail && c.isIronTriangle && <IronTriangleBadge compact />}
                             {canViewDetail && c.isMspClient && <MspBadge compact />}
@@ -2012,7 +2035,7 @@ const CustomerArchiveContent: React.FC = () => {
       {/* 客户归属划转申请弹窗 */}
       <Modal
         open={Boolean(claimTarget)}
-        onClose={() => setClaimTarget(null)}
+        onClose={() => { if (!claimSubmitting) setClaimTarget(null); }}
         title="申请客户归属划转"
         subtitle={claimTarget ? `${claimTarget.name} · 当前归属 ${claimTarget.salesOwner}` : ''}
         icon={<Send className="h-4 w-4" />}
@@ -2020,6 +2043,7 @@ const CustomerArchiveContent: React.FC = () => {
           <>
             <button
               type="button"
+              disabled={claimSubmitting}
               onClick={() => setClaimTarget(null)}
               className="oa-btn-ghost text-xs"
             >
@@ -2078,6 +2102,7 @@ const CustomerArchiveContent: React.FC = () => {
               <label className="mb-1.5 block font-medium text-slate-600">申请类型 *</label>
               <Select
                 className="w-full"
+                aria-label="申请类型"
                 value={claimReasonType}
                 onChange={(v) => setClaimReasonType(v)}
                 options={CLAIM_REASON_OPTIONS}
@@ -2088,6 +2113,7 @@ const CustomerArchiveContent: React.FC = () => {
               <label className="mb-1.5 block font-medium text-slate-600">关系与跟进说明 *</label>
               <Input.TextArea
                 rows={3}
+                aria-label="关系与跟进说明"
                 value={claimDesc}
                 onChange={(e) => setClaimDesc(e.target.value)}
                 placeholder="填写关键人关系、近期项目机会或接手计划"
@@ -2100,7 +2126,7 @@ const CustomerArchiveContent: React.FC = () => {
       {/* 离职 / 调岗一键批量交接工作台弹窗 */}
       <Modal
         open={handoverOpen}
-        onClose={() => setHandoverOpen(false)}
+        onClose={() => { if (!handoverSubmitting) setHandoverOpen(false); }}
         title="客户交接工作台"
         icon={<ArrowRightLeft className="h-4 w-4" />}
         tone="emerald"
@@ -2109,6 +2135,7 @@ const CustomerArchiveContent: React.FC = () => {
           <>
             <button
               type="button"
+              disabled={handoverSubmitting}
               onClick={() => setHandoverOpen(false)}
               className="oa-btn-ghost text-xs"
             >
@@ -2131,6 +2158,7 @@ const CustomerArchiveContent: React.FC = () => {
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button
               type="button"
+              aria-pressed={handoverMode === 'byOwner'}
               onClick={() => setHandoverMode('byOwner')}
               className={`rounded-xl border p-3 text-left transition ${
                 handoverMode === 'byOwner'
@@ -2143,6 +2171,7 @@ const CustomerArchiveContent: React.FC = () => {
             </button>
             <button
               type="button"
+              aria-pressed={handoverMode === 'selected'}
               onClick={() => setHandoverMode('selected')}
               className={`rounded-xl border p-3 text-left transition ${
                 handoverMode === 'selected'
@@ -2210,6 +2239,7 @@ const CustomerArchiveContent: React.FC = () => {
                 className="w-full"
                 showSearch
                 optionFilterProp="label"
+                aria-label="接收销售"
                 value={handoverToOwner || undefined}
                 onChange={(val) => setHandoverToOwner(val)}
                 placeholder="选择接收销售"
@@ -2238,6 +2268,7 @@ const CustomerArchiveContent: React.FC = () => {
                 optionFilterProp="label"
                 maxTagCount="responsive"
                 className="w-full"
+                aria-label="待交接客户"
                 value={handoverCustomerIds}
                 onChange={(ids) => setHandoverCustomerIds(ids)}
                 placeholder="搜索并选择需要交接的客户"
@@ -2423,6 +2454,7 @@ const CustomerArchiveContent: React.FC = () => {
                         <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
                           <Input
                             size="small"
+                            aria-label="审批意见"
                             value={reviewComments[req.id] || ''}
                             onChange={(e) =>
                               setReviewComments((prev) => ({ ...prev, [req.id]: e.target.value }))
