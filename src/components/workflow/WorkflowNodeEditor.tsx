@@ -169,6 +169,13 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
     firstEditableIndex >= 0 ? firstEditableIndex : -1
   );
   const [insertOpenAt, setInsertOpenAt] = useState<number | null>(null);
+  const properties = React.useRef<HTMLDivElement>(null);
+  const insertTrigger = React.useRef<HTMLButtonElement | null>(null);
+
+  const focusProperties = () => {
+    properties.current?.scrollIntoView({ block: 'nearest' });
+    properties.current?.focus({ preventScroll: true });
+  };
 
   useEffect(() => {
     if (selectedIndex < 0 || selectedIndex >= nodes.length) {
@@ -184,7 +191,11 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
   useEffect(() => {
     if (insertOpenAt === null) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setInsertOpenAt(null);
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setInsertOpenAt(null);
+      insertTrigger.current?.focus({ preventScroll: true });
     };
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
@@ -192,10 +203,10 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
         setInsertOpenAt(null);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('mousedown', onPointerDown);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('mousedown', onPointerDown);
     };
   }, [insertOpenAt]);
@@ -276,6 +287,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
     const next = [...nodes.slice(0, insertIdx), created, ...nodes.slice(insertIdx)];
     onChange(next);
     setSelectedIndex(insertIdx);
+    window.requestAnimationFrame(focusProperties);
     setInsertOpenAt(null);
   };
 
@@ -358,7 +370,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
       <div className="xl:col-span-7">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
           <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
-            <span className="font-semibold text-slate-800">审批流拓扑</span>
+            <span className="font-semibold text-slate-800">审批顺序</span>
             <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
               {approveCount} 审批
             </span>
@@ -441,11 +453,17 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                       <div
                         role="button"
                         tabIndex={0}
-                        onClick={() => setSelectedIndex(idx)}
+                        aria-pressed={isSelected}
+                        onClick={() => {
+                          setSelectedIndex(idx);
+                          if (window.matchMedia('(max-width: 1279px)').matches) focusProperties();
+                        }}
                         onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return;
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
                             setSelectedIndex(idx);
+                            focusProperties();
                           }
                         }}
                         className={`group relative w-full cursor-pointer overflow-hidden rounded-xl border bg-white text-left transition-all ${
@@ -533,7 +551,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                               disabled={!canMoveUp}
                               onClick={() => handleMove(idx, -1)}
                               title="上移"
-                              className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-25"
+                              className="rounded-md p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-25"
                             >
                               <ArrowUp className="h-3.5 w-3.5" />
                             </button>
@@ -542,7 +560,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                               disabled={!canMoveDown}
                               onClick={() => handleMove(idx, 1)}
                               title="下移"
-                              className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-25"
+                              className="rounded-md p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-25"
                             >
                               <ArrowDown className="h-3.5 w-3.5" />
                             </button>
@@ -550,8 +568,8 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                               type="button"
                               disabled={isApprove && approveCount <= 1}
                               onClick={() => handleDelete(idx)}
-                              title="删除节点"
-                              className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626] disabled:opacity-25"
+                              title={isApprove && approveCount <= 1 ? '至少保留一个审批节点' : '删除节点'}
+                              className="rounded-md p-1.5 text-slate-500 transition hover:bg-rose-50 hover:text-[#DC2626] disabled:opacity-25"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -576,11 +594,13 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                             <button
                               type="button"
                               aria-label="在此处插入节点"
-                              onClick={() =>
-                                setInsertOpenAt((prev) => (prev === idx + 1 ? null : idx + 1))
-                              }
+                              aria-expanded={insertOpenAt === idx + 1}
+                              onClick={(event) => {
+                                insertTrigger.current = event.currentTarget;
+                                setInsertOpenAt((prev) => prev === idx + 1 ? null : idx + 1);
+                              }}
                               title="在此处插入节点"
-                              className={`flex h-5 w-5 items-center justify-center rounded-full border transition active:scale-95 ${
+                              className={`flex h-7 w-7 items-center justify-center rounded-full border transition active:scale-95 ${
                                 insertOpenAt === idx + 1
                                   ? 'border-[#2356D8] bg-[#2356D8] text-white shadow-[0_2px_6px_rgba(35,86,216,0.3)]'
                                   : 'border-[#CBD5E1] bg-white text-slate-400 hover:border-[#2356D8] hover:text-[#2356D8]'
@@ -640,7 +660,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
       </div>
 
       {/* 右侧：当前选中节点属性配置 */}
-      <div className="xl:col-span-5">
+      <div ref={properties} tabIndex={-1} aria-label="节点属性" className="min-w-0 scroll-mt-4 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/35 xl:col-span-5">
         <div className="sticky top-3 rounded-xl border border-[#E2E8F0] bg-white">
           <div className="flex items-center justify-between border-b border-[#EDF2F7] px-4 py-2.5">
             <div className="flex items-center gap-2">
@@ -674,10 +694,11 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                   <span>当前节点尚未指定具体处理对象，请在下方补全。</span>
                 </div>
               )}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">节点名称 *</label>
                   <input
+                    aria-label="节点名称" aria-required="true"
                     value={selectedNode.label}
                     onChange={(e) => updateSelectedNode({ label: e.target.value })}
                     placeholder="如：商务主管审批"
@@ -694,6 +715,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                         <button
                           key={t}
                           type="button"
+                          aria-pressed={active}
                           disabled={disabled}
                           onClick={() =>
                             updateSelectedNode({
@@ -723,7 +745,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                 </label>
                 <Select
                   className="w-full"
-                  value={selectedNode.assigneeType || 'USER'}
+                  aria-label="处理人来源" value={selectedNode.assigneeType || 'USER'}
                   onChange={(val: WorkflowAssigneeType) =>
                     updateSelectedNode({
                       assigneeType: val,
@@ -834,7 +856,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => updateSelectedNode({ signMode: 'AND' })}
+                      aria-pressed={(selectedNode.signMode || 'AND') === 'AND'} onClick={() => updateSelectedNode({ signMode: 'AND' })}
                       className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition ${
                         (selectedNode.signMode || 'AND') === 'AND'
                           ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
@@ -846,7 +868,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => updateSelectedNode({ signMode: 'OR' })}
+                      aria-pressed={selectedNode.signMode === 'OR'} onClick={() => updateSelectedNode({ signMode: 'OR' })}
                       className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition ${
                         selectedNode.signMode === 'OR'
                           ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
@@ -864,7 +886,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                 <label className="mb-1 block font-medium text-slate-600">触发条件</label>
                 <Select
                   className="w-full"
-                  value={conditionKind}
+                  aria-label="触发条件" value={conditionKind}
                   onChange={handleConditionKindChange}
                   options={CONDITION_PRESETS.map((p) => ({ value: p.value, label: p.label }))}
                 />
@@ -874,7 +896,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                     <div className="col-span-2">
                       <Select
                         className="w-full"
-                        value={selectedNode.condition.operator}
+                        aria-label="比较方式" value={selectedNode.condition.operator}
                         onChange={(op: WorkflowNodeCondition['operator']) =>
                           updateSelectedNode({
                             condition: { ...selectedNode.condition!, operator: op },
@@ -908,7 +930,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                     <div className="col-span-2">
                       <Select
                         className="w-full"
-                        value={selectedNode.condition.operator}
+                        aria-label="比较方式" value={selectedNode.condition.operator}
                         onChange={(op: WorkflowNodeCondition['operator']) =>
                           updateSelectedNode({
                             condition: { ...selectedNode.condition!, operator: op },
@@ -938,7 +960,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 gap-3 border-t border-[#EDF2F7] pt-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 border-t border-[#EDF2F7] pt-3 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">节点独立时限（小时）</label>
                   <InputNumber

@@ -204,6 +204,22 @@ export const WorkflowConfigStudioPage: React.FC = () => {
   const nextFieldId = useRef(0);
   const [draft, setDraft] = useState<DraftTemplateState | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const previewSeq = useRef(0);
+
+  const confirmDraftChange = (next: () => void) => {
+    if (saving) return;
+    if (dirty) setPendingAction(() => next);
+    else next();
+  };
+  const invalidatePreview = () => {
+    ++previewSeq.current;
+    setSimResult(null);
+    setPreviewError('');
+    setSimLoading(false);
+  };
   const [saving, setSaving] = useState(false);
   const [busyCode, setBusyCode] = useState<string | null>(null);
 
@@ -237,6 +253,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
           listAdminPosts().catch(() => [] as SysPostItem[]),
         ]);
         setTemplates(tplList);
+        setLoadFailed(false);
         setRoles(roleList);
         setPosts(postList);
         setSelectedCode((prev) => {
@@ -245,6 +262,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
           return tplList[0]?.code ?? null;
         });
       } catch (err) {
+        setLoadFailed(true);
         pushToast(err instanceof Error ? err.message : '加载流程配置失败', 'error');
       } finally {
         setLoading(false);
@@ -269,6 +287,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
       setDirty(false);
       return;
     }
+    if (dirty && selectedTemplate.code === draft?.code) return;
     setDraft(toDraft(selectedTemplate));
     setDirty(false);
   }, [selectedTemplate?.code, selectedTemplate?.version]);
@@ -320,12 +339,19 @@ export const WorkflowConfigStudioPage: React.FC = () => {
   };
 
   const handleSelectTemplate = (tpl: WorkflowTemplateAdminDTO, openDrawerIfNarrow = true) => {
-    setSelectedCode(tpl.code);
-    setDraft(toDraft(tpl));
-    setDirty(false);
-    if (!isDesktopSplit && openDrawerIfNarrow) {
-      setMobileEditorOpen(true);
+    const openEditor = () => {
+      if (!isDesktopSplit && openDrawerIfNarrow) setMobileEditorOpen(true);
+    };
+    if (draft?.code === tpl.code) {
+      openEditor();
+      return;
     }
+    confirmDraftChange(() => {
+      setSelectedCode(tpl.code);
+      setDraft(toDraft(tpl));
+      setDirty(false);
+      openEditor();
+    });
   };
 
   const handleQuickToggleEnabled = async (tpl: WorkflowTemplateAdminDTO, nextEnabled: boolean) => {
@@ -508,18 +534,22 @@ export const WorkflowConfigStudioPage: React.FC = () => {
       isAbnormal = false
     ) => {
       if (!code || !initiatorId) return;
+      const request = ++previewSeq.current;
       setSimLoading(true);
+      setPreviewError('');
+      setSimResult(null);
       try {
         const res = await previewWorkflowRoute(
           code,
           { initiatorId, amount, marginBelowRedline, isAbnormal, urgent },
           draftNodes
         );
-        setSimResult(res);
+        if (request === previewSeq.current) setSimResult(res);
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '审批预览失败', 'error');
+        if (request !== previewSeq.current) return;
+        setPreviewError(err instanceof Error ? err.message : '审批预览失败');
       } finally {
-        setSimLoading(false);
+        if (request === previewSeq.current) setSimLoading(false);
       }
     },
     [pushToast]
@@ -527,7 +557,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
 
   const openSimulationDrawer = (tpl: WorkflowTemplateAdminDTO) => {
     setSimTargetCode(tpl.code);
-    setSimResult(null);
+    invalidatePreview();
     setSimOpen(true);
     const defaultInit = simInitiatorId || staff[0]?.id || 'user:admin';
     if (!simInitiatorId) setSimInitiatorId(defaultInit);
@@ -592,7 +622,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
             icon={<GitBranch className="h-5 w-5" />}
             title="选择左侧流程模板开始配置"
             action={
-              <button type="button" onClick={handleOpenCreateModal} className="oa-btn-brand h-8 text-xs">
+              <button type="button" onClick={() => confirmDraftChange(handleOpenCreateModal)} className="oa-btn-brand h-8 text-xs">
                 <Plus className="h-3.5 w-3.5" />
                 新建流程
               </button>
@@ -636,7 +666,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
             <button
               type="button"
               disabled={busyCode === selectedTemplate.code}
-              onClick={() => void handleCloneTemplate(selectedTemplate)}
+              onClick={() => confirmDraftChange(() => void handleCloneTemplate(selectedTemplate))}
               className="oa-btn-ghost h-8 px-2.5 text-xs"
             >
               <Copy className="h-3.5 w-3.5" />
@@ -739,7 +769,8 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                   <div>
                     <label className="mb-1.5 block font-medium text-slate-600">流程名称 *</label>
                     <input
-                      value={draft.name}
+                      aria-label="流程名称" aria-required="true"
+                    value={draft.name}
                       onChange={(e) => updateDraft({ name: e.target.value })}
                       className="oa-input h-9 text-xs"
                     />
@@ -847,6 +878,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                 transition={{ duration: 0.14 }}
               >
                 <WorkflowNodeEditor
+              key={draft.code}
                   nodes={draft.nodes}
                   onChange={(nextNodes) => updateDraft({ nodes: nextNodes })}
                   staff={staff}
@@ -982,10 +1014,11 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 2xl:grid-cols-4">
                           <div>
                             <span className="mb-1 block text-[11px] text-slate-400">字段标题 *</span>
                             <input
+                              aria-label={`字段 ${idx + 1} 名称`}
                               value={field.label}
                               onChange={(e) => handleUpdateField(idx, { label: e.target.value })}
                               className={`oa-input h-8 text-xs ${labelEmpty ? 'oa-input-error' : ''}`}
@@ -995,6 +1028,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                           <div>
                             <span className="mb-1 block text-[11px] text-slate-400">字段标识 (key) *</span>
                             <input
+                              aria-label={`字段 ${idx + 1} 标识`}
                               value={field.key}
                               onChange={(e) => handleUpdateField(idx, { key: e.target.value })}
                               className={`oa-input h-8 font-mono text-xs ${keyEmpty || keyDup ? 'oa-input-error' : ''}`}
@@ -1089,7 +1123,12 @@ export const WorkflowConfigStudioPage: React.FC = () => {
 
   return (
     <PageShell>
-      {/* 顶部指标带 */}
+      {loadFailed && (
+        <div role="alert" className="flex items-center justify-between gap-2 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+          {templates.length ? '刷新失败，当前显示上次加载的流程' : '流程加载失败'}
+          <button type="button" disabled={refreshing} onClick={() => void loadData(false)} className="oa-btn-ghost h-8 px-3">重试</button>
+        </div>
+      )}
       <MetricBand cols={4}>
         <MetricTile
           label="流程模板"
@@ -1167,6 +1206,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
             />
             <button
               type="button"
+              disabled={refreshing || saving}
               onClick={() => void loadData(false)}
               className="oa-btn-refresh h-8 w-8 p-0"
               title="刷新"
@@ -1175,7 +1215,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={handleOpenCreateModal}
+              onClick={() => confirmDraftChange(handleOpenCreateModal)}
               className="oa-btn-create h-8 text-xs"
             >
               <span className="oa-btn-orb">
@@ -1218,7 +1258,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                 }
               />
             ) : (
-              <div className="max-h-[calc(100vh-260px)] divide-y divide-[#EDF2F7] overflow-y-auto">
+              <div className="min-h-0 lg:max-h-[max(280px,calc(100dvh-260px))] divide-y divide-[#EDF2F7] overflow-y-auto">
                 {filteredTemplates.map((tpl) => {
                   const active = tpl.code === selectedCode;
                   const approveNodeCount = tpl.nodes.filter((n) => n.type === 'APPROVE').length;
@@ -1228,8 +1268,16 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                   return (
                     <div
                       key={tpl.code}
-                      onClick={() => handleSelectTemplate(tpl, true)}
-                      className={`group relative cursor-pointer px-3.5 py-3 transition-colors ${
+                    tabIndex={0}
+                    aria-current={active ? 'true' : undefined}
+                    onKeyDown={(event) => {
+                      if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                        event.preventDefault();
+                        handleSelectTemplate(tpl, true);
+                      }
+                    }}
+                    onClick={() => handleSelectTemplate(tpl, true)}
+                    className={`group relative cursor-pointer px-3.5 py-3 transition-colors ${
                         active ? 'bg-[#EEF3FF]/60' : 'bg-white hover:bg-[#F8FAFC]'
                       }`}
                     >
@@ -1297,7 +1345,9 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                           <Switch
                             size="small"
                             loading={busyCode === tpl.code}
-                            checked={tpl.enabled}
+                            aria-label={`启用${tpl.name}`}
+                          disabled={Boolean(busyCode || saving)}
+                          checked={tpl.enabled}
                             onChange={(checked) => void handleQuickToggleEnabled(tpl, checked)}
                           />
                         </div>
@@ -1329,7 +1379,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                           <button
                             type="button"
                             disabled={busyCode === tpl.code}
-                            onClick={() => void handleCloneTemplate(tpl)}
+                            onClick={() => confirmDraftChange(() => void handleCloneTemplate(tpl))}
                             className="inline-flex items-center gap-1 text-slate-500 transition hover:text-[#2356D8]"
                           >
                             <Copy className="h-3 w-3" />
@@ -1373,7 +1423,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
       {!isDesktopSplit && (
         <Drawer
           open={mobileEditorOpen && Boolean(selectedTemplate)}
-          onClose={() => setMobileEditorOpen(false)}
+          onClose={() => !saving && setMobileEditorOpen(false)}
           title={draft?.name || selectedTemplate?.name || '流程配置'}
           subtitle={selectedTemplate ? `${selectedTemplate.code} · v${selectedTemplate.version}` : ''}
           widthClass="max-w-3xl"
@@ -1417,6 +1467,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
             <label className="mb-1.5 block font-medium text-slate-700">流程名称 *</label>
             <input
               autoFocus
+              aria-label="流程名称" aria-required="true"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               onKeyDown={(e) => {
@@ -1433,6 +1484,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
             <div>
               <label className="mb-1.5 block font-medium text-slate-700">流程编码 *</label>
               <input
+                aria-label="流程编码" aria-required="true"
                 value={newCode}
                 onChange={(e) => setNewCode(e.target.value)}
                 onKeyDown={(e) => {
@@ -1484,7 +1536,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
       {/* 审批预览抽屉 */}
       <Drawer
         open={simOpen}
-        onClose={() => setSimOpen(false)}
+        onClose={() => { invalidatePreview(); setSimOpen(false); }}
         title={simTargetTemplate ? `审批预览 · ${simTargetTemplate.name}` : '审批预览'}
         subtitle={simTargetTemplate ? `${simTargetTemplate.code} · v${simTargetTemplate.version}` : ''}
         tone="brand"
@@ -1509,7 +1561,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                     placeholder="选择发起员工"
                     optionFilterProp="searchText"
                     value={simInitiatorId || undefined}
-                    onChange={setSimInitiatorId}
+                    onChange={(next) => { setSimInitiatorId(next); invalidatePreview(); }}
                     options={staffSelectOptions}
                     optionRender={(ori) => {
                       const data = ori.data as (typeof staffSelectOptions)[number];
@@ -1532,7 +1584,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                     step={50000}
                     prefix="¥"
                     value={simAmount}
-                    onChange={(val) => setSimAmount(typeof val === 'number' ? val : 0)}
+                    onChange={(val) => { setSimAmount(typeof val === 'number' ? val : 0); invalidatePreview(); }}
                   />
                 </div>
               </div>
@@ -1540,15 +1592,15 @@ export const WorkflowConfigStudioPage: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <div className="flex flex-wrap items-center gap-4">
                   <label className="inline-flex cursor-pointer items-center gap-2 text-slate-700">
-                    <Switch size="small" checked={simMarginLow} onChange={setSimMarginLow} />
+                    <Switch size="small" checked={simMarginLow} onChange={(next) => { setSimMarginLow(next); invalidatePreview(); }} />
                     <span>毛利低于红线</span>
                   </label>
                   <label className="inline-flex cursor-pointer items-center gap-2 text-slate-700">
-                    <Switch size="small" checked={simIsAbnormal} onChange={setSimIsAbnormal} />
+                    <Switch size="small" checked={simIsAbnormal} onChange={(next) => { setSimIsAbnormal(next); invalidatePreview(); }} />
                     <span>异常合同</span>
                   </label>
                   <label className="inline-flex cursor-pointer items-center gap-2 text-slate-700">
-                    <Switch size="small" checked={simUrgent} onChange={setSimUrgent} />
+                    <Switch size="small" checked={simUrgent} onChange={(next) => { setSimUrgent(next); invalidatePreview(); }} />
                     <span>紧急单</span>
                   </label>
                 </div>
@@ -1621,7 +1673,9 @@ export const WorkflowConfigStudioPage: React.FC = () => {
               </div>
             ) : !simResult || simResult.matchedNodes.length === 0 ? (
               <div className="px-4 py-10 text-center text-slate-400">
-                点击「预览审批流程」查看流转路径
+                <span role={previewError ? 'alert' : 'status'} className={previewError ? 'text-[#DC2626]' : 'text-slate-500'}>
+                {previewError || (simResult ? '当前条件下没有匹配的节点' : '请预览审批流程')}
+              </span>
               </div>
             ) : (
               <div className="divide-y divide-[#EDF2F7]">
@@ -1729,6 +1783,24 @@ export const WorkflowConfigStudioPage: React.FC = () => {
           </DrawerSection>
         </div>
       </Drawer>
+      <Modal
+        open={Boolean(pendingAction)}
+        title="放弃未保存的修改？"
+        tone="amber"
+        maxWidthClass="max-w-md"
+        onClose={() => setPendingAction(null)}
+        footer={
+          <>
+            <button type="button" className="oa-btn-ghost text-xs" autoFocus onClick={() => setPendingAction(null)}>继续编辑</button>
+            <button type="button" className="oa-btn-destroy text-xs" onClick={() => {
+              setPendingAction(null);
+              pendingAction?.();
+            }}>放弃并继续</button>
+          </>
+        }
+      >
+        <p className="break-words text-sm text-slate-700">「{draft?.name}」有未保存的修改。</p>
+      </Modal>
     </PageShell>
   );
 };
