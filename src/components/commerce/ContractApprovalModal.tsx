@@ -153,6 +153,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
   const [suppliers, setSuppliers] = useState<SupplierMasterRecord[]>([]);
   const [brand, setBrand] = useState(sale?.brand || '深信服');
   const [amount, setAmount] = useState('');
+  const newLineRef = useRef<HTMLInputElement>(null);
   const dueInput = useRef<HTMLInputElement>(null);
   const [expiryDate, setExpiryDate] = useState('');
   const [term, setTerm] = useState('0');
@@ -294,6 +295,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
   };
 
   const addLine = () => {
+    window.requestAnimationFrame(() => newLineRef.current?.focus());
     setLines((prev) => [
       ...prev,
       {
@@ -464,6 +466,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
         footerLeft={
           <button
             type="button"
+            disabled={reviewBusy}
             onClick={() => {
               onClose();
               navigate('/admin/system/workflow-studio');
@@ -552,6 +555,8 @@ export const ContractApprovalModal: React.FC<Props> = ({
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
+              disabled={reviewBusy}
+              aria-pressed={reviewDecision === 'approve'}
               onClick={() => setReviewDecision('approve')}
               className={`flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-semibold transition ${
                 reviewDecision === 'approve'
@@ -564,6 +569,8 @@ export const ContractApprovalModal: React.FC<Props> = ({
             </button>
             <button
               type="button"
+              disabled={reviewBusy}
+              aria-pressed={reviewDecision === 'reject'}
               onClick={() => setReviewDecision('reject')}
               className={`flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-semibold transition ${
                 reviewDecision === 'reject'
@@ -597,6 +604,8 @@ export const ContractApprovalModal: React.FC<Props> = ({
                         <button
                           key={cat}
                           type="button"
+                          disabled={reviewBusy}
+                          aria-pressed={active}
                           onClick={() => setMajorCategory(cat)}
                           className={`rounded-lg border py-2 text-xs font-semibold transition ${
                             active
@@ -622,8 +631,10 @@ export const ContractApprovalModal: React.FC<Props> = ({
                         <button
                           key={reason}
                           type="button"
+                          disabled={reviewBusy}
+                          aria-pressed={active}
                           onClick={() => setDetailReason(reason)}
-                          className={`rounded-full border px-3 py-1 text-[11.5px] font-medium transition ${
+                          className={`min-h-8 rounded-lg border px-3 py-1 text-[11.5px] font-medium transition ${
                             active
                               ? 'border-[#DC2626] bg-[#DC2626] font-semibold text-white'
                               : 'border-[#DCE4F0] bg-white text-slate-600 hover:border-rose-300 hover:text-[#DC2626]'
@@ -644,6 +655,8 @@ export const ContractApprovalModal: React.FC<Props> = ({
               {reviewDecision === 'approve' ? '审批意见（选填）' : '驳回说明'}
             </div>
             <textarea
+              disabled={reviewBusy}
+              aria-label={reviewDecision === 'approve' ? '审批意见' : '驳回说明'}
               rows={3}
               value={reviewComment}
               onChange={(e) => setReviewComment(e.target.value)}
@@ -698,6 +711,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
           )}
           <button
             type="button"
+            disabled={busy}
             onClick={() => {
               onClose();
               navigate('/admin/system/workflow-studio');
@@ -878,6 +892,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
                         <button
                           key={m}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => {
                             setFulfillmentMode(m);
                             setClausePreset(
@@ -916,6 +931,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
                         <button
                           key={val}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => setTemplateMode(val)}
                           className={`relative rounded-[6.5px] px-2 text-xs transition-colors active:scale-[0.98] ${
                             active
@@ -997,6 +1013,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
                   <FormField label="下游渠道伙伴">
                     <Select
                       aria-label="下游渠道伙伴"
+                      disabled={busy}
                       size="middle"
                       showSearch
                       allowClear
@@ -1012,7 +1029,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
 
                 <FormField label="综合折扣 (%) / 价格审批单号">
                   <div className="grid grid-cols-12 gap-1.5">
-                    <input
+                    <input aria-label="综合折扣（%）"
                       type="number"
                       min={0}
                       max={100}
@@ -1022,7 +1039,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
                       placeholder="折扣%"
                       className="oa-input col-span-5 h-[34px] py-0 text-xs tabular-nums"
                     />
-                    <input
+                    <input aria-label="价格审批单号"
                       value={priceApprovalNo}
                       onChange={(e) => setPriceApprovalNo(e.target.value)}
                       placeholder="价格审批单号（选填）"
@@ -1033,7 +1050,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
 
                 <FormField label="培训费 / 资金利息（元）">
                   <div className="grid grid-cols-2 gap-1.5">
-                    <input
+                    <input aria-label="培训费（元）"
                       type="number"
                       min={0}
                       value={trainingFee}
@@ -1041,7 +1058,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
                       placeholder="培训费"
                       className="oa-input h-[34px] py-0 text-xs tabular-nums"
                     />
-                    <input
+                    <input aria-label="资金利息（元）"
                       type="number"
                       min={0}
                       value={fundingInterest}
@@ -1092,7 +1109,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
                           <span>{lowDiscount ? '折扣低于 70%，已自动标记异常' : '标记异常合同'}</span>
                         </label>
                         {(isAbnormal || lowDiscount) && (
-                          <input
+                          <input aria-label="异常原因"
                             value={abnormalNote}
                             onChange={(e) => setAbnormalNote(e.target.value)}
                             placeholder="说明异常原因，如特价折扣或特殊账期"
@@ -1117,7 +1134,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={addLine}
-                className="oa-btn-subtle h-7 px-2.5 text-[11.5px]"
+                className="oa-btn-subtle min-h-8 px-2.5 text-[11.5px]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>添加明细行</span>
@@ -1126,7 +1143,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
           >
             {/* 桌面端清爽财务明细表 / 手机端堆叠明细卡（按端型单套挂载，避免重复输入节点） */}
             {!isCompactViewport ? (
-            <div className="overflow-x-auto rounded-xl border border-[#DCE4F0] bg-white">
+            <div role="region" aria-label="产品与服务明细" tabIndex={0} className="overflow-x-auto rounded-xl border border-[#DCE4F0] bg-white">
               <table className="oa-table w-full min-w-[600px] text-xs">
                 <thead>
                   <tr>
@@ -1139,7 +1156,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {lines.map((ln) => {
+                  {lines.map((ln, idx) => {
                     const rowAmt =
                       Math.round(
                         Math.max(0, Number(ln.qty) || 0) * Math.max(0, Number(ln.unitPrice) || 0) * 100
@@ -1162,12 +1179,15 @@ export const ContractApprovalModal: React.FC<Props> = ({
                         <td className="px-1.5 py-2">
                           <div className="space-y-1">
                             <input
+                              ref={idx === lines.length - 1 ? newLineRef : undefined}
+                              aria-label={`第 ${idx + 1} 行产品或服务名称`}
                               value={ln.productName}
                               onChange={(e) => updateLine(ln.id, { productName: e.target.value })}
                               placeholder="产品或服务名称"
                               className="oa-cell-input h-7 font-medium text-slate-900"
                             />
                             <input
+                              aria-label={`第 ${idx + 1} 行规格型号`}
                               value={ln.model}
                               onChange={(e) => updateLine(ln.id, { model: e.target.value })}
                               placeholder="规格型号（选填）"
@@ -1175,6 +1195,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
                             />
                             <div className="grid grid-cols-2 gap-1">
                               <input
+                                aria-label={`第 ${idx + 1} 行产品线`}
                                 value={ln.productLine}
                                 onChange={(e) => updateLine(ln.id, { productLine: e.target.value })}
                                 placeholder="产品线（如 大安全）"
@@ -1195,6 +1216,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
                         </td>
                         <td className="border-r border-[#F1F5F9] px-2 py-2">
                           <MoneyInput
+                            ariaLabel={`第 ${idx + 1} 行数量`}
                             surface="cell"
                             prefix=""
                             step="1"
@@ -1207,6 +1229,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
                         </td>
                         <td className="py-2 pl-2.5 pr-1.5">
                           <MoneyInput
+                            ariaLabel={`第 ${idx + 1} 行含税单价`}
                             surface="cell"
                             placeholder="含税单价"
                             disabled={busy}
@@ -1223,11 +1246,11 @@ export const ContractApprovalModal: React.FC<Props> = ({
                           {lines.length > 1 && (
                             <button
                               type="button"
-                              aria-label="删除明细行"
+                              aria-label={`删除第 ${idx + 1} 行明细`}
                               onClick={() =>
                                 setLines((prev) => prev.filter((item) => item.id !== ln.id))
                               }
-                              className="mt-0.5 inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 opacity-65 transition hover:bg-rose-50 hover:text-[#DC2626] group-hover/row:opacity-100"
+                              className="mt-0.5 inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 opacity-80 focus-visible:opacity-100 transition hover:bg-rose-50 hover:text-[#DC2626] group-hover/row:opacity-100"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -1257,11 +1280,11 @@ export const ContractApprovalModal: React.FC<Props> = ({
                       {lines.length > 1 && (
                         <button
                           type="button"
-                          aria-label="删除明细行"
+                          aria-label={`删除第 ${idx + 1} 行明细`}
                           onClick={() =>
                             setLines((prev) => prev.filter((item) => item.id !== ln.id))
                           }
-                          className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
+                          className="min-h-9 min-w-9 rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -1276,6 +1299,8 @@ export const ContractApprovalModal: React.FC<Props> = ({
                       onChange={(brandVal) => updateLine(ln.id, { brand: brandVal })}
                     />
                     <input
+                      ref={idx === lines.length - 1 ? newLineRef : undefined}
+                      aria-label={`第 ${idx + 1} 行产品或服务名称`}
                       value={ln.productName}
                       onChange={(e) => updateLine(ln.id, { productName: e.target.value })}
                       placeholder="产品或服务名称"
@@ -1283,12 +1308,14 @@ export const ContractApprovalModal: React.FC<Props> = ({
                     />
                     <div className="grid grid-cols-2 gap-2">
                       <input
+                        aria-label={`第 ${idx + 1} 行规格型号`}
                         value={ln.model || ''}
                         onChange={(e) => updateLine(ln.id, { model: e.target.value })}
                         placeholder="规格型号"
                         className="oa-input h-8 py-0 font-mono text-xs"
                       />
                       <input
+                        aria-label={`第 ${idx + 1} 行产品线`}
                         value={ln.productLine || ''}
                         onChange={(e) => updateLine(ln.id, { productLine: e.target.value })}
                         placeholder="产品线"
@@ -1308,6 +1335,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
                     </select>
                     <div className="grid grid-cols-2 gap-2">
                       <MoneyInput
+                        ariaLabel={`第 ${idx + 1} 行数量`}
                         prefix=""
                         step="1"
                         min={1}
@@ -1317,6 +1345,7 @@ export const ContractApprovalModal: React.FC<Props> = ({
                         onChange={(raw) => updateLine(ln.id, { qty: raw })}
                       />
                       <MoneyInput
+                        ariaLabel={`第 ${idx + 1} 行含税单价`}
                         placeholder="含税单价"
                         disabled={busy}
                         status={priceErr ? 'error' : 'default'}
@@ -1345,13 +1374,16 @@ export const ContractApprovalModal: React.FC<Props> = ({
           </FormGroup>
         )}
 
+        {term.trim() && !/^[0-9]{1,5}$/.test(term) && (
+          <div role="alert" className="text-xs font-medium text-[#B45309]">账期请填写 0 至 99999 之间的整数</div>
+        )}
         {quantityInvalid && (
           <div role="alert" className="text-xs font-medium text-[#B45309]">
             数量须为正整数
           </div>
         )}
         {amountDecimalInvalid && (
-          <div className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-[11.5px] font-medium text-[#B45309] ring-1 ring-amber-200">
+          <div role="alert" className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-[11.5px] font-medium text-[#B45309] ring-1 ring-amber-200">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
             <span>金额最多保留两位小数</span>
           </div>

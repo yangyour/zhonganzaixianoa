@@ -266,7 +266,7 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
             </span>
           </div>
         ) : (
-          <span className="text-xs text-slate-400">选择供应商并填写数量与单价后生成采购单</span>
+          <span className="text-xs text-slate-400">{allDone ? '没有待采购的产品' : '请分配采购数量并填写供应商和单价'}</span>
         )
       }
       footer={
@@ -296,7 +296,7 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
               <ShoppingCart className="h-3.5 w-3.5" />
             )}
             <span>
-              {busy ? '拆单提交中' : `生成 ${groupedPreview.length || 0} 张采购审批单`}
+              {busy ? '拆单提交中' : groupedPreview.length ? `生成 ${groupedPreview.length} 张采购审批单` : '生成采购审批单'}
             </span>
           </button>
         </div>
@@ -322,12 +322,12 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
             {allDone ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
                 <CheckCircle2 className="h-3 w-3" />
-                已全量下发采购
+                已分配完毕
               </span>
             ) : allocationSummary.unallocated === 0 ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
                 <CheckCircle2 className="h-3 w-3" />
-                全量覆盖
+                已全部分配
               </span>
             ) : (
               <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-amber-200/80">
@@ -470,6 +470,7 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
                     </td>
                     <td className="px-2 py-2 text-right">
                       <MoneyInput
+                        ariaLabel={`${item.productName} 采购数量`}
                         surface="cell"
                         prefix=""
                         step="1"
@@ -486,6 +487,7 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
                     </td>
                     <td className="px-2 py-2 text-right">
                       <MoneyInput
+                        ariaLabel={`${item.productName} 采购单价`}
                         surface="cell"
                         disabled={remain === 0 || busy}
                         status={needCost ? 'error' : 'default'}
@@ -547,6 +549,7 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
                       aria-label={`${item.productName} 供应商`}
                       showSearch
                       disabled={loadingSuppliers || busy}
+                      status={alloc.qty > 0 && !alloc.supplierId ? 'warning' : undefined}
                       placeholder="选择供应商"
                       value={alloc.supplierId || undefined}
                       onChange={(val) => updateRow(item.id, { supplierId: val || '' })}
@@ -558,6 +561,7 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
                       <div>
                         <span className="mb-1 block text-[11px] text-slate-500">本次采购数</span>
                         <MoneyInput
+                          ariaLabel={`${item.productName} 采购数量`}
                           prefix=""
                           step="1"
                           min={0}
@@ -574,6 +578,7 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
                       <div>
                         <span className="mb-1 block text-[11px] text-slate-500">采购单价（元）</span>
                         <MoneyInput
+                          ariaLabel={`${item.productName} 采购单价`}
                           disabled={busy}
                           status={needCost ? 'error' : 'default'}
                           value={alloc.unitCost}
@@ -651,6 +656,7 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
                         <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
                           <Calendar className="h-3.5 w-3.5 text-slate-400" />
                           <input
+                            disabled={busy}
                             type="date"
                             aria-label={`${g.supplier.name} 付款到期日`}
                             value={groupExpiry[g.supplier.id] || ''}
@@ -676,14 +682,17 @@ export const SplitPurchaseOrdersModal: React.FC<SplitPurchaseOrdersModalProps> =
         </AnimatePresence>
 
         {/* 校验与错误提示 */}
-        {(error || allocationSummary.missingCostRows > 0) && (
+        {(error || allocationSummary.missingSupplierRows > 0 || allocationSummary.missingCostRows > 0) && (
           <div
             role="alert"
             className="flex items-center gap-2 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200"
           >
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
             <span>
-              {error || `尚有 ${allocationSummary.missingCostRows} 项已分配明细未填采购单价`}
+                {error || [
+                  allocationSummary.missingSupplierRows > 0 && `${allocationSummary.missingSupplierRows} 项未选供应商`,
+                  allocationSummary.missingCostRows > 0 && `${allocationSummary.missingCostRows} 项未填单价`,
+                ].filter(Boolean).join('，')}
             </span>
           </div>
         )}
