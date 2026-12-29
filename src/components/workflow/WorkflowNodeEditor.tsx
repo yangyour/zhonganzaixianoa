@@ -365,9 +365,9 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+    <div className="grid grid-cols-1 gap-4 xl:h-full xl:grid-cols-12 xl:grid-rows-1">
       {/* 左侧：纵向空间连续流程图画布 */}
-      <div className="xl:col-span-7">
+      <div className="xl:col-span-7 xl:flex xl:flex-col">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
           <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
             <span className="font-semibold text-slate-800">审批顺序</span>
@@ -398,7 +398,7 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#E2E8F0] bg-[#F7F9FC] px-4 py-5 sm:px-6">
+        <div className="rounded-xl border border-[#E2E8F0] bg-[#F7F9FC] px-4 py-5 sm:px-6 xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
           <div className="mx-auto flex max-w-md flex-col items-center">
             <AnimatePresence initial={false}>
               {nodes.map((node, idx) => {
@@ -660,8 +660,8 @@ export const WorkflowNodeEditor: React.FC<WorkflowNodeEditorProps> = ({
       </div>
 
       {/* 右侧：当前选中节点属性配置 */}
-      <div ref={properties} tabIndex={-1} aria-label="节点属性" className="min-w-0 scroll-mt-4 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/35 xl:col-span-5">
-        <div className="sticky top-3 rounded-xl border border-[#E2E8F0] bg-white">
+      <div ref={properties} tabIndex={-1} aria-label="节点属性" className="min-w-0 scroll-mt-4 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/35 xl:col-span-5 xl:overflow-y-auto">
+        <div className="rounded-xl border border-[#E2E8F0] bg-white">
           <div className="flex items-center justify-between border-b border-[#EDF2F7] px-4 py-2.5">
             <div className="flex items-center gap-2">
               <GitBranch className="h-3.5 w-3.5 text-[#2356D8]" />

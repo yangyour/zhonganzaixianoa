@@ -635,7 +635,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
     const canDelete = !selectedTemplate.isBuiltin && (selectedTemplate.runningCount || 0) === 0;
 
     return (
-      <div className="overflow-hidden rounded-xl border border-[#DCE4F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+      <div className="overflow-hidden rounded-xl border border-[#DCE4F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:flex lg:h-full lg:flex-col">
         {/* 编辑器单行紧凑顶条 */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] bg-[#FAFBFD] px-4 py-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-2">
@@ -754,7 +754,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
         </div>
 
         {/* Tab 内容区 */}
-        <div className="p-4 sm:p-5">
+        <div className="p-4 sm:p-5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
           <AnimatePresence mode="wait" initial={false}>
             {editorTab === 'basic' && (
               <motion.div
@@ -872,13 +872,14 @@ export const WorkflowConfigStudioPage: React.FC = () => {
             {editorTab === 'nodes' && (
               <motion.div
                 key="tab-nodes"
+                className="xl:h-full"
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.14 }}
               >
                 <WorkflowNodeEditor
-              key={draft.code}
+                  key={draft.code}
                   nodes={draft.nodes}
                   onChange={(nextNodes) => updateDraft({ nodes: nextNodes })}
                   staff={staff}
@@ -1122,7 +1123,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
   }
 
   return (
-    <PageShell>
+    <PageShell className="h-full overflow-y-auto lg:flex lg:flex-col">
       {loadFailed && (
         <div role="alert" className="flex items-center justify-between gap-2 bg-amber-50 px-4 py-2 text-xs text-amber-900">
           {templates.length ? '刷新失败，当前显示上次加载的流程' : '流程加载失败'}
@@ -1228,10 +1229,10 @@ export const WorkflowConfigStudioPage: React.FC = () => {
       </FilterToolbar>
 
       {/* 主工作区：桌面双栏（左目录 + 右配置画布），窄屏列表 + 抽屉编辑 */}
-      <div className="grid grid-cols-1 gap-4 px-3 py-3 sm:px-4 sm:py-4 lg:grid-cols-12 lg:px-6">
+      <div className="grid grid-cols-1 gap-4 px-3 py-3 sm:px-4 sm:py-4 lg:min-h-[420px] lg:flex-1 lg:grid-cols-12 lg:grid-rows-1 lg:px-6">
         {/* 左侧模板目录 */}
         <div className="lg:col-span-4 xl:col-span-4">
-          <div className="overflow-hidden rounded-xl border border-[#DCE4F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="overflow-hidden rounded-xl border border-[#DCE4F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:flex lg:h-full lg:flex-col">
             <div className="flex items-center justify-between border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5 text-xs">
               <span className="font-semibold text-slate-800">流程目录</span>
               <span className="tabular-nums text-slate-400">
@@ -1258,7 +1259,7 @@ export const WorkflowConfigStudioPage: React.FC = () => {
                 }
               />
             ) : (
-              <div className="min-h-0 lg:max-h-[max(280px,calc(100dvh-260px))] divide-y divide-[#EDF2F7] overflow-y-auto">
+              <div className="min-h-0 divide-y divide-[#EDF2F7] overflow-y-auto">
                 {filteredTemplates.map((tpl) => {
                   const active = tpl.code === selectedCode;
                   const approveNodeCount = tpl.nodes.filter((n) => n.type === 'APPROVE').length;
