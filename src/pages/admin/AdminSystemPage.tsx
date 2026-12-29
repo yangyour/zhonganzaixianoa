@@ -331,6 +331,7 @@ export const AdminSystemPage: React.FC = () => {
   const [settings, setSettings] = useState<SystemSettingsState | null>(null);
   const savedSettings = useRef<SystemSettingsState | null>(null);
   const [settingsSaving, setSettingsSaving] = useState(false);
+  const [settingsError, setSettingsError] = useState(false);
   const [intTab, setIntTab] = useState<'storage' | 'preview' | 'mail' | 'notify'>('storage');
   const [testingChannel, setTestingChannel] = useState(false);
   const [newOrgSecret, setNewOrgSecret] = useState('');
@@ -441,6 +442,7 @@ export const AdminSystemPage: React.FC = () => {
   const loadSettings = useCallback(async () => {
     const seq = ++settingsSeq.current;
     setSettings(null);
+    setSettingsError(false);
     try {
       const data = await getSystemSettings();
       if (seq !== settingsSeq.current) return;
@@ -448,6 +450,8 @@ export const AdminSystemPage: React.FC = () => {
       setSettings(data);
       setWatermarkEnabled(data.security.watermarkEnabled);
     } catch (e) {
+      if (seq !== settingsSeq.current) return;
+      setSettingsError(true);
       pushToast(e instanceof Error ? e.message : '加载系统配置失败', 'error');
     }
   }, [pushToast, setWatermarkEnabled]);
@@ -1933,14 +1937,23 @@ export const AdminSystemPage: React.FC = () => {
         {sub === 'ai-agents' && <AiAgentConfigPanel />}
 
         {/* 1. 常规设置 */}
-        {sub === 'common-setting' && !settings && <PageSkeleton variant="cards" />}
+        {(sub === 'common-setting' || sub === 'integration-setting') && !settings && (
+          settingsError ? (
+            <div role="alert" className="flex flex-col items-center gap-4 py-16 text-sm text-slate-600">
+              配置加载失败
+              <button type="button" className="oa-btn-ghost h-9 px-4 text-xs" onClick={() => void loadSettings()}>
+                <RefreshCw className="h-3.5 w-3.5" />重新加载
+              </button>
+            </div>
+          ) : <PageSkeleton variant="cards" />
+        )}
         {sub === 'common-setting' && settings && (
           <div>
             <FilterToolbar>
-              <div className="flex w-full flex-wrap items-center justify-between gap-2.5">
-                <div className="flex items-center gap-3">
-                  <StatusBadge value={settings.orgSync.syncEnabled ? '已启用' : '已停用'} />
-                  <span className="text-xs tabular-nums text-slate-400">
+              <div className="flex w-full items-center justify-between gap-2.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <StatusBadge className="shrink-0" value={settings.orgSync.syncEnabled ? '已启用' : '已停用'} />
+                  <span className="truncate text-xs tabular-nums text-slate-500" title={settings.orgSync.lastSyncAt || undefined}>
                     {settings.orgSync.lastSyncAt && `最近同步 ${settings.orgSync.lastSyncAt}`}
                   </span>
                 </div>
@@ -1964,6 +1977,7 @@ export const AdminSystemPage: React.FC = () => {
                     <label className="mb-1.5 block font-medium text-slate-600">主组织维护方式</label>
                     <Select
                       className="w-full"
+                      aria-label="主组织维护方式" disabled={settingsSaving}
                       value={settings.orgSync.mode}
                       onChange={(mode) =>
                         setSettings((prev) =>
@@ -1980,6 +1994,7 @@ export const AdminSystemPage: React.FC = () => {
                   <div>
                     <label className="mb-1.5 block font-medium text-slate-600">企业名称 *</label>
                     <input
+                      aria-label="企业名称" disabled={settingsSaving}
                       value={settings.orgSync.corpName}
                       onChange={(e) =>
                         setSettings((prev) =>
@@ -2004,6 +2019,7 @@ export const AdminSystemPage: React.FC = () => {
                       </button>
                     </label>
                     <input
+                      aria-label="企业标识" disabled={settingsSaving}
                       value={settings.orgSync.corpId}
                       onChange={(e) =>
                         setSettings((prev) =>
@@ -2020,7 +2036,7 @@ export const AdminSystemPage: React.FC = () => {
                       <span className="min-w-0 truncate">AppSecret（已脱敏 {settings.orgSync.appSecretMasked}）</span>
                       {!remote && <button
                         type="button"
-                        onClick={() => setShowOrgSecretInput((v) => !v)}
+                        aria-pressed={showOrgSecretInput} aria-label="显示或隐藏组织密钥" onClick={() => setShowOrgSecretInput((v) => !v)}
                         className="shrink-0 text-slate-400 hover:text-slate-800"
                         title={showOrgSecretInput ? '隐藏输入' : '查看新密钥输入'}
                       >
@@ -2029,6 +2045,7 @@ export const AdminSystemPage: React.FC = () => {
                     </label>
                     <input
                       type={showOrgSecretInput ? 'text' : 'password'}
+                      aria-label="组织同步密钥" disabled={settingsSaving}
                       value={newOrgSecret}
                       onChange={(e) => setNewOrgSecret(e.target.value)}
                       placeholder="留空保持当前密钥，输入新值即覆盖"
@@ -2039,6 +2056,7 @@ export const AdminSystemPage: React.FC = () => {
                   <div className="sm:col-span-2">
                     <label className="mb-1.5 block font-medium text-slate-600">组织同步回调地址</label>
                     <input
+                      aria-label="组织同步回调地址" disabled={settingsSaving}
                       value={settings.orgSync.callbackUrl}
                       onChange={(e) =>
                         setSettings((prev) =>
@@ -2061,7 +2079,7 @@ export const AdminSystemPage: React.FC = () => {
                       <div className="mt-0.5 text-xs text-slate-400">页面叠加当前员工姓名与日期</div>
                     </div>
                     <Switch
-                      checked={settings ? settings.security.watermarkEnabled : watermarkEnabled}
+                      aria-label="启用水印" checked={settings ? settings.security.watermarkEnabled : watermarkEnabled}
                       disabled={settingsSaving}
                       loading={watermarkSaving}
                       onChange={(checked) => void handleToggleWatermarkSetting(checked)}
@@ -2070,7 +2088,7 @@ export const AdminSystemPage: React.FC = () => {
                   <div className="flex items-center justify-between py-3">
                     <span className="text-[13px] font-medium text-slate-800">定时组织同步</span>
                     <Switch
-                      checked={settings.orgSync.syncEnabled}
+                      aria-label="启用组织同步" disabled={settingsSaving} checked={settings.orgSync.syncEnabled}
                       onChange={(syncEnabled) =>
                         setSettings((prev) =>
                           prev ? { ...prev, orgSync: { ...prev.orgSync, syncEnabled } } : prev
@@ -2078,11 +2096,12 @@ export const AdminSystemPage: React.FC = () => {
                       }
                     />
                   </div>
-                  <div className="grid grid-cols-1 gap-4 pt-4 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-4 pt-4 sm:grid-cols-2 lg:grid-cols-3">
                     <div>
                       <label className="mb-1.5 block font-medium text-slate-600">会话超时（分钟）</label>
                       <Select
                         className="w-full"
+                        aria-label="会话超时（分钟）" disabled={settingsSaving}
                         value={settings.security.sessionTimeoutMinutes}
                         onChange={(v) =>
                           setSettings((prev) =>
@@ -2101,6 +2120,7 @@ export const AdminSystemPage: React.FC = () => {
                       <label className="mb-1.5 block font-medium text-slate-600">密码最小长度</label>
                       <Select
                         className="w-full"
+                        aria-label="密码最小长度" disabled={settingsSaving}
                         value={settings.security.passwordMinLength}
                         onChange={(v) =>
                           setSettings((prev) =>
@@ -2118,6 +2138,7 @@ export const AdminSystemPage: React.FC = () => {
                       <label className="mb-1.5 block font-medium text-slate-600">错误锁定阈值</label>
                       <Select
                         className="w-full"
+                        aria-label="错误锁定阈值" disabled={settingsSaving}
                         value={settings.security.loginLockThreshold}
                         onChange={(v) =>
                           setSettings((prev) =>
@@ -2309,7 +2330,6 @@ export const AdminSystemPage: React.FC = () => {
 
         {/* 3. 通知与存储 */}
         {sub === 'integration-setting-external' && <ExternalConfigPage />}
-        {sub === 'integration-setting' && !settings && <PageSkeleton variant="cards" />}
         {sub === 'integration-setting' && settings && (
           <div>
             <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2.5">
@@ -2335,7 +2355,7 @@ export const AdminSystemPage: React.FC = () => {
                   className="oa-btn-ghost h-9 flex-1 px-3 text-xs md:h-8 md:flex-none"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${testingChannel ? 'animate-spin' : ''}`} />
-                  测试连接
+                  {testingChannel ? '检测中…' : '测试连接'}
                 </button>
                 <button
                   type="button"
@@ -2344,7 +2364,7 @@ export const AdminSystemPage: React.FC = () => {
                   className="oa-btn-brand h-9 flex-1 px-3.5 text-xs md:h-8 md:flex-none"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  保存配置
+                  {settingsSaving ? '保存中...' : '保存配置'}
                 </button>
               </div>
             </FilterToolbar>
@@ -2441,6 +2461,7 @@ export const AdminSystemPage: React.FC = () => {
                       <label className="mb-1.5 block font-medium text-slate-600">存储协议</label>
                       <Select
                         className="w-full"
+                        aria-label="存储协议" disabled={settingsSaving}
                         value={settings.storage.protocol}
                         onChange={(protocol) =>
                           setSettings((prev) =>
@@ -2457,6 +2478,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div>
                       <label className="mb-1.5 block font-medium text-slate-600">服务地址</label>
                       <input
+                        aria-label="服务地址" disabled={settingsSaving}
                         value={settings.storage.endpoint}
                         onChange={(e) =>
                           setSettings((prev) =>
@@ -2481,6 +2503,7 @@ export const AdminSystemPage: React.FC = () => {
                         </button>
                       </label>
                       <input
+                        aria-label="存储桶名称" disabled={settingsSaving}
                         value={settings.storage.bucket}
                         onChange={(e) =>
                           setSettings((prev) =>
@@ -2498,6 +2521,7 @@ export const AdminSystemPage: React.FC = () => {
                         min={5}
                         max={1024}
                         className="w-full"
+                        aria-label="单文件上限（MB）" disabled={settingsSaving}
                         value={settings.storage.maxFileSizeMb}
                         onChange={(v) =>
                           setSettings((prev) =>
@@ -2514,6 +2538,7 @@ export const AdminSystemPage: React.FC = () => {
                       </label>
                       <input
                         type={showStorageSecretInput ? 'text' : 'password'}
+                        aria-label="Access Key" disabled={settingsSaving}
                         value={newStorageAccessKey}
                         onChange={(e) => setNewStorageAccessKey(e.target.value)}
                         placeholder="留空保持当前凭据"
@@ -2526,7 +2551,7 @@ export const AdminSystemPage: React.FC = () => {
                         <span>Secret Key（{settings.storage.secretKeyMasked}）</span>
                         {!remote && <button
                           type="button"
-                          onClick={() => setShowStorageSecretInput((v) => !v)}
+                          aria-pressed={showStorageSecretInput} aria-label="显示或隐藏存储密钥" onClick={() => setShowStorageSecretInput((v) => !v)}
                           className="text-slate-400 hover:text-slate-800"
                         >
                           {showStorageSecretInput ? (
@@ -2538,6 +2563,7 @@ export const AdminSystemPage: React.FC = () => {
                       </label>
                       <input
                         type={showStorageSecretInput ? 'text' : 'password'}
+                        aria-label="Secret Key" disabled={settingsSaving}
                         value={newStorageSecretKey}
                         onChange={(e) => setNewStorageSecretKey(e.target.value)}
                         placeholder="留空保持当前密钥"
@@ -2548,7 +2574,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div className="flex items-center justify-between sm:col-span-2 border-t border-[#EDF2F7] pt-3">
                       <span className="font-medium text-slate-700">启用 TLS / SSL 加密传输</span>
                       <Switch
-                        checked={settings.storage.useSSL}
+                        aria-label="存储服务使用 SSL" disabled={settingsSaving} checked={settings.storage.useSSL}
                         onChange={(useSSL) =>
                           setSettings((prev) =>
                             prev ? { ...prev, storage: { ...prev.storage, useSSL } } : prev
@@ -2564,7 +2590,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div className="flex items-center justify-between">
                       <span className="text-[13px] font-medium text-slate-800">启用附件在线预览</span>
                       <Switch
-                        checked={settings.preview.enabled}
+                        aria-label="启用预览" disabled={settingsSaving} checked={settings.preview.enabled}
                         onChange={(enabled) =>
                           setSettings((prev) =>
                             prev ? { ...prev, preview: { ...prev.preview, enabled } } : prev
@@ -2575,6 +2601,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div>
                       <label className="mb-1.5 block font-medium text-slate-600">预览服务地址</label>
                       <input
+                        aria-label="预览服务地址" disabled={settingsSaving}
                         value={settings.preview.serviceUrl}
                         onChange={(e) =>
                           setSettings((prev) =>
@@ -2589,7 +2616,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-3">
                       <span className="font-medium text-slate-700">合同 / PDF 预览叠加防泄密水印</span>
                       <Switch
-                        checked={settings.preview.watermarkOnPreview}
+                        aria-label="预览时显示水印" disabled={settingsSaving} checked={settings.preview.watermarkOnPreview}
                         onChange={(watermarkOnPreview) =>
                           setSettings((prev) =>
                             prev
@@ -2607,6 +2634,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div>
                       <label className="mb-1.5 block font-medium text-slate-600">SMTP 服务器</label>
                       <input
+                        aria-label="SMTP 服务器" disabled={settingsSaving}
                         value={settings.mail.smtpHost}
                         onChange={(e) =>
                           setSettings((prev) =>
@@ -2622,6 +2650,7 @@ export const AdminSystemPage: React.FC = () => {
                         min={1}
                         max={65535}
                         className="w-full"
+                        aria-label="端口" disabled={settingsSaving}
                         value={settings.mail.smtpPort}
                         onChange={(v) =>
                           setSettings((prev) =>
@@ -2635,6 +2664,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div>
                       <label className="mb-1.5 block font-medium text-slate-600">系统发件人</label>
                       <input
+                        aria-label="系统发件人" disabled={settingsSaving}
                         value={settings.mail.sender}
                         onChange={(e) =>
                           setSettings((prev) =>
@@ -2649,7 +2679,7 @@ export const AdminSystemPage: React.FC = () => {
                         <span>发信授权码（{settings.mail.authSecretMasked}）</span>
                         {!remote && <button
                           type="button"
-                          onClick={() => setShowMailSecretInput((v) => !v)}
+                          aria-pressed={showMailSecretInput} aria-label="显示或隐藏邮箱授权码" onClick={() => setShowMailSecretInput((v) => !v)}
                           className="text-slate-400 hover:text-slate-800"
                         >
                           {showMailSecretInput ? (
@@ -2661,6 +2691,7 @@ export const AdminSystemPage: React.FC = () => {
                       </label>
                       <input
                         type={showMailSecretInput ? 'text' : 'password'}
+                        aria-label="邮箱授权码" disabled={settingsSaving}
                         value={newMailSecret}
                         onChange={(e) => setNewMailSecret(e.target.value)}
                         placeholder="留空保持当前授权码"
@@ -2671,7 +2702,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div className="flex items-center justify-between sm:col-span-2 border-t border-[#EDF2F7] pt-3">
                       <span className="font-medium text-slate-700">启用 SSL 加密连接</span>
                       <Switch
-                        checked={settings.mail.useSsl}
+                        aria-label="邮件服务使用 SSL" disabled={settingsSaving} checked={settings.mail.useSsl}
                         onChange={(useSsl) =>
                           setSettings((prev) =>
                             prev ? { ...prev, mail: { ...prev.mail, useSsl } } : prev
@@ -2699,7 +2730,7 @@ export const AdminSystemPage: React.FC = () => {
                       >
                         <span className="text-[13px] font-medium text-slate-800">{item.title}</span>
                         <Switch
-                          checked={settings.notify[item.key]}
+                          aria-label={item.title} disabled={settingsSaving} checked={settings.notify[item.key]}
                           onChange={(checked) =>
                             setSettings((prev) =>
                               prev
