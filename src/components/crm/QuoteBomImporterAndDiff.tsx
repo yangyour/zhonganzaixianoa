@@ -66,6 +66,8 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
 
   const [versions, setVersions] = useState<QuoteVersionSnapshot[]>([]);
   const [loadingVersions, setLoadingVersions] = useState(true);
+  const [versionsFailed, setVersionsFailed] = useState(false);
+  const [retryVersions, setRetryVersions] = useState(0);
   const [costs, setCosts] = useState<Record<string, string>>({});
   useEffect(() => setCosts({}), [projectId, currentItems]);
   const [versionLabel, setVersionLabel] = useState('');
@@ -77,6 +79,7 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
   useEffect(() => {
     const controller = new AbortController();
     setLoadingVersions(true);
+    setVersionsFailed(false);
     void listQuoteVersions(projectId, currentItems, controller.signal)
       .then((list) => {
         if (controller.signal.aborted) return;
@@ -89,11 +92,12 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
           setTargetVersionId(list[0].id);
         }
       })
+      .catch(() => { if (!controller.signal.aborted) setVersionsFailed(true); })
       .finally(() => {
         if (!controller.signal.aborted) setLoadingVersions(false);
       });
     return () => controller.abort();
-  }, [projectId]);
+  }, [projectId, retryVersions]);
 
   const handleTabClick = (tab: ToolTab) => {
     if (expanded && activeTab === tab) {
@@ -107,14 +111,18 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (!file || disabled || parsing) return;
     setParsing(true);
+    setParsedFileName('');
+    setPreviewItems([]);
+    setSelectedIds({});
     try {
       const res = await parseVendorQuoteXlsx(projectId, file, brand);
       setParsedFileName(res.fileName);
       setPreviewItems(res.items);
       setSelectedIds(Object.fromEntries(res.items.map((it) => [it.id, true])));
-      onNotify?.(`已识别 ${res.items.length} 条配置明细`, 'success');
+      if (res.items.length) onNotify?.(`已识别 ${res.items.length} 条配置明细`, 'success');
+      else onNotify?.('未识别到设备明细，请检查报价单', 'warning');
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : '报价单解析失败', 'warning');
     } finally {
@@ -147,7 +155,7 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
   }, [allProjects, projectId, cloneQuery]);
 
   const handleSaveSnapshot = async () => {
-    if (savingVersion) return;
+    if (disabled || savingVersion) return;
     if (currentItems.length === 0) {
       onNotify?.('当前项目暂无设备明细可保存版本', 'warning');
       return;
@@ -226,21 +234,22 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
     <div className="mt-3 overflow-hidden border-t border-[#EDF2F7] tabular-nums">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
-          <button type="button" onClick={() => handleTabClick('import')} className={tabBtnClass('import')}>
+          <button type="button" aria-expanded={expanded && activeTab === 'import'} onClick={() => handleTabClick('import')} className={tabBtnClass('import')}>
             <FileSpreadsheet className="h-3.5 w-3.5" />
             原厂 .xlsx 导入
           </button>
-          <button type="button" onClick={() => handleTabClick('clone')} className={tabBtnClass('clone')}>
+          <button type="button" aria-expanded={expanded && activeTab === 'clone'} onClick={() => handleTabClick('clone')} className={tabBtnClass('clone')}>
             <Copy className="h-3.5 w-3.5" />
             历史赢单克隆
           </button>
-          <button type="button" onClick={() => handleTabClick('diff')} className={`${tabBtnClass('diff')} tabular-nums`}>
+          <button type="button" aria-expanded={expanded && activeTab === 'diff'} onClick={() => handleTabClick('diff')} className={`${tabBtnClass('diff')} tabular-nums`}>
             <GitCompareArrows className="h-3.5 w-3.5" />
             版本对比（{versions.length}）
           </button>
         </div>
         <button
           type="button"
+          aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
           className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-slate-500 transition hover:text-[#2356D8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30"
         >
@@ -273,6 +282,7 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
                   className="space-y-3 p-3.5 text-xs"
                 >
                   <input
+                    disabled={disabled || parsing}
                     ref={fileRef}
                     type="file"
                     accept={API_MODE === 'remote' ? '.xlsx' : '.xlsx,.csv,.tsv'}
@@ -340,6 +350,8 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
                               <input
                                 type="checkbox"
                                 aria-label="全选配置项"
+                                ref={(el) => { if (el) el.indeterminate = selectedPreviewItems.length > 0 && !allPreviewSelected; }}
+                            className="h-4 w-4 cursor-pointer"
                                 checked={allPreviewSelected}
                                 onChange={(e) =>
                                   setSelectedIds(
@@ -357,10 +369,12 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
                         </thead>
                         <tbody>
                           {previewItems.map((it) => (
-                            <tr key={it.id} className="oa-row">
+                            <tr key={it.id} className={selectedIds[it.id] ? "oa-row oa-row-selected" : "oa-row"}>
                               <td className="px-2 py-1.5 text-center">
                                 <input
                                   type="checkbox"
+                                  aria-label={`选择${it.productName || it.model || it.brand}`}
+                              className="h-4 w-4 cursor-pointer"
                                   checked={Boolean(selectedIds[it.id])}
                                   onChange={(e) =>
                                     setSelectedIds((prev) => ({ ...prev, [it.id]: e.target.checked }))
@@ -378,6 +392,7 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
                                 <input
                                   type="number"
                                   min={1}
+                                  aria-label="导入数量"
                                   value={it.qty}
                                   onChange={(e) =>
                                     setPreviewItems((prev) =>
@@ -398,6 +413,7 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
                                 <input
                                   type="number"
                                   min={0}
+                                  aria-label="导入销售单价"
                                   value={it.unitPrice}
                                   onChange={(e) =>
                                     setPreviewItems((prev) =>
@@ -437,6 +453,7 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
                     <input
                       value={cloneQuery}
                       onChange={(e) => setCloneQuery(e.target.value)}
+                      aria-label="搜索历史清单"
                       placeholder="按项目、客户或品牌检索历史清单"
                       className="oa-input h-8 pl-8 text-xs"
                     />
@@ -532,10 +549,11 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <input
+                        aria-label="版本备注"
                         value={versionLabel}
                         onChange={(e) => setVersionLabel(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                             e.preventDefault();
                             void handleSaveSnapshot();
                           }
@@ -600,9 +618,14 @@ export const QuoteBomImporterAndDiff: React.FC<QuoteBomImporterAndDiffProps> = (
                       </div>
                       <span className="oa-skeleton block h-20 w-full rounded-lg" />
                     </div>
+                  ) : versionsFailed ? (
+                    <div role="alert" className="flex items-center justify-center gap-3 border-t border-[#EDF2F7] py-5 text-xs text-slate-600">
+                      读取报价版本失败
+                      <button type="button" onClick={() => setRetryVersions((v) => v + 1)} className="oa-btn-ghost h-8 text-xs">重新加载</button>
+                    </div>
                   ) : versions.length === 0 ? (
                     <div className="border-t border-[#EDF2F7] py-6 text-center text-slate-400">
-                      点击右上角「存为新版本」记录当前配置，后续可随时核对价差与毛利变化
+                      暂无已保存的报价版本
                     </div>
                   ) : diffResult ? (
                     <>

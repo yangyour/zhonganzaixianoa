@@ -108,7 +108,14 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
   disableSubmitWhenMissingCost = false,
   missingCostHint = '请填写每项含税采购单价以核算毛利',
 }) => {
-  const isCompactTable = useMediaQuery('(max-width: 859px)');
+  const isCompactTable = useMediaQuery('(max-width: 959px)');
+  const errorRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (open && submitError && !submitting) {
+      errorRef.current?.focus({ preventScroll: true });
+      errorRef.current?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [open, submitError, submitting]);
   const selectableProjects = Boolean(projectOptions && onSelectProject);
   const redline = preview?.companyMarginRedline ?? DEFAULT_MARGIN_REDLINE;
   const expenseNum = Math.max(0, Number(expenseInput) || 0);
@@ -190,7 +197,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11.5px] font-medium text-[#B45309] ring-1 ring-inset ring-amber-200/80">
               <AlertTriangle className="h-3 w-3 shrink-0 text-[#D97706]" />
-              {missingCostHint}
+              {!project ? '请先选择关联项目' : missingCostHint}
             </span>
           </div>
         ) : (
@@ -271,7 +278,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
         </div>
       }
     >
-      <div className="space-y-5 text-xs">
+      <div className="space-y-5 text-xs [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]">
         <AnimatePresence initial={false}>
           {submitError && (
             <motion.div
@@ -279,11 +286,12 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.16, ease: EASE_OUT }}
+              ref={errorRef} tabIndex={-1}
               role="alert"
               className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50/90 px-3.5 py-2.5 text-[#BE123C]"
             >
               <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span className="font-medium">{submitError}</span>
+              <span className="min-w-0 break-words font-medium">{submitError}</span>
             </motion.div>
           )}
         </AnimatePresence>
@@ -471,6 +479,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
                       <button
                         type="button"
                         disabled={submitting}
+                        aria-pressed={Boolean(it.isStrategic)}
                         onClick={() => onUpdateItem(it.id, { isStrategic: !it.isStrategic })}
                         className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10.5px] font-semibold transition ${
                           it.isStrategic
@@ -484,6 +493,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
                       <button
                         type="button"
                         disabled={submitting}
+                        aria-pressed={Boolean(it.isGift)}
                         onClick={() => onUpdateItem(it.id, { isGift: !it.isGift })}
                         className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10.5px] font-semibold transition ${
                           it.isGift
@@ -536,6 +546,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
                         disabled={submitting}
                         value={it.productName}
                         onChange={(e) => onUpdateItem(it.id, { productName: e.target.value })}
+                        aria-label="产品名称"
                         placeholder="产品名称"
                         className="oa-input h-8 px-2.5 py-0 text-xs"
                       />
@@ -546,6 +557,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
                         disabled={submitting}
                         value={it.model}
                         onChange={(e) => onUpdateItem(it.id, { model: e.target.value })}
+                        aria-label="规格型号"
                         placeholder="规格型号（选填）"
                         className="oa-input h-8 px-2.5 py-0 font-mono text-xs"
                       />
@@ -557,6 +569,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
                         suffix={it.unit || '台'}
                         step="1"
                         min={1}
+                        ariaLabel="数量"
                         disabled={submitting}
                         value={it.qty}
                         onChange={(raw) =>
@@ -567,6 +580,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
                     <div>
                       <label className="mb-1 block text-[10.5px] font-medium text-slate-500">目录单价</label>
                       <MoneyInput
+                        ariaLabel="目录单价"
                         disabled={submitting}
                         value={it.listPrice ?? 0}
                         onChange={(raw) =>
@@ -577,6 +591,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
                     <div className="sm:col-span-2">
                       <label className="mb-1 block text-[10.5px] font-medium text-slate-500">含税售单价</label>
                       <MoneyInput
+                        ariaLabel="含税售单价"
                         disabled={submitting || Boolean(it.isGift)}
                         value={it.isGift ? 0 : it.unitPrice}
                         onChange={(raw) =>
@@ -605,7 +620,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
             })}
           </div>
           ) : (
-          <div className="overflow-x-auto rounded-xl border border-[#DCE4F0] bg-white">
+          <div tabIndex={0} role="region" aria-label="报价明细" className="overflow-x-auto rounded-xl border border-[#DCE4F0] bg-white">
             <table className="oa-table w-full min-w-[880px] text-xs">
               <thead>
                 <tr>
@@ -664,6 +679,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
                               disabled={submitting}
                               value={it.productName}
                               onChange={(e) => onUpdateItem(it.id, { productName: e.target.value })}
+                              aria-label="产品名称"
                               placeholder="产品名称"
                               className="oa-cell-input h-7 flex-1 font-semibold text-slate-900"
                             />
@@ -673,6 +689,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
                               disabled={submitting}
                               value={it.model}
                               onChange={(e) => onUpdateItem(it.id, { model: e.target.value })}
+                              aria-label="规格型号"
                               placeholder="型号"
                               className="oa-cell-input h-6 flex-1 font-mono text-[11px] text-slate-500"
                             />
@@ -680,6 +697,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
                               <button
                                 type="button"
                                 disabled={submitting}
+                                aria-pressed={Boolean(it.isStrategic)}
                                 onClick={() => onUpdateItem(it.id, { isStrategic: !it.isStrategic })}
                                 className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold transition ${
                                   it.isStrategic
@@ -692,6 +710,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
                               <button
                                 type="button"
                                 disabled={submitting}
+                                aria-pressed={Boolean(it.isGift)}
                                 onClick={() => onUpdateItem(it.id, { isGift: !it.isGift })}
                                 className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold transition ${
                                   it.isGift
@@ -910,7 +929,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
                                     isSpecialPurchase: e.target.checked,
                                   })
                                 }
-                                className="h-3 w-3 rounded accent-[#D97706]"
+                                className="h-4 w-4 rounded accent-[#D97706]"
                               />
                               特价采购
                             </label>
@@ -1038,7 +1057,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
                                   />
                                 </label>
                               )}
-                              <div className="flex min-w-0 flex-1 items-center gap-2 pt-1">
+                              <div className="flex min-w-[136px] flex-1 flex-wrap items-center gap-2 pt-1">
                                 <PriceVoucherInput
                                   file={row.scan}
                                   disabled={submitting}
@@ -1065,6 +1084,7 @@ export const PriceApprovalCreateModal: React.FC<PriceApprovalCreateModalProps> =
             disabled={submitting}
             value={reason}
             onChange={(e) => onChangeReason(e.target.value)}
+            aria-label="申请说明"
             placeholder={reasonPlaceholder}
             className="oa-input min-h-[68px] resize-y text-xs leading-relaxed"
           />

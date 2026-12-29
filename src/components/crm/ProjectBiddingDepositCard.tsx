@@ -74,6 +74,8 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [bidding, setBidding] = useState<ProjectBiddingInfo | null>(null);
   const [biddingDirty, setBiddingDirty] = useState(false);
   const [deposits, setDeposits] = useState<BidDepositRecord[]>([]);
@@ -99,6 +101,7 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
+    setLoadFailed(false);
     setBiddingDirty(false);
     void Promise.all([
       getProjectBidding(projectId, brand, controller.signal),
@@ -110,11 +113,12 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
         setDeposits(depRes);
         setDepositDraft((p) => ({ ...p, payeeAgency: p.payeeAgency || bidRes.agencyName || '' }));
       })
+      .catch(() => { if (!controller.signal.aborted) setLoadFailed(true); })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [projectId, brand]);
+  }, [projectId, brand, retry]);
 
   const bidOpenDays = useMemo(
     () => (bidding?.bidOpenAt ? diffCalendarDays(bidding.bidOpenAt) : null),
@@ -286,6 +290,7 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
         aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
         onKeyDown={(e) => {
+          if (e.currentTarget !== e.target) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             setExpanded((v) => !v);
@@ -326,7 +331,7 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
             </span>
           )}
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={(e) => {
@@ -368,7 +373,12 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
             transition={{ duration: 0.2, ease: EASE_OUT }}
             className="overflow-hidden border-t border-[#EDF2F7]"
           >
-            {loading && !bidding ? (
+            {loadFailed ? (
+              <div role="alert" className="flex items-center justify-center gap-3 px-3 py-5 text-xs text-slate-700">
+                招投标与保证金读取失败
+                <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => setRetry((n) => n + 1)}>重新加载</button>
+              </div>
+            ) : loading && !bidding ? (
               <div className="space-y-3 p-4" aria-busy="true">
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                   {[0, 1, 2, 3].map((i) => (
@@ -407,6 +417,7 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
                     <label className="block">
                       <span className="mb-1 block text-[11px] text-slate-500">招标编号</span>
                       <input
+                        aria-label="招标编号"
                         value={bidding.tenderNo}
                         onChange={(e) => updateBidding((p) => ({ ...p, tenderNo: e.target.value }))}
                         placeholder="输入招标编号"
@@ -416,6 +427,7 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
                     <label className="block">
                       <span className="mb-1 block text-[11px] text-slate-500">招标代理机构</span>
                       <input
+                        aria-label="招标代理机构"
                         value={bidding.agencyName}
                         onChange={(e) => updateBidding((p) => ({ ...p, agencyName: e.target.value }))}
                         placeholder="输入招标代理机构"
@@ -426,6 +438,7 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
                       <span className="mb-1 block text-[11px] text-slate-500">报名截止</span>
                       <input
                         type="date"
+                        aria-label="报名截止日期"
                         value={bidding.signupDeadline.slice(0, 10)}
                         onChange={(e) =>
                           updateBidding((p) => ({ ...p, signupDeadline: e.target.value }))
@@ -437,6 +450,7 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
                       <span className="mb-1 block text-[11px] text-slate-500">开标日期</span>
                       <input
                         type="date"
+                        aria-label="开标日期"
                         value={bidding.bidOpenAt.slice(0, 10)}
                         onChange={(e) => updateBidding((p) => ({ ...p, bidOpenAt: e.target.value }))}
                         className="oa-input h-8 text-xs tabular-nums"
@@ -532,6 +546,7 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
                     </span>
                     <button
                       type="button"
+                      aria-expanded={addingDeposit} disabled={submittingDeposit}
                       onClick={() => {
                         setAddingDeposit((v) => !v);
                         setDepositError('');
@@ -576,6 +591,7 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
                             <label className="block lg:col-span-3">
                               <span className="mb-1 block text-[10.5px] font-medium text-slate-500">收款机构 *</span>
                               <input
+                                aria-label="收款代理机构"
                                 value={depositDraft.payeeAgency}
                                 onChange={(e) => {
                                   setDepositDraft((p) => ({ ...p, payeeAgency: e.target.value }));
@@ -602,6 +618,7 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
                               <span className="mb-1 block text-[10.5px] font-medium text-slate-500">应退日期</span>
                               <input
                                 type="date"
+                                aria-label="应退日期"
                                 value={depositDraft.expectedRefundDate}
                                 onChange={(e) =>
                                   setDepositDraft((p) => ({
@@ -726,13 +743,17 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
                                         type="number"
                                         min={0}
                                         autoFocus
+                                        aria-label="本次核销金额"
                                         value={refundAmountDraft}
                                         onChange={(e) => setRefundAmountDraft(e.target.value)}
                                         onKeyDown={(e) => {
+                                          if (e.nativeEvent.isComposing || submittingRefund) return;
                                           if (e.key === 'Enter') {
                                             e.preventDefault();
                                             void handleConfirmRefund(dep);
                                           } else if (e.key === 'Escape') {
+                                            e.preventDefault();
+                                e.stopPropagation();
                                             setRefundingId(null);
                                             setRefundAmountDraft('');
                                           }
@@ -747,10 +768,11 @@ export const ProjectBiddingDepositCard: React.FC<ProjectBiddingDepositCardProps>
                                         className="oa-btn-brand h-7 px-2 text-[11px] active:scale-[0.98]"
                                       >
                                         <CheckCircle2 className="h-3 w-3" />
-                                        核销
+                                        {submittingRefund ? '核销中…' : '核销'}
                                       </button>
                                       <button
                                         type="button"
+                                        disabled={submittingRefund}
                                         aria-label="取消核销"
                                         onClick={() => {
                                           setRefundingId(null);

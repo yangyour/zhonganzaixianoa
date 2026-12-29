@@ -96,7 +96,7 @@ export function QuoteTerms({
         label="对客收款账期"
         className={extraSlot ? 'sm:col-span-7' : 'sm:col-span-12'}
         rightSlot={
-          <div className="hidden items-center gap-1 sm:flex">
+          <div className="flex flex-wrap justify-end gap-1">
             {PAYMENT_CYCLE_PRESETS.map((preset) => {
               const active = value.salesPaymentCycle === preset;
               return (
@@ -104,8 +104,9 @@ export function QuoteTerms({
                   key={preset}
                   type="button"
                   disabled={disabled}
+                  aria-pressed={active}
                   onClick={() => onChange({ ...value, salesPaymentCycle: preset })}
-                  className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition ${
+                  className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
                     active
                       ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE]'
                       : 'text-slate-400 hover:bg-[#F1F5F9] hover:text-slate-700'
