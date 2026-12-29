@@ -159,6 +159,7 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
   const [editorOpen, setEditorOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<NodeEditorDraft>(EMPTY_DRAFT);
+  const editorId = React.useId();
   const [nameError, setNameError] = useState('');
 
   useEffect(() => {
@@ -291,9 +292,11 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
   };
 
   const handleSaveDraft = async () => {
+    if (saving) return;
     const trimmedName = draft.name.trim();
     if (!trimmedName) {
       setNameError('请输入联系人姓名');
+      document.getElementById(editorId + '-0')?.focus();
       return;
     }
     setSaving(true);
@@ -362,6 +365,17 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
       <div key={node.id} className="flex flex-col items-center">
         {/* 决策人节点卡片 */}
         <div
+          role="button"
+          tabIndex={0}
+          aria-label={`查看联系人 ${node.name}`}
+          aria-pressed={isSelected}
+          onKeyDown={(event) => {
+            if (event.currentTarget !== event.target || event.repeat || event.nativeEvent.isComposing) return;
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              event.currentTarget.click();
+            }
+          }}
           onClick={() => setSelectedId((prev) => (prev === node.id ? null : node.id))}
           className={`group/node relative w-[212px] cursor-pointer overflow-hidden rounded-xl border bg-white p-3 text-left shadow-[0_2px_8px_rgba(15,23,42,0.05)] transition-all hover:-translate-y-0.5 hover:shadow-[0_6px_18px_rgba(35,86,216,0.09)] ${
             isSelected
@@ -407,7 +421,7 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
               {(canCreate || canEdit || canDelete) && (
                 <div
                   className={`items-center gap-0.5 ${
-                    isSelected ? 'flex' : 'hidden group-hover/node:flex'
+                    isSelected ? 'flex' : 'hidden group-hover/node:flex group-focus-within/node:flex'
                   }`}
                 >
                   {canCreate && (
@@ -458,6 +472,8 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
               {hasChildren && (
                 <button
                   type="button"
+                  aria-expanded={!isCollapsed}
+                  aria-label={isCollapsed ? '展开下级' : '收起下级'}
                   onClick={() =>
                     setCollapsedIds((prev) => ({ ...prev, [node.id]: !prev[node.id] }))
                   }
@@ -538,6 +554,17 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
     return (
       <div key={node.id} className={depth > 0 ? 'relative pl-4 before:absolute before:bottom-3 before:left-1.5 before:top-0 before:w-px before:bg-[#DCE3EE]' : ''}>
         <div
+          role="button"
+          tabIndex={0}
+          aria-label={`查看联系人 ${node.name}`}
+          aria-pressed={isSelected}
+          onKeyDown={(event) => {
+            if (event.currentTarget !== event.target || event.repeat || event.nativeEvent.isComposing) return;
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              event.currentTarget.click();
+            }
+          }}
           onClick={() => setSelectedId((prev) => (prev === node.id ? null : node.id))}
           className={`relative cursor-pointer overflow-hidden rounded-xl border bg-white p-3 transition-colors ${
             depth > 0 ? 'before:pointer-events-none before:absolute before:-left-2.5 before:top-5 before:h-px before:w-2.5 before:bg-[#DCE3EE]' : ''
@@ -592,6 +619,7 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
                   e.stopPropagation();
                   setCollapsedIds((prev) => ({ ...prev, [node.id]: !prev[node.id] }));
                 }}
+                aria-expanded={!isCollapsed}
                 aria-label={isCollapsed ? '展开下级' : '收起下级'}
                 className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#EEF3FF] px-2.5 text-xs font-semibold tabular-nums text-[#1D46B8] active:scale-[0.97]"
               >
@@ -778,6 +806,7 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
                   <button
                     type="button"
                     onClick={() => setZoomPct((z) => Math.max(55, z - 15))}
+                    disabled={zoomPct <= 55}
                     aria-label="缩小图谱"
                     className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#DCE3EE] bg-white text-slate-600 hover:border-[#2356D8] hover:text-[#2356D8] sm:h-6 sm:w-6 sm:rounded"
                   >
@@ -789,6 +818,7 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
                   <button
                     type="button"
                     onClick={() => setZoomPct((z) => Math.min(125, z + 15))}
+                    disabled={zoomPct >= 125}
                     aria-label="放大图谱"
                     className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#DCE3EE] bg-white text-slate-600 hover:border-[#2356D8] hover:text-[#2356D8] sm:h-6 sm:w-6 sm:rounded"
                   >
@@ -923,7 +953,7 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
       {/* 新增 / 编辑决策树节点弹窗 */}
       <Modal
         open={editorOpen}
-        onClose={() => setEditorOpen(false)}
+        onClose={() => { if (!saving) setEditorOpen(false); }}
         title={draft.mode === 'create' ? '新增决策链节点' : `编辑联系人 · ${editingNode?.name || ''}`}
         icon={<Users className="h-4 w-4" />}
         tone="brand"
@@ -931,6 +961,7 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
           <>
             <button
               type="button"
+              disabled={saving}
               onClick={() => setEditorOpen(false)}
               className="oa-btn-ghost text-xs"
             >
@@ -949,22 +980,26 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
       >
         <div className="grid grid-cols-1 gap-3.5 text-xs sm:grid-cols-2">
           <div>
-            <label className="mb-1.5 block font-medium text-slate-600">姓名 *</label>
+            <label htmlFor={editorId + '-0'} className="mb-1.5 block font-medium text-slate-600">姓名 *</label>
             <Input
+              id={editorId + '-0'}
               value={draft.name}
               onChange={(e) => {
                 setNameError('');
                 setDraft((prev) => ({ ...prev, name: e.target.value }));
               }}
+              autoComplete="name"
+              aria-invalid={!!nameError}
               placeholder="联系人姓名"
               status={nameError ? 'error' : undefined}
             />
-            {nameError && <div className="mt-1 text-[11px] text-[#DC2626]">{nameError}</div>}
+            {nameError && <div role="alert" className="mt-1 text-[11px] text-[#DC2626]">{nameError}</div>}
           </div>
 
           <div>
-            <label className="mb-1.5 block font-medium text-slate-600">部门</label>
+            <label htmlFor={editorId + '-1'} className="mb-1.5 block font-medium text-slate-600">部门</label>
             <Input
+              id={editorId + '-1'}
               value={draft.dept}
               onChange={(e) => setDraft((prev) => ({ ...prev, dept: e.target.value }))}
               placeholder="如：信息中心"
@@ -972,8 +1007,9 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
           </div>
 
           <div>
-            <label className="mb-1.5 block font-medium text-slate-600">职务</label>
+            <label htmlFor={editorId + '-2'} className="mb-1.5 block font-medium text-slate-600">职务</label>
             <Input
+              id={editorId + '-2'}
               value={draft.title}
               onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
               placeholder="如：信息安全总监"
@@ -981,8 +1017,9 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
           </div>
 
           <div>
-            <label className="mb-1.5 block font-medium text-slate-600">手机号</label>
+            <label htmlFor={editorId + '-3'} className="mb-1.5 block font-medium text-slate-600">手机号</label>
             <Input
+              id={editorId + '-3'}
               value={draft.phone}
               onChange={(e) =>
                 setDraft((prev) => ({ ...prev, phone: e.target.value, phoneTouched: true }))
@@ -996,8 +1033,9 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
           </div>
 
           <div>
-            <label className="mb-1.5 block font-medium text-slate-600">决策角色</label>
+            <label htmlFor={editorId + '-4'} className="mb-1.5 block font-medium text-slate-600">决策角色</label>
             <Select
+              id={editorId + '-4'}
               className="w-full"
               value={draft.decisionRole}
               onChange={(v) => setDraft((prev) => ({ ...prev, decisionRole: v }))}
@@ -1006,8 +1044,9 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
           </div>
 
           <div>
-            <label className="mb-1.5 block font-medium text-slate-600">立场倾向</label>
+            <label htmlFor={editorId + '-5'} className="mb-1.5 block font-medium text-slate-600">立场倾向</label>
             <Select
+              id={editorId + '-5'}
               className="w-full"
               value={draft.stance}
               onChange={(v) => setDraft((prev) => ({ ...prev, stance: v }))}
@@ -1016,8 +1055,9 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
           </div>
 
           <div>
-            <label className="mb-1.5 block font-medium text-slate-600">在职状态</label>
+            <label htmlFor={editorId + '-6'} className="mb-1.5 block font-medium text-slate-600">在职状态</label>
             <Select
+              id={editorId + '-6'}
               className="w-full"
               value={draft.status}
               onChange={(v) => setDraft((prev) => ({ ...prev, status: v }))}
@@ -1026,8 +1066,9 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
           </div>
 
           <div>
-            <label className="mb-1.5 block font-medium text-slate-600">汇报上级</label>
+            <label htmlFor={editorId + '-7'} className="mb-1.5 block font-medium text-slate-600">汇报上级</label>
             <Select
+              id={editorId + '-7'}
               className="w-full"
               allowClear
               showSearch
