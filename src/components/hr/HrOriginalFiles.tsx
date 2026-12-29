@@ -52,9 +52,9 @@ export const HrOriginalFiles: React.FC<{
   const [busy, setBusy] = useState('');
   const { path, list } = originals;
   if (!path) return null;
-  if (!list) return <span className="text-xs text-slate-500">正在读取原件…</span>;
+  if (!list) return <span role="status" className="text-xs text-slate-500">正在读取原件…</span>;
   if (list.error) return (
-    <button type="button" className="text-xs text-[#2356D8]" onClick={originals.retry}>读取原件失败，重试</button>
+    <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={originals.retry}>读取原件失败，重试</button>
   );
   const files = list.files.filter((file) => certificateId
     ? file.certificateId === certificateId
@@ -117,6 +117,7 @@ export const HrOriginalFiles: React.FC<{
       {editable && (
         <>
           <input
+            aria-label={`选择${label}`}
             ref={input}
             className="hidden"
             type="file"
@@ -129,6 +130,7 @@ export const HrOriginalFiles: React.FC<{
           />
           <button
             type="button"
+            aria-busy={busy === 'upload'}
             onClick={() => input.current?.click()}
             disabled={!!busy}
             className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#9BB8FD] bg-[#F4F7FF] px-3 font-semibold text-[#2356D8] transition hover:bg-[#EEF3FF] hover:text-[#1B44B0] disabled:opacity-60 sm:h-auto sm:w-auto sm:border-0 sm:bg-transparent sm:px-0 sm:py-1 sm:font-medium"
@@ -143,6 +145,7 @@ export const HrOriginalFiles: React.FC<{
         <button
           type="button"
           key={file.id}
+          aria-busy={busy === file.id}
           disabled={!!busy}
           onClick={() => download(file)}
           title={`${file.name} · ${file.uploadedAt.slice(0, 10)}`}

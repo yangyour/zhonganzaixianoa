@@ -145,6 +145,7 @@ export const Employee360Drawer: React.FC = () => {
   const [tab, setTab] = useState<'profile' | 'certs' | 'growth' | 'competency'>('profile');
   const [certFilter, setCertFilter] = useState<'全部' | '原厂认证' | '行业资质' | '学历学位'>('全部');
   const [certModalOpen, setCertModalOpen] = useState(false);
+  const [savingCert, setSavingCert] = useState(false);
   const [certRawText, setCertRawText] = useState('');
   const [certParsedLabel, setCertParsedLabel] = useState<string | null>(null);
   const [certName, setCertName] = useState('');
@@ -327,6 +328,21 @@ export const Employee360Drawer: React.FC = () => {
     return { points, totalDelta, totalPct };
   }, [emp]);
 
+  // 上一位员工未提交的证书内容不能带进下一份档案。
+  useEffect(() => {
+    setCertModalOpen(false);
+    setCertRawText('');
+    setCertParsedLabel(null);
+    setCertName('');
+    setCertNo('');
+    setCertLevel('');
+    setCertIssue('');
+    setCertExpire('');
+    setCertCat('原厂认证');
+    setCertVendor(['华为']);
+    setCertFilter('全部');
+  }, [emp?.id]);
+
   if (!emp || !metrics) return null;
 
   const canSeeEmpSalary = canViewSalaryOf(emp);
@@ -343,8 +359,10 @@ export const Employee360Drawer: React.FC = () => {
     staffOptions[0]?.name ||
     '';
 
+  const invalidCertDate = certCat !== '学历学位' && !!certIssue && !!certExpire && certExpire < certIssue;
   const handleSaveCert = async () => {
-    if (!certName.trim()) return;
+    if (savingCert || invalidCertDate || !certName.trim()) return;
+    setSavingCert(true);
     const saved = await addEmployeeCertificate(emp.id, {
       name: certName.trim(),
       category: certCat,
@@ -353,8 +371,14 @@ export const Employee360Drawer: React.FC = () => {
       certNo: certNo.trim(),
       issueDate: certIssue,
       expireDate: certCat === '学历学位' ? undefined : certExpire || undefined,
-    });
+    }).catch(() => {
+      pushToast('证书归档失败，请重试', 'error');
+      return false;
+    }).finally(() => setSavingCert(false));
     if (!saved) return;
+    setCertRawText('');
+    setCertParsedLabel(null);
+    setCertLevel('');
     setCertName('');
     setCertNo('');
     setCertIssue('');
@@ -383,6 +407,7 @@ export const Employee360Drawer: React.FC = () => {
   };
 
   const canConfirmLifecycle = Boolean(lifeDetail.trim()) &&
+      (lifeModal !== '试用转正' || !!probationEffectiveDate) &&
     (lifeModal !== '晋升调级' || Boolean(lifeNextTitle.trim())) && !submittingLifecycle;
 
   const handleConfirmLifecycle = async () => {
@@ -822,7 +847,7 @@ export const Employee360Drawer: React.FC = () => {
                   </DrawerSection>
 
                   <DrawerSection
-                    title="入职至离职全周期留痕"
+                    title="入离职记录"
                     icon={<ShieldCheck className="h-3.5 w-3.5" />}
                     tone="emerald"
                   >
@@ -850,7 +875,7 @@ export const Employee360Drawer: React.FC = () => {
 
               {tab === 'certs' && (
                 <DrawerSection
-                  title="数字证书与原厂资质卡包"
+                  title="学历与专业证书"
                   icon={<FileBadge2 className="h-3.5 w-3.5" />}
                   badge={
                     <div className="flex items-center gap-1.5">
@@ -871,6 +896,8 @@ export const Employee360Drawer: React.FC = () => {
                           <button
                             key={cat}
                             type="button"
+                            aria-pressed={certFilter === cat}
+                            aria-label={cat}
                             onClick={() => setCertFilter(cat)}
                             className={`whitespace-nowrap rounded-md px-2 py-1 text-[11px] transition ${
                               certFilter === cat
@@ -982,7 +1009,7 @@ export const Employee360Drawer: React.FC = () => {
 
               {tab === 'growth' && (
                 <DrawerSection
-                  title={canSeeEmpSalary ? '历年绩效、涨薪幅度与荣誉成长年轮' : '历年绩效与荣誉成长年轮'}
+                  title={canSeeEmpSalary ? '历年绩效、调薪与荣誉' : '历年绩效与荣誉'}
                   icon={<Award className="h-3.5 w-3.5" />}
                   tone="amber"
                   extra={
@@ -1290,7 +1317,7 @@ export const Employee360Drawer: React.FC = () => {
       {/* 新增证书弹窗（成套商务表达组件） */}
       <Modal
         open={certModalOpen}
-        onClose={() => setCertModalOpen(false)}
+        onClose={() => !savingCert && setCertModalOpen(false)}
         title={`为 ${emp.name} 归档专业证书`}
         icon={<FileBadge2 className="h-4 w-4" />}
         tone="brand"
@@ -1300,6 +1327,7 @@ export const Employee360Drawer: React.FC = () => {
           <>
             <button
               type="button"
+              disabled={savingCert}
               onClick={() => setCertModalOpen(false)}
               className="oa-btn-ghost text-xs"
             >
@@ -1307,11 +1335,11 @@ export const Employee360Drawer: React.FC = () => {
             </button>
             <button
               type="button"
-              disabled={!certName.trim()}
+              disabled={savingCert || invalidCertDate || !certName.trim()}
               onClick={handleSaveCert}
               className="oa-btn-brand text-xs"
             >
-              归档入库
+              {savingCert ? '归档中…' : '归档入库'}
             </button>
           </>
         }
@@ -1368,6 +1396,7 @@ export const Employee360Drawer: React.FC = () => {
             <div className="p-3">
               <div className="flex flex-col gap-2 sm:flex-row">
                 <input
+                  aria-label="证书文字"
                   value={certRawText}
                   onChange={(e) => setCertRawText(e.target.value)}
                   placeholder="粘贴证书名称、编号与有效期文字..."
@@ -1422,7 +1451,7 @@ export const Employee360Drawer: React.FC = () => {
           </FormField>
 
           {certCat === '原厂认证' && (
-            <FormField label="选择认证原厂（官方矢量徽标）">
+            <FormField label="认证原厂">
               <VendorPickerGrid
                 vendors={VENDOR_CHOICES}
                 selected={certVendor}
@@ -1433,7 +1462,7 @@ export const Employee360Drawer: React.FC = () => {
           )}
 
           <FormField label="证书全称" required>
-            <input
+            <input aria-label="证书全称"
               value={certName}
               onChange={(e) => setCertName(e.target.value)}
               placeholder="如：深信服 SCSP 安全架构专家认证 / PMP 项目管理认证"
@@ -1458,7 +1487,7 @@ export const Employee360Drawer: React.FC = () => {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <FormField label="证书编号">
-              <input
+              <input aria-label="证书编号"
                 value={certNo}
                 onChange={(e) => setCertNo(e.target.value)}
                 placeholder="如 HCIE-SEC-20912"
@@ -1466,16 +1495,19 @@ export const Employee360Drawer: React.FC = () => {
               />
             </FormField>
             <FormField label="发证日期">
-              <input type="date" value={certIssue} onChange={(e) => setCertIssue(e.target.value)} className="oa-input w-full" />
+              <input aria-label="发证日期" type="date" value={certIssue} onChange={(e) => setCertIssue(e.target.value)} className="oa-input w-full" />
             </FormField>
             {certCat !== '学历学位' && (
               <FormField label="有效期至">
-                <input
+                <input aria-label="有效期至"
+                  min={certIssue || undefined}
+                  aria-invalid={invalidCertDate}
                   type="date"
                   value={certExpire}
                   onChange={(e) => setCertExpire(e.target.value)}
                   className="oa-input w-full tabular-nums"
                 />
+              {invalidCertDate && <p role="alert" className="mt-1 text-xs text-rose-700">有效期不能早于发证日期</p>}
               </FormField>
             )}
           </div>
@@ -1715,7 +1747,7 @@ export const Employee360Drawer: React.FC = () => {
                 )}
 
                 <FormField label="转正生效日期" required>
-                  <input
+                  <input aria-label="转正生效日期"
                     type="date"
                     value={probationEffectiveDate}
                     onChange={(e) => setProbationEffectiveDate(e.target.value)}
@@ -1729,6 +1761,7 @@ export const Employee360Drawer: React.FC = () => {
               <FormField label="调整后岗位名称" required>
                 <div className="flex gap-2">
                   <input
+                    aria-label="调整后岗位名称"
                     value={lifeNextTitle}
                     onChange={(e) => setLifeNextTitle(e.target.value)}
                     className="oa-input flex-1"
@@ -1870,6 +1903,7 @@ export const Employee360Drawer: React.FC = () => {
                         业务资产主接棒人 *
                       </label>
                       <select
+                        aria-label="业务资产主接棒人"
                         value={leaveSuccessor || offboardSuccessors[0]?.name || activeSalesPeers[0]?.name || staffOptions[0]?.name || ''}
                         onChange={(e) => {
                           const picked = e.target.value;
@@ -1895,6 +1929,7 @@ export const Employee360Drawer: React.FC = () => {
                         待办审批转办人（选填，默认同主接棒人）
                       </label>
                       <select
+                        aria-label="待办审批转办人"
                         value={taskSuccessorId}
                         onChange={(e) => setTaskSuccessorId(e.target.value)}
                         className="oa-input h-8 w-full text-xs"
@@ -1948,6 +1983,7 @@ export const Employee360Drawer: React.FC = () => {
                       <span className="font-medium text-slate-500">勾选本次一并移交的资产范围</span>
                       <button
                         type="button"
+                        aria-pressed={syncHandoverOnLeave}
                         onClick={() => setSyncHandoverOnLeave((v) => !v)}
                         className="font-semibold text-[#2356D8] hover:underline"
                       >
@@ -1962,6 +1998,7 @@ export const Employee360Drawer: React.FC = () => {
                             <button
                               key={sc.key}
                               type="button"
+                              aria-pressed={checked}
                               onClick={() =>
                                 setSyncScopes((prev) =>
                                   prev.includes(sc.key)
@@ -1990,6 +2027,7 @@ export const Employee360Drawer: React.FC = () => {
             <FormField label="留底说明" required>
               <div className="space-y-2">
                 <textarea
+                  aria-label="留底说明"
                   rows={3}
                   value={lifeDetail}
                   onChange={(e) => setLifeDetail(e.target.value)}
