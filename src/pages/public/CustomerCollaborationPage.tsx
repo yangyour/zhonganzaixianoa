@@ -20,6 +20,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { BrandLogoLockup } from '@/components/common/BrandCrest';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import { BRAND_CONFIG } from '@/config/brand';
 import { VendorLogo, isKnownVendor } from '@/components/common/VendorLogo';
 import { API_MODE } from '@/services/http';
@@ -174,6 +175,8 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
   const phoneTailInputRef = useRef<HTMLInputElement | null>(null);
   const faultDescRef = useRef<HTMLTextAreaElement | null>(null);
   const drawingRef = useRef(false);
+  const activePointer = useRef<number | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
   const strokesRef = useRef<StrokePoint[][]>([]);
   const currentStrokeRef = useRef<StrokePoint[]>([]);
   const canvasSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -194,12 +197,16 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
     };
   }, []);
 
-  const copyText = useCallback((key: string, value: string) => {
+  const copyText = useCallback(async (key: string, value: string) => {
     if (!value) return;
-    navigator.clipboard?.writeText(value).catch(() => {});
-    setCopiedKey(key);
+    const trigger = document.activeElement;
+    const copied = await copyTextToClipboard(value);
+    if (trigger instanceof HTMLElement && document.activeElement === document.body) trigger.focus({ preventScroll: true });
+    setCopyFailed(!copied);
+    setCopiedKey(copied ? key : null);
     if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
     copyTimerRef.current = window.setTimeout(() => {
+      setCopyFailed(false);
       setCopiedKey((cur) => (cur === key ? null : cur));
     }, 1800);
   }, []);
@@ -213,6 +220,11 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
     setLoading(true);
     setLoadError(null);
     setDetail(null);
+    setCopyFailed(false);
+    setCopiedKey(null);
+    setHoverRatings({});
+    drawingRef.current = false;
+    activePointer.current = null;
     setRemark('');
     setPhoneTail('');
     setContactPhone('');
@@ -327,6 +339,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
           s.map((pt) => ({ x: pt.x * sx, y: pt.y * sy, t: pt.t }))
         );
       }
+      if (drawingRef.current) currentStrokeRef.current = strokesRef.current[strokesRef.current.length - 1] || [];
       canvasSizeRef.current = { w: nextW, h: nextH };
       const dpr = Math.min(window.devicePixelRatio || 1, 3);
       canvas.width = Math.round(nextW * dpr);
@@ -365,11 +378,12 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (submitting || drawingRef.current || !e.isPrimary || (e.button !== 0 && e.pointerType === 'mouse')) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
+    activePointer.current = e.pointerId;
     const pt = getCanvasPoint(e);
     drawingRef.current = true;
     setIsDrawing(true);
@@ -388,7 +402,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!drawingRef.current) return;
+    if (!drawingRef.current || activePointer.current !== e.pointerId) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     e.preventDefault();
@@ -411,7 +425,9 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
     }
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (event.pointerId !== activePointer.current) return;
+    activePointer.current = null;
     drawingRef.current = false;
     setIsDrawing(false);
     currentStrokeRef.current = [];
@@ -471,11 +487,12 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
     if (field === 'signerName') signerInputRef.current?.focus();
     else if (field === 'phoneTail') phoneTailInputRef.current?.focus();
     else if (field === 'faultDesc') faultDescRef.current?.focus();
+    else if (field === 'signature') canvasRef.current?.focus();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!detail || submitting) return;
+    if (!detail || submitting || drawingRef.current) return;
     const meta = SCENE_META[detail.scene];
 
     if (detail.requirePhoneTail && !/^\d{4}$/.test(phoneTail.trim())) {
@@ -535,6 +552,12 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
         className="oa-blueprint-grid pointer-events-none absolute inset-x-0 top-0 h-60 opacity-65 print:hidden"
       />
 
+      {copyFailed && (
+        <div role="alert" className="fixed inset-x-0 top-14 z-30 mx-auto w-fit rounded-lg bg-slate-900 px-4 py-2 text-xs text-white print:hidden">
+          复制失败，请手动复制
+        </div>
+      )}
+
       {/* 极简商务蓝铂顶部品牌栏 */}
       <header className="sticky top-0 z-20 border-b border-[#E2E8F0] bg-[#F3F6FA]/95 backdrop-blur-md print:static print:border-slate-200 print:bg-white">
         <div className="mx-auto flex h-12 max-w-[560px] items-center justify-between gap-3 px-4 sm:px-5">
@@ -564,6 +587,8 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                 <button
                   key={item.token}
                   type="button"
+                  disabled={submitting}
+                  aria-pressed={item.token === activeToken}
                   onClick={() => setActiveToken(item.token)}
                   className={`relative flex-1 rounded-lg py-1.5 text-[11.5px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/35 ${
                     active ? 'text-[#1D46B8]' : 'text-slate-600 hover:text-slate-900'
@@ -650,6 +675,15 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
               /* 电子回执凭证卡片 */
               <motion.section
                 key="receipt"
+                role="region"
+                aria-label="电子回执"
+                aria-live="polite"
+                tabIndex={-1}
+                onAnimationComplete={() => {
+                  const receiptPanel = document.getElementById('portal-receipt');
+                  if (receiptPanel && document.activeElement === document.body) receiptPanel.focus();
+                }}
+                id="portal-receipt"
                 initial={{ opacity: 0, scale: 0.98, y: 10 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
@@ -951,7 +985,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                         return (
                           <div
                             key={dim.key}
-                            className="flex items-center justify-between gap-2 py-2.5 text-xs"
+                            className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
                           >
                             <div className="min-w-0">
                               <span className="font-medium text-slate-700">{dim.label}</span>
@@ -962,6 +996,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                               </span>
                             </div>
                             <div
+                              role="group" aria-label={dim.label}
                               className="flex shrink-0 items-center gap-0.5"
                               onMouseLeave={() =>
                                 setHoverRatings((prev) => ({ ...prev, [dim.key]: undefined }))
@@ -977,14 +1012,27 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                                     whileTap={{ scale: 0.86 }}
                                     transition={{ duration: 0.14 }}
                                     aria-label={`${dim.label} ${starVal} 分`}
+                                    disabled={submitting}
                                     aria-pressed={starVal === score}
+                                    onKeyDown={(event) => {
+                                      const values: Record<string, number> = {
+                                        ArrowLeft: starVal - 1, ArrowRight: starVal + 1, Home: 1, End: 5,
+                                      };
+                                      const next = values[event.key];
+                                      if (!next) return;
+                                      event.preventDefault();
+                                      if (next < 1 || next > 5) return;
+                                      event.currentTarget.parentElement?.querySelectorAll('button')[next - 1]?.focus();
+                                      setRatings((prev) => ({ ...prev, [dim.key]: next }));
+                                      setHoverRatings((prev) => ({ ...prev, [dim.key]: undefined }));
+                                    }}
                                     onMouseEnter={() =>
                                       setHoverRatings((prev) => ({ ...prev, [dim.key]: starVal }))
                                     }
                                     onClick={() =>
                                       setRatings((prev) => ({ ...prev, [dim.key]: starVal }))
                                     }
-                                    className="flex h-8 w-8 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/35"
+                                    className="flex h-9 w-9 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/35"
                                   >
                                     <Star
                                       className={`h-5 w-5 transition-colors duration-150 ${
@@ -1035,7 +1083,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                             <button
                               key={ft}
                               type="button"
-                              onClick={() => setFaultType(ft)}
+                              disabled={submitting} aria-pressed={faultType === ft} onClick={() => setFaultType(ft)}
                               className={`h-8 rounded-full px-3 text-xs font-medium transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/35 ${
                                 faultType === ft
                                   ? 'bg-[#2356D8] text-white shadow-[0_2px_6px_rgba(35,86,216,0.22)]'
@@ -1054,7 +1102,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                             <button
                               key={lvl}
                               type="button"
-                              onClick={() => setUrgency(lvl)}
+                              disabled={submitting} aria-pressed={urgency === lvl} onClick={() => setUrgency(lvl)}
                               className={`h-9 rounded-xl border text-xs font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/35 ${
                                 urgency === lvl
                                   ? lvl === '特急'
@@ -1081,7 +1129,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                         </div>
                         <textarea
                           ref={faultDescRef}
-                          id="portal-fault-desc"
+                          id="portal-fault-desc" disabled={submitting} aria-required="true" aria-invalid={invalidField === 'faultDesc'}
                           rows={3}
                           maxLength={300}
                           value={faultDesc}
@@ -1114,7 +1162,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                       </label>
                       <input
                         ref={signerInputRef}
-                        id="portal-signer-name"
+                        id="portal-signer-name" disabled={submitting} aria-required="true" aria-invalid={invalidField === 'signerName'}
                         value={signerName}
                         onChange={(e) => {
                           setSignerName(e.target.value);
@@ -1146,7 +1194,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                         <div className="relative">
                           <input
                             ref={phoneTailInputRef}
-                            id="portal-phone-tail"
+                            id="portal-phone-tail" disabled={submitting} aria-required="true" aria-invalid={invalidField === 'phoneTail'}
                             inputMode="numeric"
                             autoComplete="one-time-code"
                             maxLength={4}
@@ -1193,7 +1241,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                           联系电话
                         </label>
                         <input
-                          id="portal-contact-phone"
+                          id="portal-contact-phone" disabled={submitting}
                           type="tel"
                           value={contactPhone}
                           onChange={(e) => setContactPhone(e.target.value)}
@@ -1227,7 +1275,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
-                            disabled={!hasStroke}
+                            disabled={!hasStroke || submitting || isDrawing}
                             onClick={undoSignature}
                             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-[#F3F6FA] hover:text-slate-900 disabled:opacity-35"
                           >
@@ -1236,7 +1284,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                           </button>
                           <button
                             type="button"
-                            disabled={!hasStroke}
+                            disabled={!hasStroke || submitting || isDrawing}
                             onClick={clearSignature}
                             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-[#F3F6FA] hover:text-slate-900 disabled:opacity-35"
                           >
@@ -1279,6 +1327,10 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                         />
                         <canvas
                           ref={canvasRef}
+                          aria-label="手写签名区"
+                          aria-invalid={invalidField === 'signature'}
+                          tabIndex={-1}
+                          onLostPointerCapture={handlePointerUp}
                           onPointerDown={handlePointerDown}
                           onPointerMove={handlePointerMove}
                           onPointerUp={handlePointerUp}
@@ -1320,7 +1372,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                                 <button
                                   key={tag}
                                   type="button"
-                                  onClick={() => toggleQuickPraiseTag(tag)}
+                                  disabled={submitting} aria-pressed={active} onClick={() => toggleQuickPraiseTag(tag)}
                                   className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium transition ${
                                     active
                                       ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#93B4FD]'
@@ -1335,7 +1387,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
                         )}
                       </div>
                       <input
-                        id="portal-remark"
+                        id="portal-remark" disabled={submitting}
                         value={remark}
                         onChange={(e) => setRemark(e.target.value)}
                         placeholder={
@@ -1367,7 +1419,7 @@ export const CustomerCollaborationPage: React.FC<CustomerCollaborationPageProps>
 
                   <button
                     type="submit"
-                    disabled={submitting}
+                    disabled={submitting || isDrawing}
                     className="oa-btn-primary h-11 w-full justify-center rounded-xl text-sm font-semibold"
                   >
                     {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
