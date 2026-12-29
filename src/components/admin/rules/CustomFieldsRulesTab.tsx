@@ -71,7 +71,9 @@ const CONTROL_TYPES: Array<{
   { value: 'switch', label: '开关', icon: ToggleRight },
 ];
 
-export const CustomFieldsRulesTab: React.FC = () => {
+export const CustomFieldsRulesTab: React.FC<{
+  onDraftState?: (dirty: boolean, saving: boolean) => void;
+}> = ({ onDraftState }) => {
   const { pushToast } = useOAStore();
   const visibleEntities = useMemo(() => ALL_ENTITIES.filter((e) => !e.dmpOnly || IS_DMP), []);
   const [activeEntity, setActiveEntity] = useState<CustomFieldEntityKey>('project');
@@ -115,6 +117,10 @@ export const CustomFieldsRulesTab: React.FC = () => {
     () => JSON.stringify(schema) !== JSON.stringify(savedSnap),
     [schema, savedSnap]
   );
+
+  React.useEffect(() => {
+    onDraftState?.(isDirty, saving);
+  }, [onDraftState, isDirty, saving]);
 
   const setEntityFields = (updater: (prev: CustomFieldDefinition[]) => CustomFieldDefinition[]) => {
     setSchema((prev) => ({

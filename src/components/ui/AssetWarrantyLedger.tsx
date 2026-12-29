@@ -240,6 +240,7 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
           {groups.length > 0 && (
             <button
               type="button"
+              aria-expanded={!allCollapsed}
               onClick={toggleAll}
               className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-[11px] font-medium text-slate-600 transition hover:border-[#BAC6D8] hover:bg-[#F8FAFC] hover:text-slate-900 sm:h-7"
             >
@@ -282,11 +283,13 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                     {/* 客户手风琴汇总头 */}
                     <div
                       role="button"
+                      aria-expanded={!isCollapsed}
                       tabIndex={0}
                       onClick={() =>
                         setCollapsed((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
                       }
                       onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget || e.repeat || e.nativeEvent.isComposing) return;
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
                           setCollapsed((prev) => ({ ...prev, [group.key]: !prev[group.key] }));
@@ -334,6 +337,8 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                               <button
                                 key={b}
                                 type="button"
+                                aria-pressed={selected}
+                                disabled={!onSelectBrand}
                                 onClick={() => onSelectBrand?.(selected ? '全部' : b)}
                                 className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-medium transition ${
                                   selected
@@ -558,11 +563,13 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                       {/* 一级折叠行：客户公司 */}
                       <div
                         role="button"
+                        aria-expanded={!isCollapsed}
                         tabIndex={0}
                         onClick={() =>
                           setCollapsed((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
                         }
                         onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget || e.repeat || e.nativeEvent.isComposing) return;
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
                             setCollapsed((prev) => ({ ...prev, [group.key]: !prev[group.key] }));
@@ -596,6 +603,8 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                                 <button
                                   key={b}
                                   type="button"
+                                  aria-pressed={selected}
+                                  disabled={!onSelectBrand}
                                   onClick={() => onSelectBrand?.(selected ? '全部' : b)}
                                   className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium transition ${
                                     selected

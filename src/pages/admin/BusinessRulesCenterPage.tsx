@@ -22,6 +22,7 @@ import {
   TrendingUp,
   Wrench,
 } from 'lucide-react';
+import { Modal } from '@/components/common/Modal';
 import { IS_DMP } from '@/config/productLine';
 import { SpringSwitch } from '@/components/admin/AdminCraftKit';
 import { StatusBadge } from '@/components/common/StatusBadge';
@@ -82,7 +83,9 @@ const RULE_TABS: TabOption[] = [
 
 const sevBadge = (s: LegalRedlineSeverity) => (s === 'high' ? '高危' : s === 'medium' ? '中风险' : '低关注');
 
-const LegalRedlinesRulesSection: React.FC = () => {
+const LegalRedlinesRulesSection: React.FC<{
+  onDraftState: (dirty: boolean, saving: boolean) => void;
+}> = ({ onDraftState }) => {
   const { pushToast } = useOAStore();
   const [ruleSet, setRuleSet] = useState<LegalRedlineRuleSet>(DEFAULT_LEGAL_REDLINE_RULE_SET);
   const [savedSnapshot, setSavedSnapshot] = useState<LegalRedlineRuleSet>(
@@ -91,14 +94,18 @@ const LegalRedlinesRulesSection: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [keywordEdit, setKeywordEdit] = useState<{ code: string; text: string } | null>(null);
 
   const loadRules = useCallback(async () => {
     setLoading(true);
     try {
       const data = await getLegalRedlineRules();
+      setLoadFailed(false);
       setRuleSet(data);
       setSavedSnapshot(data);
     } catch (err) {
+      setLoadFailed(true);
       pushToast(err instanceof Error ? err.message : '加载法务红线规则失败', 'error');
     } finally {
       setLoading(false);
@@ -113,6 +120,8 @@ const LegalRedlinesRulesSection: React.FC = () => {
     () => JSON.stringify(ruleSet) !== JSON.stringify(savedSnapshot),
     [ruleSet, savedSnapshot]
   );
+
+  useEffect(() => { onDraftState(isDirty, saving); }, [isDirty, saving, onDraftState]);
 
   const updateRule = (idx: number, patch: Partial<LegalRedlineRuleItem>) => {
     setRuleSet((prev) => ({
@@ -139,6 +148,7 @@ const LegalRedlinesRulesSection: React.FC = () => {
   };
 
   const handleSave = async () => {
+    if (saving || !isDirty) return;
     setSaving(true);
     try {
       const saved = await saveLegalRedlineRules(ruleSet);
@@ -154,6 +164,14 @@ const LegalRedlinesRulesSection: React.FC = () => {
     }
   };
 
+  if (loadFailed && !loading) {
+    return (
+      <div role="alert" className="flex flex-col items-center gap-4 py-14 text-sm text-slate-600">
+        非标合同规则加载失败
+        <button type="button" className="oa-btn-ghost h-8 px-3 text-xs" onClick={() => void loadRules()}>重新加载</button>
+      </div>
+    );
+  }
   if (loading) {
     return (
       <div className="space-y-4 px-3 pb-6 pt-3 sm:px-4 sm:pt-4 lg:px-6" aria-busy="true">
@@ -200,7 +218,7 @@ const LegalRedlinesRulesSection: React.FC = () => {
             </button>
             <button
               type="button"
-              disabled={saving || (!isDirty && !savedFlash)}
+              disabled={saving || !isDirty}
               onClick={() => void handleSave()}
               className={`h-8 px-3.5 text-xs active:scale-[0.98] ${
                 savedFlash
@@ -319,12 +337,12 @@ const LegalRedlinesRulesSection: React.FC = () => {
                   />
                   <input
                     type="text"
-                    value={rule.name}
+                    aria-label={`第 ${idx + 1} 条红线名称`} value={rule.name}
                     onChange={(e) => updateRule(idx, { name: e.target.value })}
                     className="oa-input h-8 min-w-[180px] flex-1 max-w-xs py-1 text-xs font-semibold"
                   />
                   <select
-                    value={rule.severity}
+                    aria-label={`${rule.name}风险等级`} value={rule.severity}
                     onChange={(e) =>
                       updateRule(idx, { severity: e.target.value as LegalRedlineSeverity })
                     }
@@ -362,16 +380,16 @@ const LegalRedlinesRulesSection: React.FC = () => {
                   </span>
                   <input
                     type="text"
-                    value={rule.keywords.join('，')}
-                    onChange={(e) =>
-                      updateRule(idx, {
-                        keywords: e.target.value
-                          .split(/[,，、]/)
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      })
-                    }
-                    className="oa-input h-8 py-1 text-xs"
+                    value={keywordEdit?.code === rule.code ? keywordEdit.text : rule.keywords.join('，')}
+                      onBlur={() => setKeywordEdit(null)}
+                      onChange={(e) => {
+                        const text = e.target.value;
+                        setKeywordEdit({ code: rule.code, text });
+                        updateRule(idx, {
+                          keywords: text.split(/[,，、]/).map((s) => s.trim()).filter(Boolean),
+                        });
+                      }}
+                      className="oa-input h-8 py-1 text-xs"
                   />
                 </label>
                 <label className="space-y-1">
@@ -400,6 +418,11 @@ export const BusinessRulesCenterPage: React.FC = () => {
     urlTab && validTabSet.has(urlTab) ? (urlTab as RuleTabKey) : 'pricing'
   );
   const railRef = useRef<HTMLDivElement | null>(null);
+  const [pendingTab, setPendingTab] = useState<RuleTabKey | null>(null);
+  const [editing, setEditing] = useState({ dirty: false, saving: false });
+  const onDraftState = useCallback((dirty: boolean, saving: boolean) => {
+    setEditing({ dirty, saving });
+  }, []);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
 
@@ -421,17 +444,25 @@ export const BusinessRulesCenterPage: React.FC = () => {
 
   useEffect(() => {
     if (urlTab && validTabSet.has(urlTab) && urlTab !== activeTab) {
+      setEditing({ dirty: false, saving: false });
       setActiveTab(urlTab as RuleTabKey);
     }
   }, [urlTab, validTabSet, activeTab]);
 
-  const handleTabChange = (val: string) => {
-    const next = val as RuleTabKey;
+  const changeTab = (next: RuleTabKey) => {
+    setPendingTab(null);
+    setEditing({ dirty: false, saving: false });
     setActiveTab(next);
     setSearchParams({ tab: next }, { replace: true });
     const container = railRef.current;
     const activeBtn = container?.querySelector<HTMLElement>(`[data-rule-tab="${next}"]`);
     activeBtn?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+  };
+
+  const handleTabChange = (val: string) => {
+    if (val === activeTab || editing.saving) return;
+    if (editing.dirty) setPendingTab(val as RuleTabKey);
+    else changeTab(val as RuleTabKey);
   };
 
   const nudgeRail = (dir: -1 | 1) => {
@@ -458,14 +489,36 @@ export const BusinessRulesCenterPage: React.FC = () => {
           <div
             ref={railRef}
             onScroll={syncRailOverflow}
-            className="no-scrollbar flex w-full min-w-0 items-center overflow-x-auto scroll-smooth"
+            className="no-scrollbar flex w-full min-w-0 scroll-px-10 items-center overflow-x-auto motion-safe:scroll-smooth"
           >
-            <div className="ax-segmented inline-flex shrink-0 flex-nowrap items-center gap-0.5">
+            <div
+              role="tablist"
+              aria-label="业务规则"
+              className="ax-segmented inline-flex shrink-0 flex-nowrap items-center gap-0.5"
+              onKeyDown={(event) => {
+                const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
+                const index = buttons.indexOf(event.target as HTMLButtonElement);
+                if (index < 0) return;
+                const positions: Record<string, number> = {
+                  ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: buttons.length - 1,
+                };
+                const next = positions[event.key];
+                if (next === undefined) return;
+                event.preventDefault();
+                buttons[(next + buttons.length) % buttons.length].focus();
+              }}
+            >
               {RULE_TABS.map((opt) => {
                 const active = activeTab === opt.value;
                 return (
                   <button
                     key={opt.value}
+                    role="tab"
+                    id={`rule-tab-${opt.value}`}
+                    aria-controls="business-rule-panel"
+                    aria-selected={active}
+                    disabled={!active && editing.saving}
+                    tabIndex={active ? 0 : -1}
                     data-rule-tab={opt.value}
                     type="button"
                     onClick={() => handleTabChange(opt.value)}
@@ -514,24 +567,42 @@ export const BusinessRulesCenterPage: React.FC = () => {
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={activeTab}
+          id="business-rule-panel"
+          role="tabpanel"
+          aria-labelledby={`rule-tab-${activeTab}`}
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -4 }}
           transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
         >
-          {activeTab === 'pricing' && <MarginPricingRulesTab />}
-          {activeTab === 'sales_renewal' && <SalesRenewalRulesTab />}
-          {activeTab === 'channel_eval' && IS_DMP && <ChannelEvalRulesTab />}
+          {activeTab === 'pricing' && <MarginPricingRulesTab onDraftState={onDraftState} />}
+          {activeTab === 'sales_renewal' && <SalesRenewalRulesTab onDraftState={onDraftState} />}
+          {activeTab === 'channel_eval' && IS_DMP && <ChannelEvalRulesTab onDraftState={onDraftState} />}
           {activeTab === 'numbering' && <NumberingRulesTab />}
-          {activeTab === 'commerce' && <ContractCommerceRulesTab />}
-          {activeTab === 'legal_redlines' && <LegalRedlinesRulesSection />}
+          {activeTab === 'commerce' && <ContractCommerceRulesTab onDraftState={onDraftState} />}
+          {activeTab === 'legal_redlines' && <LegalRedlinesRulesSection onDraftState={onDraftState} />}
           {activeTab === 'vendors' && <VendorMatrixRulesTab />}
-          {activeTab === 'delivery' && <DeliverySlaRulesTab />}
+          {activeTab === 'delivery' && <DeliverySlaRulesTab onDraftState={onDraftState} />}
           {activeTab === 'target_kpi' && <TargetAndKpiRulesTab />}
-          {activeTab === 'custom_fields' && <CustomFieldsRulesTab />}
-          {activeTab === 'calendar' && <WorkCalendarRulesTab />}
+          {activeTab === 'custom_fields' && <CustomFieldsRulesTab onDraftState={onDraftState} />}
+          {activeTab === 'calendar' && <WorkCalendarRulesTab onDraftState={onDraftState} />}
         </motion.div>
       </AnimatePresence>
+      <Modal
+        open={Boolean(pendingTab)}
+        title="放弃未保存的规则？"
+        tone="amber"
+        maxWidthClass="max-w-md"
+        onClose={() => setPendingTab(null)}
+        footer={
+          <>
+            <button type="button" autoFocus className="oa-btn-ghost text-xs" onClick={() => setPendingTab(null)}>继续编辑</button>
+            <button type="button" className="oa-btn-destroy text-xs" onClick={() => pendingTab && changeTab(pendingTab)}>放弃并切换</button>
+          </>
+        }
+      >
+        <p className="text-[13px] text-slate-700">切换到「{RULE_TABS.find((item) => item.value === pendingTab)?.label}」将丢失本页未保存的修改。</p>
+      </Modal>
     </PageShell>
   );
 };
