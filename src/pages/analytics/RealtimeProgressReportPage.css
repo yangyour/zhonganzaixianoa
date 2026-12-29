@@ -1,0 +1,205 @@
+/* 以实际工作区宽度为准，侧栏展开和收起时沿用同一组断点。 */
+.realtime-report {
+  container: progress-report / inline-size;
+}
+
+.realtime-report :is(button, select, [role='button']):focus-visible {
+  outline: 2px solid #2356d8;
+  outline-offset: -2px;
+}
+
+.realtime-report .rp-category {
+  display: none;
+}
+
+.realtime-report .rp-charts {
+  grid-template-columns: minmax(0, 1.2fr) minmax(386px, 1fr);
+}
+
+.realtime-report .rp-departments {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.realtime-report .rp-health {
+  min-height: 240px;
+}
+
+.realtime-report .rp-health button {
+  min-height: 36px;
+}
+
+@media screen {
+  @container progress-report (min-width: 1000px) {
+    .realtime-report .rp-table :is(th, td) {
+      padding: 11px 10px;
+    }
+
+    .realtime-report .rp-table :is(th, td):first-child {
+      padding-left: 20px;
+    }
+
+    .realtime-report .rp-table :is(th, td):last-child {
+      padding-right: 20px;
+    }
+  }
+
+  @container progress-report (width < 1000px) {
+    .realtime-report .rp-tabs {
+      display: none;
+    }
+
+    .realtime-report .rp-category {
+      display: block;
+    }
+
+    .realtime-report .rp-table,
+    .realtime-report .rp-table tbody {
+      display: block;
+    }
+
+    .realtime-report .rp-table thead {
+      display: none;
+    }
+
+    .realtime-report .rp-table tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 18% 20% 130px;
+      grid-template-areas:
+        'code  owner progress status'
+        'title owner amount   due';
+      align-items: center;
+      gap: 4px 14px;
+      padding: 12px 16px;
+    }
+
+    .realtime-report .rp-table tr td {
+      min-width: 0;
+      padding: 0;
+    }
+
+    .realtime-report .rp-code { grid-area: code; }
+    .realtime-report .rp-title { grid-area: title; }
+    .realtime-report .rp-owner { grid-area: owner; }
+    .realtime-report .rp-progress { grid-area: progress; }
+    .realtime-report .rp-amount { grid-area: amount; }
+    .realtime-report .rp-status { grid-area: status; text-align: right; }
+    .realtime-report .rp-due { grid-area: due; }
+  }
+
+  @container progress-report (min-width: 788px) {
+    .realtime-report .rp-charts > section > div:first-child {
+      min-height: 57px;
+    }
+  }
+
+  @container progress-report (max-width: 787px) {
+    .realtime-report .rp-charts {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .realtime-report .rp-health {
+      min-height: 0;
+    }
+  }
+
+  @container progress-report (max-width: 709px) {
+    .realtime-report .rp-toolbar,
+    .realtime-report .rp-actions {
+      gap: 6px;
+    }
+
+    .realtime-report .rp-actions button {
+      width: 36px;
+      padding-inline: 0;
+    }
+
+    .realtime-report .rp-actions button > span {
+      display: none;
+    }
+  }
+
+  @container progress-report (max-width: 639px) {
+    .realtime-report .rp-table tr {
+      grid-template-columns: minmax(0, 1fr) minmax(120px, 44%);
+      grid-template-areas:
+        'code     status'
+        'title    title'
+        'progress amount'
+        'owner    due';
+      row-gap: 9px;
+      padding: 12px 14px;
+    }
+
+    .realtime-report .rp-owner,
+    .realtime-report .rp-due {
+      align-self: start;
+    }
+  }
+
+  @container progress-report (max-width: 529px) {
+    .realtime-report .rp-sync {
+      display: none;
+    }
+  }
+
+  @container progress-report (max-width: 379px) {
+    .realtime-report .rp-toolbar,
+    .realtime-report .rp-actions {
+      gap: 4px;
+    }
+
+    .realtime-report .rp-actions button {
+      width: 32px;
+    }
+
+    .realtime-report .rp-category select {
+      padding-left: 5px;
+    }
+
+    .realtime-report [role='search'] input:not(:placeholder-shown) {
+      padding-left: 8px;
+    }
+
+    .realtime-report [role='search'] > div:has(input:not(:placeholder-shown)) > svg {
+      display: none;
+    }
+  }
+}
+
+@media print {
+  .realtime-report {
+    container-type: normal;
+  }
+
+  .realtime-report .rp-charts {
+    grid-template-columns: minmax(0, 1fr) 360px;
+    gap: 8px;
+    padding: 0;
+    break-inside: avoid;
+  }
+
+  .realtime-report .rp-departments > div {
+    min-width: 0 !important;
+  }
+
+  .realtime-report .rp-health button {
+    display: flex !important;
+  }
+
+  .realtime-report .rp-table tr :is(th, td) {
+    padding: 6px 3px;
+    font-size: 10px;
+  }
+
+  .realtime-report .rp-table :is(.truncate, .line-clamp-2) {
+    display: block;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .realtime-report .rp-table .oa-sla-gem {
+    display: none;
+  }
+}

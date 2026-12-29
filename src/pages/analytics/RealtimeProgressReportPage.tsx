@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { EChartsOption } from 'echarts';
 import {
@@ -6,12 +6,14 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ChevronRight,
   Clock,
-  Download,
+  Copy,
+  Inbox,
   Pause,
   Play,
-  Printer,
-  RefreshCw,
+  RotateCcw,
+  SearchX,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -22,7 +24,7 @@ import {
   createRichAxisTooltip,
   vGradient,
 } from '@/components/common/EChart';
-import { Drawer, DrawerKvGrid, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
+import { Drawer, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
 import { maskAmount } from '@/components/common/PermissionGuard';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { SlaBadge } from '@/components/common/VisualBadges';
@@ -35,6 +37,7 @@ import { RingGauge } from '@/components/ui/DataVizKit';
 import {
   AvatarChip,
   DataTableCard,
+  EmptyState,
   FilterToolbar,
   MetricBand,
   MetricTile,
@@ -42,9 +45,10 @@ import {
   ProgressBar,
   SearchPillInput,
   SegmentedTabs,
+  STRIPE_TONE_HEX,
   SurfaceCard,
 } from '@/components/ui/StripeKit';
-import { CodeChip, TableEmptyState, TableFooter } from '@/components/ui/TableKit';
+import { CodeChip, TableFooter } from '@/components/ui/TableKit';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useViewport } from '@/hooks/useViewport';
 import {
@@ -55,8 +59,11 @@ import {
 } from '@/services/api/analyticsKpi.api';
 import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
+import { copyText } from '@/utils/copyText';
 import { getNowDateTimeStr, getTodayStr } from '@/utils/date';
 import { exportSafeCsv } from '@/utils/exportCsv';
+
+import './RealtimeProgressReportPage.css';
 
 const REMOTE = API_MODE === 'remote';
 const SOURCE_PAGES = {
@@ -72,61 +79,28 @@ const EMPTY_REPORT: RealtimeProgressData = {
 
 const MILESTONE_STEPS = ['立项启动', '方案/备货', '执行推进', '复核验收', '回款闭环'];
 
-function computeDueBadge(
-  dueDate: string,
-  done: boolean
-): {
-  text: string;
-  tone: 'done' | 'overdue' | 'soon' | 'normal' | 'none';
-  label: string;
-  value?: string;
-  isOverdue: boolean;
-} {
-  if (done) {
-    return {
-      text: '已闭环',
-      tone: 'done',
-      label: '已闭环',
-      isOverdue: false,
-    };
-  }
-  if (!dueDate) {
-    return { text: '—', tone: 'none', label: '—', isOverdue: false };
-  }
+function computeDueBadge(dueDate: string, done: boolean) {
+  if (done) return { tone: 'done', label: '已闭环' } as const;
+  if (!dueDate) return null;
   const today = new Date(getTodayStr());
   const due = new Date(dueDate);
   const diffDays = Math.round((due.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-  if (Number.isNaN(diffDays)) {
-    return { text: dueDate || '—', tone: 'normal', label: '截止', value: dueDate, isOverdue: false };
-  }
+  if (Number.isNaN(diffDays) || diffDays > 7) return null;
   if (diffDays < 0) {
-    return {
-      text: `已超时 ${Math.abs(diffDays)} 天`,
-      tone: 'overdue',
-      label: '已超时',
-      value: `${Math.abs(diffDays)} 天`,
-      isOverdue: true,
-    };
+    return { tone: 'overdue', label: '已超时', value: `${Math.abs(diffDays)} 天` } as const;
   }
-  if (diffDays === 0) {
-    return {
-      text: '今日到期',
-      tone: 'soon',
-      label: '临期',
-      value: '今日到期',
-      isOverdue: false,
-    };
-  }
-  if (diffDays <= 7) {
-    return {
-      text: `剩 ${diffDays} 天`,
-      tone: 'soon',
-      label: '剩',
-      value: `${diffDays} 天`,
-      isOverdue: false,
-    };
-  }
-  return { text: dueDate, tone: 'normal', label: '截止', value: dueDate, isOverdue: false };
+  if (diffDays === 0) return { tone: 'soon', label: '今日到期' } as const;
+  return { tone: 'soon', label: '剩', value: `${diffDays} 天` } as const;
+}
+
+function getRowPresentation(row: RealtimeProgressRow) {
+  const done = row.progress >= 100 || row.health === '已完成';
+  const due = computeDueBadge(row.dueDate, done);
+  const danger = due?.tone === 'overdue' || row.health === '风险预警';
+  const status = done ? '已完成' : due?.tone === 'overdue' ? '已超时' : danger ? '高风险'
+    : row.health === '临期关注' ? '待处理' : '进行中';
+  const tone = done ? 'emerald' : danger ? 'rose' : row.health === '临期关注' ? 'amber' : 'brand';
+  return { due, danger, status, tone } as const;
 }
 
 export const RealtimeProgressReportPage: React.FC = () => {
@@ -151,9 +125,16 @@ export const RealtimeProgressReportPage: React.FC = () => {
   );
   const canUnmaskAmount = hasPermission('field:unmaskAmount');
   const canExport = hasPermission('data:export');
-  const { isMobile } = useViewport();
+  const { width, isMobile } = useViewport();
+  const channelEnabled = isFeatureEnabled('basics.channel');
+  const searchRef = useRef<HTMLDivElement>(null);
+  const filterRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLButtonElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const manualRefreshKey = useRef<string | null>(null);
 
-  const [categoryTab, setCategoryTab] = useState<'全部' | RealtimeProgressRow['category']>('全部');
+  const [selectedCategory, setCategoryTab] = useState<'全部' | RealtimeProgressRow['category']>('全部');
+  const categoryTab = !channelEnabled && selectedCategory === '渠道合作' ? '全部' : selectedCategory;
   const [healthFilter, setHealthFilter] = useState<'全部' | RealtimeProgressRow['health']>('全部');
   const [deptFilter, setDeptFilter] = useState<string>('全部');
   const [keyword, setKeyword] = useState('');
@@ -166,8 +147,13 @@ export const RealtimeProgressReportPage: React.FC = () => {
   const query = useMemo(() => ({
     category: categoryTab, health: healthFilter, department: deptFilter, keyword: debouncedKw.trim(),
   }), [categoryTab, healthFilter, deptFilter, debouncedKw]);
-  const requestKey = JSON.stringify([user?.id, user?.username, user?.personaId, query]);
+  const requestKey = JSON.stringify([user?.id, user?.username, user?.personaId, channelEnabled, query]);
   const refresh = () => setPollTick((tick) => tick + 1);
+  const requestRefresh = () => {
+    if (REMOTE) manualRefreshKey.current = requestKey;
+    else pushToast('已刷新进度');
+    refresh();
+  };
 
   useEffect(() => {
     if (!liveMode) return;
@@ -191,12 +177,15 @@ export const RealtimeProgressReportPage: React.FC = () => {
   useEffect(() => {
     if (!REMOTE) return;
     const ac = new AbortController();
+    const manual = manualRefreshKey.current === requestKey;
+    manualRefreshKey.current = null;
     setRefreshing(true);
     getRealtimeProgress(query, { projects: [], deliveries: [], salesContracts: [], channels: [] }, ac.signal)
       .then((res) => {
         if (ac.signal.aborted) return;
         if (res.source !== 'remote') throw new Error();
         setResult({ key: requestKey, data: res.data });
+        if (manual) pushToast('已刷新进度');
       })
       .catch(() => {
         if (ac.signal.aborted) return;
@@ -207,18 +196,74 @@ export const RealtimeProgressReportPage: React.FC = () => {
         if (!ac.signal.aborted) setRefreshing(false);
       });
     return () => ac.abort();
-  }, [query, requestKey, pollTick]);
+  }, [query, requestKey, pollTick, pushToast]);
 
   const current = result?.key === requestKey ? result : null;
-  const failed = REMOTE && current !== null && !current.data;
-  const pending = REMOTE && (!current || keyword.trim() !== query.keyword);
-  const progressData = localProgress ?? current?.data;
+  const pending = keyword.trim() !== query.keyword || (REMOTE && !current);
+  const failed = REMOTE && !pending && current !== null && !current.data && !refreshing;
+  const progressData = useMemo(() => {
+    const report = localProgress ?? current?.data;
+    if (!report || channelEnabled || !REMOTE) return report;
+
+    // 渠道可见性由产品线、组织模式和套餐共同决定。仅当接口混入渠道事项时，
+    // 按本页可见明细展示统计，保留没有事项明细的独立部门进度。
+    const visible = report.rows.filter((row) => row.sourceType !== 'channel' && row.category !== '渠道合作');
+    if (visible.length === report.rows.length) return report;
+    const byDepartment = new Map<string, { count: number; sum: number }>();
+    const stats = { ...EMPTY_REPORT.stats };
+    let total = 0;
+    for (const row of visible) {
+      total += row.progress;
+      const dept = byDepartment.get(row.department) ?? { count: 0, sum: 0 };
+      dept.sum += row.progress;
+      dept.count++;
+      byDepartment.set(row.department, dept);
+      if (row.health === '已完成') stats.doneCount++;
+      else if (row.health === '临期关注') stats.warnCount++;
+      else if (row.health === '风险预警') stats.riskCount++;
+      else stats.normalCount++;
+    }
+    stats.avgProgress = visible.length ? Math.round(total / visible.length) : 0;
+    const deptStats = report.deptStats.flatMap((item) => {
+      const dept = byDepartment.get(item.department);
+      if (!dept) return item.count === 0 ? [item] : [];
+      return [{ ...item, count: dept.count, avgProgress: Math.round(dept.sum / dept.count) }];
+    });
+    return { ...report, rows: visible, stats, deptStats };
+  }, [localProgress, current, channelEnabled]);
   const { rows, stats, deptStats, syncedAt } = progressData ?? EMPTY_REPORT;
 
-  const activeRow = useMemo(
-    () => rows.find((r) => r.id === activeRowId) || null,
-    [rows, activeRowId]
-  );
+  const activeRow = rows.find((row) => row.id === activeRowId);
+  const activeInfo = activeRow && getRowPresentation(activeRow);
+  const activeId = activeRow?.id;
+
+  // 抽屉通过 portal 渲染，限制 Tab 在当前详情内循环，关闭后回到原事项。
+  useEffect(() => {
+    const dialog = closeRef.current?.closest<HTMLElement>('[role="dialog"]');
+    if (!activeId || !dialog) return;
+    const opener = openerRef.current;
+    closeRef.current?.focus({ preventScroll: true });
+    const keepFocus = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button:enabled'))
+        .filter((button) => button.getClientRects().length);
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      if (document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    };
+    dialog.addEventListener('keydown', keepFocus);
+    return () => {
+      dialog.removeEventListener('keydown', keepFocus);
+      opener?.focus({ preventScroll: true });
+    };
+  }, [activeId]);
+
+  useEffect(() => {
+    if (activeRowId && !activeId) setActiveRowId(null);
+  }, [activeRowId, activeId]);
 
   const filteredRows = useMemo(() => {
     // 后端还支持按阶段查询，避免在页面二次过滤掉有效的返回行。
@@ -243,7 +288,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
 
   const categoryOptions = useMemo(() => {
     const opts: { value: string; label: string; count?: number }[] = [
-      { value: '全部', label: '全部', count: rows.length },
+      { value: '全部', label: '全部', count: categoryTab === '全部' && !pending && progressData ? rows.length : undefined },
       { value: '销售商机', label: '销售商机' },
     ];
     if (isFeatureEnabled('consign.pmpDelivery')) {
@@ -252,12 +297,13 @@ export const RealtimeProgressReportPage: React.FC = () => {
     if (isFeatureEnabled('commerce.salesContract')) {
       opts.push({ value: '合同回款', label: '合同回款' });
     }
-    if (isFeatureEnabled('basics.channel')) {
+    if (channelEnabled) {
       opts.push({ value: '渠道合作', label: '渠道合作' });
     }
     return opts;
-  }, [isFeatureEnabled, rows.length]);
+  }, [isFeatureEnabled, channelEnabled, categoryTab, pending, progressData, rows.length]);
 
+  const compactChart = width < 1190;
   const deptBarOption: EChartsOption = useMemo(() => {
     const depts = deptStats.map((d) => d.department);
     const values = deptStats.map((d) => d.avgProgress);
@@ -280,8 +326,8 @@ export const RealtimeProgressReportPage: React.FC = () => {
           margin: 10,
           formatter: (val: string) => {
             const clean = val.replace(/（.*?）/g, '');
-            if (isMobile && clean.length > 4) {
-              return `${clean.slice(0, 4)}\n${clean.slice(4, 8)}`;
+            if (compactChart && clean.length > 4) {
+              return `${clean.slice(0, 4)}\n${clean.length > 8 ? clean.slice(4, 7) + '…' : clean.slice(4)}`;
             }
             return clean.length > 7 ? `${clean.slice(0, 6)}…` : clean;
           },
@@ -327,7 +373,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
         },
       ],
     };
-  }, [deptStats, deptFilter, isMobile]);
+  }, [deptStats, deptFilter, isMobile, compactChart]);
 
   const healthDonutData = useMemo(
     () => [
@@ -347,6 +393,61 @@ export const RealtimeProgressReportPage: React.FC = () => {
       },
     }),
     []
+  );
+
+  const hasChartFilters = healthFilter !== '全部' || deptFilter !== '全部';
+  const hasFilters = categoryTab !== '全部' || hasChartFilters || !!keyword.trim();
+  const busy = refreshing || pending;
+  // 无事项明细时，接口仍可能返回来自工作计划或服务工单的部门进度。
+  const departmentOnly = !rows.length && deptStats.some((dept) => dept.avgProgress > 0);
+  const canPrint = !busy && (filteredRows.length > 0 || departmentOnly);
+  const syncText = busy ? '更新中' : failed ? '更新失败' : syncedAt.slice(11) || '—';
+  const changeCategory = (value: string) => setCategoryTab(value as typeof categoryTab);
+  const toggleHealth = (value: string) =>
+    setHealthFilter((prev) => prev === value ? '全部' : value as RealtimeProgressRow['health']);
+
+  // 远程筛选会卸载原图表，焦点丢失时保留一个可直接撤销筛选的入口。
+  useEffect(() => {
+    if (document.activeElement === document.body) {
+      filterRef.current?.querySelector('button')?.focus({ preventScroll: true });
+    }
+  }, [deptFilter, healthFilter]);
+
+  const clearFilters = () => {
+    setCategoryTab('全部');
+    setHealthFilter('全部');
+    setDeptFilter('全部');
+    setKeyword('');
+    searchRef.current?.querySelector('input')?.focus();
+  };
+
+  const codeButton = (code: string, showFull = false) => (
+    <button
+      type="button"
+      aria-label={`复制编号 ${code}`}
+      title={`复制 ${code}`}
+      className="print-keep group/code inline-flex max-w-full items-center gap-1 rounded-md py-1 align-middle"
+      onClick={async (event) => {
+        event.stopPropagation();
+        try {
+          await copyText(code);
+          pushToast('已复制编号');
+        } catch {
+          pushToast('复制失败，请手动复制编号', 'warning');
+        }
+      }}
+    >
+      {showFull ? (
+        <span className="select-text break-all text-left font-mono text-xs text-slate-600">{code}</span>
+      ) : (
+        <CodeChip
+          value={code}
+          copyable={false}
+          className="group-hover/code:border-[#C7D8FE] group-hover/code:text-[#2356D8]"
+        />
+      )}
+      <Copy aria-hidden className="h-3 w-3 shrink-0 text-slate-400 group-hover/code:text-[#2356D8] print:hidden" />
+    </button>
   );
 
   const advanceProgress = (row: RealtimeProgressRow, delta: number) => {
@@ -379,440 +480,406 @@ export const RealtimeProgressReportPage: React.FC = () => {
     pushToast(`已导出 ${filteredRows.length} 条实时进度记录`, 'success');
   };
 
-  return (
-    <PageShell>
-      <FilterToolbar className="flex flex-col gap-2">
-        <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2.5">
-          {/* 手机端第一行：搜索 + 实时控制；桌面端按自然顺序排列 */}
-          <div className="order-2 flex items-center gap-2 overflow-x-auto no-scrollbar -mx-1 px-1 md:order-1 md:mx-0 md:px-0">
-            <SegmentedTabs
-              layoutId="realtime-prog-cat"
-              value={categoryTab}
-              onChange={(v) => setCategoryTab(v as '全部' | RealtimeProgressRow['category'])}
-              className="shrink-0 flex-nowrap"
-              options={categoryOptions}
-            />
-            <SearchPillInput
-              value={keyword}
-              onChange={setKeyword}
-              placeholder="搜索编号、事项或负责人"
-              widthClass="w-48"
-              className="hidden md:block"
-            />
-          </div>
+  const appliedFilters = (
+    <>
+      {deptFilter !== '全部' && (
+        <button
+          type="button"
+          className="ax-filter-chip max-w-full"
+          aria-label={`取消部门筛选 ${deptFilter}`}
+          onClick={() => setDeptFilter('全部')}
+        >
+          <span className="truncate">{deptFilter}</span>
+          <X className="h-3.5 w-3.5 shrink-0" />
+        </button>
+      )}
+      {healthFilter !== '全部' && (
+        <button
+          type="button"
+          className="ax-filter-chip"
+          aria-label={`取消状态筛选 ${healthFilter}`}
+          onClick={() => setHealthFilter('全部')}
+        >
+          {healthFilter}
+          <X className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </>
+  );
 
-          <div className="order-1 flex items-center gap-1.5 sm:gap-2 md:order-2">
-            <SearchPillInput
-              value={keyword}
-              onChange={setKeyword}
-              placeholder="搜索编号、事项或负责人"
-              widthClass="w-full"
-              className="min-w-0 flex-1 md:hidden"
-            />
-            <span className="hidden items-center gap-1.5 rounded-full border border-[#DCE3EE] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium tabular-nums text-slate-600 sm:inline-flex">
-              <span
-                className={`h-2 w-2 rounded-full ${liveMode && !failed ? 'animate-pulse bg-[#0F8A5F]' : 'bg-slate-400'}`}
-              />
-              {refreshing || pending ? '更新中' : failed ? '未同步' : syncedAt.slice(11) || '—'}
-            </span>
-            <button
-              type="button"
-              aria-label={liveMode ? '暂停实时刷新' : '开启实时刷新'}
-              onClick={() => {
-                if (!liveMode) refresh();
-                setLiveMode(!liveMode);
-              }}
-              className="oa-btn-ghost h-9 shrink-0 px-2.5 text-xs md:h-8"
-            >
-              {liveMode ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-              <span className="hidden sm:inline">{liveMode ? '暂停' : '实时'}</span>
-            </button>
-            <button
-              type="button"
-              aria-label="刷新数据"
-              onClick={refresh}
-              disabled={refreshing}
-              className="oa-btn-refresh !h-9 !w-9 shrink-0 !p-0 text-xs sm:!w-auto sm:!px-2.5 md:!h-8"
-            >
-              <DuoOrbitRefreshIcon spinning={refreshing} className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden sm:inline">刷新</span>
-            </button>
-            <button
-              type="button"
-              disabled={!progressData || pending || refreshing}
-              onClick={() => window.print()}
-              className="oa-btn-print hidden h-8 shrink-0 px-2.5 text-xs sm:inline-flex"
-            >
-              <DuoPrinterIcon className="h-3.5 w-3.5" />
-              打印
-            </button>
-            <button
-              type="button"
-              disabled={!filteredRows.length || pending || refreshing || !canExport}
-              onClick={handleExport}
-              className="oa-btn-export h-9 shrink-0 whitespace-nowrap px-2.5 text-xs sm:px-3 md:h-8"
-            >
-              <DuoExportDocIcon className="h-3.5 w-3.5" />
-              导出
-            </button>
+  const emptyState = (
+    <EmptyState
+      icon={hasFilters ? <SearchX className="h-5 w-5" /> : <Inbox className="h-5 w-5" />}
+      title={hasFilters ? '当前筛选条件下暂无进度事项' : '暂无进度事项'}
+      action={hasFilters && !hasChartFilters && (
+        <button className="oa-btn-ghost h-9" type="button" onClick={clearFilters}>
+          <RotateCcw className="h-3.5 w-3.5" />
+          清空筛选
+        </button>
+      )}
+    />
+  );
+
+  const departmentChart = (
+    <SurfaceCard
+      title="部门平均进度"
+      icon={<Activity className="h-3.5 w-3.5" />}
+      tone="brand"
+      extra={deptStats.length > 0 && (
+        <select
+          className="oa-input no-print h-8 w-auto max-w-[124px] truncate py-0 pl-2 text-xs"
+          aria-label="按部门筛选"
+          value={deptFilter}
+          onChange={(event) => setDeptFilter(event.target.value)}
+        >
+          <option value="全部">全部部门</option>
+          {deptStats.map(({ department, avgProgress, count }) => (
+            <option key={department} value={department}>
+              {department}{count || avgProgress ? ` · ${avgProgress}%` : ''}
+            </option>
+          ))}
+        </select>
+      )}
+      noPadding
+    >
+      {deptStats.length > 0 ? (
+        <div className="rp-departments m-2 overflow-x-auto sm:mx-3">
+          <div style={{ minWidth: deptStats.length * (compactChart ? 48 : 72) + 56 }}>
+            <EChart option={deptBarOption} height={isMobile ? 216 : 224} dotGrid onEvents={deptEvents} />
           </div>
         </div>
+      ) : (
+        <div className="grid h-[224px] place-items-center text-xs text-slate-500">暂无部门进度</div>
+      )}
+    </SurfaceCard>
+  );
 
-        {(healthFilter !== '全部' || deptFilter !== '全部') && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {deptFilter !== '全部' && (
-              <span className="ax-filter-chip">
-                部门：{deptFilter}
-                <button type="button" onClick={() => setDeptFilter('全部')}>
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            )}
-            {healthFilter !== '全部' && (
-              <span className="ax-filter-chip">
-                健康度：{healthFilter}
-                <button type="button" onClick={() => setHealthFilter('全部')}>
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            )}
-          </div>
-        )}
+  return (
+    <PageShell className="realtime-report">
+      <FilterToolbar className="rp-toolbar no-print flex items-center gap-2.5">
+        <div className="rp-tabs shrink-0" role="group" aria-label={`业务条线，已选${categoryTab}`}>
+          <SegmentedTabs
+            layoutId="realtime-prog-cat"
+            value={categoryTab}
+            onChange={changeCategory}
+            className="!flex-nowrap align-middle"
+            options={categoryOptions}
+          />
+        </div>
+        <div className="rp-category relative shrink-0">
+          <select
+            value={categoryTab}
+            onChange={(event) => changeCategory(event.target.value)}
+            aria-label="业务条线"
+            className="oa-input h-9 w-auto pl-2 text-xs font-semibold text-slate-800 md:h-8"
+          >
+            {categoryOptions.map(({ value, label }) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </div>
+        <div
+          role="search"
+          aria-label="搜索编号、事项或负责人"
+          ref={searchRef}
+          className="min-w-0 max-w-[280px] flex-1"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && !event.nativeEvent.isComposing && keyword) {
+              setKeyword('');
+              searchRef.current?.querySelector('input')?.focus();
+            }
+          }}
+        >
+          <SearchPillInput
+            value={keyword}
+            onChange={(value) => {
+              setKeyword(value);
+              if (!value) searchRef.current?.querySelector('input')?.focus();
+            }}
+            placeholder={width < 450 ? '搜索' : '搜索编号、事项或负责人'}
+            widthClass="w-full"
+          />
+        </div>
+        <div className="rp-actions ml-auto flex shrink-0 items-center gap-2">
+          <span
+            className="rp-sync inline-flex min-w-[72px] items-center justify-end gap-1.5 pr-1 text-xs font-medium tabular-nums text-slate-600"
+            title={syncedAt ? `最近更新 ${syncedAt}` : undefined}
+          >
+            <span
+              aria-hidden
+              className={`h-1.5 w-1.5 rounded-full ${failed ? 'bg-[#DC2626]' : busy ? 'bg-[#2356D8]' : liveMode ? 'bg-[#0F8A5F]' : 'bg-slate-400'}`}
+            />
+            {syncText}
+          </span>
+          <button
+            type="button"
+            aria-label={liveMode ? '暂停实时刷新' : '开启实时刷新'}
+            title={liveMode ? '暂停自动刷新（每 30 秒）' : '恢复自动刷新'}
+            onClick={() => {
+              if (!liveMode) refresh();
+              setLiveMode(!liveMode);
+              pushToast(liveMode ? '已暂停自动刷新' : '已恢复自动刷新', 'info');
+            }}
+            className={`oa-btn-ghost h-9 px-2.5 text-xs md:h-8 ${liveMode ? '' : 'text-[#2356D8]'}`}
+          >
+            {liveMode ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            <span>{liveMode ? '暂停' : '恢复'}</span>
+          </button>
+          <button
+            type="button"
+            aria-label="刷新数据"
+            title="刷新数据"
+            onClick={requestRefresh}
+            disabled={busy}
+            className="oa-btn-refresh h-9 w-auto px-2.5 text-xs md:h-8"
+          >
+            <DuoOrbitRefreshIcon spinning={refreshing} className="h-3.5 w-3.5" />
+            <span>刷新</span>
+          </button>
+          <button
+            type="button"
+            aria-label="打印"
+            title="打印当前报表"
+            disabled={!canPrint}
+            onClick={() => window.print()}
+            className="oa-btn-print h-9 px-2.5 text-xs md:h-8"
+          >
+            <DuoPrinterIcon className="h-3.5 w-3.5" />
+            <span>打印</span>
+          </button>
+          <button
+            type="button"
+            aria-label="导出"
+            title={canExport ? '导出当前明细' : '当前账号无报表导出权限'}
+            disabled={busy || !filteredRows.length || !canExport}
+            onClick={handleExport}
+            className="oa-btn-export h-9 px-3 text-xs md:h-8"
+          >
+            <DuoExportDocIcon className="h-3.5 w-3.5" />
+            <span>导出</span>
+          </button>
+        </div>
       </FilterToolbar>
 
-      {!progressData ? (
-        <div className="flex items-center justify-center gap-3 p-10 text-sm text-slate-600" role="status">
-          {failed && !refreshing ? <>
-            <span>进度数据加载失败</span>
-            <button className="oa-btn-ghost" type="button" onClick={refresh}>重新加载</button>
-          </> : '正在加载进度…'}
+      {hasChartFilters && (
+        <div ref={filterRef} className="no-print flex flex-wrap items-center gap-2 px-3 pt-2.5 sm:px-4 lg:px-6">
+          {appliedFilters}
+          <button
+            type="button"
+            onClick={clearFilters}
+            className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-slate-600 transition-colors hover:bg-[#EEF3FF] hover:text-[#2356D8]"
+          >
+            <RotateCcw className="h-3 w-3" />
+            清空筛选
+          </button>
         </div>
-      ) : <>
-      <MetricBand
-        cols={4}
-        className="max-sm:px-3 max-sm:py-2.5 [&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4"
-      >
-        <MetricTile
-          label="整体推进进度"
-          value={`${stats.avgProgress}%`}
-          progress={stats.avgProgress}
-          tone="brand"
-          icon={<TrendingUp className="h-3.5 w-3.5" />}
-          onClick={() => setHealthFilter('全部')}
-          className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
-        />
-        <MetricTile
-          label="已闭环达成事项"
-          value={stats.doneCount}
-          unit="项"
-          tone="emerald"
-          active={healthFilter === '已完成'}
-          icon={<CheckCircle2 className="h-3.5 w-3.5" />}
-          onClick={() => setHealthFilter((p) => (p === '已完成' ? '全部' : '已完成'))}
-          className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
-        />
-        <MetricTile
-          label="临期关注"
-          value={stats.warnCount}
-          unit="项"
-          badge="7 天内"
-          badgeTone="amber"
-          tone="amber"
-          active={healthFilter === '临期关注'}
-          icon={<Clock className="h-3.5 w-3.5" />}
-          onClick={() => setHealthFilter((p) => (p === '临期关注' ? '全部' : '临期关注'))}
-          className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
-        />
-        <MetricTile
-          label="风险预警"
-          value={stats.riskCount}
-          unit="项"
-          tone="rose"
-          highlight={stats.riskCount > 0}
-          active={healthFilter === '风险预警'}
-          icon={<AlertTriangle className="h-3.5 w-3.5" />}
-          onClick={() => setHealthFilter((p) => (p === '风险预警' ? '全部' : '风险预警'))}
-          className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
-        />
-      </MetricBand>
+      )}
 
-      <div className="grid grid-cols-1 gap-4 px-3 sm:px-4 lg:grid-cols-12 lg:px-6">
-        <SurfaceCard
-          title="各部门平均推进进度"
-          icon={<Activity className="h-3.5 w-3.5" />}
-          tone="brand"
-          className="lg:col-span-7"
-        >
-          {deptStats.length > 0 ? (
-            <EChart option={deptBarOption} height={isMobile ? 216 : 224} dotGrid onEvents={deptEvents} />
-          ) : (
-            <div className="flex h-[216px] sm:h-[224px] items-center justify-center text-xs text-slate-400">
-              暂无部门推进记录
-            </div>
-          )}
-        </SurfaceCard>
-        <SurfaceCard
-          title="事项健康度分布"
-          icon={<CheckCircle2 className="h-3.5 w-3.5" />}
-          tone="emerald"
-          className="lg:col-span-5"
-        >
-          <div className="flex min-h-[216px] sm:min-h-[224px] items-center justify-center py-2">
-            <DonutBreakdown
-              data={healthDonutData}
-              centerValue={`${stats.avgProgress}%`}
-              centerLabel="综合进度"
-              unit="项"
-              layout="auto"
-              ringSize={isMobile ? 120 : 138}
-              activeName={healthFilter}
-              onSelect={(name) =>
-                setHealthFilter((prev) =>
-                  prev === name ? '全部' : (name as RealtimeProgressRow['health'])
-                )
-              }
-              className="w-full justify-center"
-            />
-          </div>
-        </SurfaceCard>
+      <div className="sr-only" role="status">
+        {failed ? '更新失败，请重新加载' : pending || !progressData ? '正在加载进度' : `共 ${filteredRows.length} 条进度记录`}
       </div>
-
-      <DataTableCard className="max-sm:mx-3">
-        {/* 手机端商业卡片流 (<768px) */}
-        <div className="divide-y divide-[#EDF2F7] md:hidden">
-          {filteredRows.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-400">
-              <p>当前筛选条件下暂无进度事项</p>
-              <button
-                type="button"
-                onClick={() => {
-                  setCategoryTab('全部');
-                  setHealthFilter('全部');
-                  setDeptFilter('全部');
-                  setKeyword('');
-                }}
-                className="oa-btn-ghost mt-3 h-8 text-xs"
-              >
-                清空筛选
-              </button>
-            </div>
-          ) : (
-            filteredRows.map((row) => {
-              const due = computeDueBadge(row.dueDate, row.progress >= 100);
-              const statusLabel =
-                row.progress >= 100 || row.health === '已完成'
-                  ? '已完成'
-                  : due.isOverdue
-                  ? '已超时'
-                  : row.health === '风险预警'
-                  ? '高风险'
-                  : row.health === '临期关注'
-                  ? '待处理'
-                  : '进行中';
-              const isDanger = due.isOverdue || row.health === '风险预警';
-              return (
-                <div
-                  key={row.id}
-                  onClick={() => setActiveRowId(row.id)}
-                  className={`space-y-2 px-3.5 py-3.5 transition active:bg-[#F8FAFF] ${
-                    isDanger ? 'bg-rose-50/35' : ''
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <CodeChip value={row.code} />
-                      <span className="inline-flex shrink-0 whitespace-nowrap rounded-md bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
-                        {row.category}
-                      </span>
-                    </div>
-                    <StatusBadge value={statusLabel} />
-                  </div>
-
-                  <div className="line-clamp-2 text-[13px] font-semibold leading-snug text-slate-900">
-                    {row.title}
-                  </div>
-
-                  <div className="flex items-center justify-between gap-3 border-t border-[#EDF2F7] pt-2 tabular-nums">
-                    <div className="flex min-w-0 flex-1 items-center gap-2">
-                      <ProgressBar
-                        value={row.progress}
-                        showLabel={false}
-                        widthClass="flex-1"
-                        tone={isDanger ? 'rose' : row.progress >= 90 ? 'emerald' : 'brand'}
-                      />
-                      <span className="shrink-0 text-xs font-bold text-slate-800">{row.progress}%</span>
-                    </div>
-                    <span className="shrink-0 text-xs font-bold text-[#1D46B8]">
-                      {maskAmount(row.amount, canUnmaskAmount)}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <div className="flex min-w-0 items-center gap-1.5 text-slate-500">
-                      <AvatarChip name={row.owner} showName size="sm" />
-                      <span className="truncate text-slate-400">· {row.stage}</span>
-                    </div>
-                    <div className="shrink-0">
-                      {due.tone === 'none' ? (
-                        <span className="text-slate-400">—</span>
-                      ) : (
-                        <SlaBadge tone={due.tone} label={due.label} value={due.value} compact />
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })
-          )}
+      {canPrint && (
+        <div className="hidden pb-3 print:block">
+          <strong>实时进度报表</strong>
+          <div className="mt-1 text-xs">
+            {[syncedAt, categoryTab, deptFilter, healthFilter, query.keyword].filter((v) => v && v !== '全部').join(' · ')}
+          </div>
         </div>
+      )}
+      {failed ? (
+        <DataTableCard>
+          <EmptyState
+            icon={<AlertTriangle className="h-5 w-5 text-[#D97706]" />}
+            title="进度数据加载失败"
+            action={
+              <button className="oa-btn-ghost h-9" type="button" onClick={requestRefresh}>
+                <DuoOrbitRefreshIcon className="h-4 w-4" />
+                重新加载
+              </button>
+            }
+          />
+        </DataTableCard>
+      ) : !progressData || pending ? (
+        <div className="space-y-3 px-3 py-3 sm:px-4 lg:px-6" aria-hidden="true">
+          <div className="oa-skeleton h-20 rounded-xl" />
+          <div className="rp-charts grid gap-4">
+            <div className="oa-skeleton h-72 rounded-xl" />
+            <div className="oa-skeleton h-72 rounded-xl" />
+          </div>
+          <div className="oa-skeleton h-48 rounded-xl" />
+        </div>
+      ) : !filteredRows.length ? (
+        departmentOnly ? (
+          <div className="rp-charts grid gap-3 px-3 py-3 sm:gap-4 sm:px-4 lg:px-6">
+            {departmentChart}
+            <SurfaceCard>{emptyState}</SurfaceCard>
+          </div>
+        ) : (
+          <DataTableCard>{emptyState}</DataTableCard>
+        )
+      ) : (
+        <>
+          <MetricBand cols={4}>
+            <MetricTile
+              label="平均进度"
+              value={`${stats.avgProgress}%`}
+              progress={stats.avgProgress}
+              tone="brand"
+              icon={<TrendingUp />}
+              onClick={healthFilter !== '全部' ? () => setHealthFilter('全部') : undefined}
+            />
+            <MetricTile
+              label="已完成"
+              value={stats.doneCount}
+              unit="项"
+              tone="emerald"
+              active={healthFilter === '已完成'}
+              icon={<CheckCircle2 />}
+              onClick={() => toggleHealth('已完成')}
+            />
+            <MetricTile
+              label="临期关注"
+              value={stats.warnCount}
+              unit="项"
+              badge={width >= 1200 ? '7 天内' : undefined}
+              tone="amber"
+              active={healthFilter === '临期关注'}
+              icon={<Clock />}
+              onClick={() => toggleHealth('临期关注')}
+            />
+            <MetricTile
+              label="风险预警"
+              value={stats.riskCount}
+              unit="项"
+              tone="rose"
+              highlight={stats.riskCount > 0}
+              active={healthFilter === '风险预警'}
+              icon={<AlertTriangle />}
+              onClick={() => toggleHealth('风险预警')}
+            />
+          </MetricBand>
 
-        {/* 平板与桌面端表格 (>=768px) */}
-        <div className="hidden overflow-x-auto md:block">
-          <table className="oa-table w-full lg:min-w-[760px] xl:min-w-[920px] text-xs">
-            <thead>
-              <tr>
-                <th className="hidden whitespace-nowrap pl-5 pr-3 py-2.5 xl:table-cell">编号</th>
-                <th className="whitespace-nowrap pl-3 pr-2 py-2.5 lg:pl-4 lg:pr-3 xl:pl-3">业务事项</th>
-                <th className="hidden whitespace-nowrap px-3 py-2.5 lg:table-cell">条线</th>
-                <th className="whitespace-nowrap px-2 py-2.5 lg:px-3">部门 / 负责人</th>
-                <th className="hidden whitespace-nowrap px-3 py-2.5 lg:table-cell">当前阶段</th>
-                <th className="whitespace-nowrap px-2 py-2.5 text-right lg:w-36 lg:px-3 xl:w-44">完成进度</th>
-                <th className="hidden whitespace-nowrap px-3 py-2.5 text-right lg:table-cell">涉及金额</th>
-                <th className="whitespace-nowrap px-2 py-2.5 lg:px-3">状态</th>
-                <th className="whitespace-nowrap pl-2 pr-3 py-2.5 text-right lg:pl-3 lg:pr-5">截止时间</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredRows.length === 0 ? (
-                <TableEmptyState
-                  colSpan={9}
-                  title="当前筛选条件下暂无进度事项"
-                  onReset={() => {
-                    setCategoryTab('全部');
-                    setHealthFilter('全部');
-                    setDeptFilter('全部');
-                    setKeyword('');
-                  }}
+          <div className="rp-charts grid gap-3 px-3 sm:gap-4 sm:px-4 lg:px-6">
+            {departmentChart}
+            <SurfaceCard
+              title="事项健康度"
+              icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+              tone="emerald"
+              noPadding
+            >
+              <div className="rp-health flex items-center justify-center p-2 sm:px-3">
+                <DonutBreakdown
+                  data={healthDonutData}
+                  centerValue={`${stats.avgProgress}%`}
+                  centerLabel="综合进度"
+                  unit="项"
+                  layout={width < 370 ? 'stacked' : 'auto'}
+                  ringSize={isMobile ? 120 : 138}
+                  activeName={healthFilter}
+                  onSelect={toggleHealth}
+                  className="w-full"
                 />
-              ) : (
-                filteredRows.map((row) => {
-                  const due = computeDueBadge(row.dueDate, row.progress >= 100);
-                  const statusLabel =
-                    row.progress >= 100 || row.health === '已完成'
-                      ? '已完成'
-                      : due.isOverdue
-                      ? '已超时'
-                      : row.health === '风险预警'
-                      ? '高风险'
-                      : row.health === '临期关注'
-                      ? '待处理'
-                      : '进行中';
+              </div>
+            </SurfaceCard>
+          </div>
+
+          <DataTableCard className="print:!mx-0 print:!overflow-visible">
+            <table className="rp-table oa-table table-fixed text-xs" aria-label="进度明细">
+              <thead>
+                <tr>
+                  <th scope="col" className="w-[16%]">编号</th>
+                  <th scope="col">业务事项</th>
+                  <th scope="col" className="w-[14%]">负责人 / 部门</th>
+                  <th scope="col" className="w-[13%] text-right">完成进度</th>
+                  <th scope="col" className="w-[13%] text-right">涉及金额</th>
+                  <th scope="col" className="w-[10%] text-center">状态</th>
+                  <th scope="col" className="w-[14%] text-right">截止日期</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredRows.map((row) => {
+                  const { due, danger, status, tone } = getRowPresentation(row);
+                  const amount = maskAmount(row.amount, canUnmaskAmount);
                   return (
                     <tr
                       key={row.id}
-                      onClick={() => setActiveRowId(row.id)}
-                      className={`group cursor-pointer ${
-                        due.isOverdue || row.health === '风险预警' ? 'oa-row-danger' : 'oa-row'
-                      }`}
+                      className={`group cursor-pointer transition-colors focus-within:bg-[#F5F8FF] ${danger ? 'oa-row-danger' : 'oa-row'}`}
+                      onClick={(event) => {
+                        openerRef.current = event.currentTarget.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+                        setActiveRowId(row.id);
+                      }}
                     >
-                      <td className="hidden whitespace-nowrap pl-5 pr-3 py-3 xl:table-cell">
-                        <CodeChip value={row.code} />
-                      </td>
-                      <td className="max-w-[200px] pl-3 pr-2 py-3 font-semibold text-slate-900 group-hover:text-[#2356D8] lg:max-w-none lg:pl-4 lg:pr-3 xl:pl-3">
-                        <div className="line-clamp-1">{row.title}</div>
-                        <div className="mt-1 flex items-center gap-1.5 xl:hidden">
-                          <CodeChip value={row.code} />
-                          <span className="truncate text-[10.5px] font-normal text-slate-400 lg:hidden">
-                            {row.stage}
-                          </span>
+                      <td className="rp-code">{codeButton(row.code)}</td>
+                      <td className="rp-title">
+                        <button
+                          type="button"
+                          aria-haspopup="dialog"
+                          title={row.title}
+                          className="print-keep flex w-full items-center gap-1 rounded text-left text-[13px] font-semibold leading-snug text-slate-900 transition-colors group-hover:text-[#2356D8] focus-visible:text-[#2356D8]"
+                        >
+                          <span className="line-clamp-2 break-all">{row.title}</span>
+                          <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-[#2356D8] print:hidden" />
+                        </button>
+                        <div className="mt-1 truncate text-[11px] text-slate-500" title={row.stage}>
+                          {row.category} · {row.stage}
                         </div>
                       </td>
-                      <td className="hidden whitespace-nowrap px-3 py-3 lg:table-cell">
-                        <span className="inline-flex whitespace-nowrap rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-medium text-[#1D46B8]">
-                          {row.category}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap px-2 py-3 lg:px-3">
-                        <div className="flex items-center gap-1.5 lg:gap-2">
-                          <AvatarChip name={row.owner} showName size="sm" />
-                          <span className="hidden text-slate-400 lg:inline">· {row.department}</span>
+                      <td className="rp-owner">
+                        <div className="flex [&>span]:min-w-0" title={row.owner}>
+                          <AvatarChip name={row.owner} showName />
                         </div>
-                        <div className="mt-0.5 max-w-[92px] truncate text-[10px] text-slate-400 lg:hidden">
+                        <div className="mt-0.5 truncate text-[11px] text-slate-500" title={row.department}>
                           {row.department}
                         </div>
                       </td>
-                      <td className="hidden whitespace-nowrap px-3 py-3 text-slate-700 lg:table-cell">{row.stage}</td>
-                      <td className="whitespace-nowrap px-2 py-3 text-right lg:px-3">
-                        <div className="inline-flex items-center justify-end gap-1.5 lg:gap-2">
-                          <ProgressBar
-                            value={row.progress}
-                            showLabel={false}
-                            widthClass="w-10 lg:w-16"
-                            tone={
-                              due.isOverdue || row.health === '风险预警'
-                                ? 'rose'
-                                : row.progress >= 90
-                                ? 'emerald'
-                                : 'brand'
-                            }
-                          />
-                          <span className="w-8 text-right font-bold tabular-nums text-slate-700 lg:w-9">
-                            {row.progress}%
-                          </span>
-                        </div>
-                        <div className="mt-0.5 text-[10px] font-medium tabular-nums text-slate-500 lg:hidden">
-                          {maskAmount(row.amount, canUnmaskAmount)}
+                      <td className="rp-progress">
+                        <div className="flex items-center gap-2 tabular-nums [&>div]:min-w-0 [&>div]:flex-1">
+                          <ProgressBar value={row.progress} showLabel={false} widthClass="w-full" tone={tone} />
+                          <span className="w-9 shrink-0 text-right font-semibold text-slate-800">{row.progress}%</span>
                         </div>
                       </td>
-                      <td className="hidden whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-slate-800 lg:table-cell">
-                        {maskAmount(row.amount, canUnmaskAmount)}
+                      <td className="rp-amount text-right font-semibold tabular-nums text-slate-800">
+                        <div className="truncate" title={amount}>{amount}</div>
                       </td>
-                      <td className="whitespace-nowrap px-2 py-3 lg:px-3">
-                        <StatusBadge value={statusLabel} />
+                      <td className="rp-status text-center">
+                        <StatusBadge value={status} />
                       </td>
-                      <td className="whitespace-nowrap pl-2 pr-3 py-3 text-right lg:pl-3 lg:pr-5">
-                        {due.tone === 'none' ? (
-                          <span className="text-xs text-slate-400">—</span>
-                        ) : (
-                          <SlaBadge
-                            tone={due.tone}
-                            label={due.label}
-                            value={due.value}
-                            compact
-                          />
-                        )}
+                      <td className="rp-due text-right tabular-nums text-slate-600">
+                        {due && due.tone !== 'done' ? (
+                          <div title={row.dueDate}>
+                            <SlaBadge {...due} compact />
+                            <div className="mt-0.5 text-[11px] text-slate-500">{row.dueDate}</div>
+                          </div>
+                        ) : row.dueDate || '—'}
                       </td>
                     </tr>
                   );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-        <TableFooter
-          total={rows.length}
-          filteredTotal={filteredRows.length}
-          summaryMetrics={[
-            { label: '综合进度', value: `${stats.avgProgress}%`, tone: 'brand' },
-            { label: '风险预警', value: `${stats.riskCount} 项`, tone: 'rose' },
-          ]}
-        />
-      </DataTableCard>
+                })}
+              </tbody>
+            </table>
+            <TableFooter
+              total={rows.length}
+              filteredTotal={filteredRows.length}
+              summaryMetrics={[
+                { label: '平均进度', value: `${stats.avgProgress}%`, tone: 'brand' },
+                { label: '风险预警', value: `${stats.riskCount} 项`, tone: 'rose' },
+              ]}
+            />
+          </DataTableCard>
+        </>
+      )}
 
       <Drawer
         open={Boolean(activeRow)}
         onClose={() => setActiveRowId(null)}
-        title={activeRow?.title || ''}
-        subtitle={
-          activeRow ? `${activeRow.code} · ${activeRow.category} · ${activeRow.updatedAt}` : ''
-        }
-        badge={activeRow ? <StatusBadge value={activeRow.stage} /> : undefined}
-        tone={activeRow && activeRow.progress >= 100 ? 'emerald' : 'brand'}
+        title={activeRow?.category || ''}
+        badge={activeInfo && <StatusBadge value={activeInfo.status} />}
+        tone={activeInfo?.tone}
         widthClass="max-w-2xl"
         footer={
           activeRow ? (
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
-              <button type="button" onClick={() => setActiveRowId(null)} className="oa-btn-ghost h-9 sm:h-8 text-xs">
+              <button ref={closeRef} type="button" onClick={() => setActiveRowId(null)} className="oa-btn-ghost h-9 sm:h-8 text-xs">
                 关闭
               </button>
               {REMOTE ? (
@@ -852,59 +919,72 @@ export const RealtimeProgressReportPage: React.FC = () => {
           ) : null
         }
       >
-        {activeRow && (
-          <div className="space-y-4 text-xs">
+        {activeRow && activeInfo && (
+          <div className="mx-auto max-w-4xl space-y-4 text-xs">
             <DrawerSection>
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                <div className="flex shrink-0 items-center gap-3.5 sm:border-r sm:border-[#EDF2F7] sm:pr-5">
-                  <RingGauge
-                    value={activeRow.progress}
-                    size={62}
-                    strokeWidth={6}
-                    color={activeRow.progress >= 100 ? '#0F8A5F' : '#2356D8'}
-                    subLabel="进度"
-                  />
-                  <div>
-                    <div className="text-[11px] text-slate-400">当前里程碑</div>
-                    <div className="mt-0.5 text-sm font-bold text-[#1D46B8]">{activeRow.stage}</div>
-                  </div>
-                </div>
-                <DrawerKvGrid
-                  cols={2}
-                  className="flex-1"
-                  items={[
-                    { label: '责任部门', value: activeRow.department },
-                    { label: '责任人', value: <AvatarChip name={activeRow.owner} size="sm" /> },
-                    {
-                      label: '涉及金额',
-                      value: (
-                        <span className="tabular-nums text-[#2356D8]">
-                          {maskAmount(activeRow.amount, canUnmaskAmount)}
-                        </span>
-                      ),
-                    },
-                    {
-                      label: '最近同步',
-                      value: <span className="tabular-nums text-slate-600">{activeRow.updatedAt}</span>,
-                    },
-                  ]}
+              <div className="flex items-center gap-4 border-b border-[#EDF2F7] pb-4">
+                <RingGauge
+                  value={activeRow.progress}
+                  size={76}
+                  strokeWidth={6}
+                  color={STRIPE_TONE_HEX[activeInfo.tone]}
+                  subLabel="完成进度"
                 />
+                <div className="min-w-0">
+                  <h3 className="break-all text-base font-semibold leading-snug text-slate-900">{activeRow.title}</h3>
+                  <div className="mt-1">{codeButton(activeRow.code, true)}</div>
+                </div>
               </div>
+              <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-5 break-words text-[13px] font-medium leading-5 text-slate-800 [&_dt]:mb-1 [&_dt]:text-xs [&_dt]:font-normal [&_dt]:text-slate-500">
+                <div>
+                  <dt>当前里程碑</dt>
+                  <dd className="font-semibold text-[#1B44B0]">{activeRow.stage}</dd>
+                </div>
+                <div>
+                  <dt>截止日期</dt>
+                  <dd className="flex flex-wrap items-center gap-1.5 tabular-nums">
+                    {activeRow.dueDate || '—'}
+                    {activeInfo.due && <SlaBadge {...activeInfo.due} compact />}
+                  </dd>
+                </div>
+                <div>
+                  <dt>责任部门</dt>
+                  <dd>{activeRow.department}</dd>
+                </div>
+                <div>
+                  <dt>负责人</dt>
+                  <dd className="flex items-center gap-2">
+                    <AvatarChip name={activeRow.owner} />
+                    <span className="min-w-0">{activeRow.owner}</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>涉及金额</dt>
+                  <dd className="font-semibold tabular-nums">{maskAmount(activeRow.amount, canUnmaskAmount)}</dd>
+                </div>
+                <div>
+                  <dt>更新时间</dt>
+                  <dd className="tabular-nums">{activeRow.updatedAt}</dd>
+                </div>
+              </dl>
             </DrawerSection>
 
-            {!REMOTE && <DrawerStepRail
-              steps={MILESTONE_STEPS.map((s) => ({ key: s, label: s }))}
-              currentIndex={Math.min(MILESTONE_STEPS.length - 1, Math.floor(activeRow.progress / 20))}
-              completedAll={activeRow.progress >= 100}
-            />}
+            {!REMOTE && (
+              <DrawerStepRail
+                steps={MILESTONE_STEPS.map((s) => ({ key: s, label: s }))}
+                currentIndex={Math.min(MILESTONE_STEPS.length - 1, Math.floor(activeRow.progress / 20))}
+                completedAll={activeRow.progress >= 100}
+              />
+            )}
 
-            <DrawerSection title="最新进展" icon={<Activity className="h-3.5 w-3.5" />} tone="brand">
-              <p className="leading-relaxed text-slate-600">{activeRow.milestoneNote}</p>
-            </DrawerSection>
+            {activeRow.milestoneNote && (
+              <DrawerSection title="最新进展" icon={<Activity className="h-3.5 w-3.5" />} tone="brand">
+                <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-slate-600">{activeRow.milestoneNote}</p>
+              </DrawerSection>
+            )}
           </div>
         )}
       </Drawer>
-      </>}
     </PageShell>
   );
 };
