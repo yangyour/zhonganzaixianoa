@@ -159,7 +159,7 @@ export const ServiceEntitlementPanel: React.FC<ServiceEntitlementPanelProps> = (
     <>
       <DataTableCard>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] px-3.5 py-2.5 sm:px-4">
-          <div className="-mx-0.5 overflow-x-auto px-0.5 no-scrollbar">
+          <div className="min-w-0 max-w-full overflow-x-auto">
             <FilterPillGroup
               layoutId={customerId ? `ent-pills-${customerId}` : 'ent-pills-global'}
               value={statusFilter}
@@ -200,6 +200,9 @@ export const ServiceEntitlementPanel: React.FC<ServiceEntitlementPanelProps> = (
           <EmptyState
             icon={<Package className="h-5 w-5 text-[#2356D8]" />}
             title={keyword || statusFilter !== 'all' ? '未找到匹配的服务包权益' : '暂无服务包权益账本'}
+            action={statusFilter !== 'all' && (
+              <button type="button" onClick={() => setStatusFilter('all')} className="oa-btn-ghost min-h-9 text-xs">清除状态筛选</button>
+            )}
           />
         ) : (
           <div className="divide-y divide-[#EDF2F7]">
@@ -214,11 +217,11 @@ export const ServiceEntitlementPanel: React.FC<ServiceEntitlementPanelProps> = (
                   <div className="flex flex-col gap-3 px-3.5 py-3 text-xs sm:px-4 lg:flex-row lg:items-center lg:justify-between">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <button type="button" onClick={() => setExpandedId(expanded ? null : item.id)} className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="展开核销明细">
+                        <button type="button" onClick={() => setExpandedId(expanded ? null : item.id)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-expanded={expanded} aria-label={`${expanded ? '收起' : '展开'}${item.packageName}核销明细`}>
                           {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                         </button>
                         {!compact && <span className="font-semibold text-slate-900">{item.customerName}</span>}
-                        <span className="truncate font-medium text-slate-700">{item.packageName}</span>
+                        <span className="break-words font-medium text-slate-700">{item.packageName}</span>
                         <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">{ITEM_TYPE_META[item.itemType]?.label || item.itemType}</span>
                         <StatusBadge
                           value={
@@ -241,13 +244,13 @@ export const ServiceEntitlementPanel: React.FC<ServiceEntitlementPanelProps> = (
 
                     <div className="flex flex-wrap items-center justify-between gap-3 pl-7 lg:shrink-0 lg:justify-end lg:pl-0">
                       <div className="w-40 sm:w-44">
-                        <div className="mb-1 flex items-baseline justify-between text-[11px] tabular-nums">
+                        <div className="mb-1 flex flex-wrap items-baseline gap-1 justify-between text-[11px] tabular-nums">
                           <span className="font-semibold text-slate-800">已用 {item.usedQuota}/{item.totalQuota} {item.unitLabel}</span>
                           <span className={needUpsell ? 'font-semibold text-[#D97706]' : 'text-slate-400'}>余 {remain}</span>
                         </div>
                         <ProgressBar value={usedPct} showLabel={false} widthClass="w-36 sm:w-44" tone={tone} />
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           disabled={remain <= 0 || item.status === 'exhausted'}
@@ -279,7 +282,7 @@ export const ServiceEntitlementPanel: React.FC<ServiceEntitlementPanelProps> = (
                         transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                         className="overflow-hidden border-t border-[#EDF2F7] bg-[#F8FAFC]"
                       >
-                        <div className="px-4 py-2.5 pl-11 text-[11px]">
+                        <div className="px-4 py-2.5 sm:pl-11 text-[11px]">
                           {item.usages.length === 0 ? (
                             <div className="text-slate-400">暂无工单或巡检核销记录</div>
                           ) : (
@@ -288,10 +291,10 @@ export const ServiceEntitlementPanel: React.FC<ServiceEntitlementPanelProps> = (
                                 <div key={u.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
                                   <div className="flex flex-wrap items-center gap-2">
                                     <span className="rounded bg-white px-1.5 py-0.5 font-medium text-slate-600 ring-1 ring-slate-200">{SOURCE_TYPE_LABEL[u.sourceType] || u.sourceType}</span>
-                                    <span className="font-mono font-semibold text-[#1D46B8]">{u.sourceBizId}</span>
-                                    <span className="text-slate-600">{u.remark}</span>
+                                    <span className="break-all font-mono font-semibold text-[#1D46B8]">{u.sourceBizId}</span>
+                                    <span className="break-all text-slate-600">{u.remark}</span>
                                   </div>
-                                  <div className="flex items-center gap-3 tabular-nums text-slate-500">
+                                  <div className="flex flex-wrap items-center gap-3 tabular-nums text-slate-500">
                                     <strong className="text-slate-800">-{u.deductQty} {item.unitLabel}</strong>
                                     <span>{u.operatorName}</span>
                                     <span className="text-slate-400">{u.createdAt?.slice(0, 16).replace("T", " ")}</span>
@@ -313,87 +316,93 @@ export const ServiceEntitlementPanel: React.FC<ServiceEntitlementPanelProps> = (
 
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => { if (!savingCreate) setCreateOpen(false); }}
         title="新建客户服务包"
         icon={<Package className="h-4 w-4" />}
         footer={
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setCreateOpen(false)} className="oa-btn-ghost h-8 px-3 text-xs">取消</button>
+            <button disabled={savingCreate} type="button" onClick={() => setCreateOpen(false)} className="oa-btn-ghost h-8 px-3 text-xs">取消</button>
             <button type="button" disabled={savingCreate} onClick={() => void handleCreate()} className="oa-btn-brand h-8 px-4 text-xs">{savingCreate ? '保存中...' : '确认创建'}</button>
           </div>
         }
       >
-        <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+        <fieldset disabled={savingCreate} className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
           {!customerName && (
             <div className="sm:col-span-2">
               <label className="mb-1 block text-[11px] font-medium text-slate-600">归属客户</label>
               {customers.length > 0 ? (
-                <select value={createForm.customerName} onChange={(e) => { const name = e.target.value; setCreateForm({ ...createForm, customerName: name, customerId: customers.find((c) => c.name === name)?.id || '' }); }} className="oa-input h-8 text-xs">
+                <select aria-label="归属客户" value={createForm.customerName} onChange={(e) => { const name = e.target.value; setCreateForm({ ...createForm, customerName: name, customerId: customers.find((c) => c.name === name)?.id || '' }); }} className="oa-input h-8 text-xs">
                   {customers.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
                 </select>
               ) : (
-                <input value={createForm.customerName} onChange={(e) => setCreateForm({ ...createForm, customerName: e.target.value })} placeholder="输入客户名称" className="oa-input h-8 text-xs" />
+                <input aria-label="归属客户" value={createForm.customerName} onChange={(e) => setCreateForm({ ...createForm, customerName: e.target.value })} placeholder="输入客户名称" className="oa-input h-8 text-xs" />
               )}
             </div>
           )}
           <div className="sm:col-span-2">
             <label className="mb-1 block text-[11px] font-medium text-slate-600">服务包名称</label>
-            <input value={createForm.pkgName} onChange={(e) => setCreateForm({ ...createForm, pkgName: e.target.value })} placeholder="如：2026 年度核心网安全托管包" className="oa-input h-8 text-xs" />
+            <input aria-label="服务包名称" value={createForm.pkgName} onChange={(e) => setCreateForm({ ...createForm, pkgName: e.target.value })} placeholder="如：2026 年度核心网安全托管包" className="oa-input h-8 text-xs" />
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-600">权益类别</label>
-            <select value={createForm.type} onChange={(e) => setCreateForm({ ...createForm, type: e.target.value as EntitlementItemType })} className="oa-input h-8 text-xs">
+            <select aria-label="权益类别" value={createForm.type} onChange={(e) => setCreateForm({ ...createForm, type: e.target.value as EntitlementItemType })} className="oa-input h-8 text-xs">
               {Object.entries(ITEM_TYPE_META).map(([k, m]) => <option key={k} value={k}>{m.label}（{m.unit}）</option>)}
             </select>
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-600">总额度（{ITEM_TYPE_META[createForm.type].unit}）</label>
-            <input type="number" min={1} value={createForm.quota} onChange={(e) => setCreateForm({ ...createForm, quota: e.target.value })} className="oa-input h-8 text-xs tabular-nums" />
+            <input aria-label="总额度" type="number" min={1} value={createForm.quota} onChange={(e) => setCreateForm({ ...createForm, quota: e.target.value })} className="oa-input h-8 text-xs tabular-nums" />
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-600">关联合同号</label>
-            <input value={createForm.contractNo} onChange={(e) => setCreateForm({ ...createForm, contractNo: e.target.value })} placeholder="选填，如 XSHT-2026-0188" className="oa-input h-8 font-mono text-xs" />
+            <input aria-label="关联合同号" value={createForm.contractNo} onChange={(e) => setCreateForm({ ...createForm, contractNo: e.target.value })} placeholder="选填，如 XSHT-2026-0188" className="oa-input h-8 font-mono text-xs" />
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-600">服务到期日</label>
-            <input type="date" value={createForm.end} onChange={(e) => setCreateForm({ ...createForm, end: e.target.value })} className="oa-input h-8 text-xs tabular-nums" />
+            <input aria-label="服务到期日" type="date" value={createForm.end} onChange={(e) => setCreateForm({ ...createForm, end: e.target.value })} className="oa-input h-8 text-xs tabular-nums" />
           </div>
-        </div>
+        </fieldset>
       </Modal>
 
       <Modal
         open={Boolean(consumeTarget)}
-        onClose={() => setConsumeTarget(null)}
+        onClose={() => { if (!savingConsume) setConsumeTarget(null); }}
         title="核销服务包额度"
         subtitle={consumeTarget ? `${consumeTarget.customerName} · ${consumeTarget.packageName}` : undefined}
         icon={<MinusCircle className="h-4 w-4" />}
         footer={
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setConsumeTarget(null)} className="oa-btn-ghost h-8 px-3 text-xs">取消</button>
+            <button disabled={savingConsume} type="button" onClick={() => setConsumeTarget(null)} className="oa-btn-ghost h-8 px-3 text-xs">取消</button>
             <button type="button" disabled={savingConsume} onClick={() => void handleConsume()} className="oa-btn-brand h-8 px-4 text-xs">{savingConsume ? '提交中...' : '确认扣减'}</button>
           </div>
         }
       >
-        <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+        <fieldset disabled={savingConsume} className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+          {consumeTarget && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-2 text-xs tabular-nums sm:col-span-2">
+              <span>总额度 {consumeTarget.totalQuota} {consumeTarget.unitLabel}</span>
+              <span>已用 {consumeTarget.usedQuota} {consumeTarget.unitLabel}</span>
+            </div>
+          )}
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-600">核销来源</label>
-            <select value={consumeForm.source} onChange={(e) => setConsumeForm({ ...consumeForm, source: e.target.value as EntitlementUsageSourceType })} className="oa-input h-8 text-xs">
+            <select aria-label="核销来源" value={consumeForm.source} onChange={(e) => setConsumeForm({ ...consumeForm, source: e.target.value as EntitlementUsageSourceType })} className="oa-input h-8 text-xs">
               {Object.entries(SOURCE_TYPE_LABEL).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-medium text-slate-600">扣减数量（{consumeTarget?.unitLabel || '次'}）</label>
-            <input type="number" step="0.5" min={0.5} value={consumeForm.qty} onChange={(e) => setConsumeForm({ ...consumeForm, qty: e.target.value })} className="oa-input h-8 text-xs tabular-nums" />
+            <input aria-label="扣减数量" type="number" step="0.5" min={0.5} value={consumeForm.qty} onChange={(e) => setConsumeForm({ ...consumeForm, qty: e.target.value })} className="oa-input h-8 text-xs tabular-nums" />
           </div>
           <div className="sm:col-span-2">
             <label className="mb-1 block text-[11px] font-medium text-slate-600">关联单号</label>
-            <input value={consumeForm.bizId} onChange={(e) => setConsumeForm({ ...consumeForm, bizId: e.target.value })} placeholder="如 GD400-202612-301 或 XJ-202612-012" className="oa-input h-8 font-mono text-xs" />
+            <input aria-label="关联单号" value={consumeForm.bizId} onChange={(e) => setConsumeForm({ ...consumeForm, bizId: e.target.value })} placeholder="如 GD400-202612-301 或 XJ-202612-012" className="oa-input h-8 font-mono text-xs" />
           </div>
           <div className="sm:col-span-2">
             <label className="mb-1 block text-[11px] font-medium text-slate-600">核销说明</label>
-            <input value={consumeForm.remark} onChange={(e) => setConsumeForm({ ...consumeForm, remark: e.target.value })} placeholder="简述本次服务内容" className="oa-input h-8 text-xs" />
+            <input aria-label="核销说明" value={consumeForm.remark} onChange={(e) => setConsumeForm({ ...consumeForm, remark: e.target.value })} placeholder="简述本次服务内容" className="oa-input h-8 text-xs" />
           </div>
-        </div>
+        </fieldset>
       </Modal>
     </>
   );
