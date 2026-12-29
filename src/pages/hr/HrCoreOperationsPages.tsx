@@ -426,6 +426,8 @@ export const EmployeeArchivePage: React.FC = () => {
       setFVendors([]);
       setFParsedScores(undefined);
       setNewOpen(false);
+    } catch {
+      pushToast('员工建档失败，请重试', 'error');
     } finally {
       setCreatingEmp(false);
     }
@@ -597,6 +599,7 @@ export const EmployeeArchivePage: React.FC = () => {
             ]}
           />
           <select
+            aria-label="按岗位序列筛选"
             value={trackFilter}
             onChange={(e) => {
               setTrackFilter(e.target.value);
@@ -953,7 +956,7 @@ export const EmployeeArchivePage: React.FC = () => {
                           <AvatarChip name={emp.name} size="sm" />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 whitespace-nowrap">
-                              <span className="font-semibold text-slate-900">{emp.name}</span>
+                              <button type="button" aria-haspopup="dialog" className="rounded font-semibold text-slate-900 hover:text-brand-500 focus-visible:ring-2 focus-visible:ring-brand-500">{emp.name}</button>
                               <CodeChip
                                 value={emp.empCode}
                                 onCopied={(v) => pushToast(`已复制工号 ${v}`, 'info')}
@@ -1118,9 +1121,8 @@ export const EmployeeArchivePage: React.FC = () => {
 
       <Drawer
         open={newOpen}
-        onClose={() => setNewOpen(false)}
+        onClose={() => !creatingEmp && setNewOpen(false)}
         title="新员工入职建档"
-        subtitle={`自动分配工号 ZA-${String(employees.length + 16).padStart(3, '0')} · 同步建立考勤与工资条`}
         badge={
           <span className="rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
             {fTrack}
@@ -1136,7 +1138,7 @@ export const EmployeeArchivePage: React.FC = () => {
               预计月综合包 ¥{Math.round(fSalary * 1.3).toLocaleString()}（含 30% 绩效）
             </span>
             <div className="ml-auto flex items-center gap-2">
-              <button type="button" onClick={() => setNewOpen(false)} className="oa-btn-ghost h-9 text-xs sm:h-8">
+              <button type="button" disabled={creatingEmp} onClick={() => setNewOpen(false)} className="oa-btn-ghost h-9 text-xs sm:h-8">
                 取消
               </button>
               <button
@@ -1146,7 +1148,7 @@ export const EmployeeArchivePage: React.FC = () => {
                 className="oa-btn-brand h-9 text-xs sm:h-8"
               >
                 <UserPlus className="h-3.5 w-3.5" />
-                创建员工档案
+                {creatingEmp ? '建档中…' : '创建员工档案'}
               </button>
             </div>
           </div>
@@ -1195,7 +1197,7 @@ export const EmployeeArchivePage: React.FC = () => {
             <div className="space-y-3.5">
               {unarchivedAccounts.length > 0 && (
                 <FormField label="关联已有在职账号">
-                  <select
+                  <select aria-label="关联已有在职账号"
                     value={fEmployeeId}
                     onChange={(e) => {
                       const nextId = e.target.value;
@@ -1224,7 +1226,7 @@ export const EmployeeArchivePage: React.FC = () => {
               )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <FormField label="员工姓名" required>
-                  <input
+                  <input aria-label="员工姓名"
                     value={fName}
                     onChange={(e) => setFName(e.target.value)}
                     placeholder="输入员工姓名"
@@ -1232,10 +1234,11 @@ export const EmployeeArchivePage: React.FC = () => {
                   />
                 </FormField>
                 <FormField label="联系电话">
-                  <input
+                  <input aria-label="联系电话"
+                    type="tel" autoComplete="tel"
                     value={fPhone}
                     onChange={(e) => setFPhone(e.target.value)}
-                    placeholder="138..."
+                    placeholder="请输入联系电话"
                     className="oa-input w-full tabular-nums"
                   />
                 </FormField>
@@ -1259,7 +1262,7 @@ export const EmployeeArchivePage: React.FC = () => {
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <FormField label="所属部门" required>
-                  <select value={fDept} onChange={(e) => setFDept(e.target.value)} className="oa-input w-full">
+                  <select aria-label="所属部门" value={fDept} onChange={(e) => setFDept(e.target.value)} className="oa-input w-full">
                     {DEPT_OPTIONS.map((d) => (
                       <option key={d} value={d}>
                         {d}
@@ -1268,7 +1271,7 @@ export const EmployeeArchivePage: React.FC = () => {
                   </select>
                 </FormField>
                 <FormField label="岗位名称" required>
-                  <input value={fTitle} onChange={(e) => setFTitle(e.target.value)} className="oa-input w-full" />
+                  <input aria-label="岗位名称" value={fTitle} onChange={(e) => setFTitle(e.target.value)} className="oa-input w-full" />
                 </FormField>
               </div>
             </div>
@@ -1292,7 +1295,7 @@ export const EmployeeArchivePage: React.FC = () => {
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <FormField label="毕业院校">
-                  <input
+                  <input aria-label="毕业院校"
                     value={fSchool}
                     onChange={(e) => setFSchool(e.target.value)}
                     placeholder="如：华南理工大学"
@@ -1300,7 +1303,7 @@ export const EmployeeArchivePage: React.FC = () => {
                   />
                 </FormField>
                 <FormField label="所学专业">
-                  <input
+                  <input aria-label="所学专业"
                     value={fMajor}
                     onChange={(e) => setFMajor(e.target.value)}
                     placeholder="如：网络空间安全"
@@ -1330,7 +1333,7 @@ export const EmployeeArchivePage: React.FC = () => {
                 </FormField>
               </div>
 
-              <FormField label="持有原厂认证（官方徽标多选）">
+              <FormField label="持有原厂认证">
                 <VendorPickerGrid
                   vendors={VENDOR_CERT_CHOICES}
                   selected={fVendors}
@@ -1409,6 +1412,7 @@ export const RecruitmentPage: React.FC = () => {
   const [density] = useState<TableDensity>('comfortable');
 
   const [addOpen, setAddOpen] = useState(false);
+  const [addingCandidate, setAddingCandidate] = useState(false);
   const [interviewCandId, setInterviewCandId] = useState<string | null>(null);
   const [onboardTargetId, setOnboardTargetId] = useState<string | null>(null);
   const [onboarding, setOnboarding] = useState(false);
@@ -1521,7 +1525,8 @@ export const RecruitmentPage: React.FC = () => {
   };
 
   const handleAddCandidate = async () => {
-    if (!cName.trim() || !cTitle.trim()) return;
+    if (addingCandidate || !cName.trim() || !cTitle.trim()) return;
+    setAddingCandidate(true);
     const ok = await addCandidate({
       name: cName,
       resumeSummary: cResume,
@@ -1539,7 +1544,10 @@ export const RecruitmentPage: React.FC = () => {
       certSummary: cCertText,
       interviewer: cInterviewer,
       candScores: cParsedScores,
-    });
+    }).catch(() => {
+      pushToast('候选人保存失败，请重试', 'error');
+      return false;
+    }).finally(() => setAddingCandidate(false));
     if (!ok) return;
     setCName('');
     setCResume('');
@@ -1653,6 +1661,7 @@ export const RecruitmentPage: React.FC = () => {
             ]}
           />
           <select
+            aria-label="按面试阶段筛选"
             value={stageTab}
             onChange={(e) => setStageTab(e.target.value as typeof stageTab)}
             className="h-8 rounded-lg border border-[#D8E0EB] bg-[#F8FAFC] px-2.5 text-xs font-medium text-slate-700 outline-none transition hover:border-[#BAC6D8] focus:border-[#2356D8] focus:bg-white"
@@ -1786,6 +1795,7 @@ export const RecruitmentPage: React.FC = () => {
                 <button
                   key={st.stage}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setStageTab((p) => (p === st.stage ? '全部' : st.stage))}
                   className={`group flex w-full items-center gap-2.5 rounded-lg px-2 py-1 text-left transition ${
                     active ? 'bg-[#EEF3FF] ring-1 ring-[#C7D8FE]' : 'hover:bg-[#F5F8FF]'
@@ -2082,7 +2092,7 @@ export const RecruitmentPage: React.FC = () => {
                         <AvatarChip name={c.name} size="sm" />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 whitespace-nowrap">
-                            <span className="font-semibold text-slate-900">{c.name}</span>
+                            <button type="button" aria-haspopup="dialog" className="rounded font-semibold text-slate-900 hover:text-brand-500 focus-visible:ring-2 focus-visible:ring-brand-500">{c.name}</button>
                             <span className="text-[11px] font-medium text-slate-400 tabular-nums">
                               {c.expectedSalaryK}
                             </span>
@@ -2214,9 +2224,9 @@ export const RecruitmentPage: React.FC = () => {
 
       <Drawer
         open={addOpen}
-        onClose={() => setAddOpen(false)}
-        title="录入候选人并实时匹配岗位画像"
-        subtitle={`当前对照模具：${portraitMolds[cTrack === '商务职能' ? '销售序列' : cTrack].moldName}`}
+        onClose={() => !addingCandidate && setAddOpen(false)}
+        title="录入候选人"
+        subtitle={portraitMolds[cTrack === '商务职能' ? '销售序列' : cTrack].moldName}
         badge={
           <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
             画像选才
@@ -2232,16 +2242,16 @@ export const RecruitmentPage: React.FC = () => {
               已选原厂认证 {cVendors.length} 项 · 面试官：{cInterviewer}
             </span>
             <div className="ml-auto flex items-center gap-2">
-              <button type="button" onClick={() => setAddOpen(false)} className="oa-btn-ghost h-9 text-xs sm:h-8">
+              <button type="button" disabled={addingCandidate} onClick={() => setAddOpen(false)} className="oa-btn-ghost h-9 text-xs sm:h-8">
                 取消
               </button>
               <button
                 type="button"
-                disabled={!cName.trim() || !cTitle.trim()}
+                disabled={addingCandidate || !cName.trim() || !cTitle.trim()}
                 onClick={handleAddCandidate}
                 className="oa-btn-brand h-9 text-xs sm:h-8"
               >
-                保存并匹配画像
+                {addingCandidate ? '保存中…' : '保存并匹配画像'}
               </button>
             </div>
           </div>
@@ -2308,7 +2318,7 @@ export const RecruitmentPage: React.FC = () => {
                 <div className="space-y-3.5">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <FormField label="候选人姓名" required>
-                      <input
+                      <input aria-label="候选人姓名"
                         value={cName}
                         onChange={(e) => setCName(e.target.value)}
                         placeholder="输入姓名"
@@ -2316,7 +2326,7 @@ export const RecruitmentPage: React.FC = () => {
                       />
                     </FormField>
                     <FormField label="应聘岗位" required>
-                      <input
+                      <input aria-label="应聘岗位"
                         value={cTitle}
                         onChange={(e) => setCTitle(e.target.value)}
                         className="oa-input w-full"
@@ -2342,7 +2352,7 @@ export const RecruitmentPage: React.FC = () => {
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <FormField label="用人部门">
-                      <select value={cDept} onChange={(e) => setCDept(e.target.value)} className="oa-input w-full">
+                      <select aria-label="用人部门" value={cDept} onChange={(e) => setCDept(e.target.value)} className="oa-input w-full">
                         {DEPT_OPTIONS.map((d) => (
                           <option key={d} value={d}>
                             {d}
@@ -2351,10 +2361,10 @@ export const RecruitmentPage: React.FC = () => {
                       </select>
                     </FormField>
                     <FormField label="期望薪资">
-                      <input value={cSalary} onChange={(e) => setCSalary(e.target.value)} className="oa-input w-full" />
+                      <input aria-label="期望薪资" value={cSalary} onChange={(e) => setCSalary(e.target.value)} className="oa-input w-full" />
                     </FormField>
                     <FormField label="主面官">
-                      <input
+                      <input aria-label="主面官"
                         value={cInterviewer}
                         onChange={(e) => setCInterviewer(e.target.value)}
                         className="oa-input w-full"
@@ -2385,10 +2395,10 @@ export const RecruitmentPage: React.FC = () => {
                       <StepperNumberInput value={cYears} onChange={setCYears} min={0} max={30} unit="年" />
                     </FormField>
                     <FormField label="毕业院校">
-                      <input value={cSchool} onChange={(e) => setCSchool(e.target.value)} placeholder="如：西安邮电大学" className="oa-input w-full" />
+                      <input aria-label="毕业院校" value={cSchool} onChange={(e) => setCSchool(e.target.value)} placeholder="如：西安邮电大学" className="oa-input w-full" />
                     </FormField>
                     <FormField label="上家单位">
-                      <input value={cLastCo} onChange={(e) => setCLastCo(e.target.value)} placeholder="如：深信服/奇安信" className="oa-input w-full" />
+                      <input aria-label="上家单位" value={cLastCo} onChange={(e) => setCLastCo(e.target.value)} placeholder="如：深信服/奇安信" className="oa-input w-full" />
                     </FormField>
                   </div>
 
@@ -2403,17 +2413,17 @@ export const RecruitmentPage: React.FC = () => {
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <FormField label="专业">
-                      <input value={cMajor} onChange={(e) => setCMajor(e.target.value)} className="oa-input w-full" />
+                      <input aria-label="专业" value={cMajor} onChange={(e) => setCMajor(e.target.value)} className="oa-input w-full" />
                     </FormField>
                     <FormField label="电话">
-                      <input type="tel" value={cPhone} onChange={(e) => setCPhone(e.target.value)} className="oa-input w-full" />
+                      <input aria-label="电话" type="tel" value={cPhone} onChange={(e) => setCPhone(e.target.value)} className="oa-input w-full" />
                     </FormField>
                   </div>
                   <FormField label="简历摘要">
-                    <textarea rows={3} value={cResume} onChange={(e) => setCResume(e.target.value)} className="oa-input w-full" />
+                    <textarea aria-label="简历摘要" rows={3} value={cResume} onChange={(e) => setCResume(e.target.value)} className="oa-input w-full" />
                   </FormField>
                   <FormField label="资质与核心成果补充">
-                    <input
+                    <input aria-label="资质与核心成果补充"
                       value={cCertText}
                       onChange={(e) => setCCertText(e.target.value)}
                       placeholder="如：持深信服 SCSP + CISP，有 3 家头部制造企业防泄密落地案例"
@@ -2435,7 +2445,7 @@ export const RecruitmentPage: React.FC = () => {
 
       <Modal
         open={Boolean(onboardTargetCand)}
-        onClose={() => setOnboardTargetId(null)}
+        onClose={() => !onboarding && setOnboardTargetId(null)}
         title={onboardTargetCand ? `Offer 一键转入职 · ${onboardTargetCand.name}` : ''}
         icon={<UserCheck className="h-4 w-4" />}
         tone="emerald"
@@ -2445,6 +2455,7 @@ export const RecruitmentPage: React.FC = () => {
           <>
             <button
               type="button"
+              disabled={onboarding}
               onClick={() => setOnboardTargetId(null)}
               className="oa-btn-ghost text-xs"
             >
@@ -2457,7 +2468,7 @@ export const RecruitmentPage: React.FC = () => {
               className="oa-btn-brand text-xs"
             >
               <UserCheck className="h-3.5 w-3.5" />
-              确认办理入职
+              {onboarding ? '办理中…' : '确认办理入职'}
             </button>
           </>
         }
@@ -2473,6 +2484,7 @@ export const RecruitmentPage: React.FC = () => {
             <label className="block space-y-1.5 text-slate-700">
               <span>录用月薪（元）</span>
               <input className="oa-input w-full tabular-nums" type="number" min="0" step="0.01"
+                disabled={onboarding}
                 value={offerSalary} onChange={(e) => setOfferSalary(e.target.value)} />
             </label>
 
@@ -2997,6 +3009,7 @@ const MonthlyAttendanceCalendar: React.FC<{
               <button
                 key={opt.key}
                 type="button"
+                aria-pressed={active}
                 onClick={() => setSpotlight(opt.key)}
                 className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.97] ${
                   active
@@ -3095,6 +3108,7 @@ const MonthlyAttendanceCalendar: React.FC<{
                   <div key={dept}>
                     <button
                       type="button"
+                      aria-expanded={!collapsed}
                       onClick={() =>
                         setCollapsedDepts((prev) => ({ ...prev, [dept]: !prev[dept] }))
                       }
@@ -3223,6 +3237,7 @@ const MonthlyAttendanceCalendar: React.FC<{
                 <div key={dept}>
                   <button
                     type="button"
+                    aria-expanded={!collapsed}
                     onClick={() =>
                       setCollapsedDepts((prev) => ({ ...prev, [dept]: !prev[dept] }))
                     }
@@ -3282,7 +3297,13 @@ const MonthlyAttendanceCalendar: React.FC<{
                               >
                                 <button
                                   type="button"
-                                  onClick={() => onQuickRegister(d.dateStr)}
+                                  aria-label={`${row.empName} ${d.month}月${d.day}日 ${style.label}，登记假勤或外勤`}
+                                  onFocus={(e) => setTip({
+                                    empName: row.empName, dept: row.dept, track: row.track, day: d,
+                                    kind: cell.kind, detail: cell.detail, rect: e.currentTarget.getBoundingClientRect(),
+                                  })}
+                                  onBlur={() => setTip(null)}
+                                  onClick={() => { setTip(null); onQuickRegister(d.dateStr); }}
                                   onMouseEnter={(e) =>
                                     setTip({
                                       empName: row.empName,
@@ -3554,6 +3575,18 @@ export const AttendancePage: React.FC = () => {
   const [rReason, setRReason] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
+  const [deciding, setDeciding] = useState<string | null>(null);
+  const submitDecision = async (id: string, decision: '已通过' | '驳回') => {
+    if (deciding) return;
+    setDeciding(id);
+    try {
+      await decideLeaveRequest(id, decision);
+    } catch {
+      pushToast('审批失败，请重试', 'error');
+    } finally {
+      setDeciding(null);
+    }
+  };
   const invalidRange = !rStart || !rEnd || rEnd < rStart;
   const pendingCount = leaveRequests.filter((r) => r.status === '待处理').length;
   const fullAttCount = attendanceList.filter((a) => a.lateCount === 0 && a.leaveDays === 0).length;
@@ -3706,6 +3739,13 @@ export const AttendancePage: React.FC = () => {
             />
           </HrHScrollFade>
         </div>
+      {tab !== 'requests' && (
+        <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
+          统计月份
+          <input type="month" value={selectedMonth} className="oa-input h-9 min-w-0 flex-1 text-xs tabular-nums"
+            onChange={(e) => e.target.value && setSelectedMonth(e.target.value)} />
+        </label>
+      )}
       </FilterToolbar>
 
       {/* 平板与桌面单行工具条 (>=768px) */}
@@ -3967,7 +4007,7 @@ export const AttendancePage: React.FC = () => {
         {/* 手机端月度出勤台账卡片流 (<768px) */}
         <div className="space-y-2.5 px-3 pb-4 md:hidden">
           {enrichedAttendance.length === 0 ? (
-            <HrMobileEmptyCard title="未找到匹配的出勤记录" onReset={() => setKeyword('')} />
+            <HrMobileEmptyCard title="未找到匹配的出勤记录" onReset={keyword.trim() ? () => setKeyword('') : undefined} />
           ) : (
             enrichedAttendance.map((row) => (
               <HrMobileCard key={row.empId + row.month} onClick={() => openEmployee360(row.empId)}>
@@ -4090,7 +4130,7 @@ export const AttendancePage: React.FC = () => {
                   <TableEmptyState
                     colSpan={remote ? 5 : 8}
                     title="未找到匹配的出勤记录"
-                    onReset={() => setKeyword('')}
+                    onReset={keyword.trim() ? () => setKeyword('') : undefined}
                   />
                 ) : (
                   enrichedAttendance.map((row) => (
@@ -4100,7 +4140,7 @@ export const AttendancePage: React.FC = () => {
                     className="oa-row cursor-pointer"
                   >
                     <td className={`whitespace-nowrap pl-4 pr-2 ${cellPy}`}>
-                      <AvatarChip name={row.empName} showName />
+                      <button type="button" aria-haspopup="dialog" className="rounded-md text-left focus-visible:ring-2 focus-visible:ring-brand-500"><AvatarChip name={row.empName} showName /></button>
                     </td>
                     <td className={`max-w-[144px] px-2 xl:max-w-[180px] ${cellPy}`}>
                       <div className="truncate text-slate-700" title={row.dept}>{row.dept}</div>
@@ -4173,7 +4213,7 @@ export const AttendancePage: React.FC = () => {
         {/* 手机端请休假与重保审批卡片流 (<768px) */}
         <div className="space-y-2.5 px-3 pb-4 md:hidden">
           {filteredLeaveRequests.length === 0 ? (
-            <HrMobileEmptyCard title="未找到匹配的假勤申请单" onReset={() => setKeyword('')} />
+            <HrMobileEmptyCard title="未找到匹配的假勤申请单" onReset={keyword.trim() ? () => setKeyword('') : undefined} />
           ) : (
             filteredLeaveRequests.map((req) => {
               const attRow = baseAttendanceRows.find((a) => a.empName === req.empName);
@@ -4270,14 +4310,14 @@ export const AttendancePage: React.FC = () => {
                         <ActionPill
                           variant="danger"
                           className={`!h-9 !px-3 ${HR_PILL_INLINE_CLS}`}
-                          onClick={() => decideLeaveRequest(req.id, '驳回')}
+                          disabled={Boolean(deciding)} onClick={() => void submitDecision(req.id, '驳回')}
                         >
                           <X className="h-3.5 w-3.5 shrink-0" />
                           驳回
                         </ActionPill>
                         <ActionPill
                           className={`!h-9 !px-3.5 ${HR_PILL_INLINE_CLS}`}
-                          onClick={() => decideLeaveRequest(req.id, '已通过')}
+                          disabled={Boolean(deciding)} onClick={() => void submitDecision(req.id, '已通过')}
                         >
                           <Check className="h-3.5 w-3.5 shrink-0" />
                           同意
@@ -4317,7 +4357,7 @@ export const AttendancePage: React.FC = () => {
                   <TableEmptyState
                     colSpan={8}
                     title="未找到匹配的假勤申请单"
-                    onReset={() => setKeyword('')}
+                    onReset={keyword.trim() ? () => setKeyword('') : undefined}
                   />
                 ) : (
                   filteredLeaveRequests.map((req) => {
@@ -4406,7 +4446,7 @@ export const AttendancePage: React.FC = () => {
                         <div className="inline-flex items-center gap-1.5">
                           <ActionPill
                             className={HR_PILL_INLINE_CLS}
-                            onClick={() => decideLeaveRequest(req.id, '已通过')}
+                            disabled={Boolean(deciding)} onClick={() => void submitDecision(req.id, '已通过')}
                           >
                             <Check className="h-3 w-3 shrink-0" />
                             同意
@@ -4414,7 +4454,7 @@ export const AttendancePage: React.FC = () => {
                           <ActionPill
                             variant="danger"
                             className={HR_PILL_INLINE_CLS}
-                            onClick={() => decideLeaveRequest(req.id, '驳回')}
+                            disabled={Boolean(deciding)} onClick={() => void submitDecision(req.id, '驳回')}
                           >
                             <X className="h-3 w-3 shrink-0" />
                             驳回
@@ -4459,7 +4499,7 @@ export const AttendancePage: React.FC = () => {
               onClick={handleCreateLeave}
               className="oa-btn-brand text-xs"
             >
-              提交申请
+              {submitting ? '提交中…' : '提交申请'}
             </button>
           </>
         }
@@ -4494,7 +4534,7 @@ export const AttendancePage: React.FC = () => {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <FormField label="开始日期" required>
-              <input
+              <input aria-label="开始日期"
                 type="date"
                 value={rStart}
                 onChange={(e) => setRStart(e.target.value)}
@@ -4502,8 +4542,10 @@ export const AttendancePage: React.FC = () => {
               />
             </FormField>
             <FormField label="结束日期" required>
-              <input
+              <input aria-label="结束日期"
                 type="date"
+                min={rStart || undefined}
+                aria-invalid={invalidRange}
                 value={rEnd}
                 onChange={(e) => setREnd(e.target.value)}
                 className="oa-input w-full tabular-nums"
@@ -4521,9 +4563,11 @@ export const AttendancePage: React.FC = () => {
             </FormField>
           </div>
 
+          {invalidRange && <p role="alert" className="text-xs text-rose-700">{!rStart || !rEnd ? '请选择起止日期' : '结束日期不能早于开始日期'}</p>}
           <FormField label="事由与关联客户/项目" required>
             <div className="space-y-2">
               <textarea
+                aria-label="事由与关联客户或项目"
                 rows={3}
                 value={rReason}
                 onChange={(e) => setRReason(e.target.value)}
@@ -4580,6 +4624,17 @@ export const CompensationPage: React.FC = () => {
   const [tab, setTab] = useState<'payroll' | 'raises'>('payroll');
   const [keyword, setKeyword] = useState('');
   const [privacyMasked, setPrivacyMasked] = useState(false);
+  const [releasing, setReleasing] = useState(false);
+  const releasePayroll = async (slipId?: string) => {
+    if (releasing) return;
+    setReleasing(true);
+    try {
+      if (slipId) await releaseSinglePayroll(slipId);
+      else await releaseAllPendingPayrolls();
+    } finally {
+      setReleasing(false);
+    }
+  };
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileChartsOpen, setMobileChartsOpen] = useState(false);
   const [sortState, setSortState] = useState<SortState | null>(null);
@@ -4816,14 +4871,15 @@ export const CompensationPage: React.FC = () => {
               {totals.pending > 0 && (
                 <button
                   type="button"
+                  disabled={releasing}
                   onClick={() => {
                     setMobileToolsOpen(false);
-                    releaseAllPendingPayrolls();
+                    void releasePayroll();
                   }}
                   className="oa-btn-transfer h-9 w-full justify-center px-2.5 text-xs"
                 >
                   <DuoPaperJetIcon className="h-3.5 w-3.5 shrink-0" />
-                  批量发薪 ({totals.pending})
+                  {releasing ? '发放中…' : `批量发薪 (${totals.pending})`}
                 </button>
               )}
             </div>
@@ -4886,6 +4942,7 @@ export const CompensationPage: React.FC = () => {
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 xl:gap-2">
           <button
             type="button"
+            aria-label={privacyMasked ? '显示金额' : '隐藏金额'}
             onClick={() => setPrivacyMasked((v) => !v)}
             className={`oa-btn-ghost h-8 whitespace-nowrap px-2 text-xs xl:px-2.5 ${
               privacyMasked ? '!border-[#C7D8FE] !bg-[#EEF3FF] !text-[#1D46B8]' : ''
@@ -4931,11 +4988,12 @@ export const CompensationPage: React.FC = () => {
               {totals.pending > 0 && (
                 <button
                   type="button"
-                  onClick={releaseAllPendingPayrolls}
+                  disabled={releasing}
+                  onClick={() => void releasePayroll()}
                   className="oa-btn-transfer h-8 whitespace-nowrap px-2 text-xs xl:px-2.5"
                 >
                   <DuoPaperJetIcon className="h-3.5 w-3.5 shrink-0" />
-                  批量发薪 ({totals.pending})
+                  {releasing ? '发放中…' : `批量发薪 (${totals.pending})`}
                 </button>
               )}
               <button
@@ -5391,7 +5449,7 @@ export const CompensationPage: React.FC = () => {
           {filteredSalaryHonorLogs.length === 0 ? (
             <HrMobileEmptyCard
               title="未找到匹配的调薪或荣誉记录"
-              onReset={() => setKeyword('')}
+              onReset={keyword.trim() ? () => setKeyword('') : undefined}
             />
           ) : (
             filteredSalaryHonorLogs.map((log) => {
@@ -5482,7 +5540,7 @@ export const CompensationPage: React.FC = () => {
                   <TableEmptyState
                     colSpan={6}
                     title="未找到匹配的调薪或荣誉记录"
-                    onReset={() => setKeyword('')}
+                    onReset={keyword.trim() ? () => setKeyword('') : undefined}
                   />
                 ) : (
                   filteredSalaryHonorLogs.map((log) => {
@@ -5500,7 +5558,7 @@ export const CompensationPage: React.FC = () => {
                         {log.date}
                       </td>
                       <td className={`px-3 ${cellPy}`}>
-                        <AvatarChip name={log.empName} showName />
+                        <button type="button" aria-haspopup="dialog" className="rounded-md text-left focus-visible:ring-2 focus-visible:ring-brand-500"><AvatarChip name={log.empName} showName /></button>
                       </td>
                       <td className={`px-3 ${cellPy}`}>
                         <StatusBadge value={log.changeType} />
@@ -5578,7 +5636,7 @@ export const CompensationPage: React.FC = () => {
               onClick={handleSaveAdjust}
               className="oa-btn-brand text-xs"
             >
-              确认并记入档案
+              {saving ? '保存中…' : '确认并记入档案'}
             </button>
           </>
         }
@@ -5669,14 +5727,14 @@ export const CompensationPage: React.FC = () => {
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <FormField label="选择员工" required>
-                  <select
+                  <select aria-label="选择员工"
                     value={selEmpId}
                     onChange={(e) => handleSelectEmp(e.target.value)}
                     className="oa-input w-full"
                   >
                     {activeEmps.map((e) => (
                       <option key={e.id} value={e.id}>
-                        {e.name} · {e.title}（¥{e.baseMonthlySalary.toLocaleString()}）
+                        {e.name} · {e.title}{!privacyMasked && `（¥${e.baseMonthlySalary.toLocaleString()}）`}
                       </option>
                     ))}
                   </select>
@@ -5718,6 +5776,7 @@ export const CompensationPage: React.FC = () => {
               <FormField required={changeType === '荣誉表彰'} label={changeType === '荣誉表彰' ? '授予荣誉称号' : '同步授予年度荣誉（选填）'}>
                 <div className="space-y-2">
                   <input
+                    aria-label="荣誉称号"
                     value={honorTitle}
                     onChange={(e) => setHonorTitle(e.target.value)}
                     placeholder="输入荣誉称号或点选下方常用奖项"
@@ -5737,7 +5796,7 @@ export const CompensationPage: React.FC = () => {
               </FormField>
 
               <FormField label="调薪 / 表彰依据" required>
-                <textarea
+                <textarea aria-label="调薪 / 表彰依据"
                   rows={3}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
@@ -5757,14 +5816,13 @@ export const CompensationPage: React.FC = () => {
 
       <Modal
         open={Boolean(activePayslip)}
-        onClose={() => setActivePayslipId(null)}
+        onClose={() => !releasing && setActivePayslipId(null)}
         title={activePayslip ? `${activePayslip.month} 电子工资条` : ''}
         subtitle={activePayslip ? `${activePayslip.empName} · ${activePayslip.dept} · ${activePayslip.title}` : ''}
         icon={<Receipt className="h-4 w-4" />}
         badge={activePayslip ? <StatusBadge value={activePayslip.status} /> : undefined}
         tone={activePayslip?.status === '已发放' ? 'emerald' : 'brand'}
         maxWidthClass="max-w-lg"
-        footerLeft="电子工资条"
         footer={
           activePayslip ? (
             <>
@@ -5779,11 +5837,12 @@ export const CompensationPage: React.FC = () => {
               {hasCompManageAccess && activePayslip.status === '待发放' ? (
                 <button
                   type="button"
-                  onClick={() => releaseSinglePayroll(activePayslip.id)}
+                  disabled={releasing}
+                  onClick={() => void releasePayroll(activePayslip.id)}
                   className="oa-btn-brand text-xs"
                 >
                   <Send className="h-3.5 w-3.5" />
-                  确认发放本份
+                  {releasing ? '发放中…' : '确认发放本份'}
                 </button>
               ) : (
                 <button
@@ -5804,7 +5863,7 @@ export const CompensationPage: React.FC = () => {
       >
         {activePayslip && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/65 px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/65 px-4 py-3 sm:px-5 sm:py-4">
               <div>
                 <div className="text-[11px] font-medium text-[#1D46B8]">本月实发金额（税后）</div>
                 <div className="mt-1 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">

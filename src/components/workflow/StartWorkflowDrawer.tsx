@@ -176,6 +176,14 @@ export const StartWorkflowDrawer: React.FC = () => {
   const [ccUserIds, setCcUserIds] = useState<string[]>([]);
   const [hydratedConfig, setHydratedConfig] = useState<WorkflowTemplateWithConfig | null>(null);
   const [invalidKeys, setInvalidKeys] = useState<Record<string, boolean>>({});
+  const formRef = useRef<HTMLFormElement>(null);
+  const focusField = (name: string) => {
+    const field = Array.from(formRef.current?.querySelectorAll<HTMLElement>('[data-form-key]') ?? [])
+      .find((item) => item.dataset.formKey === name);
+    const control = field?.matches('input,textarea') ? field : field?.querySelector<HTMLElement>('input, textarea, button');
+    control?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: 'center' });
+  };
   const submission = useRef<{ payload: string; key: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const redlinePct = runtimeSettings.defaultMarginRedlinePct;
@@ -387,6 +395,7 @@ export const StartWorkflowDrawer: React.FC = () => {
     setInvalidKeys({});
     if (!title.trim()) {
       setInvalidKeys({ title: true });
+      focusField('title');
       pushToast(expense ? '请填写报销类别' : '请填写审批标题', 'warning');
       return;
     }
@@ -419,6 +428,7 @@ export const StartWorkflowDrawer: React.FC = () => {
         : undefined;
 
     if (finalAmount !== undefined && (!Number.isFinite(finalAmount) || finalAmount < 0)) {
+      focusField('amount');
       pushToast('请填写有效金额', 'warning');
       return;
     }
@@ -437,6 +447,7 @@ export const StartWorkflowDrawer: React.FC = () => {
         (field.type === 'number' && !Number.isFinite(Number(val)));
       if (empty) {
         setInvalidKeys({ [field.key]: true });
+        focusField(`dynamic-${field.key}`);
         pushToast(`请填写「${field.label}」`, 'warning');
         return;
       }
@@ -455,6 +466,7 @@ export const StartWorkflowDrawer: React.FC = () => {
     if (selectableNodes.length) {
       const missing = selectableNodes.find(n => !selectedApprovers[n.key]?.length);
       if (missing) {
+        focusField(`approver-${missing.key}`);
         pushToast(`请选择「${missing.label}」的处理人`, 'warning');
         return;
       }
@@ -486,6 +498,7 @@ export const StartWorkflowDrawer: React.FC = () => {
       }
       if (expense) {
         if (!customerName.trim() || !expenseDate || !finalAmount || !/^\d+(\.\d{1,2})?$/.test(amount)) {
+          focusField(!customerName.trim() ? 'customer' : !expenseDate ? 'expenseDate' : 'amount');
           pushToast('请填写客户、日期和有效报销金额', 'warning');
           return;
         }
@@ -547,8 +560,8 @@ export const StartWorkflowDrawer: React.FC = () => {
       onClose={() => !submitting && openStartWorkflow(null)}
       title={startTemplateModal ? `发起 · ${startTemplateModal.name}` : ''}
       subtitle={
-        startTemplateModal
-          ? `平均耗时 ${startTemplateModal.avgDays || '1.0天'}`
+        startTemplateModal?.avgDays
+          ? `平均耗时 ${startTemplateModal.avgDays}`
           : ''
       }
       badge={
@@ -563,9 +576,9 @@ export const StartWorkflowDrawer: React.FC = () => {
       allowFullscreen={!isMobile}
       bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
       footer={
-        <div className="flex w-full flex-col gap-2.5 pb-[env(safe-area-inset-bottom)] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:pb-0">
+        <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:pb-0">
           {needsPricing && lines.length > 0 ? (
-            <div className="flex w-full items-center justify-between gap-2 text-xs tabular-nums sm:w-auto sm:justify-start sm:gap-3">
+            <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs tabular-nums sm:w-auto sm:justify-start sm:gap-3">
               <span className="text-slate-500">
                 含税合计{' '}
                 <strong className="text-sm text-[#2356D8]">
@@ -609,12 +622,15 @@ export const StartWorkflowDrawer: React.FC = () => {
       }
     >
       {startTemplateModal && (
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 text-xs">
+        <form ref={formRef} aria-busy={submitting} onSubmit={(e) => void handleSubmit(e)} className="space-y-4 text-xs">
           <DrawerSection title="申请信息" icon={<FileText className="h-3.5 w-3.5" />} tone="brand">
             <div className="space-y-3.5">
               <div>
                 <label className="mb-1.5 block font-medium text-slate-600">{expense ? '报销类别' : '审批标题'} *</label>
                 <input
+                  aria-label={expense ? '报销类别' : '审批标题'}
+                  data-form-key="title"
+                  aria-invalid={!!invalidKeys.title}
                   required
                   value={title}
                   onChange={(e) => {
@@ -629,11 +645,11 @@ export const StartWorkflowDrawer: React.FC = () => {
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <label className="space-y-1.5 font-medium text-slate-600">
                     <span>客户 *</span>
-                    <input className="oa-input" required value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
+                    <input data-form-key="customer" className="oa-input" required value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
                   </label>
                   <label className="space-y-1.5 font-medium text-slate-600">
                     <span>报销日期 *</span>
-                    <input className="oa-input" required type="date" value={expenseDate} onChange={(e) => setExpenseDate(e.target.value)} />
+                    <input data-form-key="expenseDate" className="oa-input" required type="date" value={expenseDate} onChange={(e) => setExpenseDate(e.target.value)} />
                   </label>
                 </div>
               )}
@@ -645,6 +661,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                       allowClear
                       showSearch
                       className="w-full"
+                      aria-label="关联项目"
                       placeholder="搜索项目编号或名称"
                       value={linkedProjectId || undefined}
                       onChange={handleProjectChange}
@@ -669,6 +686,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                       allowClear
                       showSearch
                       className="w-full"
+                      aria-label="客户"
                       placeholder="搜索客户名称"
                       value={customerName || undefined}
                       onChange={(v) => setCustomerName(v || '')}
@@ -696,6 +714,9 @@ export const StartWorkflowDrawer: React.FC = () => {
                     {startTemplateModal.code === 'wf_expense' ? '报销金额（元）' : '涉及金额（元）'}
                   </label>
                   <input
+                    data-form-key="amount"
+                    aria-label={expense ? '报销金额（元）' : '涉及金额（元）'}
+                    inputMode="decimal"
                     type="number"
                     min={expense ? 0.01 : 0}
                     step="0.01"
@@ -720,7 +741,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setLines((prev) => [...prev, makeDraftLine(prev.length)])}
-                  className="inline-flex items-center gap-1 rounded-full border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#E0E9FF]"
+                  className="inline-flex min-h-9 sm:min-h-8 items-center gap-1 rounded-full border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#E0E9FF]"
                 >
                   <Plus className="h-3 w-3" />
                   添加明细行
@@ -754,6 +775,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                           {idx + 1}
                         </span>
                         <Select
+                          aria-label={`第 ${idx + 1} 行产品`}
                           size="middle"
                           showSearch
                           popupMatchSelectWidth={false}
@@ -774,12 +796,14 @@ export const StartWorkflowDrawer: React.FC = () => {
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-2 gap-2 min-[420px]:grid-cols-3">
                         <div>
                           <label className="mb-1 block text-[10.5px] font-medium text-slate-400">
                             数量 ({line.unit})
                           </label>
                           <input
+                            aria-label={`第 ${idx + 1} 行数量`}
+                            inputMode="numeric"
                             type="number"
                             min={1}
                             value={line.qty}
@@ -798,6 +822,8 @@ export const StartWorkflowDrawer: React.FC = () => {
                               ¥
                             </span>
                             <input
+                              aria-label={`第 ${idx + 1} 行采购成本价`}
+                              inputMode="decimal"
                               type="number"
                               min={0}
                               value={line.costPrice}
@@ -817,6 +843,8 @@ export const StartWorkflowDrawer: React.FC = () => {
                               ¥
                             </span>
                             <input
+                              aria-label={`第 ${idx + 1} 行含税报价`}
+                              inputMode="decimal"
                               type="number"
                               min={0}
                               value={line.unitPrice}
@@ -869,10 +897,11 @@ export const StartWorkflowDrawer: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EDF2F7]">
-                    {lines.map((line) => (
+                    {lines.map((line, idx) => (
                       <tr key={line.id}>
                         <td className="px-2 py-2">
                           <Select
+                            aria-label={`第 ${idx + 1} 行产品`}
                             size="small"
                             showSearch
                             popupMatchSelectWidth={false}
@@ -885,6 +914,8 @@ export const StartWorkflowDrawer: React.FC = () => {
                         </td>
                         <td className="px-2 py-2">
                           <input
+                            aria-label={`第 ${idx + 1} 行数量`}
+                            inputMode="numeric"
                             type="number"
                             min={1}
                             value={line.qty}
@@ -896,6 +927,8 @@ export const StartWorkflowDrawer: React.FC = () => {
                         </td>
                         <td className="px-2 py-2">
                           <input
+                            aria-label={`第 ${idx + 1} 行采购成本价`}
+                            inputMode="decimal"
                             type="number"
                             min={0}
                             value={line.costPrice}
@@ -907,6 +940,8 @@ export const StartWorkflowDrawer: React.FC = () => {
                         </td>
                         <td className="px-2 py-2">
                           <input
+                            aria-label={`第 ${idx + 1} 行含税报价`}
+                            inputMode="decimal"
                             type="number"
                             min={0}
                             value={line.unitPrice}
@@ -922,6 +957,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                         <td className="px-1.5 py-2 text-center">
                           <button
                             type="button"
+                            aria-label={`删除第 ${idx + 1} 行明细`}
                             disabled={lines.length <= 1}
                             onClick={() => setLines((prev) => prev.filter((l) => l.id !== line.id))}
                             className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626] disabled:opacity-30"
@@ -999,7 +1035,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                   const val = dynamicValues[field.key];
                   const isWide = field.type === 'textarea';
                   return (
-                    <div key={field.key} className={isWide ? 'sm:col-span-2' : ''}>
+                    <div key={field.key} data-form-key={`dynamic-${field.key}`} className={isWide ? 'min-w-0 sm:col-span-2' : 'min-w-0'}>
                       <label className="mb-1.5 flex items-center justify-between font-medium text-slate-600">
                         <span>
                           {field.label}
@@ -1014,6 +1050,9 @@ export const StartWorkflowDrawer: React.FC = () => {
 
                       {field.type === 'text' && (
                         <input
+                          aria-label={field.label}
+                          aria-required={field.required}
+                          aria-invalid={!!invalidKeys[field.key]}
                           value={typeof val === 'string' ? val : ''}
                           onChange={(e) => {
                             setDynamicValues((prev) => ({ ...prev, [field.key]: e.target.value }));
@@ -1026,6 +1065,9 @@ export const StartWorkflowDrawer: React.FC = () => {
 
                       {field.type === 'textarea' && (
                         <textarea
+                          aria-label={field.label}
+                          aria-required={field.required}
+                          aria-invalid={!!invalidKeys[field.key]}
                           rows={3}
                           value={typeof val === 'string' ? val : ''}
                           onChange={(e) => {
@@ -1040,6 +1082,9 @@ export const StartWorkflowDrawer: React.FC = () => {
                       {field.type === 'number' && (
                         <div className="relative">
                           <input
+                            aria-label={field.label}
+                            aria-required={field.required}
+                            aria-invalid={!!invalidKeys[field.key]}
                             type="number"
                             value={val !== undefined && val !== null ? String(val) : ''}
                             onChange={(e) => {
@@ -1064,13 +1109,18 @@ export const StartWorkflowDrawer: React.FC = () => {
 
                       {field.type === 'select' && (
                         <Select
+                          aria-label={field.label}
+                          aria-required={field.required}
+                          aria-invalid={!!invalidKeys[field.key]}
+                          status={invalidKeys[field.key] ? 'error' : undefined}
                           allowClear
                           className="w-full"
                           placeholder={field.placeholder || `请选择${field.label}`}
                           value={typeof val === 'string' && val ? val : undefined}
-                          onChange={(nextVal) =>
-                            setDynamicValues((prev) => ({ ...prev, [field.key]: nextVal ?? '' }))
-                          }
+                          onChange={(nextVal) => {
+                            setDynamicValues((prev) => ({ ...prev, [field.key]: nextVal ?? '' }));
+                            if (invalidKeys[field.key]) setInvalidKeys((prev) => ({ ...prev, [field.key]: false }));
+                          }}
                           options={(field.options || []).map((opt) => ({
                             value: opt,
                             label: opt,
@@ -1080,25 +1130,34 @@ export const StartWorkflowDrawer: React.FC = () => {
 
                       {field.type === 'date' && (
                         <input
+                          aria-label={field.label}
+                          aria-required={field.required}
+                          aria-invalid={!!invalidKeys[field.key]}
                           type="date"
                           value={typeof val === 'string' ? val : ''}
-                          onChange={(e) =>
-                            setDynamicValues((prev) => ({ ...prev, [field.key]: e.target.value }))
-                          }
-                          className="oa-input tabular-nums"
+                          onChange={(e) => {
+                            setDynamicValues((prev) => ({ ...prev, [field.key]: e.target.value }));
+                            if (invalidKeys[field.key]) setInvalidKeys((prev) => ({ ...prev, [field.key]: false }));
+                          }}
+                          className={`oa-input tabular-nums ${invalidKeys[field.key] ? 'oa-input-error' : ''}`}
                         />
                       )}
 
                       {field.type === 'switch' && (
                         <div className="flex h-9 items-center">
                           <Switch
+                            aria-label={field.label}
+                            aria-required={field.required}
+                            aria-invalid={!!invalidKeys[field.key]}
                             checked={Boolean(val)}
-                            onChange={(checked) =>
-                              setDynamicValues((prev) => ({ ...prev, [field.key]: checked }))
-                            }
+                            onChange={(checked) => {
+                              setDynamicValues((prev) => ({ ...prev, [field.key]: checked }));
+                              if (invalidKeys[field.key]) setInvalidKeys((prev) => ({ ...prev, [field.key]: false }));
+                            }}
                           />
                         </div>
                       )}
+                      {invalidKeys[field.key] && <p role="alert" className="mt-1 text-xs text-[#DC2626]">请填写{field.label}</p>}
                     </div>
                   );
                 })}
@@ -1119,6 +1178,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                     <button
                       key={lv}
                       type="button"
+                      aria-pressed={urgency === lv}
                       onClick={() => setUrgency(lv)}
                       className={`min-h-[36px] flex-1 rounded-full border px-3.5 py-1 text-xs font-medium transition active:scale-[0.98] sm:min-h-0 sm:flex-none ${
                         urgency === lv
@@ -1133,7 +1193,7 @@ export const StartWorkflowDrawer: React.FC = () => {
               </div>
 
               {selectableNodes.map(({ key, label }) => (
-                <div key={key}>
+                <div key={key} data-form-key={`approver-${key}`}>
                   <label className="mb-1.5 flex items-center gap-1.5 font-medium text-slate-600">
                     <UserCheck className="h-3.5 w-3.5 text-[#2356D8]" />
                     <span>
@@ -1141,6 +1201,9 @@ export const StartWorkflowDrawer: React.FC = () => {
                     </span>
                   </label>
                   <Select
+                    aria-label={label}
+                    aria-required="true"
+                    maxTagCount="responsive"
                     mode="multiple"
                     showSearch
                     allowClear
@@ -1178,6 +1241,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                     showSearch
                     allowClear
                     className="w-full"
+                    aria-label="抄送人"
                     placeholder="搜索并选择需要抄送的同事"
                     optionFilterProp="searchText"
                     value={ccUserIds}
@@ -1207,6 +1271,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                   rows={3}
                   value={remark}
                   onChange={(e) => setRemark(e.target.value)}
+                  aria-label="补充说明"
                   placeholder={getRemarkPlaceholder(startTemplateModal)}
                   className="oa-input"
                 />

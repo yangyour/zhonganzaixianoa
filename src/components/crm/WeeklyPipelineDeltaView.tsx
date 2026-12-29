@@ -149,10 +149,12 @@ export const WeeklyPipelineDeltaView: React.FC<WeeklyPipelineDeltaViewProps> = (
   const [expandedCoachKey, setExpandedCoachKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
+    setLoadFailed(false);
     void Promise.all([
       getWeeklyPipelineDelta(compareWeek, projects, controller.signal),
       getProjectsTruthfulnessAudit({ projects }, controller.signal),
@@ -163,6 +165,7 @@ export const WeeklyPipelineDeltaView: React.FC<WeeklyPipelineDeltaViewProps> = (
           setTruthMap(auditRes);
         }
       })
+      .catch(() => { if (!controller.signal.aborted) setLoadFailed(true); })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
@@ -276,6 +279,13 @@ export const WeeklyPipelineDeltaView: React.FC<WeeklyPipelineDeltaViewProps> = (
 
   const isInitialLoading = loading && !delta;
 
+  if (loadFailed) return (
+    <div role="alert" className="flex items-center justify-center gap-3 rounded-xl bg-white p-6 text-xs text-slate-700">
+      周复盘读取失败
+      <button type="button" className="oa-btn-ghost h-8 text-xs" onClick={() => setRefreshNonce((n) => n + 1)}>重新加载</button>
+    </div>
+  );
+
   return (
     <div className="space-y-3 sm:space-y-4">
       {/* 单行周期切换控制条 */}
@@ -285,7 +295,7 @@ export const WeeklyPipelineDeltaView: React.FC<WeeklyPipelineDeltaViewProps> = (
           <SegmentedTabs
             layoutId="weekly-pipeline-period-tabs"
             value={compareWeek}
-            onChange={setCompareWeek}
+            onChange={(week) => { setExpandedCoachKey(null); setCompareWeek(week); }}
             options={weekOptions}
           />
           {!isInitialLoading && (
@@ -494,6 +504,7 @@ export const WeeklyPipelineDeltaView: React.FC<WeeklyPipelineDeltaViewProps> = (
                               tabIndex={0}
                               onClick={() => onOpenProject(item.projectId)}
                               onKeyDown={(e) => {
+                                if (e.target !== e.currentTarget) return;
                                 if (e.key === 'Enter' || e.key === ' ') {
                                   e.preventDefault();
                                   onOpenProject(item.projectId);
@@ -535,7 +546,7 @@ export const WeeklyPipelineDeltaView: React.FC<WeeklyPipelineDeltaViewProps> = (
                                         e.stopPropagation();
                                         setExpandedCoachKey((cur) => (cur === rowKey ? null : rowKey));
                                       }}
-                                      className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[10.5px] font-semibold tabular-nums transition active:scale-[0.98] ${
+                                      className={`inline-flex h-8 items-center sm:h-6 gap-1 rounded-md px-2 text-[10.5px] font-semibold tabular-nums transition active:scale-[0.98] ${
                                         isCoachOpen
                                           ? 'bg-[#2356D8] text-white'
                                           : hasRisk

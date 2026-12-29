@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -70,6 +70,7 @@ export const WorkflowFlowchart: React.FC<WorkflowFlowchartProps> = ({ nodes, log
   }, [nodes]);
 
   const [selectedId, setSelectedId] = useState<string | null>(defaultId);
+  const trackRef = useRef<HTMLDivElement>(null);
 
   // 切换流程任务时同步焦点至新流程的当前节点
   useEffect(() => {
@@ -84,6 +85,17 @@ export const WorkflowFlowchart: React.FC<WorkflowFlowchartProps> = ({ nodes, log
     [nodes, selectedId]
   );
 
+  useEffect(() => {
+    const track = trackRef.current;
+    const current = track?.querySelector<HTMLElement>('button[aria-pressed="true"]');
+    if (!track || !current || !track.clientWidth) return;
+    const offset = current.getBoundingClientRect().left - track.getBoundingClientRect().left;
+    track.scrollTo({
+      left: track.scrollLeft + offset - (track.clientWidth - current.offsetWidth) / 2,
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
+  }, [selectedNode?.id]);
+
   const matchingLogs = useMemo(() => {
     if (!selectedNode) return [];
     const names = splitAssignees(selectedNode.assignee);
@@ -93,7 +105,7 @@ export const WorkflowFlowchart: React.FC<WorkflowFlowchartProps> = ({ nodes, log
   }, [logs, selectedNode]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 [overflow-wrap:anywhere]">
       {/* 进度摘要与状态图例 */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -128,7 +140,7 @@ export const WorkflowFlowchart: React.FC<WorkflowFlowchartProps> = ({ nodes, log
         </div>
 
         {/* 移动端顶部极细进度条 */}
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8EEF5] md:hidden">
+        <div role="progressbar" aria-label="流程进度" aria-valuenow={progressPct} className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8EEF5] md:hidden">
           <motion.div
             initial={{ width: 0 }}
             animate={{ width: `${progressPct}%` }}
@@ -211,8 +223,9 @@ export const WorkflowFlowchart: React.FC<WorkflowFlowchartProps> = ({ nodes, log
 
                     <button
                       type="button"
+                      aria-expanded={isSelected}
                       onClick={() => setSelectedId((prev) => (prev === node.id ? null : node.id))}
-                      className="flex w-full flex-col gap-2 py-2.5 pl-3.5 pr-3 text-left"
+                      className="flex w-full focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-[#2356D8] flex-col gap-2 py-2.5 pl-3.5 pr-3 text-left"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
@@ -297,8 +310,8 @@ export const WorkflowFlowchart: React.FC<WorkflowFlowchartProps> = ({ nodes, log
                                         {log.timestamp}
                                       </span>
                                     </div>
-                                    <p className="pl-7 text-[11.5px] leading-relaxed text-slate-600">
-                                      {log.comment}
+                                    <p className="whitespace-pre-wrap pl-7 text-[11.5px] leading-relaxed text-slate-600">
+                                      {log.comment || '未填写意见'}
                                     </p>
                                   </div>
                                 ))}
@@ -329,7 +342,22 @@ export const WorkflowFlowchart: React.FC<WorkflowFlowchartProps> = ({ nodes, log
       {/* 平板及桌面端（>=768px）：横向点阵流转画布 + 底部意见速览 */}
       <div className="hidden space-y-4 md:block">
         <div
-          className="overflow-x-auto rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] px-5 py-6"
+          ref={trackRef}
+          role="group"
+          aria-label="流程节点"
+          className="overflow-x-auto overscroll-x-contain rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] px-5 py-6"
+          onKeyDown={(event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
+            const index = buttons.findIndex((button) => button === event.target);
+            if (index < 0) return;
+            const next = event.key === 'ArrowLeft' ? index - 1 : event.key === 'ArrowRight' ? index + 1
+              : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : null;
+            if (next === null || !buttons[next]) return;
+            event.preventDefault();
+            buttons[next].focus({ preventScroll: true });
+            setSelectedId(nodes[next].id);
+          }}
           style={{
             backgroundImage: 'radial-gradient(rgba(148,163,184,0.28) 1px, transparent 1px)',
             backgroundSize: '18px 18px',
@@ -351,10 +379,12 @@ export const WorkflowFlowchart: React.FC<WorkflowFlowchartProps> = ({ nodes, log
                 <React.Fragment key={node.id}>
                   <motion.button
                     type="button"
+                    aria-pressed={isSelected}
+                    tabIndex={isSelected ? 0 : -1}
                     whileHover={{ y: -2 }}
                     whileTap={{ scale: 0.99 }}
                     onClick={() => setSelectedId(node.id)}
-                    className={`relative w-[168px] shrink-0 overflow-hidden rounded-xl border bg-white p-3 text-left shadow-[0_2px_8px_rgba(15,23,42,0.05)] transition-all ${
+                    className={`relative focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2356D8] w-[168px] shrink-0 overflow-hidden rounded-xl border bg-white p-3 text-left shadow-[0_2px_8px_rgba(15,23,42,0.05)] transition-all ${
                       theme.border
                     } ${
                       isSelected
@@ -398,13 +428,13 @@ export const WorkflowFlowchart: React.FC<WorkflowFlowchartProps> = ({ nodes, log
 
                     <div className="mt-2.5">
                       <div
-                        className={`truncate text-xs font-semibold ${
+                        className={`line-clamp-2 text-xs font-semibold ${
                           node.status === 'pending' ? 'text-slate-500' : 'text-slate-900'
                         }`}
                       >
                         {node.label}
                       </div>
-                      <div className="mt-0.5 truncate text-[10.5px] text-slate-400">{node.role}</div>
+                      <div className="mt-0.5 break-words text-[10.5px] text-slate-400">{node.role}</div>
                     </div>
 
                     <div className="mt-2.5 flex items-center justify-between gap-1.5 border-t border-[#F1F5F9] pt-2">
@@ -481,13 +511,13 @@ export const WorkflowFlowchart: React.FC<WorkflowFlowchartProps> = ({ nodes, log
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               className="border-t border-[#EDF2F7] pt-3.5"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
-                <div className="flex items-center gap-2">
+              <div aria-live="polite" className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <UserCheck className="h-3.5 w-3.5 text-[#2356D8]" />
                   <span className="text-xs font-semibold text-slate-900">{selectedNode.label}</span>
                   <span className="text-[11px] text-slate-400">· {selectedNode.role}</span>
                 </div>
-                <div className="flex items-center gap-2 text-[11px]">
+                <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px]">
                   {selectedNode.assignee && (
                     <span className="text-slate-600">处理人：{selectedNode.assignee}</span>
                   )}
@@ -514,7 +544,7 @@ export const WorkflowFlowchart: React.FC<WorkflowFlowchartProps> = ({ nodes, log
                           {log.timestamp}
                         </span>
                       </div>
-                      <p className="pl-8 leading-relaxed text-slate-600">{log.comment}</p>
+                      <p className="whitespace-pre-wrap pl-8 leading-relaxed text-slate-600">{log.comment || '未填写意见'}</p>
                     </div>
                   ))}
                 </div>

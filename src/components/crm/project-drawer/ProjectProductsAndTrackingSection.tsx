@@ -74,7 +74,7 @@ export const ProjectProductsSection: React.FC<ProjectProductsSectionProps> = ({
         )}
         <button
           type="button"
-          disabled={isClosed}
+          disabled={isClosed || savingLines || syncingQuote}
           onClick={onStartAddLine}
           className="oa-btn-brand h-7 px-2.5 text-[11px] disabled:opacity-40"
         >
@@ -115,6 +115,7 @@ export const ProjectProductsSection: React.FC<ProjectProductsSectionProps> = ({
             <input
               value={lineDraft.productLine}
               onChange={(e) => onChangeLineDraft((p) => ({ ...p, productLine: e.target.value }))}
+              aria-label="产品线名称"
               placeholder="输入产品线名称"
               className="oa-input h-[30px] py-0 text-xs"
             />
@@ -144,9 +145,9 @@ export const ProjectProductsSection: React.FC<ProjectProductsSectionProps> = ({
           </div>
           <div className="flex items-end gap-1.5 lg:col-span-1">
             <button type="button" disabled={savingLines} onClick={onSaveProductLine} className="oa-btn-brand h-[30px] flex-1 px-2 text-xs">
-              保存
+              {savingLines ? '保存中…' : '保存'}
             </button>
-            <button type="button" onClick={onCancelProductLine} className="oa-btn-ghost h-[30px] px-2 text-xs">
+            <button type="button" disabled={savingLines} onClick={onCancelProductLine} className="oa-btn-ghost h-[30px] px-2 text-xs">
               取消
             </button>
           </div>
@@ -174,7 +175,7 @@ export const ProjectProductsSection: React.FC<ProjectProductsSectionProps> = ({
           <div className="flex items-center justify-between gap-2 text-[11px]">
             <span className="truncate text-slate-500">{line.salesScene || '—'}</span>
             <div className="flex shrink-0 items-center gap-3">
-              <button type="button" disabled={isClosed} onClick={() => onStartEditLine(line)} className="font-medium text-[#2356D8] disabled:opacity-40">
+              <button type="button" disabled={isClosed || savingLines} onClick={() => onStartEditLine(line)} className="font-medium text-[#2356D8] disabled:opacity-40">
                 编辑
               </button>
               <button type="button" disabled={savingLines || isClosed || productLines.length <= 1} onClick={() => onDeleteProductLine(line.id)} className="font-medium text-[#DC2626] disabled:opacity-30">
@@ -211,7 +212,7 @@ export const ProjectProductsSection: React.FC<ProjectProductsSectionProps> = ({
               <td className="px-3 py-2.5 text-slate-500">{line.salesScene || '—'}</td>
               <td className="whitespace-nowrap px-3 py-2.5 text-right">
                 <div className="inline-flex items-center gap-1.5">
-                  <ActionPill variant="neutral" disabled={isClosed} onClick={() => onStartEditLine(line)}>
+                  <ActionPill variant="neutral" disabled={isClosed || savingLines} onClick={() => onStartEditLine(line)}>
                     编辑
                   </ActionPill>
                   <ActionPill variant="danger" disabled={savingLines || isClosed || productLines.length <= 1} onClick={() => onDeleteProductLine(line.id)}>
@@ -292,7 +293,7 @@ export const ProjectTrackingSection: React.FC<ProjectTrackingSectionProps> = ({
 
     <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#EDF2F7] md:hidden">
       {visibleFollowLogs.length === 0 ? (
-        <div className="px-3 py-6 text-center text-slate-400">暂无跟踪记录 · 点击「新增跟踪」记录进展</div>
+        <div className="px-3 py-6 text-center text-slate-500">{trackerFilter === '全部' ? '暂无跟踪记录' : '该跟踪人暂无记录'}</div>
       ) : (
         visibleFollowLogs.map((log) => (
           <div key={log.id} className="space-y-1.5 px-3 py-3">
@@ -335,7 +336,7 @@ export const ProjectTrackingSection: React.FC<ProjectTrackingSectionProps> = ({
           {visibleFollowLogs.length === 0 ? (
             <tr>
               <td colSpan={5} className="py-6 text-center text-slate-400">
-                暂无跟踪记录 · 点击「新增跟踪」记录阶段策略与推进计划
+                {trackerFilter === '全部' ? '暂无跟踪记录' : '该跟踪人暂无记录'}
               </td>
             </tr>
           ) : (

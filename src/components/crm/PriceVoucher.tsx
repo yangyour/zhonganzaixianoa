@@ -107,6 +107,7 @@ export function PriceVoucherCell({ line }: { line: QuotedPayment }) {
     setError('');
     try {
       const blob = await readPriceVoucher(approvalId, paymentId, voucher, controller.signal);
+      if (controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);
       if (download) {
         const link = document.createElement('a');
@@ -139,7 +140,7 @@ export function PriceVoucherCell({ line }: { line: QuotedPayment }) {
           {voucher ? '读取中…' : '上传中…'}
         </span>
       ) : voucher ? (
-        <div className="flex flex-wrap items-center gap-1.5 text-[#2356D8]">
+        <div className="flex max-w-full flex-wrap items-center gap-1.5 text-[#2356D8]">
           <button
             type="button"
             title={voucher.name}
@@ -197,11 +198,12 @@ export function PriceVoucherCell({ line }: { line: QuotedPayment }) {
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
+                disabled={busy}
                 onClick={() => void read(true)}
                 className="oa-btn-ghost h-8 px-3 text-xs active:scale-[0.98]"
               >
                 <Download className="h-3.5 w-3.5 text-[#2356D8]" />
-                下载原件
+                {busy ? '下载中…' : '下载原件'}
               </button>
               <button
                 type="button"
@@ -213,13 +215,15 @@ export function PriceVoucherCell({ line }: { line: QuotedPayment }) {
             </div>
           }
         >
+          {error && <p className="mb-3 break-words text-xs text-[#DC2626]" role="alert">{error}</p>}
           <div className="overflow-hidden rounded-lg border border-[#E2E8F0] bg-[#F7F9FC]">
             {voucher.contentType === 'application/pdf' ? (
               <iframe title="原厂批文" src={preview} className="h-[65dvh] w-full border-0 sm:h-[65vh]" />
             ) : (
               <img
-                alt="原厂批文"
+                alt={voucher.name}
                 src={preview}
+                onError={() => setError('批文预览失败，请下载原件查看')}
                 className="mx-auto max-h-[65dvh] max-w-full object-contain p-2 sm:max-h-[65vh]"
               />
             )}

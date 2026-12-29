@@ -103,7 +103,7 @@ export const ProjectHistoryTab: React.FC<ProjectHistoryTabProps> = ({
               className="flex w-full flex-col gap-1.5 px-3 py-3 text-left transition active:bg-[#F5F8FF]"
             >
               <div className="flex items-start justify-between gap-2">
-                <span className="font-semibold text-slate-900">{hp.name}</span>
+                <span className="min-w-0 break-words font-semibold text-slate-900">{hp.name}</span>
                 <StatusBadge value={hp.projectStatus} />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
@@ -138,7 +138,7 @@ export const ProjectHistoryTab: React.FC<ProjectHistoryTabProps> = ({
                   <td className="px-3 py-2.5">
                     <CodeChip value={hp.code} copyable={false} />
                   </td>
-                  <td className="px-3 py-2.5 font-semibold text-slate-900 hover:text-[#2356D8]">{hp.name}</td>
+                  <td className="px-3 py-2.5 font-semibold text-slate-900 hover:text-[#2356D8]"><button type="button" className="break-words rounded text-left hover:underline">{hp.name}</button></td>
                   <td className="px-3 py-2.5">
                     <span className="inline-flex items-center rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
                       {formatStageLabel(methodologyConfig, hp.stage)}

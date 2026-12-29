@@ -312,8 +312,9 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
                 key={p.key}
                 type="button"
                 disabled={saving}
+                aria-pressed={isPicked}
                 onClick={() => applyPreset(p.key)}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.98] ${
+                className={`min-h-8 rounded-lg px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.98] ${
                   isPicked
                     ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE]'
                     : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
@@ -325,8 +326,10 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
           })}
           <button
             type="button"
+            aria-expanded={editing}
+            disabled={saving}
             onClick={() => (editing ? setEditing(false) : startEditing())}
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition active:scale-[0.98] ${
+            className={`inline-flex items-center gap-1 min-h-8 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition active:scale-[0.98] ${
               editing
                 ? 'bg-slate-200/80 text-slate-700 hover:bg-slate-200'
                 : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#DCE7FE]'
@@ -398,8 +401,7 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <div className="overflow-x-auto rounded-xl border border-[#DCE4F0] bg-white">
+              <div role="region" aria-label="分期收款计划" tabIndex={0} className="overflow-x-auto rounded-lg border border-[#E2E8F0] bg-white focus-visible:outline-[#2356D8]">
                 <table className="oa-table w-full min-w-[580px] text-left text-xs">
                   <thead>
                     <tr>
@@ -420,6 +422,7 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
                         </td>
                         <td className="py-1.5 pr-2">
                           <input
+                            aria-label={`第 ${idx + 1} 期名称`}
                             value={d.stageName}
                             onChange={(e) => updateDraftField(idx, { stageName: e.target.value })}
                             placeholder="期次名称"
@@ -428,6 +431,7 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
                         </td>
                         <td className="border-r border-[#F1F5F9] px-2 py-1.5">
                           <MoneyInput
+                            ariaLabel={`第 ${idx + 1} 期收款比例`}
                             surface="cell"
                             prefix=""
                             suffix="%"
@@ -440,6 +444,7 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
                         </td>
                         <td className="py-1.5 pl-2.5 pr-1.5">
                           <MoneyInput
+                            ariaLabel={`第 ${idx + 1} 期计划金额`}
                             surface="cell"
                             value={d.plannedAmount}
                             onChange={(raw) =>
@@ -469,6 +474,7 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
                         </td>
                         <td className="px-2 py-1.5">
                           <MoneyInput
+                            ariaLabel={`第 ${idx + 1} 期宽限天数`}
                             surface="cell"
                             prefix=""
                             suffix="天"
@@ -499,7 +505,6 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
                   </tbody>
                 </table>
               </div>
-            </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11.5px]">
               <button
@@ -578,6 +583,7 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
             <span>尚未设置分期收款计划</span>
             <button
               type="button"
+              disabled={saving}
               onClick={() => applyPreset('split_3_4_2_1')}
               className="oa-btn-subtle mt-1 h-7 px-3 text-[11.5px]"
             >
@@ -721,6 +727,7 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
                           <>
                             <button
                               type="button"
+                              title={`填入 ${m.stageName} 开票金额 ${fmt(remaining)}`}
                               onClick={() => onPrefillInvoice(remaining, m.stageName)}
                               className="inline-flex h-7 items-center gap-1 rounded-md bg-white px-2.5 text-[11px] font-semibold text-slate-700 ring-1 ring-[#DCE4F0] transition hover:border-[#93B4FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8] active:scale-[0.98]"
                             >
@@ -729,6 +736,7 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
                             </button>
                             <button
                               type="button"
+                              title={`填入 ${m.stageName} 核销金额 ${fmt(remaining)}`}
                               onClick={() => onPrefillReceipt(remaining, m.stageName)}
                               className="inline-flex h-7 items-center gap-1 rounded-md bg-[#EEF3FF] px-2.5 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#DCE7FE] active:scale-[0.98]"
                             >

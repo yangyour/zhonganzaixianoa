@@ -153,7 +153,8 @@ export const SnBarcodeScannerInput: React.FC<SnBarcodeScannerInputProps> = ({
   };
 
   const handleKeyDown: React.KeyboardEventHandler<HTMLInputElement> = (e) => {
-    if (e.key === 'Enter' || e.key === 'Tab') {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey)) {
       if (draft.trim()) {
         e.preventDefault();
         appendTokens(draft);
@@ -242,13 +243,14 @@ export const SnBarcodeScannerInput: React.FC<SnBarcodeScannerInputProps> = ({
           {!disabled && (
             <button
               type="button"
+              aria-expanded={batchOpen}
               onClick={() => {
                 setBatchOpen((v) => !v);
                 if (!batchOpen) {
                   window.requestAnimationFrame(() => batchRef.current?.focus());
                 }
               }}
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition active:scale-[0.98] ${
+              className={`inline-flex min-h-8 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition active:scale-[0.98] ${
                 batchOpen
                   ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE]'
                   : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
@@ -267,7 +269,7 @@ export const SnBarcodeScannerInput: React.FC<SnBarcodeScannerInputProps> = ({
                 setRecentDupes([]);
                 setLastNotice(null);
               }}
-              className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626] active:scale-[0.98]"
+              className="inline-flex min-h-8 items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626] active:scale-[0.98]"
             >
               <Trash2 className="h-3 w-3" />
               清空
@@ -298,6 +300,7 @@ export const SnBarcodeScannerInput: React.FC<SnBarcodeScannerInputProps> = ({
       <div className="flex items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <input
+            aria-label="录入设备 SN 码"
             ref={inputRef}
             type="text"
             disabled={disabled}
@@ -353,13 +356,16 @@ export const SnBarcodeScannerInput: React.FC<SnBarcodeScannerInputProps> = ({
           >
             <div className="space-y-2 rounded-lg border border-[#DCE4F0] bg-[#FAFBFD] p-2.5">
               <textarea
+                aria-label="批量录入设备 SN 码"
                 ref={batchRef}
                 rows={3}
                 value={batchText}
                 onChange={(e) => setBatchText(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
                   if (e.key === 'Escape') {
                     e.stopPropagation();
+                    inputRef.current?.focus();
                     setBatchOpen(false);
                   } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                     e.preventDefault();
@@ -386,6 +392,7 @@ export const SnBarcodeScannerInput: React.FC<SnBarcodeScannerInputProps> = ({
                     type="button"
                     onClick={() => {
                       setBatchText('');
+                      inputRef.current?.focus();
                       setBatchOpen(false);
                     }}
                     className="oa-btn-ghost h-7 px-2.5 text-[11px]"
@@ -411,6 +418,7 @@ export const SnBarcodeScannerInput: React.FC<SnBarcodeScannerInputProps> = ({
       <AnimatePresence initial={false}>
         {lastNotice && (
           <motion.div
+            role="status"
             key={lastNotice.text}
             initial={{ opacity: 0, y: -3 }}
             animate={{ opacity: 1, y: 0 }}
@@ -522,7 +530,7 @@ export const SnBarcodeScannerInput: React.FC<SnBarcodeScannerInputProps> = ({
                         type="button"
                         aria-label={`移除 ${sn}`}
                         onClick={() => removeSn(sn)}
-                        className="rounded p-0.5 transition hover:bg-black/10 active:scale-90"
+                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition hover:bg-black/10 active:scale-90"
                       >
                         <X className="h-3 w-3" />
                       </button>

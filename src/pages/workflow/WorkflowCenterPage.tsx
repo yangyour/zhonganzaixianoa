@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { getTodayStr } from '@/utils/date';
 import { copyText } from '@/utils/copyText';
@@ -373,6 +373,20 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
         return [];
     }
   }, [effectiveTasks, mode, currentUserName]);
+
+  // 仅从当前用户在本视图可见的单据中定位分享链接。
+  const location = useLocation();
+  const openedLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (!location.hash.startsWith('#workflow=') || openedLink.current === location.key) return;
+    if (API_MODE === 'remote' && remoteSnapshot?.mode !== mode) return;
+    const id = new URLSearchParams(location.hash.slice(1)).get('workflow');
+    const linked = baseTasks.find((item) => item.id === id);
+    openedLink.current = location.key;
+    navigate({ pathname: location.pathname, search: location.search }, { replace: true });
+    if (linked) openTaskDetail(linked);
+    else pushToast('当前列表中未找到这条流程', 'info');
+  }, [baseTasks, location, mode, navigate, openTaskDetail, pushToast, remoteSnapshot]);
 
   const tabOptions = useMemo(() => {
     if (mode === 'todo') {

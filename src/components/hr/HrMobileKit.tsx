@@ -168,7 +168,7 @@ export const HrMobileCard: React.FC<{
     onKeyDown={
       onClick
         ? (e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
+            if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
               e.preventDefault();
               onClick();
             }
@@ -176,7 +176,7 @@ export const HrMobileCard: React.FC<{
         : undefined
     }
     className={`rounded-xl border bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-colors ${
-      onClick ? 'cursor-pointer active:bg-[#F8FAFF]' : ''
+      onClick ? 'cursor-pointer active:bg-[#F8FAFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500' : ''
     } ${
       selected
         ? 'border-[#2356D8] ring-1 ring-[#2356D8]/25'

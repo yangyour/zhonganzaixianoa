@@ -73,6 +73,18 @@ function safeNum(v: unknown, fallback = 0): number {
  * 1. 阶段与目标进度（活跃项目 7 阶漏斗 + 业绩排名）
  * ========================================================================== */
 
+function SalesRefresh({ state, onRetry }: { state: 'loading' | 'ready' | 'failed'; onRetry: () => void }) {
+  if (state === 'ready') return null;
+  return state === 'loading' ? (
+    <div role="status" className="oa-skeleton h-1"><span className="sr-only">正在更新销售数据</span></div>
+  ) : (
+    <div role="alert" className="flex items-center justify-center gap-3 bg-amber-50 py-2 text-xs text-amber-900">
+      销售数据未完整更新
+      <button className="oa-btn-ghost h-8 text-xs" type="button" onClick={onRetry}>重新加载</button>
+    </div>
+  );
+}
+
 export const ProjectTargetStepPage: React.FC = () => {
   const navigate = useNavigate();
   const { isMobile, isTablet } = useViewport();
@@ -82,10 +94,13 @@ export const ProjectTargetStepPage: React.FC = () => {
   const [remoteFunnel, setRemoteFunnel] = useState<UnifiedFunnelStage[] | null>(null);
   const [remoteProjects, setRemoteProjects] = useState<NormalizedProjectRecord[] | null>(null);
   const [remoteTargetWan, setRemoteTargetWan] = useState<number | undefined>(undefined);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>(API_MODE === 'remote' ? 'loading' : 'ready');
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (API_MODE !== 'remote') return;
     const ctrl = new AbortController();
+    setLoadState('loading');
     void Promise.allSettled([
       getUnifiedSalesFunnel({}, { projects: visibleProjects, methodologyConfig }, ctrl.signal),
       queryProjectsBoard(
@@ -94,6 +109,9 @@ export const ProjectTargetStepPage: React.FC = () => {
         ctrl.signal
       ),
     ]).then(([funnelRes, boardRes]) => {
+      if (ctrl.signal.aborted) return;
+      setLoadState(funnelRes.status === 'fulfilled' && funnelRes.value.source === 'remote'
+        && boardRes.status === 'fulfilled' && boardRes.value.source === 'remote' ? 'ready' : 'failed');
       if (
         funnelRes.status === 'fulfilled' &&
         funnelRes.value.source === 'remote' &&
@@ -108,7 +126,7 @@ export const ProjectTargetStepPage: React.FC = () => {
       }
     });
     return () => ctrl.abort();
-  }, [visibleProjects, visibleSalesTargets, methodologyConfig]);
+  }, [reload, visibleProjects, visibleSalesTargets, methodologyConfig]);
 
   const effectiveProjects = useMemo(
     () => (API_MODE === 'remote' && remoteProjects !== null ? remoteProjects : visibleProjects),
@@ -313,7 +331,8 @@ export const ProjectTargetStepPage: React.FC = () => {
   const maxFunnelCnt = Math.max(...funnelMetrics.map((m) => m.count), 0);
 
   return (
-    <PageShell>
+    <PageShell className="[&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]">
+      <SalesRefresh state={loadState} onRetry={() => setReload((n) => n + 1)} />
       <MetricBand
         cols={4}
         className="[&>div>div]:!grid-cols-2 lg:[&>div>div]:!grid-cols-4 [&>div>div>*]:min-w-0"
@@ -356,7 +375,7 @@ export const ProjectTargetStepPage: React.FC = () => {
           tone="brand"
           className="lg:col-span-6"
         >
-          <EChart option={rankOption} height={isMobile ? 228 : isTablet ? 256 : 276} dotGrid />
+          <EChart option={rankOption} height={isMobile ? 228 : isTablet ? 256 : 276} empty={!effectiveProjects.length && !visibleSalesTargets.length} emptyText="暂无业绩数据" dotGrid />
         </SurfaceCard>
         <SurfaceCard
           title="七步阶段转化漏斗"
@@ -453,16 +472,21 @@ export const ProjectFeatureItemPage: React.FC = () => {
   const channelEnabled = isFeatureEnabled('basics.channel');
   const [scope, setScope] = useState<'active' | 'all'>('active');
   const [remoteProjects, setRemoteProjects] = useState<NormalizedProjectRecord[] | null>(null);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>(API_MODE === 'remote' ? 'loading' : 'ready');
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (API_MODE !== 'remote') return;
     const ctrl = new AbortController();
+    setLoadState('loading');
     void queryProjectsBoard(
       { statusTab: '全部' },
       { projects: visibleProjects, targets: visibleSalesTargets, methodologyConfig },
       ctrl.signal
     )
       .then((res) => {
+        if (ctrl.signal.aborted) return;
+        setLoadState(res.source === 'remote' ? 'ready' : 'failed');
         if (res.source === 'remote' && res.data) {
           setRemoteProjects(
             (res.data.allProjects ?? res.data.filtered ?? []) as NormalizedProjectRecord[]
@@ -470,10 +494,10 @@ export const ProjectFeatureItemPage: React.FC = () => {
         }
       })
       .catch(() => {
-        // 网络不可用时保持本地实时聚合
+        if (!ctrl.signal.aborted) setLoadState('failed');
       });
     return () => ctrl.abort();
-  }, [visibleProjects, visibleSalesTargets, methodologyConfig]);
+  }, [reload, visibleProjects, visibleSalesTargets, methodologyConfig]);
 
   const baseProjects = useMemo(
     () => (API_MODE === 'remote' && remoteProjects !== null ? remoteProjects : visibleProjects),
@@ -618,7 +642,8 @@ export const ProjectFeatureItemPage: React.FC = () => {
   }, [scopedProjects]);
 
   return (
-    <PageShell>
+    <PageShell className="[&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]">
+      <SalesRefresh state={loadState} onRetry={() => setReload((n) => n + 1)} />
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedTabs
           layoutId="feature-scope-tab"
@@ -664,6 +689,7 @@ export const ProjectFeatureItemPage: React.FC = () => {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <SurfaceCard title="跟进方式分布" icon={<PieChart className="h-3.5 w-3.5" />} tone="brand">
             <div className="flex min-h-[200px] items-center justify-center py-1 sm:min-h-[212px] sm:py-2">
+              {!scopedProjects.length ? <span className="text-xs text-slate-500">暂无跟进方式数据</span> :
               <DonutBreakdown
                 data={followData}
                 centerValue={scopedProjects.length}
@@ -672,11 +698,12 @@ export const ProjectFeatureItemPage: React.FC = () => {
                 layout="auto"
                 ringSize={isMobile ? 120 : isTablet ? 126 : 140}
                 className="w-full justify-center"
-              />
+              />}
             </div>
           </SurfaceCard>
           <SurfaceCard title="商机来源构成" icon={<TrendingUp className="h-3.5 w-3.5" />} tone="emerald">
             <div className="flex min-h-[200px] items-center justify-center py-1 sm:min-h-[212px] sm:py-2">
+              {!scopedProjects.length ? <span className="text-xs text-slate-500">暂无商机来源数据</span> :
               <DonutBreakdown
                 data={sourceData}
                 centerValue={scopedProjects.length}
@@ -685,7 +712,7 @@ export const ProjectFeatureItemPage: React.FC = () => {
                 layout="auto"
                 ringSize={isMobile ? 120 : isTablet ? 126 : 140}
                 className="w-full justify-center"
-              />
+              />}
             </div>
           </SurfaceCard>
         </div>
@@ -781,7 +808,7 @@ export const ProjectFeatureItemPage: React.FC = () => {
                             className="h-2 w-2 shrink-0 rounded-full"
                             style={{ backgroundColor: row.color }}
                           />
-                          {row.ind}
+                          <button type="button" className="rounded text-left hover:text-[#2356D8] hover:underline" title="查看项目">{row.ind}</button>
                         </span>
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums text-slate-700">{row.count}</td>
@@ -827,7 +854,7 @@ export const ProjectFeatureItemPage: React.FC = () => {
         </SurfaceCard>
 
         {channelEnabled && (
-        <SurfaceCard title="渠道伙伴与业务类型分布（自产 / 支撑 / 过单）" icon={<Layers className="h-3.5 w-3.5" />} tone="brand" noPadding>
+        <SurfaceCard title="渠道伙伴与业务类型分布" icon={<Layers className="h-3.5 w-3.5" />} tone="brand" noPadding>
           <div className="overflow-x-auto">
             <table className="oa-table w-full min-w-[640px] text-xs">
               <thead>
@@ -842,13 +869,14 @@ export const ProjectFeatureItemPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
+                {!channelBreakdown.length && <tr><td colSpan={7} className="py-8 text-center text-slate-500">暂无渠道项目</td></tr>}
                 {channelBreakdown.map((row) => (
                   <tr
                     key={row.name}
                     onClick={() => navigate(`/application/sales/projectManage?channel=${encodeURIComponent(row.name)}`)}
                     className="oa-row cursor-pointer"
                   >
-                    <td className="px-5 py-2.5 font-semibold text-slate-900">{row.name}</td>
+                    <td className="px-5 py-2.5 font-semibold text-slate-900"><button type="button" className="rounded text-left hover:text-[#2356D8] hover:underline">{row.name}</button></td>
                     <td className="px-3 py-2.5">
                       <span className="rounded bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
                         {row.tier}
@@ -892,16 +920,20 @@ export const ProductDistributionWarnPage: React.FC = () => {
 
   const [remoteProjects, setRemoteProjects] = useState<NormalizedProjectRecord[] | null>(null);
   const [remoteAlerts, setRemoteAlerts] = useState<StageStagnationAlertsData | null>(null);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>(API_MODE === 'remote' ? 'loading' : 'ready');
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (API_MODE !== 'remote') return;
     const ctrl = new AbortController();
+    setLoadState('loading');
     void queryProjectsBoard(
       { statusTab: '全部' },
       { projects: visibleProjects, targets: visibleSalesTargets, methodologyConfig },
       ctrl.signal
     )
       .then(async (boardRes) => {
+        if (ctrl.signal.aborted) return;
         const fetchedProjects =
           boardRes.source === 'remote' && boardRes.data
             ? ((boardRes.data.allProjects ?? boardRes.data.filtered ?? []) as NormalizedProjectRecord[])
@@ -914,15 +946,17 @@ export const ProductDistributionWarnPage: React.FC = () => {
           { projects: fetchedProjects, warnDays, escalationDays },
           ctrl.signal
         );
+        if (ctrl.signal.aborted) return;
+        setLoadState(boardRes.source === 'remote' && warnRes.source === 'remote' ? 'ready' : 'failed');
         if (warnRes.source === 'remote' && warnRes.data) {
           setRemoteAlerts(warnRes.data);
         }
       })
       .catch(() => {
-        // 网络不可用时保持本地实时聚合
+        if (!ctrl.signal.aborted) setLoadState('failed');
       });
     return () => ctrl.abort();
-  }, [visibleProjects, visibleSalesTargets, methodologyConfig, warnDays, escalationDays]);
+  }, [reload, visibleProjects, visibleSalesTargets, methodologyConfig, warnDays, escalationDays]);
 
   const effectiveProjects = useMemo(
     () => (API_MODE === 'remote' && remoteProjects !== null ? remoteProjects : visibleProjects),
@@ -1148,7 +1182,8 @@ export const ProductDistributionWarnPage: React.FC = () => {
   };
 
   return (
-    <PageShell>
+    <PageShell className="[&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8]">
+      <SalesRefresh state={loadState} onRetry={() => setReload((n) => n + 1)} />
       <MetricBand
         cols={4}
         className="[&>div>div]:!grid-cols-2 lg:[&>div>div]:!grid-cols-4 [&>div>div>*]:min-w-0 [&>div>div>*]:!px-3 sm:[&>div>div>*]:!px-4"
@@ -1195,7 +1230,7 @@ export const ProductDistributionWarnPage: React.FC = () => {
       <div className="space-y-4 p-4 pt-1 lg:p-6 lg:pt-1">
         <SurfaceCard title="产品系列分布" icon={<Layers className="h-3.5 w-3.5" />} tone="brand" noPadding>
           <div className="border-b border-[#EDF2F7] px-3.5 py-3.5 sm:px-5 sm:py-4">
-            <EChart option={brandDistOption} height={isMobile ? 216 : isTablet ? 236 : 220} dotGrid />
+            <EChart option={brandDistOption} height={isMobile ? 216 : isTablet ? 236 : 220} empty={!brandColumns.length} emptyText="暂无产品线数据" dotGrid />
           </div>
 
           {/* 手机端无套盒细分割线 2 列原厂分布格（彻底消灭三层卡片嵌套） */}
@@ -1289,12 +1324,16 @@ export const ProductDistributionWarnPage: React.FC = () => {
                     {brandColumns.map((b) => (
                       <td
                         key={b}
-                        onClick={() =>
-                          navigate(`/application/sales/projectManage?brand=${encodeURIComponent(b)}`)
-                        }
-                        className="cursor-pointer px-4 py-3 transition hover:bg-[#F5F8FF]"
-                      >
-                        {renderBrandCell(row.cells[b], row.isLoss)}
+                        className="p-0 transition hover:bg-[#F5F8FF]"
+                        >
+                          <button
+                            type="button"
+                            aria-label={`查看${b}项目，${row.label} ${row.cells[b]?.count || 0} 个`}
+                            className="block w-full px-4 py-3"
+                            onClick={() => navigate(`/application/sales/projectManage?brand=${encodeURIComponent(b)}`)}
+                          >
+                            {renderBrandCell(row.cells[b], row.isLoss)}
+                          </button>
                       </td>
                     ))}
                   </tr>
@@ -1317,7 +1356,7 @@ export const ProductDistributionWarnPage: React.FC = () => {
           >
             <div className="divide-y divide-[#EDF2F7]">
               {alerts.stageStagnantList.length === 0 ? (
-                <div className="py-8 text-center text-xs text-slate-400">当前跟单中项目均推进正常</div>
+                <div className="py-8 text-center text-xs text-slate-500">暂无停滞预警</div>
               ) : (
                 alerts.stageStagnantList.map(({ project: p, stageStayDays, escalationLevel }) => (
                   <button
@@ -1385,7 +1424,7 @@ export const ProductDistributionWarnPage: React.FC = () => {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
                           {isKnownVendor(p.brand) && <VendorLogo brand={p.brand} size="xs" variant="glyph" />}
-                          <span className="truncate">{displayTitle}</span>
+                          <span title={displayTitle} className="truncate">{displayTitle}</span>
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] tabular-nums text-slate-400">
                           <span>上次 {p.lastFollowAt}</span>

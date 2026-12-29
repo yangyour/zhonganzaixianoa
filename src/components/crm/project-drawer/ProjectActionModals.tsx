@@ -53,6 +53,7 @@ export interface ProjectActionModalsProps {
   onChangeLossRemark: (val: string) => void;
   onCloseLoss: () => void;
   onConfirmLoss: () => void;
+  savingFields: boolean;
   forecastOpen: boolean;
   forecastBucketDraft: '本月冲刺' | '本季必保' | '下季储备';
   forecastMonthDraft: string;
@@ -103,6 +104,7 @@ export const ProjectActionModals: React.FC<ProjectActionModalsProps> = ({
   onChangeLossRemark,
   onCloseLoss,
   onConfirmLoss,
+  savingFields,
   forecastOpen,
   forecastBucketDraft,
   forecastMonthDraft,
@@ -167,8 +169,9 @@ export const ProjectActionModals: React.FC<ProjectActionModalsProps> = ({
                     <button
                       key={d}
                       type="button"
+                      aria-pressed={paymentDays === d}
                       onClick={() => onChangePaymentDays(d)}
-                      className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums transition ${
+                      className={`rounded-md px-2 py-1 text-xs font-medium tabular-nums transition ${
                         paymentDays === d
                           ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE]'
                           : 'text-slate-400 hover:bg-[#F1F5F9] hover:text-slate-700'
@@ -198,15 +201,15 @@ export const ProjectActionModals: React.FC<ProjectActionModalsProps> = ({
 
     <Modal
       open={diagAssistantOpen}
-      onClose={onCloseDiagAssistant}
+      onClose={() => { if (!savingFields) onCloseDiagAssistant(); }}
       title={`项目诊断助手 · ${project.name}`}
       maxWidthClass="max-w-xl"
       footer={
         <>
-          <button type="button" onClick={onCloseDiagAssistant} className="oa-btn-ghost text-xs">
+          <button type="button" disabled={savingFields} onClick={onCloseDiagAssistant} className="oa-btn-ghost text-xs">
             关闭
           </button>
-          <button type="button" disabled={isClosed} onClick={onApplyDiagSuggestions} className="oa-btn-brand text-xs">
+          <button type="button" disabled={isClosed || savingFields} onClick={onApplyDiagSuggestions} className="oa-btn-brand text-xs">
             <Sparkles className="h-3.5 w-3.5" />
             一键填入诊断区
           </button>
@@ -231,17 +234,17 @@ export const ProjectActionModals: React.FC<ProjectActionModalsProps> = ({
 
     <Modal
       open={followOpen}
-      onClose={onCloseFollow}
+      onClose={() => { if (!savingFollow) onCloseFollow(); }}
       title={`新增项目跟踪记录（${stageLabel}）`}
       icon={<ClipboardList className="h-4 w-4" />}
       tone="brand"
       footer={
         <>
-          <button type="button" onClick={onCloseFollow} className="oa-btn-ghost text-xs">
+          <button type="button" disabled={savingFollow} onClick={onCloseFollow} className="oa-btn-ghost text-xs">
             取消
           </button>
           <button type="button" disabled={savingFollow} onClick={onSubmitFollow} className="oa-btn-brand text-xs">
-            保存跟踪记录
+            {savingFollow ? '保存中…' : '保存跟踪记录'}
           </button>
         </>
       }
@@ -251,6 +254,7 @@ export const ProjectActionModals: React.FC<ProjectActionModalsProps> = ({
           <input
             value={followStrategy}
             onChange={(e) => onChangeFollowStrategy(e.target.value)}
+            aria-label="跟踪策略"
             placeholder="本阶段的核心打法或策略调整..."
             className="oa-input h-[34px] py-0 text-xs"
           />
@@ -259,6 +263,7 @@ export const ProjectActionModals: React.FC<ProjectActionModalsProps> = ({
           <input
             value={followPlan}
             onChange={(e) => onChangeFollowPlan(e.target.value)}
+            aria-label="下一步计划"
             placeholder="明确的时间节点、责任人与预期成果..."
             className="oa-input h-[34px] py-0 text-xs"
           />
@@ -268,6 +273,7 @@ export const ProjectActionModals: React.FC<ProjectActionModalsProps> = ({
             rows={3}
             value={followText}
             onChange={(e) => onChangeFollowText(e.target.value)}
+            aria-label="沟通记录"
             placeholder="记录本次客户沟通结论与关键反馈..."
             className="oa-input text-xs leading-relaxed"
           />
@@ -288,13 +294,13 @@ export const ProjectActionModals: React.FC<ProjectActionModalsProps> = ({
 
     <Modal
       open={lossOpen}
-      onClose={onCloseLoss}
+      onClose={() => { if (!switching) onCloseLoss(); }}
       title={API_MODE === 'remote' ? '暂停跟进' : '标记丢单'}
       icon={<AlertTriangle className="h-4 w-4" />}
       tone="rose"
       footer={
         <>
-          <button type="button" onClick={onCloseLoss} className="oa-btn-ghost text-xs">
+          <button type="button" disabled={switching} onClick={onCloseLoss} className="oa-btn-ghost text-xs">
             取消
           </button>
           <button
@@ -303,7 +309,7 @@ export const ProjectActionModals: React.FC<ProjectActionModalsProps> = ({
             onClick={onConfirmLoss}
             className="oa-btn-destroy h-8 px-3.5 text-xs"
           >
-            {API_MODE === 'remote' ? '确认暂停' : '确认丢单'}
+            {switching ? '处理中…' : API_MODE === 'remote' ? '确认暂停' : '确认丢单'}
           </button>
         </>
       }
@@ -327,6 +333,7 @@ export const ProjectActionModals: React.FC<ProjectActionModalsProps> = ({
             rows={3}
             value={lossRemark}
             onChange={(e) => onChangeLossRemark(e.target.value)}
+            aria-label={API_MODE === 'remote' ? '暂停说明' : '丢单说明'}
             placeholder={API_MODE === 'remote' ? '选填' : '简述丢单原因或竞品情况...'}
             className="oa-input text-xs leading-relaxed"
           />
@@ -336,17 +343,17 @@ export const ProjectActionModals: React.FC<ProjectActionModalsProps> = ({
 
     <Modal
       open={forecastOpen}
-      onClose={onCloseForecast}
+      onClose={() => { if (!savingFields) onCloseForecast(); }}
       title="更新销售预测"
       icon={<TrendingUp className="h-4 w-4" />}
       tone="brand"
       footer={
         <>
-          <button type="button" onClick={onCloseForecast} className="oa-btn-ghost text-xs">
+          <button type="button" disabled={savingFields} onClick={onCloseForecast} className="oa-btn-ghost text-xs">
             取消
           </button>
-          <button type="button" onClick={onSubmitForecast} className="oa-btn-brand text-xs">
-            保存预测
+          <button type="button" disabled={savingFields} onClick={onSubmitForecast} className="oa-btn-brand text-xs">
+            {savingFields ? '保存中…' : '保存预测'}
           </button>
         </>
       }
@@ -363,6 +370,7 @@ export const ProjectActionModals: React.FC<ProjectActionModalsProps> = ({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <FormField label="预计签约月份">
             <input
+              aria-label="预计签约月份"
               type="month"
               value={forecastMonthDraft}
               onChange={(e) => onChangeForecastMonth(e.target.value)}

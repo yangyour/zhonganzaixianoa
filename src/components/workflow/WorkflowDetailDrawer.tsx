@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useHref, useLocation } from 'react-router-dom';
+import { copyText } from '@/utils/copyText';
+import { registerOverlay } from '@/utils/overlayStack';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Select } from 'antd';
 import {
@@ -100,6 +103,18 @@ export const WorkflowDetailDrawer: React.FC = () => {
   const [retry, setRetry] = useState(0);
   const [detailLoading, setDetailLoading] = useState(false);
   const approveTimerRef = useRef<number | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = React.useId();
+  const { pathname } = useLocation();
+  const listHref = useHref({ pathname });
+  const onWorkflowList = pathname.startsWith('/workflow-center/') && !pathname.endsWith('/start-workflow');
+
+  useEffect(() => {
+    if (!isMobile) setMoreMenuOpen(false);
+    if (!isMobile || !moreMenuOpen) return;
+    const host = menuRef.current;
+    if (host) return registerOverlay(menuId, host, () => setMoreMenuOpen(false));
+  }, [isMobile, moreMenuOpen, menuId]);
 
   const task: WorkflowDetail | null = hydratedTask && activeTaskModal && hydratedTask.id === activeTaskModal.id
     ? hydratedTask
@@ -116,6 +131,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
   // 切换单据时重置交互状态，并在 remote 模式下补全完整节点与审批记录
   useEffect(() => {
+    setPreviewAttachment(null);
     setDetailFailed(false);
     setPricing(null);
     if (!activeTaskModal) {
@@ -236,7 +252,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
   };
 
   const resetAndClose = () => {
-    if (submittingAction && !approvingOverlay) return;
+    if (submittingAction || approvingOverlay) return;
     if (approveTimerRef.current !== null) {
       window.clearTimeout(approveTimerRef.current);
       approveTimerRef.current = null;
@@ -256,9 +272,12 @@ export const WorkflowDetailDrawer: React.FC = () => {
   };
 
   const handleCopyDocLink = async () => {
+    if (!task) return;
     try {
-      await navigator.clipboard.writeText(window.location.href);
-      pushToast('已复制链接', 'info');
+      const url = new URL(listHref, window.location.origin);
+      url.hash = new URLSearchParams({ workflow: task.id }).toString();
+      await copyText(onWorkflowList ? url.href : task.docNo);
+      pushToast(onWorkflowList ? '已复制链接' : '已复制单号', 'info');
     } catch {
       pushToast('复制失败', 'error');
     }
@@ -548,23 +567,25 @@ export const WorkflowDetailDrawer: React.FC = () => {
       }
       widthClass="max-w-4xl"
       allowFullscreen={!isMobile}
-      bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
+      bodyClassName="!px-3.5 !py-3.5 overscroll-contain [overflow-wrap:anywhere] sm:!px-6 sm:!py-5"
       headerExtra={
-        task && !isMobile ? (
+        task ? (
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => void handleCopyDocLink()}
-              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white hover:text-slate-700"
-              title="复制链接"
+              className="oa-icon-key"
+              title={onWorkflowList ? '复制链接' : '复制单号'}
+              aria-label={onWorkflowList ? '复制链接' : '复制单号'}
             >
               <Copy className="h-4 w-4" />
             </button>
             <button
               type="button"
               onClick={() => window.print()}
-              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white hover:text-slate-700"
+              className="oa-icon-key !hidden md:!inline-flex"
               title="打印"
+              aria-label="打印"
             >
               <Printer className="h-4 w-4" />
             </button>
@@ -573,7 +594,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
       }
       footer={
         API_MODE === 'remote' && (detailFailed || !hydratedTask || hydratedTask.id !== task?.id) ? (
-          <div className="flex w-full items-center justify-end gap-2 text-xs text-slate-600">
+          <div role="status" className="flex w-full items-center justify-end gap-2 text-xs text-slate-600">
             {detailFailed ? (
               <>
                 <span>流程详情加载失败</span>
@@ -592,7 +613,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
             )}
           </div>
         ) : task && isPending ? (
-          <div className="flex w-full flex-col gap-2 pb-[env(safe-area-inset-bottom)] sm:gap-2.5 sm:pb-0">
+          <div className="flex max-h-[55dvh] w-full flex-col gap-2 overflow-y-auto overscroll-contain px-0.5 py-0.5 sm:gap-2.5">
             {/* 二级指派面板（转办 / 加签 / 退回节点），空间连续平滑展开 */}
             <AnimatePresence initial={false}>
               {activePanel !== 'none' && activePanel !== 'forward' && (
@@ -601,7 +622,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   animate={{ height: 'auto', opacity: 1 }}
                   exit={{ height: 0, opacity: 0 }}
                   transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                  className="overflow-hidden"
+                  className="shrink-0 overflow-hidden"
                 >
                   <div
                     className={`flex flex-col gap-2 rounded-lg border px-3 py-2.5 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5 sm:py-2 ${
@@ -636,9 +657,11 @@ export const WorkflowDetailDrawer: React.FC = () => {
                       {activePanel === 'transfer' && (
                         <Select
                           size={isMobile ? 'middle' : 'small'}
+                          aria-label="转办接收人"
+                          disabled={isBusy}
                           showSearch
                           className="w-full sm:min-w-[240px] sm:max-w-xs sm:flex-1"
-                          value={transferTo}
+                          value={transferTo || undefined}
                           onChange={(val) => setTransferTo(val)}
                           placeholder="搜索接收人姓名或部门"
                           optionFilterProp="searchText"
@@ -650,9 +673,11 @@ export const WorkflowDetailDrawer: React.FC = () => {
                       {activePanel === 'addSign' && (
                         <Select
                           size={isMobile ? 'middle' : 'small'}
+                          aria-label="加签会签人"
+                          disabled={isBusy}
                           showSearch
                           className="w-full sm:min-w-[240px] sm:max-w-xs sm:flex-1"
-                          value={addSigner}
+                          value={addSigner || undefined}
                           onChange={(val) => setAddSigner(val)}
                           placeholder="搜索加签人姓名或岗位"
                           optionFilterProp="searchText"
@@ -665,7 +690,9 @@ export const WorkflowDetailDrawer: React.FC = () => {
                         <Select
                           size={isMobile ? 'middle' : 'small'}
                           className="w-full sm:min-w-[220px] sm:max-w-xs sm:flex-1"
-                          value={rejectNode}
+                          aria-label="退回至节点"
+                          disabled={isBusy}
+                          value={rejectNode || undefined}
                           onChange={(val) => setRejectNode(val)}
                           options={rejectNodeOptions}
                         />
@@ -721,13 +748,15 @@ export const WorkflowDetailDrawer: React.FC = () => {
             </AnimatePresence>
 
             {/* 快捷审批常用语胶囊（手机端单行横滑真遮罩渐隐，大屏自动换排） */}
-            <div className="oa-scroll-fade-r sm:oa-scroll-fade-none no-scrollbar -mx-1 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pr-7 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pr-0">
+            <div className="oa-scroll-fade-r sm:oa-scroll-fade-none no-scrollbar shrink-0 -mx-1 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pr-7 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pr-0">
               {QUICK_COMMENTS.map((phrase) => {
                 const active = comment === phrase;
                 return (
                   <button
                     key={phrase}
                     type="button"
+                    aria-pressed={active}
+                    disabled={isBusy}
                     onClick={() => setComment(active ? '' : phrase)}
                     className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] border px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.98] ${
                       active
@@ -746,6 +775,8 @@ export const WorkflowDetailDrawer: React.FC = () => {
             {isMobile ? (
               <div className="space-y-2">
                 <input
+                  aria-label="审批意见"
+                  readOnly={isBusy}
                   value={comment}
                   onChange={(e) => setComment(e.target.value)}
                   placeholder="填写审批意见（选填）"
@@ -756,6 +787,8 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   <button
                     type="button"
                     disabled={isBusy}
+                    aria-haspopup="dialog"
+                    aria-expanded={moreMenuOpen}
                     onClick={() => setMoreMenuOpen(true)}
                     className="oa-btn-ghost h-10 shrink-0 px-3 text-xs"
                   >
@@ -768,6 +801,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   <button
                     type="button"
                     disabled={isBusy}
+                    aria-expanded={activePanel === 'reject'}
                     onClick={() => togglePanel('reject')}
                     className={`oa-btn-reject h-10 flex-1 text-xs ${activePanel === 'reject' ? 'is-on' : ''}`}
                   >
@@ -777,7 +811,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void triggerCeremonialApprove()}
-                    disabled={isBusy}
+                    disabled={isBusy || activePanel !== 'none'}
                     className="oa-btn-approve h-10 flex-[1.35] px-4 text-xs"
                   >
                     {submittingAction === 'approve' ? (
@@ -792,10 +826,12 @@ export const WorkflowDetailDrawer: React.FC = () => {
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <input
+                  aria-label="审批意见"
+                  readOnly={isBusy}
                   value={comment}
                   onChange={(e) => setComment(e.target.value)}
                   onKeyDown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && activePanel === 'none' && !isBusy) {
+                    if (!e.nativeEvent.isComposing && !e.repeat && (e.ctrlKey || e.metaKey) && e.key === 'Enter' && activePanel === 'none' && !isBusy) {
                       e.preventDefault();
                       void triggerCeremonialApprove();
                     }
@@ -808,6 +844,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                     <button
                       type="button"
                       disabled={isBusy}
+                      aria-pressed={sealStamped}
                       onClick={() => setSealStamped((v) => !v)}
                       className={`oa-btn-seal h-8 text-xs ${sealStamped ? 'is-stamped' : ''}`}
                     >
@@ -820,6 +857,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   <button
                     type="button"
                     disabled={isBusy}
+                    aria-expanded={activePanel === 'addSign'}
                     onClick={() => togglePanel('addSign')}
                     className={`oa-btn-addsign h-8 text-xs ${activePanel === 'addSign' ? 'is-on' : ''}`}
                   >
@@ -829,6 +867,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   <button
                     type="button"
                     disabled={isBusy}
+                    aria-expanded={activePanel === 'transfer'}
                     onClick={() => togglePanel('transfer')}
                     className={`oa-btn-transfer h-8 text-xs ${activePanel === 'transfer' ? 'is-on' : ''}`}
                   >
@@ -838,6 +877,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   <button
                     type="button"
                     disabled={isBusy}
+                    aria-expanded={activePanel === 'reject'}
                     onClick={() => togglePanel('reject')}
                     className={`oa-btn-reject h-8 text-xs ${activePanel === 'reject' ? 'is-on' : ''}`}
                   >
@@ -847,7 +887,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void triggerCeremonialApprove()}
-                    disabled={isBusy}
+                    disabled={isBusy || activePanel !== 'none'}
                     className="oa-btn-approve h-8 px-4 text-xs"
                   >
                     {submittingAction === 'approve' ? (
@@ -862,7 +902,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
             )}
           </div>
         ) : task ? (
-          <div className="flex w-full flex-col gap-2 pb-[env(safe-area-inset-bottom)] sm:pb-0">
+          <div className="flex max-h-[55dvh] w-full flex-col gap-2 overflow-y-auto overscroll-contain px-0.5 py-0.5">
             <AnimatePresence initial={false}>
               {activePanel === 'forward' && (
                 <motion.div
@@ -870,7 +910,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   animate={{ height: 'auto', opacity: 1 }}
                   exit={{ height: 0, opacity: 0 }}
                   transition={{ duration: 0.18 }}
-                  className="overflow-hidden"
+                  className="shrink-0 overflow-hidden"
                 >
                   <div className="flex flex-col gap-2 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF]/70 px-3 py-2.5 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:py-2">
                     <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
@@ -885,10 +925,12 @@ export const WorkflowDetailDrawer: React.FC = () => {
                         </button>
                       </div>
                       <Select
+                        aria-label="传阅接收人"
+                        disabled={isBusy}
                         size={isMobile ? 'middle' : 'small'}
                         showSearch
                         className="w-full sm:min-w-[220px] sm:max-w-xs sm:flex-1"
-                        value={forwardUser}
+                        value={forwardUser || undefined}
                         onChange={(val) => setForwardUser(val)}
                         placeholder="搜索同事姓名或部门"
                         optionFilterProp="searchText"
@@ -925,6 +967,8 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   <button
                     type="button"
                     disabled={isBusy}
+                    aria-haspopup="dialog"
+                    aria-expanded={moreMenuOpen}
                     onClick={() => setMoreMenuOpen(true)}
                     className="oa-btn-ghost h-10 shrink-0 px-3 text-xs"
                   >
@@ -971,6 +1015,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                     <button
                       type="button"
                       disabled={isBusy}
+                      aria-expanded={activePanel === 'forward'}
                       onClick={() => togglePanel('forward')}
                       className="oa-btn-transfer h-10 flex-1 text-xs"
                     >
@@ -1004,6 +1049,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   <button
                     type="button"
                     disabled={isBusy}
+                    aria-expanded={activePanel === 'forward'}
                     onClick={() => togglePanel('forward')}
                     className="oa-btn-transfer h-8 px-3 text-xs"
                   >
@@ -1070,7 +1116,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 z-[80] flex items-center justify-center bg-white/85 px-6 backdrop-blur-sm"
+                role="status" className="fixed inset-0 z-[80] flex items-center justify-center bg-white/85 px-6 backdrop-blur-sm"
               >
                 <motion.div
                   initial={{ scale: 0.86, opacity: 0 }}
@@ -1105,9 +1151,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
             <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
               <div className={`min-w-0 flex-1 ${sealStamped ? 'pr-[72px] sm:pr-0' : ''}`}>
                 <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                  <span className="hidden sm:inline-flex">
-                    <StatusBadge value={task.workflowStatus} />
-                  </span>
+
                   {task.isOverdue && (
                     <SlaBadge tone="overdue" label="已超时" value={task.stayDuration} compact />
                   )}
@@ -1133,11 +1177,11 @@ export const WorkflowDetailDrawer: React.FC = () => {
             <div className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-[#EDF2F7] pt-2.5 text-xs sm:hidden">
               <div className="min-w-0">
                 <div className="text-[10.5px] text-slate-400">当前节点</div>
-                <div className="mt-0.5 truncate font-semibold text-slate-800">{task.currentNode}</div>
+                <div className="mt-0.5 break-words font-semibold text-slate-800">{task.currentNode}</div>
               </div>
               <div className="min-w-0">
                 <div className="text-[10.5px] text-slate-400">当前处理人</div>
-                <div className="mt-0.5 truncate font-semibold text-slate-800">{task.assignee}</div>
+                <div className="mt-0.5 break-words font-semibold text-slate-800">{task.assignee}</div>
               </div>
               <div className="min-w-0">
                 <div className="text-[10.5px] text-slate-400">节点停留时间</div>
@@ -1152,7 +1196,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
               </div>
               <div className="min-w-0">
                 <div className="text-[10.5px] text-slate-400">接收时间</div>
-                <div className="mt-0.5 truncate font-medium tabular-nums text-slate-600">{task.receivedAt}</div>
+                <div className="mt-0.5 break-words font-medium tabular-nums text-slate-600">{task.receivedAt}</div>
               </div>
             </div>
 
@@ -1307,7 +1351,11 @@ export const WorkflowDetailDrawer: React.FC = () => {
                             <button
                               key={st.id}
                               type="button"
-                              onClick={() => setSubTab(st.id as typeof subTab)}
+                              aria-pressed={subTab === st.id}
+                              onClick={(event) => {
+                                setSubTab(st.id as typeof subTab);
+                                event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                              }}
                               className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium transition sm:py-1 ${
                                 subTab === st.id
                                   ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
@@ -1319,7 +1367,10 @@ export const WorkflowDetailDrawer: React.FC = () => {
                           ))}
                         </div>
 
-                        {subTab === 'purchase' && (
+                        {subTab === 'purchase' && !safeContractItems.length && (
+                          <div className="py-6 text-center text-xs text-slate-500">暂无设备明细</div>
+                        )}
+                        {subTab === 'purchase' && safeContractItems.length > 0 && (
                           <>
                             {/* 手机端设备清单卡片流 */}
                             <div className="divide-y divide-[#EDF2F7] border-y border-[#EDF2F7] md:hidden">
@@ -1489,18 +1540,18 @@ export const WorkflowDetailDrawer: React.FC = () => {
                             {safeAttachments.length === 0 ? (
                               <div className="py-6 text-center text-xs text-slate-400">暂无合同附件</div>
                             ) : safeAttachments.map((att) => (
-                              <div key={att.name} className="flex items-center justify-between py-2.5">
+                              <div key={att.name} className="flex items-center justify-between gap-2 py-2.5">
                                 <div className="flex min-w-0 items-center gap-2.5">
                                   <Paperclip className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                                  <span className="truncate font-medium text-slate-800">{att.name}</span>
+                                  <span title={att.name} className="truncate font-medium text-slate-800">{att.name}</span>
                                   <span className="shrink-0 text-[11px] text-slate-400">{att.size}</span>
                                 </div>
                                 <button
                                   type="button"
                                   onClick={() => setPreviewAttachment(att)}
-                                  className="shrink-0 font-medium text-[#2356D8] hover:underline"
+                                  className="min-h-9 shrink-0 rounded-lg px-2 font-medium text-[#2356D8] hover:bg-[#EEF3FF]"
                                 >
-                                  预览
+                                  查看摘要
                                 </button>
                               </div>
                             ))}
@@ -1527,9 +1578,9 @@ export const WorkflowDetailDrawer: React.FC = () => {
                       {!!task.applicationFields?.length && (
                         <dl className="divide-y divide-[#EDF2F7] text-xs">
                           {task.applicationFields.map(({ label, value }, index) => (
-                            <div key={index} className="flex justify-between gap-6 py-2.5">
+                            <div key={index} className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-5">
                               <dt className="break-words text-slate-500">{label}</dt>
-                              <dd className="text-right font-medium tabular-nums text-slate-800">{value}</dd>
+                              <dd className="whitespace-pre-wrap font-medium tabular-nums text-slate-800 sm:text-right">{value}</dd>
                             </div>
                           ))}
                         </dl>
@@ -1647,13 +1698,14 @@ export const WorkflowDetailDrawer: React.FC = () => {
       <Modal
         open={Boolean(previewAttachment)}
         onClose={() => setPreviewAttachment(null)}
-        title={previewAttachment?.name || '附件预览'}
-        subtitle={previewAttachment ? `${previewAttachment.size} · 只读预览` : ''}
+        title="附件摘要"
+        subtitle={previewAttachment?.size}
         maxWidthClass="max-w-xl"
         footer={
           previewAttachment ? (
             <button
               type="button"
+              disabled={!canDownloadFile}
               onClick={() => {
                 if (!canDownloadFile) {
                   pushToast('当前账号未开通文件下载权限，请联系管理员处理', 'warning');
@@ -1667,18 +1719,19 @@ export const WorkflowDetailDrawer: React.FC = () => {
                 a.download = `${previewAttachment.name.replace(/\.[^.]+$/, '')}_摘要.txt`;
                 a.click();
                 URL.revokeObjectURL(url);
-                pushToast('已下载附件', 'success');
+                pushToast('已下载摘要', 'success');
               }}
               className={canDownloadFile ? 'oa-btn-brand text-xs' : 'oa-btn-ghost cursor-not-allowed text-xs opacity-60'}
             >
               <Download className="h-3.5 w-3.5" />
-              {canDownloadFile ? '下载附件' : '无下载权限'}
+              {canDownloadFile ? '下载摘要' : '无下载权限'}
             </button>
           ) : null
         }
       >
         {previewAttachment && contract && (
-          <div className="space-y-3 text-xs">
+          <div className="space-y-3 text-xs [overflow-wrap:anywhere]">
+            <p className="text-sm font-semibold text-slate-900">{previewAttachment.name}</p>
             <div className="flex items-center gap-2 border-b border-[#EDF2F7] pb-2.5 text-slate-800">
               <FileText className="h-4 w-4 text-[#2356D8]" />
               <span className="font-semibold">{contract.projectName}</span>
@@ -1701,7 +1754,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
         createPortal(
           <AnimatePresence>
             {isMobile && moreMenuOpen && task && (
-              <div className="fixed inset-0 z-[75] flex items-end justify-center">
+              <div ref={menuRef} className="fixed inset-0 z-[75] flex items-end justify-center">
                 <motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
@@ -1712,13 +1765,14 @@ export const WorkflowDetailDrawer: React.FC = () => {
                 />
                 <motion.div
                   role="dialog"
-                  aria-modal="true"
+                  tabIndex={-1}
+                aria-modal="true"
                   aria-label="更多操作"
                   initial={{ y: '100%' }}
                   animate={{ y: 0 }}
                   exit={{ y: '100%' }}
                   transition={{ type: 'spring', stiffness: 440, damping: 38 }}
-                  className="relative z-10 w-full rounded-t-2xl border-t border-[#DCE3EE] bg-white px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 shadow-[0_-16px_40px_rgba(15,23,42,0.16)]"
+                  className="relative z-10 max-h-[86dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl border-t border-[#DCE3EE] bg-white px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 shadow-[0_-16px_40px_rgba(15,23,42,0.16)]"
                 >
                   <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-slate-200" />
                   <div className="mb-2 flex items-center justify-between px-1">
@@ -1769,6 +1823,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                         <button
                           type="button"
                           disabled={isBusy}
+                          aria-expanded={activePanel === 'addSign'}
                           onClick={() => togglePanel('addSign')}
                           className="flex min-h-[54px] w-full items-center gap-3 bg-white px-3.5 py-2.5 text-left transition active:bg-[#F3F6FA]"
                         >
@@ -1783,6 +1838,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                         <button
                           type="button"
                           disabled={isBusy}
+                          aria-expanded={activePanel === 'transfer'}
                           onClick={() => togglePanel('transfer')}
                           className="flex min-h-[54px] w-full items-center gap-3 bg-white px-3.5 py-2.5 text-left transition active:bg-[#F3F6FA]"
                         >
@@ -1800,6 +1856,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                         <button
                           type="button"
                           disabled={isBusy}
+                          aria-expanded={activePanel === 'forward'}
                           onClick={() => togglePanel('forward')}
                           className="flex min-h-[48px] w-full items-center gap-3 bg-white px-3.5 py-2.5 text-left transition active:bg-[#F3F6FA]"
                         >

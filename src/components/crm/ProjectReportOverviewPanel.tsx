@@ -49,7 +49,8 @@ export const ProjectReportOverviewPanel: React.FC<ProjectReportOverviewPanelProp
   onOpenProject,
   onMetaChanged,
 }) => {
-  const { pushToast } = useOAStore();
+  const { pushToast, isFeatureEnabled } = useOAStore();
+  const channelEnabled = isFeatureEnabled('basics.channel');
   const [activeTab, setActiveTab] = useState<ProjectReportTab>('全部');
   const [productLineFilter, setProductLineFilter] = useState<string>('全部');
   const [report, setReport] = useState<ProjectReportOverviewData | null>(null);
@@ -122,7 +123,7 @@ export const ProjectReportOverviewPanel: React.FC<ProjectReportOverviewPanelProp
       return (
         <SurfaceCard>
           <div className="py-8 text-center text-xs text-slate-500">
-            <div>{loadError}</div>
+            <div role="alert" className="break-words">{loadError}</div>
             <button type="button" onClick={() => setRefreshTick((n) => n + 1)} className="oa-btn-ghost mt-3 h-8 px-3 text-xs">
               重新加载
             </button>
@@ -168,7 +169,7 @@ export const ProjectReportOverviewPanel: React.FC<ProjectReportOverviewPanelProp
           )}
         </div>
         <div className="px-4 py-3">
-          <div className="mb-2 flex items-center justify-between text-xs">
+          <div className="mb-2 flex flex-wrap items-center justify-between text-xs">
             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
               <Layers className="h-3.5 w-3.5 text-[#2356D8]" />产品线金额分布
             </span>
@@ -183,6 +184,7 @@ export const ProjectReportOverviewPanel: React.FC<ProjectReportOverviewPanelProp
                   key={item.line}
                   type="button"
                   title={`${item.line}：¥${item.amountWan}万 (${item.sharePct}%)`}
+                  aria-pressed={productLineFilter === item.line}
                   onClick={() => setProductLineFilter((p) => (p === item.line ? '全部' : item.line))}
                   style={{ width: `${Math.max(item.sharePct, 4)}%` }}
                   className={`${LINE_COLORS[idx % LINE_COLORS.length]} h-full transition-opacity hover:opacity-85 ${productLineFilter !== '全部' && productLineFilter !== item.line ? 'opacity-30' : ''}`}
@@ -195,6 +197,7 @@ export const ProjectReportOverviewPanel: React.FC<ProjectReportOverviewPanelProp
               <button
                 key={item.line}
                 type="button"
+                aria-pressed={productLineFilter === item.line}
                 onClick={() => setProductLineFilter((p) => (p === item.line ? '全部' : item.line))}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] transition ${productLineFilter === item.line ? 'border-[#2356D8] bg-[#EEF3FF] font-semibold text-[#1D46B8]' : 'border-[#E2E8F0] bg-white text-slate-700 hover:border-[#CBD5E1]'}`}
               >
@@ -364,7 +367,7 @@ export const ProjectReportOverviewPanel: React.FC<ProjectReportOverviewPanelProp
                   <button
                     type="button"
                     onClick={() => onOpenProject(row.project.id)}
-                    className="text-left font-semibold text-slate-900 hover:text-[#2356D8]"
+                    className="min-w-0 break-words text-left font-semibold text-slate-900 hover:text-[#2356D8]"
                   >
                     {row.project.name}
                   </button>
@@ -376,33 +379,35 @@ export const ProjectReportOverviewPanel: React.FC<ProjectReportOverviewPanelProp
                   <VendorLogo brand={row.project.brand} size="xs" variant="pill" />
                   <StatusBadge value={row.project.winStatus} />
                   <StatusBadge value={row.project.stage} />
-                  <span>{row.channelName || '直客'} → {row.project.customerName}</span>
+                  <span className="break-words">{channelEnabled && `${row.channelName || '直客'} → `}{row.project.customerName}</span>
                 </div>
                 <div className="flex items-center justify-between gap-2 pt-1">
+                  {channelEnabled && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setChangeTarget({
+                          projectId: row.project.id,
+                          projectName: row.project.name,
+                          customerName: row.project.customerName,
+                          fromChannelId: row.channelId,
+                          fromChannelName: row.channelName,
+                          fromChannelLevel: row.channelLevel,
+                        })
+                      }
+                      className={`inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-medium ${
+                        row.pendingChange ? 'text-[#B45309]' : 'text-[#2356D8]'
+                      }`}
+                    >
+                      <GitCompareArrows className="h-3 w-3" />
+                      {row.pendingChange ? '变更审批中' : '变更渠道'}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() =>
-                      setChangeTarget({
-                        projectId: row.project.id,
-                        projectName: row.project.name,
-                        customerName: row.project.customerName,
-                        fromChannelId: row.channelId,
-                        fromChannelName: row.channelName,
-                        fromChannelLevel: row.channelLevel,
-                      })
-                    }
-                    className={`inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-medium ${
-                      row.pendingChange ? 'text-[#B45309]' : 'text-[#2356D8]'
-                    }`}
-                  >
-                    <GitCompareArrows className="h-3 w-3" />
-                    {row.pendingChange ? '变更审批中' : '变更渠道'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={urgingId === row.project.id}
+                    disabled={Boolean(urgingId)}
                     onClick={() => void handleUrge(row)}
-                    className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-[11px] font-semibold tabular-nums text-slate-700 disabled:opacity-50"
+                    className="ml-auto inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-[11px] font-semibold tabular-nums text-slate-700 disabled:opacity-50"
                   >
                     <BellRing className="h-3 w-3" />
                     {urgingId === row.project.id ? '催办中...' : `催办 (${row.urgeCount})`}
@@ -418,7 +423,7 @@ export const ProjectReportOverviewPanel: React.FC<ProjectReportOverviewPanelProp
               <tr className="border-b border-[#E2E8F0] bg-[#FAFBFD] text-[11.5px] font-semibold text-slate-500">
                 <th className="px-4 py-2.5">项目名称</th>
                 <th className="px-3 py-2.5">需求场景</th>
-                <th className="px-3 py-2.5">渠道名称</th>
+                {channelEnabled && <th className="px-3 py-2.5">渠道名称</th>}
                 <th className="px-3 py-2.5">客户名称</th>
                 <th className="px-3 py-2.5 text-right">业绩金额</th>
                 <th className="px-3 py-2.5">阶段 / 把握度</th>
@@ -429,7 +434,7 @@ export const ProjectReportOverviewPanel: React.FC<ProjectReportOverviewPanelProp
             <tbody className="divide-y divide-[#EDF2F7]">
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8">
+                  <td colSpan={channelEnabled ? 8 : 7} className="py-8">
                     <EmptyState title="暂无匹配的项目记录" />
                   </td>
                 </tr>
@@ -445,6 +450,7 @@ export const ProjectReportOverviewPanel: React.FC<ProjectReportOverviewPanelProp
                         <div className="min-w-0">
                           <button
                             type="button"
+                            title={row.project.name}
                             onClick={() => onOpenProject(row.project.id)}
                             className="max-w-[240px] truncate text-left font-semibold text-slate-900 hover:text-[#2356D8] hover:underline"
                           >
@@ -463,40 +469,42 @@ export const ProjectReportOverviewPanel: React.FC<ProjectReportOverviewPanelProp
                       <div className="truncate" title={row.demandScenario}>{row.demandScenario}</div>
                       <div className="mt-0.5 text-[10.5px] text-slate-400">{row.productLine}</div>
                     </td>
-                    <td className="px-3 py-3">
-                      <div className="flex items-center gap-1.5">
-                        <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                        <span className="max-w-[165px] truncate font-medium text-slate-800" title={row.channelName || '直客'}>
-                          {row.channelName || '直客'}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex items-center gap-1.5">
-                        {row.channelLevel && (
-                          <span className="whitespace-nowrap rounded bg-[#EEF3FF] px-1.5 text-[10px] font-medium text-[#1D46B8]">
-                            {row.channelLevel}
+                    {channelEnabled && (
+                      <td className="px-3 py-3">
+                        <div className="flex items-center gap-1.5">
+                          <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="max-w-[165px] truncate font-medium text-slate-800" title={row.channelName || '直客'}>
+                            {row.channelName || '直客'}
                           </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setChangeTarget({
-                              projectId: row.project.id,
-                              projectName: row.project.name,
-                              customerName: row.project.customerName,
-                              fromChannelId: row.channelId,
-                              fromChannelName: row.channelName,
-                              fromChannelLevel: row.channelLevel,
-                            })
-                          }
-                          className={`inline-flex items-center gap-0.5 whitespace-nowrap text-[10.5px] font-medium hover:underline ${
-                            row.pendingChange ? 'text-[#B45309]' : 'text-[#2356D8]'
-                          }`}
-                        >
-                          <GitCompareArrows className="h-3 w-3" />
-                          {row.pendingChange ? '变更审批中' : '变更渠道'}
-                        </button>
-                      </div>
-                    </td>
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5">
+                          {row.channelLevel && (
+                            <span className="whitespace-nowrap rounded bg-[#EEF3FF] px-1.5 text-[10px] font-medium text-[#1D46B8]">
+                              {row.channelLevel}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setChangeTarget({
+                                projectId: row.project.id,
+                                projectName: row.project.name,
+                                customerName: row.project.customerName,
+                                fromChannelId: row.channelId,
+                                fromChannelName: row.channelName,
+                                fromChannelLevel: row.channelLevel,
+                              })
+                            }
+                            className={`inline-flex items-center gap-0.5 whitespace-nowrap text-[10.5px] font-medium hover:underline ${
+                              row.pendingChange ? 'text-[#B45309]' : 'text-[#2356D8]'
+                            }`}
+                          >
+                            <GitCompareArrows className="h-3 w-3" />
+                            {row.pendingChange ? '变更审批中' : '变更渠道'}
+                          </button>
+                        </div>
+                      </td>
+                    )}
                     <td className="max-w-[160px] px-3 py-3 text-slate-700">
                       <div className="truncate font-medium" title={row.project.customerName}>{row.project.customerName}</div>
                     </td>
@@ -522,7 +530,7 @@ export const ProjectReportOverviewPanel: React.FC<ProjectReportOverviewPanelProp
                     <td className="whitespace-nowrap px-4 py-3 text-right">
                       <button
                         type="button"
-                        disabled={urgingId === row.project.id}
+                        disabled={Boolean(urgingId)}
                         onClick={() => void handleUrge(row)}
                         className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-semibold tabular-nums transition active:scale-[0.97] disabled:opacity-50 ${
                           row.urgeCount > 0
@@ -543,7 +551,7 @@ export const ProjectReportOverviewPanel: React.FC<ProjectReportOverviewPanelProp
       </DataTableCard>
 
       <ChannelChangeModal
-        open={Boolean(changeTarget)}
+        open={channelEnabled && Boolean(changeTarget)}
         target={changeTarget}
         onClose={() => setChangeTarget(null)}
         onChanged={() => {

@@ -76,7 +76,21 @@ export const RemoteThreeRingDiagram: React.FC<RemoteThreeRingDiagramProps> = ({
           const pos = polarPoint(cx, cy, labelR, (start + end) / 2);
           const isFocused = focusedId === seg.id;
           return (
-            <g key={seg.id} onClick={() => onSelectId(seg.id)} className="cursor-pointer hover:opacity-90">
+            <g
+              key={seg.id}
+              role="button"
+              tabIndex={0}
+              aria-label={`${seg.label}，${seg.achieved ? '已达成' : '未达成'}`}
+              aria-pressed={isFocused}
+              onClick={() => onSelectId(seg.id)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                onSelectId(seg.id);
+              }}
+              className="cursor-pointer transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-[#2356D8]"
+            >
+              <title>{seg.label}</title>
               <path
                 d={buildRingArc(cx, cy, innerR, outerR, start, end)}
                 fill={seg.achieved ? activeColor : '#E8EEF5'}
@@ -97,7 +111,18 @@ export const RemoteThreeRingDiagram: React.FC<RemoteThreeRingDiagramProps> = ({
             </g>
           );
         })}
-        <g onClick={() => centerId && onSelectId(centerId)} className={centerId ? 'cursor-pointer' : ''}>
+        <g
+          role={centerId ? 'button' : undefined}
+          tabIndex={centerId ? 0 : undefined}
+          aria-label={centerLabel}
+          onClick={() => centerId && onSelectId(centerId)}
+          onKeyDown={(event) => {
+            if (!centerId || (event.key !== 'Enter' && event.key !== ' ')) return;
+            event.preventDefault();
+            onSelectId(centerId);
+          }}
+          className={centerId ? 'cursor-pointer focus-visible:outline focus-visible:outline-[#2356D8]' : ''}
+        >
           <circle
             cx={cx}
             cy={cy}

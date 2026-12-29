@@ -859,6 +859,13 @@ export const MenuCommandPalette: React.FC<MenuCommandPaletteProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
+  const commandPanel = useRef<HTMLDivElement>(null);
+  const resultList = useRef<HTMLDivElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open) resultList.current?.querySelector<HTMLElement>('[data-active="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [open, cursor]);
 
   const items = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -901,6 +908,17 @@ export const MenuCommandPalette: React.FC<MenuCommandPaletteProps> = ({
       return;
     }
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented || !commandPanel.current?.contains(e.target as Node)) return;
+      if (e.key === 'Tab') {
+        const controls = commandPanel.current.querySelectorAll<HTMLElement>('input, button:enabled');
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (e.shiftKey ? e.target === first : e.target === last) {
+          e.preventDefault();
+          (e.shiftKey ? last : first)?.focus();
+        }
+        return;
+      }
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
@@ -910,7 +928,7 @@ export const MenuCommandPalette: React.FC<MenuCommandPaletteProps> = ({
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setCursor((c) => (items.length > 0 ? (c - 1 + items.length) % items.length : 0));
-      } else if (e.key === 'Enter' && items[cursor]) {
+      } else if (e.key === 'Enter' && e.target === searchField.current && items[cursor]) {
         e.preventDefault();
         const picked = items[cursor];
         if (picked.kind === 'action') picked.action.onRun();
@@ -934,12 +952,16 @@ export const MenuCommandPalette: React.FC<MenuCommandPaletteProps> = ({
           className="fixed inset-0 z-[1300] flex items-start justify-center bg-slate-900/24 px-3 pt-[8vh] backdrop-blur-[2px] sm:px-4 sm:pt-[13vh]"
         >
           <motion.div
+            ref={commandPanel}
+            role="dialog"
+            aria-modal="true"
+            aria-label="搜索菜单和指令"
             initial={{ opacity: 0, y: -10, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8, scale: 0.98 }}
             transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-[540px] max-w-full overflow-hidden rounded-2xl border border-[#CBD5E1]/90 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.22)]"
+            className="flex max-h-[80dvh] w-[540px] max-w-full flex-col overflow-hidden rounded-2xl border border-[#CBD5E1]/90 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.22)]"
           >
             {/* Spotlight Search Input */}
             <div className="flex items-center gap-2.5 border-b border-[#EDF2F7] px-4 py-3">
@@ -948,7 +970,7 @@ export const MenuCommandPalette: React.FC<MenuCommandPaletteProps> = ({
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="直达任意目录、页面菜单、权限码或执行快捷指令..."
+                ref={searchField} aria-label="搜索菜单、路由、权限码或指令" placeholder="搜索菜单、路由、权限码或指令"
                 className="w-full min-w-0 bg-transparent text-[13.5px] text-slate-900 outline-none placeholder:text-slate-400"
               />
               {query && (
@@ -964,7 +986,7 @@ export const MenuCommandPalette: React.FC<MenuCommandPaletteProps> = ({
             </div>
 
             {/* Grouped Results */}
-            <div className="sidebar-scroll max-h-[64dvh] overflow-y-auto p-2 sm:max-h-[340px]">
+            <div ref={resultList} className="sidebar-scroll min-h-0 max-h-[64dvh] overflow-y-auto p-2 sm:max-h-[340px]">
               {items.length === 0 ? (
                 <div className="py-10 text-center text-xs text-slate-400">
                   未找到与「{query}」匹配的菜单或指令
@@ -985,7 +1007,7 @@ export const MenuCommandPalette: React.FC<MenuCommandPaletteProps> = ({
                         )}
                         <button
                           type="button"
-                          onMouseEnter={() => setCursor(idx)}
+                          data-active={active} onFocus={() => setCursor(idx)} onMouseEnter={() => setCursor(idx)}
                           onClick={() => {
                             a.onRun();
                             onClose();
@@ -1031,7 +1053,7 @@ export const MenuCommandPalette: React.FC<MenuCommandPaletteProps> = ({
                       )}
                       <button
                         type="button"
-                        onMouseEnter={() => setCursor(idx)}
+                        data-active={active} onFocus={() => setCursor(idx)} onMouseEnter={() => setCursor(idx)}
                         onClick={() => {
                           onSelectNode(n);
                           onClose();
@@ -1513,7 +1535,8 @@ export const RoleMultiPicker: React.FC<RoleMultiPickerProps> = ({
                 {query && (
                   <button
                     type="button"
-                    onClick={() => setQuery('')}
+                    aria-label="清空菜单搜索"
+                    onClick={() => { setQuery(''); searchField.current?.focus(); }}
                     className="text-slate-400 hover:text-slate-600"
                   >
                     <X className="h-3 w-3" />

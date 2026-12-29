@@ -64,6 +64,13 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
     if (!open) return;
     const ctrl = new AbortController();
     setBusy('loading');
+    setReview(null);
+    setDeviationRows([]);
+    setRawText('');
+    setSelectedFile(null);
+    setDevFilter('all');
+    setActiveTab('risks');
+    setShowInputBox(false);
     setInputError('');
     void getLatestRfpReview(projectId, ctrl.signal)
       .then((res) => {
@@ -72,6 +79,11 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
         setDeviationRows(res ? res.deviationRows.map((r) => ({ ...r })) : []);
         setDirty(false);
         setShowInputBox(!res);
+      })
+      .catch(() => {
+        if (ctrl.signal.aborted) return;
+        setShowInputBox(true);
+        setInputError('无法读取上次应标记录，请重新打开或选择标书');
       })
       .finally(() => { if (!ctrl.signal.aborted) setBusy('idle'); });
     return () => ctrl.abort();
@@ -93,7 +105,7 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
 
   const pickFile = (file?: File | null) => {
     if (!file) return;
-    if (!/\.(docx|pdf|txt|md)$/i.test(file.name)) return setInputError('仅支持 .docx、.pdf、.txt 格式');
+    if (!/\.(docx|pdf|txt|md)$/i.test(file.name)) return setInputError('仅支持 DOCX、PDF、TXT 和 Markdown 文件');
     if (file.size > 25 * 1024 * 1024) return setInputError('单个文件不能超过 25 MB');
     setInputError('');
     setSelectedFile(file);
@@ -116,6 +128,7 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
       setDirty(false);
       setShowInputBox(false);
       setActiveTab('risks');
+      setDevFilter('all');
       onNotify?.('标书排雷与偏离表初稿已生成', 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : '标书解析失败';
@@ -156,13 +169,14 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
     setDirty(true);
   };
 
+  const writing = busy === 'saving' || busy === 'syncing' || busy === 'analyzing';
   return (
     <Modal
-      open={open} onClose={onClose} title="标书排雷与应标偏离表" subtitle={projectName}
+      open={open} onClose={() => { if (!writing) onClose(); }} title="标书排雷与应标偏离表" subtitle={projectName}
       icon={<FileSpreadsheet className="h-4 w-4" />} tone="brand" canvas maxWidthClass="max-w-5xl"
       footerLeft={review ? (
         <span className="inline-flex items-center gap-1.5 text-[11.5px] tabular-nums text-slate-500">
-          {review.confirmedAt ? (
+          {review.confirmedAt && !dirty ? (
             <><CheckCircle2 className="h-3.5 w-3.5 text-[#0F8A5F]" />已确认 · {review.confirmedAt.slice(0, 16).replace("T", " ")}</>
           ) : (
             <><AlertTriangle className="h-3.5 w-3.5 text-[#D97706]" />{dirty ? '偏离表有未保存改动' : '请人工复核后确认保存'}</>
@@ -171,7 +185,7 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
       ) : undefined}
       footer={
         <>
-          <button type="button" onClick={onClose} className="oa-btn-ghost h-8 px-3 text-xs">关闭</button>
+          <button type="button" disabled={writing} onClick={onClose} className="oa-btn-ghost h-8 px-3 text-xs">关闭</button>
           {review && (
             <>
               <button type="button" disabled={busy !== 'idle'} onClick={() => void handleExport()} className="oa-btn-ghost h-8 px-3 text-xs active:scale-[0.98]">
@@ -210,21 +224,26 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
             >
               <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
                 <div
-                  role="button" tabIndex={0}
-                  onClick={() => fileInputRef.current?.click()}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click(); } }}
+                  role="button" aria-label="选择招标文件" aria-disabled={writing} tabIndex={writing ? -1 : 0}
+                  onClick={() => { if (!writing) fileInputRef.current?.click(); }}
+                  onKeyDown={(e) => {
+                    if (writing || e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }}
                   onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
                   onDragLeave={() => setDragging(false)}
-                  onDrop={(e) => { e.preventDefault(); setDragging(false); pickFile(e.dataTransfer.files?.[0]); }}
+                  onDrop={(e) => { e.preventDefault(); setDragging(false); if (!writing) pickFile(e.dataTransfer.files?.[0]); }}
                   className={`relative flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-4 py-5 text-center transition md:col-span-5 ${
                     dragging ? 'border-[#2356D8] bg-[#EEF3FF]/70' : selectedFile ? 'border-[#93B4FD] bg-[#F5F8FF]' : 'border-[#CBD5E1] bg-[#F7F9FC] hover:border-[#2356D8] hover:bg-[#F3F7FF]'
                   }`}
                 >
-                  <input ref={fileInputRef} type="file" accept=".docx,.pdf,.txt,.md" className="hidden"
+                  <input disabled={writing} onClick={(e) => e.stopPropagation()} ref={fileInputRef} type="file" accept=".docx,.pdf,.txt,.md" className="hidden"
                     onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} />
                   {selectedFile && (
                     <button
                       type="button"
+                      disabled={writing}
                       aria-label="清除已选文件"
                       onClick={(e) => { e.stopPropagation(); setSelectedFile(null); }}
                       className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-slate-700"
@@ -235,17 +254,18 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
                   <Upload className="h-5 w-5 text-[#2356D8]" />
                   <div className="mt-2 max-w-full truncate px-2 font-semibold text-slate-800">{selectedFile ? selectedFile.name : '拖拽或选择招标文件'}</div>
                   <div className="mt-1 text-[11px] text-slate-400">
-                    {selectedFile ? `${(selectedFile.size / 1024).toFixed(1)} KB · 点击更换` : '支持 .docx / .pdf / .txt，25 MB 以内'}
+                    {selectedFile ? `${(selectedFile.size / 1024).toFixed(1)} KB · 点击更换` : 'DOCX / PDF / TXT / MD，限 25 MB'}
                   </div>
                 </div>
                 <div className="flex flex-col md:col-span-7">
-                  <textarea rows={4} value={rawText} onChange={(e) => { setRawText(e.target.value); if (inputError) setInputError(''); }}
+                  <textarea aria-label="招标要求正文" disabled={writing} rows={4} value={rawText} onChange={(e) => { setRawText(e.target.value); if (inputError) setInputError(''); }}
                     placeholder="也可直接粘贴招标文件中的资格要求、实质性条款或技术规格正文..." className="oa-input min-h-[100px] flex-1 resize-none py-2 text-xs leading-relaxed" />
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       {API_MODE !== 'remote' && (
                         <button
                           type="button"
+                          disabled={writing}
                           onClick={() => {
                             setInputError('');
                             setRawText(
@@ -362,6 +382,7 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
                         <button
                           key={k}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => setDevFilter(k)}
                           className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums transition ${
                             active
@@ -467,6 +488,7 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
                                   </div>
                                   <select
                                     value={row.deviation}
+                                    aria-label={`第 ${idx + 1} 项偏离类型`} disabled={writing}
                                     onChange={(e) => updateRow(idx, { deviation: e.target.value as RfpDeviationType })}
                                     className={`h-7 shrink-0 rounded-lg border px-2 text-[11px] font-semibold outline-none focus:border-[#2356D8] ${DEV_SELECT_CLS[row.deviation] || DEV_SELECT_CLS['无偏离']}`}
                                   >
@@ -477,8 +499,8 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
                                 </div>
                                 <div className="text-[11px] leading-relaxed text-slate-500">{cleanClauseNo(row.tenderSpec)}</div>
                                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                                  <input value={row.ourModel} onChange={(e) => updateRow(idx, { ourModel: e.target.value })} placeholder="应标型号" className="oa-input h-8 text-xs font-medium" />
-                                  <input value={row.remark} onChange={(e) => updateRow(idx, { remark: e.target.value })} placeholder="填写应答说明" className="oa-input h-8 text-xs" />
+                                  <input disabled={writing} aria-label={`第 ${idx + 1} 项应标型号`} value={row.ourModel} onChange={(e) => updateRow(idx, { ourModel: e.target.value })} placeholder="应标型号" className="oa-input h-8 text-xs font-medium" />
+                                  <input disabled={writing} aria-label={`第 ${idx + 1} 项应答说明`} value={row.remark} onChange={(e) => updateRow(idx, { remark: e.target.value })} placeholder="填写应答说明" className="oa-input h-8 text-xs" />
                                 </div>
                               </div>
                             ))}
@@ -503,11 +525,12 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
                                       <div className="mt-0.5 text-[11px] leading-relaxed text-slate-500">{cleanClauseNo(row.tenderSpec)}</div>
                                     </td>
                                     <td className="px-2.5 py-2">
-                                      <input value={row.ourModel} onChange={(e) => updateRow(idx, { ourModel: e.target.value })} placeholder="应标型号" className="oa-input h-8 text-xs font-medium" />
+                                      <input disabled={writing} aria-label={`第 ${idx + 1} 项应标型号`} value={row.ourModel} onChange={(e) => updateRow(idx, { ourModel: e.target.value })} placeholder="应标型号" className="oa-input h-8 text-xs font-medium" />
                                     </td>
                                     <td className="px-2.5 py-2">
                                       <select
                                         value={row.deviation}
+                                        aria-label={`第 ${idx + 1} 项偏离类型`} disabled={writing}
                                         onChange={(e) => updateRow(idx, { deviation: e.target.value as RfpDeviationType })}
                                         className={`h-8 w-full rounded-lg border px-2 text-xs font-semibold outline-none focus:border-[#2356D8] ${DEV_SELECT_CLS[row.deviation] || DEV_SELECT_CLS['无偏离']}`}
                                       >
@@ -517,7 +540,7 @@ export const TenderRfpAiAnalyzerModal: React.FC<TenderRfpAiAnalyzerModalProps> =
                                       </select>
                                     </td>
                                     <td className="px-3 py-2">
-                                      <input value={row.remark} onChange={(e) => updateRow(idx, { remark: e.target.value })} placeholder="填写应答说明" className="oa-input h-8 text-xs" />
+                                      <input disabled={writing} aria-label={`第 ${idx + 1} 项应答说明`} value={row.remark} onChange={(e) => updateRow(idx, { remark: e.target.value })} placeholder="填写应答说明" className="oa-input h-8 text-xs" />
                                       {row.ourSpec && <div className="mt-1 text-[10.5px] text-slate-400">{row.ourSpec}</div>}
                                     </td>
                                   </tr>

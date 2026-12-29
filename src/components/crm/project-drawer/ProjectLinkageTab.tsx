@@ -55,9 +55,9 @@ export const ProjectLinkageTab: React.FC<ProjectLinkageTabProps> = ({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className="oa-btn-ghost h-8 px-2.5 text-xs" onClick={onRefreshContracts}>
+            <button type="button" className="oa-btn-ghost h-8 px-2.5 text-xs" disabled={contractState === 'loading'} onClick={onRefreshContracts}>
               <RefreshCw className={`h-3.5 w-3.5 ${contractState === 'loading' ? 'animate-spin' : ''}`} />
-              刷新
+              {contractState === 'error' ? '重新加载' : contractState === 'loading' ? '加载中…' : '刷新'}
             </button>
             {project.stage === '项目中标' && !isClosed && contractState === 'ready' && !relatedContracts.length && (
               <button type="button" className="oa-btn-brand h-8 px-3 text-xs" onClick={onOpenStartContract}>
@@ -67,7 +67,6 @@ export const ProjectLinkageTab: React.FC<ProjectLinkageTabProps> = ({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 border-t border-[#EDF2F7] pt-2.5">
-          <span className="mr-1 text-[11px] font-medium text-slate-400">关联台账直达</span>
           <Link className="oa-btn-ghost h-7 px-2.5 text-[11px]" to="/application/commerce/contractsOverview">
             合同台账
             <ArrowUpRight className="h-3 w-3 text-slate-400" />
@@ -117,7 +116,7 @@ export const ProjectLinkageTab: React.FC<ProjectLinkageTabProps> = ({
     )}
 
     {linkageSubTab === 'contract' && (
-      <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+      <div tabIndex={0} className="overflow-x-auto rounded-lg border border-[#EDF2F7] focus-visible:outline focus-visible:outline-[#2356D8]">
         <table className="oa-table min-w-[460px] text-xs">
           <thead>
             <tr>
@@ -164,7 +163,7 @@ export const ProjectLinkageTab: React.FC<ProjectLinkageTabProps> = ({
     )}
 
     {linkageSubTab === 'test' && (
-      <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+      <div tabIndex={0} className="overflow-x-auto rounded-lg border border-[#EDF2F7] focus-visible:outline focus-visible:outline-[#2356D8]">
         <table className="oa-table min-w-[460px] text-xs">
           <thead>
             <tr>
@@ -201,7 +200,7 @@ export const ProjectLinkageTab: React.FC<ProjectLinkageTabProps> = ({
     )}
 
     {linkageSubTab === 'delivery' && (
-      <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+      <div tabIndex={0} className="overflow-x-auto rounded-lg border border-[#EDF2F7] focus-visible:outline focus-visible:outline-[#2356D8]">
         <table className="oa-table min-w-[460px] text-xs">
           <thead>
             <tr>
@@ -238,7 +237,7 @@ export const ProjectLinkageTab: React.FC<ProjectLinkageTabProps> = ({
     )}
 
     {linkageSubTab === 'expense' && (
-      <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+      <div tabIndex={0} className="overflow-x-auto rounded-lg border border-[#EDF2F7] focus-visible:outline focus-visible:outline-[#2356D8]">
         <table className="oa-table min-w-[460px] text-xs">
           <thead>
             <tr>
@@ -277,7 +276,7 @@ export const ProjectLinkageTab: React.FC<ProjectLinkageTabProps> = ({
     )}
 
     {linkageSubTab === 'service' && (
-      <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+      <div tabIndex={0} className="overflow-x-auto rounded-lg border border-[#EDF2F7] focus-visible:outline focus-visible:outline-[#2356D8]">
         <table className="oa-table min-w-[460px] text-xs">
           <thead>
             <tr>

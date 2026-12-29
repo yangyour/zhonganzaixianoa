@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { Popconfirm } from 'antd';
 import {
   Check,
   ChevronDown,
@@ -434,7 +435,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
   );
 
   return (
-    <div className={compact ? 'space-y-4 text-xs' : 'space-y-4 p-3.5 text-xs sm:p-5 lg:p-6'}>
+    <div className={`[&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-[#2356D8] ${compact ? 'space-y-4 text-xs' : 'space-y-4 p-3.5 text-xs sm:p-5 lg:p-6'}`}>
       {/* 顶部单行导航与吸顶全局保存 */}
       <div className="sticky top-0 z-20 flex flex-col gap-2.5 rounded-xl border border-[#E2E8F0] bg-white/95 px-3.5 py-2.5 shadow-[0_2px_8px_rgba(15,23,42,0.05)] backdrop-blur-md lg:flex-row lg:items-center lg:justify-between sm:px-4">
         <div className="relative min-w-0">
@@ -475,15 +476,19 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
             </span>
           )}
           <div className="flex items-center gap-2">
-            <button
-              type="button"
+            <Popconfirm
+              title="恢复默认销售方法？"
+              description="将替换当前配置和未保存的修改。"
+              okText="恢复默认"
+              cancelText="取消"
+              onConfirm={handleResetDefault}
               disabled={saving}
-              onClick={() => void handleResetDefault()}
-              className="oa-btn-ghost min-h-[36px] px-2.5 text-xs disabled:opacity-40 sm:h-8 sm:min-h-0"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              恢复默认
-            </button>
+              <button type="button" disabled={saving} className="oa-btn-ghost min-h-[36px] px-2.5 text-xs disabled:opacity-40 sm:h-8 sm:min-h-0">
+                <RotateCcw className="h-3.5 w-3.5" />
+                恢复默认
+              </button>
+            </Popconfirm>
             <button
               type="button"
               disabled={saving}
@@ -508,6 +513,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                   <button
                     key={preset.id}
                     type="button"
+                    aria-pressed={active} disabled={saving}
                     onClick={() => void handlePresetPick(preset.id)}
                     className={`rounded-xl border p-4 text-left transition ${
                       active
@@ -547,6 +553,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                   <input
                     value={draft.methodologyName}
                     onChange={(e) => setDraft((p) => ({ ...p, methodologyName: e.target.value }))}
+                    aria-label="销售方法名称"
                     placeholder="如：C631S 赢单分析"
                     className="oa-input"
                   />
@@ -556,6 +563,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                   <input
                     type="number"
                     min={1}
+                    aria-label="停滞提醒天数"
                     value={draft.stageWarnDays}
                     onChange={(e) =>
                       setDraft((p) => ({ ...p, stageWarnDays: Math.max(1, Number(e.target.value) || 14) }))
@@ -568,6 +576,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                   <input
                     type="number"
                     min={1}
+                    aria-label="升级预警天数"
                     value={draft.stageEscalationDays}
                     onChange={(e) =>
                       setDraft((p) => ({
@@ -706,6 +715,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                 <button
                   key={st.stageKey}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setSelectedStageIdx(idx)}
                   className={`relative min-w-[126px] shrink-0 px-3 py-3 text-left transition sm:min-w-0 sm:shrink ${
                     active
@@ -863,6 +873,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                           onChange={(e) =>
                             updateCheckpoint(selectedStageIdx, cp.id, { title: e.target.value })
                           }
+                          aria-label="检查要点标题"
                           placeholder="要点标题"
                           className="oa-input h-8 min-w-0 flex-1 py-1 text-xs font-semibold disabled:bg-[#F8FAFC] disabled:text-slate-500 sm:w-60 sm:flex-none"
                         />
@@ -885,6 +896,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                         {!activeStage.locked && activeStage.checkpoints.length > 1 && (
                           <button
                             type="button"
+                            aria-label={`删除要点 ${cp.title}`}
                             onClick={() => removeCheckpoint(selectedStageIdx, cp.id)}
                             className="rounded-md p-1 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
                             title="删除要点"
@@ -962,8 +974,10 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                 <div
                   role="button"
                   tabIndex={0}
+                  aria-expanded={isGroupOpen}
                   onClick={() => toggleGroup(group.key)}
                   onKeyDown={(e) => {
+                    if (e.currentTarget !== e.target) return;
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       toggleGroup(group.key);
@@ -995,6 +1009,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                     {isGroupOpen && group.items.length > 1 && (
                       <button
                         type="button"
+                        aria-expanded={allItemsOpen}
                         onClick={() => toggleAllItemsInGroup(group.key, !allItemsOpen)}
                         className="rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
                       >
@@ -1035,10 +1050,12 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                               <div
                                 role="button"
                                 tabIndex={0}
+                                aria-expanded={isItemOpen}
                                 onClick={() =>
                                   setOpenItemIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
                                 }
                                 onKeyDown={(e) => {
+                                  if (e.target !== e.currentTarget) return;
                                   if (e.key === 'Enter' || e.key === ' ') {
                                     e.preventDefault();
                                     setOpenItemIds((prev) => ({
@@ -1082,6 +1099,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                                   </span>
                                   <button
                                     type="button"
+                                    aria-pressed={item.enabled}
                                     onClick={() =>
                                       updateAnalysisItem(item.id, { enabled: !item.enabled })
                                     }
@@ -1097,6 +1115,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                                   {!item.isCenterCore && (
                                     <button
                                       type="button"
+                                      aria-label={`删除要素 ${item.factorName}`}
                                       onClick={() => removeAnalysisItem(item.id)}
                                       className="rounded-md p-1 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
                                       title="删除要素"
@@ -1383,12 +1402,13 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
 
                     <div className="flex max-w-sm items-center gap-1.5">
                       <input
+                        aria-label={`添加${label}`}
                         value={newOptionInputs[key] || ''}
                         onChange={(e) =>
                           setNewOptionInputs((prev) => ({ ...prev, [key]: e.target.value }))
                         }
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
+                          if (!e.nativeEvent.isComposing && e.key === 'Enter') {
                             e.preventDefault();
                             addOptionTag(key);
                           }
@@ -1398,6 +1418,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                       />
                       <button
                         type="button"
+                        disabled={!newOptionInputs[key]?.trim()}
                         onClick={() => addOptionTag(key)}
                         className="oa-btn-subtle h-8 shrink-0 px-3 text-xs"
                       >

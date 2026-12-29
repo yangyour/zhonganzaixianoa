@@ -293,7 +293,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     return (
       <PublicStatusStage
         tone={isChunkError ? 'brand' : 'rose'}
-        eyebrow={isChunkError ? 'RESOURCE UPDATED' : 'VIEW ERROR'}
+        eyebrow={isChunkError ? '版本已更新' : undefined}
         title={isChunkError ? '页面资源已更新，请刷新加载' : '当前页面加载异常'}
         description={
           isChunkError
@@ -387,7 +387,7 @@ export const ForbiddenPage: React.FC<{
   return (
     <PublicStatusStage
       tone="brand"
-      eyebrow="403 ACCESS DENIED"
+      eyebrow="403"
       title={title}
       description={hintText}
       icon={<Lock className="h-6 w-6" />}
@@ -397,7 +397,7 @@ export const ForbiddenPage: React.FC<{
         <>
           <button
             type="button"
-            onClick={() => navigate(-1)}
+            onClick={() => window.history.state?.idx > 0 ? navigate(-1) : navigate('/application/synergy/enterprisePortal', { replace: true })}
             className="oa-btn-ghost text-xs"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -422,15 +422,15 @@ export const NotFoundPage: React.FC = () => {
   return (
     <PublicStatusStage
       tone="amber"
-      eyebrow="404 NOT FOUND"
-      title="未找到对应的业务页面"
-      description="该页面不存在或已调整，请返回工作台继续操作。"
+      eyebrow="404"
+      title="找不到这个页面"
+      description="链接可能已失效，或页面已移至其他位置。"
       icon={<ShieldAlert className="h-6 w-6" />}
       actions={
         <>
           <button
             type="button"
-            onClick={() => navigate(-1)}
+            onClick={() => window.history.state?.idx > 0 ? navigate(-1) : navigate('/application/synergy/enterprisePortal', { replace: true })}
             className="oa-btn-ghost text-xs"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -459,7 +459,6 @@ export const FeatureLockedPage: React.FC<{
   return (
     <PublicStatusStage
       tone="brand"
-      eyebrow="MODULE UNAVAILABLE"
       title={`${featureLabel}在当前版本未启用`}
       description={
         <>
@@ -485,7 +484,7 @@ export const FeatureLockedPage: React.FC<{
               className="oa-btn-brand text-xs"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              <span>前往版本开关开启</span>
+              <span>管理功能权限</span>
             </button>
           )}
         </>

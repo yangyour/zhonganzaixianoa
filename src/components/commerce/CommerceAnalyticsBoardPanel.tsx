@@ -187,6 +187,7 @@ export const CommerceAnalyticsBoardPanel: React.FC<CommerceAnalyticsBoardPanelPr
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
                 <input
                   type="date"
+                  aria-invalid={invalidCustomRange}
                   aria-label="开始日期"
                   max={endDate || undefined}
                   value={startDate}
@@ -196,6 +197,7 @@ export const CommerceAnalyticsBoardPanel: React.FC<CommerceAnalyticsBoardPanelPr
                 <span className="text-slate-400">~</span>
                 <input
                   type="date"
+                  aria-invalid={invalidCustomRange}
                   aria-label="结束日期"
                   min={startDate || undefined}
                   value={endDate}
@@ -203,7 +205,7 @@ export const CommerceAnalyticsBoardPanel: React.FC<CommerceAnalyticsBoardPanelPr
                   className={`oa-input h-7 w-[124px] py-0 text-[11.5px] tabular-nums ${invalidCustomRange ? '!border-[#DC2626]' : ''}`}
                 />
                 {invalidCustomRange && (
-                  <span className="text-[11px] font-medium text-[#DC2626]">开始日期不能晚于结束日期</span>
+                  <span role="alert" className="text-[11px] font-medium text-[#DC2626]">开始日期不能晚于结束日期</span>
                 )}
               </div>
             )}
@@ -271,8 +273,8 @@ export const CommerceAnalyticsBoardPanel: React.FC<CommerceAnalyticsBoardPanelPr
 
       {loadError && (
         <div className={embedded ? '' : 'px-3.5 sm:px-4 lg:px-6'}>
-          <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50/70 px-4 py-2.5 text-xs text-[#BE123C]">
-            <span>{loadError}</span>
+          <div role="alert" className="flex flex-wrap items-center gap-2 justify-between rounded-xl border border-rose-200 bg-rose-50/70 px-4 py-2.5 text-xs text-[#BE123C]">
+            <span className="min-w-0 break-words">{loadError}</span>
             <button type="button" onClick={() => setRetryTick((n) => n + 1)} className="oa-btn-subtle h-7 px-2.5 text-[11px]">
               重试
             </button>
@@ -327,8 +329,8 @@ export const CommerceAnalyticsBoardPanel: React.FC<CommerceAnalyticsBoardPanelPr
       <div className={embedded ? 'space-y-3.5' : 'space-y-3.5 px-3.5 sm:px-4 lg:px-6'}>
         <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
           <SurfaceCard title="商务部工作量排名" icon={<Award className="h-3.5 w-3.5" />} tone="brand" noPadding className="xl:col-span-6">
-            <div className="overflow-x-auto">
-              <table className="oa-table w-full text-xs">
+            <div role="region" tabIndex={0} aria-label="商务工作量" className="overflow-x-auto">
+              <table className="oa-table w-full min-w-[520px] text-xs">
                 <thead>
                   <tr>
                     <th className="py-2.5 pl-4 pr-2">商务经办人</th>
@@ -443,8 +445,8 @@ export const CommerceAnalyticsBoardPanel: React.FC<CommerceAnalyticsBoardPanelPr
             noPadding
             className="xl:col-span-7"
           >
-            <div className="overflow-x-auto">
-              <table className="oa-table w-full text-xs">
+            <div role="region" tabIndex={0} aria-label="驳回原因明细" className="overflow-x-auto">
+              <table className="oa-table w-full min-w-[350px] text-xs">
                 <thead>
                   <tr>
                     <th className="py-2 pl-4 pr-2">驳回细项</th>
