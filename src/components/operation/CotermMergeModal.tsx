@@ -15,6 +15,7 @@ import {
 export interface CotermMergeModalProps {
   open: boolean;
   items: RenewalItemView[];
+  amountMasked: boolean;
   onClose: () => void;
   onMerged: (result: CotermMergeConfirmResult) => void;
 }
@@ -48,9 +49,12 @@ function buildQuickDates(items: RenewalItemView[]): Array<{ label: string; value
 export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
   open,
   items,
+  amountMasked,
   onClose,
   onMerged,
 }) => {
+  const hideAmounts = amountMasked || items.some((item) => item.amountMasked);
+  const [previewRetry, setPreviewRetry] = useState(0);
   const [targetAlignDate, setTargetAlignDate] = useState('');
   const [preview, setPreview] = useState<CotermMergePreviewResult | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
@@ -91,6 +95,8 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
 
   useEffect(() => {
     if (!open || !targetAlignDate || items.length < 2 || !isSameCustomer) {
+      setLoadingPreview(false);
+      setErrorMsg(null);
       setPreview(null);
       return;
     }
@@ -120,7 +126,7 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
         if (!controller.signal.aborted) setLoadingPreview(false);
       });
     return () => controller.abort();
-  }, [open, targetAlignDate, items, isSameCustomer, primaryCustomerId, primaryCustomer, sources]);
+  }, [open, previewRetry, targetAlignDate, items, isSameCustomer, primaryCustomerId, primaryCustomer, sources]);
 
   const hasZeroDaysLine = Boolean(preview?.lines.some((l) => l.prorateDays <= 0));
 
@@ -154,7 +160,7 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!submitting) onClose(); }}
       title="合并续费"
       subtitle={primaryCustomer ? `${primaryCustomer} · 共 ${items.length} 项待合并` : ''}
       icon={<GitMerge className="h-4 w-4" />}
@@ -165,14 +171,14 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
           <span className="text-xs font-medium text-slate-600 tabular-nums">
             合并折算总额{' '}
             <strong className="text-sm font-bold text-[#2356D8]">
-              ¥{preview.mergedTotalAmount.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+              {hideAmounts ? '已隐藏' : `¥${preview.mergedTotalAmount.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}`}
             </strong>
           </span>
         ) : undefined
       }
       footer={
         <>
-          <button type="button" onClick={onClose} className="oa-btn-ghost text-xs active:scale-[0.98]">
+          <button disabled={submitting} type="button" onClick={onClose} className="oa-btn-ghost text-xs active:scale-[0.98]">
             取消
           </button>
           <button
@@ -209,6 +215,8 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
             <input
               id="coterm-target-date"
               type="date"
+              disabled={submitting}
+              aria-invalid={hasZeroDaysLine}
               value={targetAlignDate}
               onChange={(e) => setTargetAlignDate(e.target.value)}
               className="oa-input h-8 w-36 font-mono text-xs tabular-nums"
@@ -219,8 +227,10 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
               <button
                 key={d.value}
                 type="button"
+                disabled={submitting}
+                aria-pressed={targetAlignDate === d.value}
                 onClick={() => setTargetAlignDate(d.value)}
-                className={`h-7 rounded-full px-2.5 text-[11px] font-medium transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/35 ${
+                className={`min-h-8 rounded-full px-2.5 text-[11px] font-medium transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/35 ${
                   targetAlignDate === d.value
                     ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#93B4FD]'
                     : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#E6ECF5] hover:text-slate-900'
@@ -233,17 +243,18 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
         </div>
 
         {hasZeroDaysLine && (
-          <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-[#B45309]">
+          <div role="alert" className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-[#B45309]">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span>目标对齐日期必须晚于全部续费单的原到期日，请向后调整日期。</span>
+            <span>请选择晚于所有原到期日的日期</span>
           </div>
         )}
 
+        {!targetAlignDate && <div role="status" className="text-xs text-[#B45309]">请选择目标对齐日期</div>}
         {/* 逐项按天折算明细（桌面表格 + 手机清爽单层列表） */}
         <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white tabular-nums">
           {/* 桌面端表格 */}
-          <div className="hidden overflow-x-auto sm:block">
-            <table className="oa-table w-full text-xs">
+          <div role="region" tabIndex={0} aria-label="续费折算明细" className="hidden overflow-x-auto sm:block">
+            <table className="oa-table w-full min-w-[580px] text-xs">
               <thead>
                 <tr>
                   <th className="px-3.5 py-2.5">维保资产与原厂</th>
@@ -312,10 +323,10 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-slate-500">
-                        ¥{line.annualAmount.toLocaleString('zh-CN')}
+                        {hideAmounts ? '已隐藏' : `¥${line.annualAmount.toLocaleString('zh-CN')}`}
                       </td>
                       <td className="whitespace-nowrap px-3.5 py-2.5 text-right font-bold tabular-nums text-[#2356D8]">
-                        ¥{line.proratedAmount.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                        {hideAmounts ? '已隐藏' : `¥${line.proratedAmount.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}`}
                       </td>
                     </tr>
                   ))
@@ -342,7 +353,7 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
                       <span className="truncate font-semibold text-slate-900">{line.title}</span>
                     </div>
                     <span className="shrink-0 font-bold text-[#2356D8] tabular-nums">
-                      ¥{line.proratedAmount.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                      {hideAmounts ? '已隐藏' : `¥${line.proratedAmount.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}`}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-slate-500 tabular-nums">
@@ -376,20 +387,25 @@ export const CotermMergeModal: React.FC<CotermMergeModalProps> = ({
               <span className="text-slate-500">
                 合计 {preview.sourceCount} 项资产 · 平均折算 {preview.avgDays} 天
               </span>
-              <span className="font-semibold text-slate-700">
-                年费合计 ¥{preview.annualTotalAmount.toLocaleString('zh-CN')} ·{' '}
-                <strong className="text-[#0F8A5F]">
-                  折算实签 ¥{preview.mergedTotalAmount.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
-                </strong>
-              </span>
+              {!hideAmounts && (
+                <span className="font-semibold text-slate-700">
+                  年费合计 ¥{preview.annualTotalAmount.toLocaleString('zh-CN')} ·{' '}
+                  <strong className="text-[#0F8A5F]">
+                    折算实签 ¥{preview.mergedTotalAmount.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                  </strong>
+                </span>
+              )}
             </motion.div>
           )}
         </div>
 
         {errorMsg && (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-[#DC2626]">
+          <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-[#DC2626]">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
             <span>{errorMsg}</span>
+            {!preview && !loadingPreview && (
+              <button type="button" onClick={() => setPreviewRetry((v) => v + 1)} className="oa-btn-subtle ml-auto min-h-8 text-xs">重试预览</button>
+            )}
           </div>
         )}
       </div>
