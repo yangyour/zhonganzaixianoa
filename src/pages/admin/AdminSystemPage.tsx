@@ -346,8 +346,13 @@ export const AdminSystemPage: React.FC = () => {
   const [adminTab, setAdminTab] = useState<'sys' | 'sub'>('sys');
   const [admins, setAdmins] = useState<AdminAccountItem[]>([]);
   const [adminsLoading, setAdminsLoading] = useState(false);
+  const [adminsFailed, setAdminsFailed] = useState(false);
+  const [adminsPage, setAdminsPage] = useState(1);
   const [adminKw, setAdminKw] = useState('');
   const [addAdminOpen, setAddAdminOpen] = useState(false);
+  const [addingAdmin, setAddingAdmin] = useState(false);
+  const [removingAdmin, setRemovingAdmin] = useState(false);
+  const [clientBusy, setClientBusy] = useState(false);
   const [naName, setNaName] = useState('');
   const [naAccount, setNaAccount] = useState('');
   const [naOrg, setNaOrg] = useState('总经办 / 战略运营中心');
@@ -384,6 +389,8 @@ export const AdminSystemPage: React.FC = () => {
   /* ------------------ 开放接口 OAuth2 ------------------ */
   const [oauthClients, setOauthClients] = useState<OAuthClientItem[]>([]);
   const [oauthLoading, setOauthLoading] = useState(false);
+  const [oauthFailed, setOauthFailed] = useState(false);
+  const [oauthPage, setOauthPage] = useState(1);
   const [oauthKw, setOauthKw] = useState('');
   const [creatingClient, setCreatingClient] = useState(false);
   const [newClientOpen, setNewClientOpen] = useState(false);
@@ -479,7 +486,9 @@ export const AdminSystemPage: React.FC = () => {
     try {
       const data = await listAdmins();
       setAdmins(data);
+      setAdminsFailed(false);
     } catch (e) {
+      setAdminsFailed(true);
       pushToast(e instanceof Error ? e.message : '加载管理员失败', 'error');
     } finally {
       setAdminsLoading(false);
@@ -491,7 +500,9 @@ export const AdminSystemPage: React.FC = () => {
     try {
       const data = await listOAuthClients();
       setOauthClients(data);
+      setOauthFailed(false);
     } catch (e) {
+      setOauthFailed(true);
       pushToast(e instanceof Error ? e.message : '加载客户端失败', 'error');
     } finally {
       setOauthLoading(false);
@@ -737,8 +748,9 @@ export const AdminSystemPage: React.FC = () => {
       if (ok) {
         pushToast(`已复制${label}`, 'info');
       } else {
-        pushToast('复制失败，请手动选中后复制', 'warning');
+        pushToast(label === '客户端密钥' ? '复制失败，请允许访问剪贴板后重试' : '复制失败，请手动选中后复制', 'warning');
       }
+      return ok;
     },
     [pushToast]
   );
@@ -1066,11 +1078,17 @@ export const AdminSystemPage: React.FC = () => {
   };
 
   /* ------------------ 管理员与 OAuth 操作 ------------------ */
+  useEffect(() => { setAdminsPage(1); }, [adminKw, adminTab]);
+  useEffect(() => { setOauthPage(1); }, [oauthKw]);
+
   const handleAddAdmin = async () => {
     if (!naName.trim() || !naAccount.trim()) {
+      document.getElementById(naName.trim() ? 'naAccount' : 'naName')?.focus();
       pushToast('请填写姓名与账号', 'warning');
       return;
     }
+    if (addingAdmin) return;
+    setAddingAdmin(true);
     try {
       const created = await createAdmin({
         name: naName.trim(),
@@ -1087,6 +1105,8 @@ export const AdminSystemPage: React.FC = () => {
       pushToast('管理员已添加', 'success');
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '添加失败', 'error');
+    } finally {
+      setAddingAdmin(false);
     }
   };
 
@@ -1097,20 +1117,25 @@ export const AdminSystemPage: React.FC = () => {
         pushToast('系统至少保留一名系统管理员', 'warning');
         return;
       }
+      if (removingAdmin) return;
+      setRemovingAdmin(true);
       try {
         await deleteAdmin(id);
         setAdmins((prev) => prev.filter((a) => a.id !== id));
         pushToast('已移除管理员', 'success');
       } catch (e) {
         pushToast(e instanceof Error ? e.message : '移除失败', 'error');
+      } finally {
+        setRemovingAdmin(false);
       }
     },
-    [admins, pushToast]
+    [admins, removingAdmin, pushToast]
   );
 
   const handleCreateClient = async () => {
     if (creatingClient) return;
     if (!ncId.trim()) {
+      document.getElementById('ncId')?.focus();
       pushToast('请填写 Client ID', 'warning');
       return;
     }
@@ -1148,6 +1173,8 @@ export const AdminSystemPage: React.FC = () => {
   };
 
   const handleRotateSecret = async (client: OAuthClientItem) => {
+    if (clientBusy) return;
+    setClientBusy(true);
     try {
       const res = await rotateOAuthClientSecret(client.id);
       if (!res.oneTimeSecret) throw new Error('未获取新密钥，请重试');
@@ -1163,16 +1190,22 @@ export const AdminSystemPage: React.FC = () => {
       pushToast('已重置客户端密钥', 'success');
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '重置失败', 'error');
+    } finally {
+      setClientBusy(false);
     }
   };
 
   const handleDeleteClient = async (id: string) => {
+    if (clientBusy) return;
+    setClientBusy(true);
     try {
       await deleteOAuthClient(id);
       setOauthClients((prev) => prev.filter((c) => c.id !== id));
       pushToast('客户端已删除', 'success');
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '删除失败', 'error');
+    } finally {
+      setClientBusy(false);
     }
   };
 
@@ -1436,7 +1469,7 @@ export const AdminSystemPage: React.FC = () => {
               okText="移除"
               cancelText="取消"
               okButtonProps={{ danger: true }}
-              onConfirm={() => void handleRemoveAdmin(rec.id)}
+              disabled={removingAdmin} onConfirm={() => handleRemoveAdmin(rec.id)}
             >
               <span className="inline-flex">
                 <ActionPill variant="danger" className="whitespace-nowrap">移除</ActionPill>
@@ -1447,7 +1480,7 @@ export const AdminSystemPage: React.FC = () => {
       }
     );
     return cols;
-  }, [adminTab, handleRemoveAdmin, pushToast, systemAdminCount]);
+  }, [adminTab, handleRemoveAdmin, removingAdmin, pushToast, systemAdminCount]);
 
   const oauthColumns: TableColumnsType<OAuthClientItem> = useMemo(
     () => [
@@ -1544,7 +1577,7 @@ export const AdminSystemPage: React.FC = () => {
               description="旧密钥将立即失效，请及时复制新密钥。"
               okText="重置"
               cancelText="取消"
-              onConfirm={() => handleRotateSecret(rec)}
+              disabled={clientBusy} onConfirm={() => handleRotateSecret(rec)}
             >
               <span className="inline-flex">
                 <ActionPill className="whitespace-nowrap">
@@ -1560,7 +1593,7 @@ export const AdminSystemPage: React.FC = () => {
               okText="删除"
               cancelText="取消"
               okButtonProps={{ danger: true }}
-              onConfirm={() => handleDeleteClient(rec.id)}
+              disabled={clientBusy} onConfirm={() => handleDeleteClient(rec.id)}
             >
               <span className="inline-flex">
                 <ActionPill variant="danger" className="whitespace-nowrap">删除</ActionPill>
@@ -1570,7 +1603,7 @@ export const AdminSystemPage: React.FC = () => {
         ),
       },
     ],
-    [copyText, pushToast]
+    [copyText, pushToast, clientBusy]
   );
 
   const auditColumns: TableColumnsType<AuditLogRecord> = useMemo(
@@ -2207,6 +2240,12 @@ export const AdminSystemPage: React.FC = () => {
         {/* 2. 管理员设置 */}
         {sub === 'manager-setting' && (
           <div>
+            {adminsFailed && (
+              <div role="alert" className="flex items-center justify-between gap-2 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+                管理员列表加载失败
+                <button type="button" disabled={adminsLoading} className="oa-btn-ghost h-8 px-3" onClick={() => void loadAdmins()}>重试</button>
+              </div>
+            )}
             {/* 手机端双行工具条 */}
             <FilterToolbar className="flex flex-col gap-2 md:hidden">
               <div className="flex w-full items-center gap-2">
@@ -2214,7 +2253,7 @@ export const AdminSystemPage: React.FC = () => {
                   value={adminKw}
                   onChange={setAdminKw}
                   placeholder="姓名 / 账号 / 部门"
-                  widthClass="flex-1 min-w-0"
+                  className="flex-1" widthClass="w-full"
                 />
                 <button
                   type="button"
@@ -2267,9 +2306,11 @@ export const AdminSystemPage: React.FC = () => {
 
             {/* 手机端管理员卡片流 (<768px) */}
             <div className="space-y-2.5 p-3 pb-5 md:hidden">
-              {visibleAdmins.length === 0 && !adminsLoading ? (
+              {adminsLoading && !visibleAdmins.length ? (
+                <div aria-busy="true" className="oa-skeleton h-28 rounded-xl" />
+              ) : !visibleAdmins.length ? (
                 <div className="rounded-xl border border-[#E2E8F0] bg-white py-10 text-center text-xs text-slate-400">
-                  暂无管理员记录
+                  {adminsFailed ? "加载失败" : adminKw.trim() ? "没有匹配的管理员" : "暂无管理员记录"}
                 </div>
               ) : (
                 visibleAdmins.map((rec) => {
@@ -2302,7 +2343,7 @@ export const AdminSystemPage: React.FC = () => {
                             okText="移除"
                             cancelText="取消"
                             okButtonProps={{ danger: true }}
-                            onConfirm={() => void handleRemoveAdmin(rec.id)}
+                            disabled={removingAdmin} onConfirm={() => handleRemoveAdmin(rec.id)}
                           >
                             <span className="inline-flex shrink-0">
                               <ActionPill variant="danger" className="min-h-[34px] !px-3">
@@ -2358,11 +2399,14 @@ export const AdminSystemPage: React.FC = () => {
               <Table<AdminAccountItem>
                 rowKey="id"
                 size="small"
+                locale={{ emptyText: adminsFailed ? '加载失败' : adminKw.trim() ? '没有匹配的管理员' : '暂无管理员记录' }}
                 loading={adminsLoading}
                 columns={adminColumns}
                 dataSource={visibleAdmins}
-                scroll={isWideDesktop ? { x: 820 } : undefined}
+                scroll={{ x: 820 }}
                 pagination={{
+                  current: adminsPage,
+                  onChange: setAdminsPage,
                   pageSize: 10,
                   showSizeChanger: false,
                   showTotal: (t) => `共 ${t} 位`,
@@ -2813,7 +2857,7 @@ export const AdminSystemPage: React.FC = () => {
                     setDictMobilePage(1);
                   }}
                   placeholder="编码 / 名称 / 选项"
-                  widthClass="flex-1 min-w-0"
+                  className="flex-1" widthClass="w-full"
                 />
                 <button
                   type="button"
@@ -3045,6 +3089,12 @@ export const AdminSystemPage: React.FC = () => {
         {/* 5. 开放接口 */}
         {sub === 'apiConfiguration' && (
           <div>
+            {oauthFailed && (
+              <div role="alert" className="flex items-center justify-between gap-2 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+                客户端列表加载失败
+                <button type="button" disabled={oauthLoading} className="oa-btn-ghost h-8 px-3" onClick={() => void loadOAuthClients()}>重试</button>
+              </div>
+            )}
             <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:flex-none">
                 <SearchPillInput
@@ -3054,7 +3104,7 @@ export const AdminSystemPage: React.FC = () => {
                     setOauthMobilePage(1);
                   }}
                   placeholder={remote ? 'Client ID' : 'Client ID / 客户端名称'}
-                  widthClass="flex-1 min-w-0 sm:w-56 sm:flex-none"
+                  className="flex-1 sm:flex-none" widthClass="w-full sm:w-56"
                 />
                 <span className="hidden shrink-0 text-xs font-medium tabular-nums text-slate-500 sm:inline">
                   共 {visibleOAuthClients.length} 个客户端
@@ -3072,9 +3122,11 @@ export const AdminSystemPage: React.FC = () => {
 
             {/* 手机端开放接口卡片流 (<768px) */}
             <div className="space-y-2.5 p-3 pb-5 md:hidden">
-              {mobilePagedOauthClients.length === 0 && !oauthLoading ? (
+              {oauthLoading && !mobilePagedOauthClients.length ? (
+                <div aria-busy="true" className="oa-skeleton h-28 rounded-xl" />
+              ) : !mobilePagedOauthClients.length ? (
                 <div className="rounded-xl border border-[#E2E8F0] bg-white py-10 text-center text-xs text-slate-400">
-                  暂无开放接口客户端
+                  {oauthFailed ? "加载失败" : oauthKw.trim() ? "没有匹配的客户端" : "暂无开放接口客户端"}
                 </div>
               ) : (
                 <>
@@ -3142,7 +3194,7 @@ export const AdminSystemPage: React.FC = () => {
                           description="旧密钥将立即失效，请及时复制新密钥。"
                           okText="重置"
                           cancelText="取消"
-                          onConfirm={() => handleRotateSecret(rec)}
+                          disabled={clientBusy} onConfirm={() => handleRotateSecret(rec)}
                         >
                           <span className="inline-flex">
                             <ActionPill className="min-h-[34px] shrink-0 whitespace-nowrap !px-3">
@@ -3158,7 +3210,7 @@ export const AdminSystemPage: React.FC = () => {
                           okText="删除"
                           cancelText="取消"
                           okButtonProps={{ danger: true }}
-                          onConfirm={() => handleDeleteClient(rec.id)}
+                          disabled={clientBusy} onConfirm={() => handleDeleteClient(rec.id)}
                         >
                           <span className="inline-flex">
                             <ActionPill variant="danger" className="min-h-[34px] shrink-0 whitespace-nowrap !px-3">
@@ -3188,11 +3240,14 @@ export const AdminSystemPage: React.FC = () => {
               <Table<OAuthClientItem>
                 rowKey="id"
                 size="small"
+                locale={{ emptyText: oauthFailed ? '加载失败' : oauthKw.trim() ? '没有匹配的客户端' : '暂无开放接口客户端' }}
                 loading={oauthLoading}
                 columns={oauthColumns}
                 dataSource={visibleOAuthClients}
-                scroll={isWideDesktop ? { x: 1080 } : undefined}
+                scroll={{ x: 1080 }}
                 pagination={{
+                  current: oauthPage,
+                  onChange: setOauthPage,
                   pageSize: 10,
                   showSizeChanger: false,
                   showTotal: (t) => `共 ${t} 个`,
@@ -3259,7 +3314,7 @@ export const AdminSystemPage: React.FC = () => {
                     setLogKw(v);
                   }}
                   placeholder={logTab === 'login' ? '搜姓名、账号或 IP' : '操作人 / 对象 / IP'}
-                  widthClass="flex-1 min-w-0"
+                  className="flex-1" widthClass="w-full"
                 />
                 <button
                   type="button"
@@ -4939,15 +4994,15 @@ export const AdminSystemPage: React.FC = () => {
       {/* 弹窗 2：新增管理员 */}
       <Modal
         open={addAdminOpen}
-        onClose={() => setAddAdminOpen(false)}
+        onClose={() => !addingAdmin && setAddAdminOpen(false)}
         title={adminTab === 'sys' ? '新增系统管理员' : '新增分管管理员'}
         footer={
           <>
-            <button type="button" onClick={() => setAddAdminOpen(false)} className="oa-btn-ghost text-xs">
+            <button type="button" disabled={addingAdmin} onClick={() => setAddAdminOpen(false)} className="oa-btn-ghost text-xs">
               取消
             </button>
-            <button type="button" onClick={() => void handleAddAdmin()} className="oa-btn-brand text-xs">
-              确定
+            <button type="button" disabled={addingAdmin} onClick={() => void handleAddAdmin()} className="oa-btn-brand text-xs">
+              {addingAdmin ? '添加中…' : '确定'}
             </button>
           </>
         }
@@ -4956,16 +5011,16 @@ export const AdminSystemPage: React.FC = () => {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-600">姓名 *</label>
-              <input value={naName} onChange={(e) => setNaName(e.target.value)} placeholder="姓名" className="oa-input" />
+              <input id="naName" aria-label="姓名" autoFocus value={naName} onChange={(e) => setNaName(e.target.value)} placeholder="姓名" className="oa-input" />
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">登录账号 *</label>
-              <input value={naAccount} onChange={(e) => setNaAccount(e.target.value)} placeholder="账号" className="oa-input font-mono" />
+              <input id="naAccount" aria-label="登录账号" value={naAccount} onChange={(e) => setNaAccount(e.target.value)} placeholder="账号" className="oa-input font-mono" />
             </div>
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-600">所属部门</label>
-            <input value={naOrg} onChange={(e) => setNaOrg(e.target.value)} placeholder="所属部门" className="oa-input" />
+            <input id="naOrg" aria-label="所属部门" value={naOrg} onChange={(e) => setNaOrg(e.target.value)} placeholder="所属部门" className="oa-input" />
           </div>
           {adminTab === 'sub' && (
             <>
@@ -4975,7 +5030,7 @@ export const AdminSystemPage: React.FC = () => {
                   mode="multiple"
                   className="w-full"
                   placeholder="选择分管业务模块"
-                  value={naModules}
+                  id="naModules" aria-label="授权管理模块" value={naModules}
                   onChange={setNaModules}
                   options={ADMIN_MODULE_OPTIONS.map((m) => ({ value: m, label: m }))}
                 />
@@ -4983,7 +5038,7 @@ export const AdminSystemPage: React.FC = () => {
               <div>
                 <label className="mb-1 block font-medium text-slate-600">管辖组织范围</label>
                 <input
-                  value={naScope}
+                  id="naScope" aria-label="管辖组织范围" value={naScope}
                   onChange={(e) => setNaScope(e.target.value)}
                   placeholder="例如 本部门及下级 / 全公司客户域"
                   className="oa-input"
@@ -5016,7 +5071,7 @@ export const AdminSystemPage: React.FC = () => {
             <div>
               <label className="mb-1 block font-medium text-slate-600">Client ID *</label>
               <input
-                value={ncId}
+                id="ncId" aria-label="Client ID" autoFocus value={ncId}
                 onChange={(e) => setNcId(e.target.value)}
                 placeholder="例如 bi-sync-client"
                 className="oa-input font-mono"
@@ -5025,7 +5080,7 @@ export const AdminSystemPage: React.FC = () => {
             {!remote && <div>
               <label className="mb-1 block font-medium text-slate-600">客户端名称</label>
               <input
-                value={ncName}
+                id="ncName" aria-label="客户端名称" value={ncName}
                 onChange={(e) => setNcName(e.target.value)}
                 placeholder="例如 BI 报表同步客户端"
                 className="oa-input"
@@ -5037,7 +5092,7 @@ export const AdminSystemPage: React.FC = () => {
             <Select
               mode="multiple"
               className="w-full"
-              value={ncGrants}
+              id="ncGrants" aria-label="授权类型" value={ncGrants}
               onChange={setNcGrants}
               options={GRANT_TYPE_OPTIONS}
             />
@@ -5047,7 +5102,7 @@ export const AdminSystemPage: React.FC = () => {
             <Select
               mode="multiple"
               className="w-full"
-              value={ncScopes}
+              id="ncScopes" aria-label="授权范围" value={ncScopes}
               onChange={setNcScopes}
               options={SCOPE_OPTIONS}
             />
@@ -5056,7 +5111,7 @@ export const AdminSystemPage: React.FC = () => {
             <div className={remote ? 'sm:col-span-3' : 'sm:col-span-2'}>
               <label className="mb-1 block font-medium text-slate-600">回调地址</label>
               <input
-                value={ncRedirect}
+                id="ncRedirect" aria-label="回调地址" value={ncRedirect}
                 onChange={(e) => setNcRedirect(e.target.value)}
                 placeholder="https://"
                 className="oa-input font-mono"
@@ -5068,7 +5123,7 @@ export const AdminSystemPage: React.FC = () => {
                 min={300}
                 max={86400}
                 className="w-full"
-                value={ncValidity}
+                id="ncValidity" aria-label="访问令牌有效期" value={ncValidity}
                 onChange={(v) => setNcValidity(Number(v) || 7200)}
               />
             </div>}
@@ -5076,7 +5131,7 @@ export const AdminSystemPage: React.FC = () => {
           {!remote && <div>
             <label className="mb-1 block font-medium text-slate-600">备注</label>
             <input
-              value={ncRemark}
+              id="ncRemark" aria-label="用途说明" value={ncRemark}
               onChange={(e) => setNcRemark(e.target.value)}
               placeholder="用途说明"
               className="oa-input"
@@ -5110,7 +5165,7 @@ export const AdminSystemPage: React.FC = () => {
             <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
               <div className="px-3.5 py-2.5">
                 <div className="text-[11px] text-slate-400">Client ID</div>
-                <div className="mt-1 font-mono font-semibold text-slate-900">
+                <div className="mt-1 break-all font-mono font-semibold text-slate-900">
                   {revealedSecretModal.clientId}
                 </div>
               </div>
@@ -5123,9 +5178,9 @@ export const AdminSystemPage: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    void copyText(revealedSecretModal.secret, '客户端密钥');
-                    setSecretCopied(true);
+                  onClick={async () => {
+                    const ok = await copyText(revealedSecretModal.secret, '客户端密钥');
+                    setSecretCopied(ok);
                   }}
                   className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition active:scale-[0.98] ${
                     secretCopied
