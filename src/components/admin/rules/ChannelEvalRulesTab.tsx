@@ -160,6 +160,7 @@ export const ChannelEvalRulesTab: React.FC<{
   const [savingSharing, setSavingSharing] = useState(false);
   const [sharingFlash, setSharingFlash] = useState(false);
 
+  const [loadFailed, setLoadFailed] = useState(false);
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
@@ -176,7 +177,9 @@ export const ChannelEvalRulesTab: React.FC<{
       setSavedCrm(c);
       setSharing(s);
       setSavedSharing(s);
+      setLoadFailed(false);
     } catch (err) {
+      setLoadFailed(true);
       pushToast(err instanceof Error ? err.message : '加载渠道规则失败', 'error');
     } finally {
       setLoading(false);
@@ -324,6 +327,15 @@ export const ChannelEvalRulesTab: React.FC<{
     ? SHARING_ITEMS.filter((item) => sharing[item.key]).length
     : 0;
 
+  if (loadFailed && !loading) {
+    return (
+      <div role="alert" className="flex flex-col items-center gap-4 py-14 text-sm text-slate-600">
+        渠道与评估规则加载失败
+        <button type="button" className="oa-btn-ghost h-8 px-3 text-xs" onClick={() => void loadAll()}>重新加载</button>
+      </div>
+    );
+  }
+
   if (loading) {
     return (
       <div className="space-y-4 px-3 pb-6 pt-3 sm:px-4 lg:px-6" aria-busy="true">
@@ -425,14 +437,14 @@ export const ChannelEvalRulesTab: React.FC<{
                               setDictInputs((prev) => ({ ...prev, [group.code]: e.target.value }))
                             }
                             onKeyDown={(e) => {
-                              if (e.key === 'Enter') void handleAddDictItem(group.code);
+                              if (!e.nativeEvent.isComposing && e.key === 'Enter') void handleAddDictItem(group.code);
                             }}
                             placeholder={group.placeholder}
                             className="oa-input h-8 flex-1 py-0 text-xs"
                           />
                           <button
                             type="button"
-                            disabled={dictBusy === group.code || !(dictInputs[group.code] || '').trim()}
+                            disabled={Boolean(dictBusy) || !(dictInputs[group.code] || '').trim()}
                             onClick={() => void handleAddDictItem(group.code)}
                             className="oa-btn-brand h-8 shrink-0 px-3 text-xs active:scale-[0.98] disabled:opacity-45"
                           >
@@ -463,12 +475,12 @@ export const ChannelEvalRulesTab: React.FC<{
                                 okText="移除"
                                 cancelText="取消"
                                 okButtonProps={{ danger: true }}
-                                disabled={items.length <= 1 || dictBusy === item.id}
+                                disabled={items.length <= 1 || Boolean(dictBusy)}
                                 onConfirm={() => void handleDeleteDictItem(group.code, item)}
                               >
                                 <button
                                   type="button"
-                                  disabled={items.length <= 1 || dictBusy === item.id}
+                                  disabled={items.length <= 1 || Boolean(dictBusy)}
                                   className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-300 opacity-70 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 disabled:pointer-events-none disabled:opacity-20"
                                   aria-label={`移除 ${item.name}`}
                                 >
@@ -883,7 +895,7 @@ export const ChannelEvalRulesTab: React.FC<{
                     <button
                       type="button"
                       disabled={savingSharing || (!isSharingDirty && !sharingFlash)}
-                      onClick={() => void handleSaveSharing()}
+                      aria-busy={savingSharing} onClick={() => void handleSaveSharing()}
                       className={`h-8 px-3.5 text-xs active:scale-[0.98] ${
                         sharingFlash
                           ? 'inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 font-semibold text-[#0F8A5F]'

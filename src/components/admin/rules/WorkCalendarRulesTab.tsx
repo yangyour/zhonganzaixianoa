@@ -838,7 +838,14 @@ export const WorkCalendarRulesTab: React.FC<{
               <select
                 aria-label="配置年度"
                 value={year}
-                onChange={(e) => setYear(Number(e.target.value))}
+                disabled={loading || saving}
+                  onChange={(e) => {
+                    if (isCalendarDirty || isHrDirty || isKpiDirty) {
+                      pushToast('请先保存或还原日历与人资规则', 'warning');
+                      return;
+                    }
+                    setYear(Number(e.target.value));
+                  }}
                 className="oa-input h-8 w-auto py-1 text-xs font-semibold tabular-nums"
               >
                 {[currentYear - 1, currentYear, currentYear + 1, currentYear + 2].map((y) => (
@@ -861,8 +868,14 @@ export const WorkCalendarRulesTab: React.FC<{
             )}
             <button
               type="button"
-              disabled={loading}
-              onClick={() => void loadAll(year)}
+              disabled={loading || saving}
+              onClick={() => {
+                  if (isCalendarDirty || isHrDirty || isKpiDirty) {
+                    pushToast('请先保存或还原日历与人资规则', 'warning');
+                    return;
+                  }
+                  void loadAll(year);
+                }}
               className="oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98]"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -1106,7 +1119,7 @@ export const WorkCalendarRulesTab: React.FC<{
                       value={newDayLabel}
                       onChange={(e) => setNewDayLabel(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
+                        if (!e.nativeEvent.isComposing && e.key === 'Enter') {
                           e.preventDefault();
                           handleAddCalendarDay();
                         }
@@ -1168,7 +1181,7 @@ export const WorkCalendarRulesTab: React.FC<{
                                 type="button"
                                 onClick={() => handleRemoveCalendarDay(item.date)}
                                 className="rounded-md p-1 text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
-                                title="删除该日期"
+                                aria-label={`删除日期 ${item.date}`} title="删除该日期"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -1777,7 +1790,7 @@ export const WorkCalendarRulesTab: React.FC<{
               }
             >
               <div className="overflow-x-auto text-xs">
-                <table className="oa-table w-full">
+                <table className="oa-table w-full min-w-[620px]">
                   <thead>
                     <tr>
                       <th className="py-2 pl-2">等级标识</th>

@@ -512,7 +512,13 @@ export const DeliverySlaRulesTab: React.FC<{
             <button
               type="button"
               disabled={loading || Boolean(savingKey)}
-              onClick={() => void loadAllRules()}
+              onClick={() => {
+                    if (hasAnyDirty) {
+                      pushToast('请先保存或还原规则', 'warning');
+                      return;
+                    }
+                    void loadAllRules();
+                  }}
               className="oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98] disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -628,7 +634,7 @@ export const DeliverySlaRulesTab: React.FC<{
                               <button
                                 key={grade}
                                 type="button"
-                                onClick={() => toggleKcpGrade(grade)}
+                                aria-pressed={active} onClick={() => toggleKcpGrade(grade)}
                                 className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 font-semibold transition ${
                                   active
                                     ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
@@ -736,7 +742,7 @@ export const DeliverySlaRulesTab: React.FC<{
                             value={newRiskTitle}
                             onChange={(e) => setNewRiskTitle(e.target.value)}
                             onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
+                              if (!e.nativeEvent.isComposing && e.key === 'Enter') {
                                 e.preventDefault();
                                 addRiskTitle();
                               }
@@ -890,7 +896,7 @@ export const DeliverySlaRulesTab: React.FC<{
                     <div className="pb-4">
                       <div className="mb-2.5 font-semibold text-slate-800">紧急度 SLA 时限</div>
                       <div className="overflow-x-auto">
-                        <table className="oa-table w-full text-xs">
+                        <table className="oa-table w-full min-w-[560px] text-xs">
                           <thead>
                             <tr>
                               <th className="py-2 pl-2 pr-3 text-left">紧急度</th>
@@ -1056,7 +1062,7 @@ export const DeliverySlaRulesTab: React.FC<{
                               value={newFaultCategory}
                               onChange={(e) => setNewFaultCategory(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
+                                if (!e.nativeEvent.isComposing && e.key === 'Enter') {
                                   e.preventDefault();
                                   addTagItem('categories', newFaultCategory, () => setNewFaultCategory(''));
                                 }
@@ -1107,7 +1113,7 @@ export const DeliverySlaRulesTab: React.FC<{
                               value={newMspCategory}
                               onChange={(e) => setNewMspCategory(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
+                                if (!e.nativeEvent.isComposing && e.key === 'Enter') {
                                   e.preventDefault();
                                   addTagItem('mspCategories', newMspCategory, () => setNewMspCategory(''));
                                 }
@@ -1171,7 +1177,7 @@ export const DeliverySlaRulesTab: React.FC<{
                             value={newQuickReply}
                             onChange={(e) => setNewQuickReply(e.target.value)}
                             onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
+                              if (!e.nativeEvent.isComposing && e.key === 'Enter') {
                                 e.preventDefault();
                                 addQuickReply();
                               }
@@ -1314,7 +1320,7 @@ export const DeliverySlaRulesTab: React.FC<{
                         渠道等级返点、目标额与授信账期
                       </div>
                       <div className="overflow-x-auto">
-                        <table className="oa-table w-full text-xs">
+                        <table className="oa-table w-full min-w-[560px] text-xs">
                           <thead>
                             <tr>
                               <th className="py-2 pl-2 pr-3 text-left">渠道等级</th>

@@ -86,6 +86,7 @@ export const CustomFieldsRulesTab: React.FC<{
   const [optionDrafts, setOptionDrafts] = useState<Record<string, string>>({});
   const [previewValues, setPreviewValues] = useState<Record<string, string | number | boolean>>({});
 
+  const [loadFailed, setLoadFailed] = useState(false);
   const loadSchema = useCallback(async () => {
     setLoading(true);
     try {
@@ -101,7 +102,9 @@ export const CustomFieldsRulesTab: React.FC<{
       };
       setSchema(merged);
       setSavedSnap(merged);
+      setLoadFailed(false);
     } catch (err) {
+      setLoadFailed(true);
       pushToast(err instanceof Error ? err.message : '加载字段配置失败', 'error');
     } finally {
       setLoading(false);
@@ -216,6 +219,15 @@ export const CustomFieldsRulesTab: React.FC<{
     visibleEntities.find((e) => e.key === activeEntity)?.label || '业务表单';
   const enabledFields = fields.filter((f) => f.enabled);
 
+  if (loadFailed && !loading) {
+    return (
+      <div role="alert" className="flex flex-col items-center gap-4 py-14 text-sm text-slate-600">
+        自定义字段加载失败
+        <button type="button" className="oa-btn-ghost h-8 px-3 text-xs" onClick={() => void loadSchema()}>重新加载</button>
+      </div>
+    );
+  }
+
   if (loading) {
     return (
       <div className="grid grid-cols-1 gap-4 px-3 pb-6 pt-3 sm:px-4 lg:grid-cols-12 lg:px-6" aria-busy="true">
@@ -299,7 +311,7 @@ export const CustomFieldsRulesTab: React.FC<{
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setShowPreview((v) => !v)}
+                    aria-expanded={showPreview} onClick={() => setShowPreview((v) => !v)}
                     className="oa-btn-ghost h-8 px-2.5 text-xs active:scale-[0.98]"
                   >
                     <Eye className="h-3.5 w-3.5 text-[#2356D8]" />
@@ -537,11 +549,11 @@ export const CustomFieldsRulesTab: React.FC<{
                               <input
                                 type="text"
                                 value={optionDrafts[field.id] || ''}
-                                onChange={(e) =>
+                                aria-label={`为${field.label}添加选项`} onChange={(e) =>
                                   setOptionDrafts((prev) => ({ ...prev, [field.id]: e.target.value }))
                                 }
                                 onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
+                                  if (!e.nativeEvent.isComposing && e.key === 'Enter') {
                                     e.preventDefault();
                                     handleAddOptionChip(field.id, idx);
                                   }
