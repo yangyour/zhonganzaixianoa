@@ -30,7 +30,7 @@ export const VerificationHistory: React.FC<Props> = ({ records, flows }) => {
         </span>
       </div>
 
-      <ol className="relative space-y-2.5 pl-4 before:absolute before:bottom-3 before:left-[5px] before:top-2.5 before:w-px before:bg-[#DCE4F0]">
+      <ol aria-label="核销记录" className="relative space-y-2.5 pl-4 before:absolute before:bottom-3 before:left-[5px] before:top-2.5 before:w-px before:bg-[#DCE4F0]">
         {records.map((record, idx) => {
           const flowLabel = record.flowId
             ? numbers.get(record.flowId) || record.flowId
@@ -47,8 +47,8 @@ export const VerificationHistory: React.FC<Props> = ({ records, flows }) => {
                 }`}
               />
 
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                <div className="min-w-0 basis-full sm:flex-1">
                   <div className="break-all font-mono text-[11.5px] font-semibold leading-snug text-slate-800">
                     {record.id}
                   </div>
@@ -67,7 +67,7 @@ export const VerificationHistory: React.FC<Props> = ({ records, flows }) => {
                     <span className="text-slate-300" aria-hidden="true">
                       ·
                     </span>
-                    <span className="whitespace-nowrap text-slate-600">{record.operator}</span>
+                    <span className="break-words text-slate-600">{record.operator}</span>
                   </>
                 )}
                 <span className="inline-flex max-w-full items-center break-all rounded bg-white px-1.5 py-0.5 font-mono text-[10.5px] text-slate-600 ring-1 ring-[#E2E8F0] sm:bg-[#F3F6FA] sm:ring-0">

@@ -99,7 +99,14 @@ export const TrueMarginWaterfallCard: React.FC<TrueMarginWaterfallCardProps> = (
       </div>
     );
   }
-  if (!report) return null;
+  if (!report) {
+    return (
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 text-xs text-slate-600">
+        利润明细加载失败
+        <button type="button" onClick={() => setReloadTick((n) => n + 1)} className="oa-btn-subtle min-h-8 px-3 text-xs">重试</button>
+      </div>
+    );
+  }
 
   const isMasked = report.masked || Boolean(maskedHint);
   const { laborSummary } = report;
@@ -186,7 +193,7 @@ export const TrueMarginWaterfallCard: React.FC<TrueMarginWaterfallCardProps> = (
       {isMasked ? (
         <div className="flex items-center gap-2.5 border-b border-[#EDF2F7] px-3.5 py-3 text-xs text-slate-600 sm:px-4">
           <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-          <span>采购成本、人天单价与利润金额按权限隐藏，以下仅展示技术人天进度。</span>
+          <span>成本与利润已隐藏</span>
         </div>
       ) : (
         <>
@@ -254,11 +261,11 @@ export const TrueMarginWaterfallCard: React.FC<TrueMarginWaterfallCardProps> = (
             <Clock className="h-3.5 w-3.5 text-[#2356D8]" />技术投入
           </span>
           <span>售前驻场 {fmtDays(laborSummary.presalesDays)} 天</span>
-          <span className="text-slate-300">+</span>
+          <span className="hidden text-slate-300 sm:inline">+</span>
           <span>交付实施 {fmtDays(laborSummary.deliveryDays)} 天</span>
-          <span className="text-slate-300">+</span>
+          <span className="hidden text-slate-300 sm:inline">+</span>
           <span>售后工单 {fmtDays(laborSummary.afterSalesTicketDays)} 天</span>
-          <span className="text-slate-300">=</span>
+          <span className="hidden text-slate-300 sm:inline">=</span>
           <strong className={laborSummary.manDayOverrunWarning ? 'text-[#DC2626]' : 'text-slate-900'}>
             合计 {fmtDays(laborSummary.totalManDays)}
             {laborSummary.budgetManDays > 0 ? ` / 预算 ${fmtDays(laborSummary.budgetManDays)} 人天` : ' 人天'}
