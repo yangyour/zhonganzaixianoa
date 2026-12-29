@@ -73,6 +73,8 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
   onToast,
 }) => {
   const [milestones, setMilestones] = useState<ContractMilestoneItem[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState(false);
   const [drafts, setDrafts] = useState<SaveMilestoneItemInput[]>([]);
@@ -82,6 +84,7 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoadFailed(false);
     setLoading(true);
     void getContractMilestones(
       contractId,
@@ -92,13 +95,13 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
         if (!controller.signal.aborted) setMilestones(res.data);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setMilestones([]);
+        if (!controller.signal.aborted) { setMilestones([]); setLoadFailed(true); }
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [contractId, contractTotalAmount, receivedAmount, contractDate, paymentTermDays, reloadToken]);
+  }, [contractId, contractTotalAmount, receivedAmount, contractDate, paymentTermDays, reloadToken, retry]);
 
   const settledCount = useMemo(
     () => milestones.filter((m) => m.status === 'settled').length,
@@ -570,6 +573,11 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
               </div>
             ))}
           </motion.div>
+        ) : loadFailed ? (
+          <motion.div key="error" role="alert" className="flex items-center justify-between gap-2 py-3 text-xs text-[#B45309]">
+            收款计划加载失败
+            <button type="button" onClick={() => setRetry((n) => n + 1)} className="oa-btn-subtle min-h-8">重试</button>
+          </motion.div>
         ) : milestones.length === 0 ? (
           <motion.div
             key="empty"
@@ -581,13 +589,13 @@ export const ContractMilestoneRail: React.FC<ContractMilestoneRailProps> = ({
           >
             <CalendarClock className="h-5 w-5 text-slate-300" />
             <span>尚未设置分期收款计划</span>
-            <button
+            <button aria-busy={saving}
               type="button"
               disabled={saving}
               onClick={() => applyPreset('split_3_4_2_1')}
               className="oa-btn-subtle mt-1 h-7 px-3 text-[11.5px]"
             >
-              套用 3-4-2-1 集成四期
+              {saving ? '保存中' : '套用 3-4-2-1 集成四期'}
             </button>
           </motion.div>
         ) : (
