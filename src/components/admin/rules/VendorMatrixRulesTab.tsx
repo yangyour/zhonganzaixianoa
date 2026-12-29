@@ -69,13 +69,17 @@ export const VendorMatrixRulesTab: React.FC = () => {
   });
   const [aliasInput, setAliasInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [updating, setUpdating] = useState(false);
 
+  const [loadFailed, setLoadFailed] = useState(false);
   const loadVendors = useCallback(async () => {
     setLoading(true);
     try {
       const list = await listVendors();
       setVendors(list);
+      setLoadFailed(false);
     } catch (err) {
+      setLoadFailed(true);
       pushToast(err instanceof Error ? err.message : '加载原厂矩阵失败', 'error');
     } finally {
       setLoading(false);
@@ -151,6 +155,8 @@ export const VendorMatrixRulesTab: React.FC = () => {
     patch: Partial<VendorMasterItem>,
     okMsg: string
   ) => {
+    if (updating) return;
+    setUpdating(true);
     const nextItem: VendorMasterItem = { ...item, ...patch };
     setVendors((prev) => prev.map((v) => (v.vendorCode === item.vendorCode ? nextItem : v)));
     try {
@@ -160,6 +166,8 @@ export const VendorMatrixRulesTab: React.FC = () => {
     } catch (err) {
       setVendors((prev) => prev.map((v) => (v.vendorCode === item.vendorCode ? item : v)));
       pushToast(err instanceof Error ? err.message : '更新原厂配置失败', 'error');
+    } finally {
+      setUpdating(false);
     }
   };
 
@@ -183,13 +191,16 @@ export const VendorMatrixRulesTab: React.FC = () => {
   };
 
   const handleSubmit = async () => {
+    if (submitting) return;
     const code = draft.vendorCode.trim().toLowerCase();
     const displayName = draft.displayName.trim();
     if (!code || !/^[a-z0-9_-]{2,32}$/.test(code)) {
-      pushToast('原厂编码须为 2-32 位小写字母、数字或短横线', 'warning');
+      document.getElementById('vendor-code')?.focus();
+      pushToast('原厂编码支持 2–32 位小写字母、数字、下划线或短横线', 'warning');
       return;
     }
     if (!displayName) {
+      document.getElementById('vendor-name')?.focus();
       pushToast('请填写品牌显示名称', 'warning');
       return;
     }
@@ -224,6 +235,15 @@ export const VendorMatrixRulesTab: React.FC = () => {
       setSubmitting(false);
     }
   };
+
+  if (loadFailed && !loading) {
+    return (
+      <div role="alert" className="flex flex-col items-center gap-4 py-14 text-sm text-slate-600">
+        原厂矩阵加载失败
+        <button type="button" className="oa-btn-ghost h-8 px-3 text-xs" disabled={loading || updating} onClick={() => void loadVendors()}>重新加载</button>
+      </div>
+    );
+  }
 
   return (
     <div className="pb-6">
@@ -285,7 +305,7 @@ export const VendorMatrixRulesTab: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => void loadVendors()}
+              disabled={loading || updating} onClick={() => void loadVendors()}
               className="oa-btn-ghost h-8 px-2.5 text-xs"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -399,7 +419,7 @@ export const VendorMatrixRulesTab: React.FC = () => {
                     </td>
                     <td className="px-3 py-2.5 text-center">
                       <SpringSwitch
-                        checked={v.isStrategic}
+                        disabled={updating} checked={v.isStrategic}
                         onChange={(checked) =>
                           void handleQuickPatch(
                             v,
@@ -437,7 +457,7 @@ export const VendorMatrixRulesTab: React.FC = () => {
                     <td className="px-3 py-2.5 text-center">
                       <div className="inline-flex items-center gap-2">
                         <SpringSwitch
-                          checked={v.enabled}
+                          disabled={updating} checked={v.enabled}
                           onChange={(checked) =>
                             void handleQuickPatch(
                               v,
@@ -452,7 +472,7 @@ export const VendorMatrixRulesTab: React.FC = () => {
                     </td>
                     <td className="whitespace-nowrap py-2.5 pl-3 pr-5 text-right">
                       <div className="inline-flex items-center justify-end gap-1.5">
-                        <ActionPill variant="neutral" onClick={() => openEditDrawer(v)}>
+                        <ActionPill variant="neutral" disabled={updating} onClick={() => openEditDrawer(v)}>
                           编辑
                         </ActionPill>
                         <Popconfirm
@@ -460,7 +480,7 @@ export const VendorMatrixRulesTab: React.FC = () => {
                           okText="删除"
                           cancelText="取消"
                           okButtonProps={{ danger: true }}
-                          onConfirm={() => void handleDeleteVendor(v)}
+                          disabled={updating} onConfirm={() => handleDeleteVendor(v)}
                         >
                           <button
                             type="button"
@@ -495,11 +515,11 @@ export const VendorMatrixRulesTab: React.FC = () => {
             <EmptyState
               icon={<Building2 className="h-5 w-5 text-[#2356D8]" />}
               title="暂无匹配的原厂品牌"
-              action={
-                <button type="button" onClick={openCreateDrawer} className="oa-btn-brand h-8 px-3.5 text-xs">
-                  <Plus className="h-3.5 w-3.5" />
-                  新增原厂
-                </button>
+              action={keyword || filterMode !== 'all' ? (
+                  <button type="button" onClick={() => { setKeyword(''); setFilterMode('all'); }} className="oa-btn-ghost h-9 px-3 text-xs">重置筛选</button>
+                ) : (
+                  <button type="button" onClick={openCreateDrawer} className="oa-btn-brand h-9 px-3.5 text-xs">新增原厂</button>
+                )
               }
             />
           ) : (
@@ -528,7 +548,7 @@ export const VendorMatrixRulesTab: React.FC = () => {
                   <div className="inline-flex items-center gap-2 text-[11px] text-slate-500">
                     <span>启用</span>
                     <SpringSwitch
-                      checked={v.enabled}
+                      disabled={updating} checked={v.enabled}
                       onChange={(checked) =>
                         void handleQuickPatch(
                           v,
@@ -539,13 +559,18 @@ export const VendorMatrixRulesTab: React.FC = () => {
                       ariaLabel={`切换 ${v.displayName} 状态`}
                     />
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => openEditDrawer(v)}
-                    className="oa-btn-subtle h-7 px-2.5 text-[11px]"
-                  >
-                    编辑
-                  </button>
+                  <div className="flex items-center gap-2">
+                      <Popconfirm
+                        title={`确认删除原厂「${v.displayName}」？`}
+                        okText="删除" cancelText="取消" okButtonProps={{ danger: true }}
+                        onConfirm={() => handleDeleteVendor(v)}
+                      >
+                        <button type="button" disabled={updating} aria-label={`删除${v.displayName}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-[#DC2626]">
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </Popconfirm>
+                      <button type="button" disabled={updating} onClick={() => openEditDrawer(v)} className="oa-btn-subtle h-9 px-3 text-xs">编辑</button>
+                    </div>
                 </div>
               </div>
             ))
@@ -615,7 +640,7 @@ export const VendorMatrixRulesTab: React.FC = () => {
                   <input
                     type="text"
                     disabled={Boolean(editingVendor)}
-                    value={draft.vendorCode}
+                    id="vendor-code" autoFocus={!editingVendor} aria-required="true" value={draft.vendorCode}
                     onChange={(e) =>
                       setDraft((p) => ({ ...p, vendorCode: e.target.value.toLowerCase() }))
                     }
@@ -628,7 +653,7 @@ export const VendorMatrixRulesTab: React.FC = () => {
                   <span className="text-xs font-medium text-slate-700">品牌显示名称</span>
                   <input
                     type="text"
-                    value={draft.displayName}
+                    id="vendor-name" autoFocus={Boolean(editingVendor)} aria-required="true" value={draft.displayName}
                     onChange={(e) => setDraft((p) => ({ ...p, displayName: e.target.value }))}
                     placeholder="如 深信服"
                     className="h-9 w-full rounded-lg border border-[#D2DCE9] bg-white px-3 text-xs text-slate-900 outline-none focus:border-[#2356D8]"
@@ -666,7 +691,7 @@ export const VendorMatrixRulesTab: React.FC = () => {
                       value={aliasInput}
                       onChange={(e) => setAliasInput(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                           e.preventDefault();
                           commitAlias();
                         }
@@ -676,7 +701,7 @@ export const VendorMatrixRulesTab: React.FC = () => {
                     />
                     <button
                       type="button"
-                      onClick={commitAlias}
+                      disabled={!aliasInput.trim()} onClick={commitAlias}
                       className="inline-flex h-7 items-center gap-0.5 rounded-md border border-[#D8E1EE] bg-white px-2 text-xs font-medium text-slate-600 hover:border-[#2356D8] hover:text-[#2356D8]"
                     >
                       <Plus className="h-3 w-3" />
