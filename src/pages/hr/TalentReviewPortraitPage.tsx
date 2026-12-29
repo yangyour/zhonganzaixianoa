@@ -320,6 +320,8 @@ export const TalentReviewPortraitPage: React.FC = () => {
 
   const [editMoldOpen, setEditMoldOpen] = useState(false);
   const [miningStars, setMiningStars] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [minedProfile, setMinedProfile] = useState<SuccessProfileMiningResult | null>(null);
   const [roiOpen, setRoiOpen] = useState(false);
   const [idpEmpId, setIdpEmpId] = useState<string | null>(null);
@@ -341,6 +343,18 @@ export const TalentReviewPortraitPage: React.FC = () => {
     [employees, idpEmpId]
   );
 
+  const syncRecruitment = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      await syncMoldToRecruitment(activePortraitTrack);
+    } catch {
+      pushToast('同步招聘失败，请重试', 'error');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const handleMine = async () => {
     if (miningStars) return;
     setMiningStars(true);
@@ -355,6 +369,8 @@ export const TalentReviewPortraitPage: React.FC = () => {
         return;
       }
       setMinedProfile(res.data.result);
+    } catch {
+      pushToast('标杆数据加载失败，请重试', 'error');
     } finally {
       setMiningStars(false);
     }
@@ -380,7 +396,25 @@ export const TalentReviewPortraitPage: React.FC = () => {
     setEditMoldOpen(true);
   };
 
+  const addCertificate = () => {
+    const value = newCertText.trim();
+    if (!value) return;
+    if (mRequiredCerts.includes(value)) return pushToast('该证书已添加', 'info');
+    setMRequiredCerts((prev) => [...prev, value]);
+    setNewCertText('');
+  };
+
+  const addTrait = () => {
+    const value = newTraitText.trim();
+    if (!value) return;
+    if (mTraits.includes(value)) return pushToast('该特征已添加', 'info');
+    setMTraits((prev) => [...prev, value]);
+    setNewTraitText('');
+  };
+
   const handleSaveMold = async () => {
+    if (savingProfile) return;
+    setSavingProfile(true);
     const cleanedDimLabels = mDimLabels.map(
       (label, idx) => label.trim() || activeMold.dimensionLabels[idx]
     ) as [string, string, string, string, string];
@@ -392,7 +426,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
       coreVendors: mVendors.length ? mVendors : activeMold.coreVendors,
       hiringTraits: mTraits.length ? mTraits : activeMold.hiringTraits,
       benchmarkScores: { ...mScores },
-    });
+    }).finally(() => setSavingProfile(false));
     if (ok) setEditMoldOpen(false);
   };
 
@@ -504,6 +538,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
+            aria-pressed={includeResignedInBox}
             onClick={() => setIncludeResignedInBox((v) => !v)}
             className={`inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-[9px] px-2.5 text-xs font-medium ring-1 ring-inset transition ${
               includeResignedInBox
@@ -523,11 +558,12 @@ export const TalentReviewPortraitPage: React.FC = () => {
             />
             <button
               type="button"
-              onClick={() => syncMoldToRecruitment(activePortraitTrack)}
+              disabled={syncing}
+              onClick={syncRecruitment}
               className="oa-btn-save h-9 whitespace-nowrap px-3 text-xs"
             >
               <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-              同步招聘
+              {syncing ? '同步中…' : '同步招聘'}
             </button>
           </div>
         </div>
@@ -549,6 +585,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
             )}
             <button
               type="button"
+              disabled={miningStars}
               onClick={() => {
                 setMobileToolsOpen(false);
                 void handleMine();
@@ -640,6 +677,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
           />
           <button
             type="button"
+            aria-pressed={includeResignedInBox}
             onClick={() => setIncludeResignedInBox((v) => !v)}
             className={`inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium ring-1 ring-inset transition ${
               includeResignedInBox
@@ -700,11 +738,12 @@ export const TalentReviewPortraitPage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => syncMoldToRecruitment(activePortraitTrack)}
+            disabled={syncing}
+            onClick={syncRecruitment}
             className="oa-btn-save h-8 whitespace-nowrap px-2.5 text-xs"
           >
             <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-            同步招聘
+            {syncing ? '同步中…' : '同步招聘'}
           </button>
         </div>
       </FilterToolbar>
@@ -739,7 +778,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
           tone="violet"
         />
         <MetricTile
-          label="岗位标杆画像模具"
+          label="岗位标杆画像"
           value={4}
           unit="套"
           subLabel="销售 / 售前 / 售后 / 开发"
@@ -809,6 +848,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
                     whileTap={{ scale: 0.96 }}
                     transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
                     aria-pressed={isSelected}
+                    aria-label={`${cell.title}，${members.length} 人`}
                     onClick={() =>
                       setSelectedCellId((prev) => (prev === cell.id ? null : cell.id))
                     }
@@ -909,7 +949,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
                           setSelectedCellId((prev) => (prev === cell.id ? null : cell.id))
                         }
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
+                          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                             e.preventDefault();
                             setSelectedCellId((prev) => (prev === cell.id ? null : cell.id));
                           }
@@ -1365,7 +1405,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
                     }`}
                   >
                     <td className={`whitespace-nowrap pl-4 pr-2 xl:pl-5 xl:pr-3 ${cellPy}`}>
-                      <AvatarChip name={emp.name} showName />
+                      <button type="button" aria-haspopup="dialog" className="rounded-md text-left focus-visible:ring-2 focus-visible:ring-brand-500"><AvatarChip name={emp.name} showName /></button>
                     </td>
                     <td className={`hidden px-2 xl:table-cell xl:px-3 ${cellPy}`}>
                       <div className="max-w-[148px] truncate font-semibold text-slate-800" title={emp.title}>{emp.title}</div>
@@ -1455,9 +1495,8 @@ export const TalentReviewPortraitPage: React.FC = () => {
 
       <Drawer
         open={editMoldOpen}
-        onClose={() => setEditMoldOpen(false)}
-        title={`微调「${formatMoldName(activeMold.moldName)}」`}
-        subtitle={`${activePortraitTrack} · 五维标杆基准与原厂资质要求`}
+        onClose={() => !savingProfile && setEditMoldOpen(false)}
+        title={`编辑${formatMoldName(activeMold.moldName)}`}
         badge={
           <span className="rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
             {activePortraitTrack}
@@ -1475,11 +1514,11 @@ export const TalentReviewPortraitPage: React.FC = () => {
               {mVendors.length} 家原厂
             </span>
             <div className="ml-auto flex items-center gap-2">
-              <button type="button" onClick={() => setEditMoldOpen(false)} className="oa-btn-ghost h-9 text-xs sm:h-8">
+              <button type="button" disabled={savingProfile} onClick={() => setEditMoldOpen(false)} className="oa-btn-ghost h-9 text-xs sm:h-8">
                 取消
               </button>
-              <button type="button" onClick={handleSaveMold} className="oa-btn-brand h-9 text-xs sm:h-8">
-                保存画像模具
+              <button type="button" disabled={savingProfile} onClick={handleSaveMold} className="oa-btn-brand h-9 text-xs sm:h-8">
+                {savingProfile ? '保存中…' : '保存画像'}
               </button>
             </div>
           </div>
@@ -1608,7 +1647,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
                             key={cert}
                             className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80"
                           >
-                            <span>{cert}</span>
+                            <span className="min-w-0 break-all">{cert}</span>
                             <button
                               type="button"
                               onClick={() =>
@@ -1625,27 +1664,22 @@ export const TalentReviewPortraitPage: React.FC = () => {
                     </div>
                     <div className="flex gap-2">
                       <input
+                        aria-label="新增必备证书"
                         value={newCertText}
                         onChange={(e) => setNewCertText(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && newCertText.trim()) {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                             e.preventDefault();
-                            const c = newCertText.trim();
-                            if (!mRequiredCerts.includes(c)) setMRequiredCerts((prev) => [...prev, c]);
-                            setNewCertText('');
+                            addCertificate();
                           }
                         }}
-                        placeholder="输入必备证书后回车添加，如：华为 HCIE-Security / CISP"
+                        placeholder="输入证书名称"
                         className="oa-input flex-1"
                       />
                       <button
                         type="button"
                         disabled={!newCertText.trim()}
-                        onClick={() => {
-                          const c = newCertText.trim();
-                          if (c && !mRequiredCerts.includes(c)) setMRequiredCerts((prev) => [...prev, c]);
-                          setNewCertText('');
-                        }}
+                        onClick={addCertificate}
                         className="oa-btn-subtle shrink-0 px-3 text-xs"
                       >
                         <Plus className="h-3.5 w-3.5" />
@@ -1658,13 +1692,13 @@ export const TalentReviewPortraitPage: React.FC = () => {
             </div>
           </DrawerSection>
 
-          <DrawerSection title="学历与行业经验模具" icon={<GraduationCap className="h-3.5 w-3.5" />} tone="indigo">
+          <DrawerSection title="学历与行业经验" icon={<GraduationCap className="h-3.5 w-3.5" />} tone="indigo">
             <div className="space-y-3">
-              <FormField label="学历与专业模具要求">
-                <input value={mEdu} onChange={(e) => setMEdu(e.target.value)} className="oa-input w-full" />
+              <FormField label="学历与专业要求">
+                <input aria-label="学历与专业要求" value={mEdu} onChange={(e) => setMEdu(e.target.value)} className="oa-input w-full" />
               </FormField>
               <FormField label="行业经验背景要求">
-                <input value={mExp} onChange={(e) => setMExp(e.target.value)} className="oa-input w-full" />
+                <input aria-label="行业经验背景要求" value={mExp} onChange={(e) => setMExp(e.target.value)} className="oa-input w-full" />
               </FormField>
               <FormField label="招人与培养关键特征标签">
                 <div className="space-y-2">
@@ -1674,7 +1708,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
                         key={trait}
                         className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]"
                       >
-                        <span>{trait}</span>
+                        <span className="min-w-0 break-all">{trait}</span>
                         <button
                           type="button"
                           onClick={() => setMTraits((prev) => prev.filter((x) => x !== trait))}
@@ -1688,27 +1722,22 @@ export const TalentReviewPortraitPage: React.FC = () => {
                   </div>
                   <div className="flex gap-2">
                     <input
+                      aria-label="新增岗位特征"
                       value={newTraitText}
                       onChange={(e) => setNewTraitText(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && newTraitText.trim()) {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                           e.preventDefault();
-                          const t = newTraitText.trim();
-                          if (!mTraits.includes(t)) setMTraits((prev) => [...prev, t]);
-                          setNewTraitText('');
+                          addTrait();
                         }
                       }}
-                      placeholder="输入新特征后回车添加，如：擅长大型政企招投标控标"
+                      placeholder="输入岗位特征"
                       className="oa-input flex-1"
                     />
                     <button
                       type="button"
                       disabled={!newTraitText.trim()}
-                      onClick={() => {
-                        const t = newTraitText.trim();
-                        if (t && !mTraits.includes(t)) setMTraits((prev) => [...prev, t]);
-                        setNewTraitText('');
-                      }}
+                      onClick={addTrait}
                       className="oa-btn-subtle shrink-0 px-3 text-xs"
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -1724,9 +1753,9 @@ export const TalentReviewPortraitPage: React.FC = () => {
 
       {minedProfile && minedProfile.track === activePortraitTrack && <Drawer
         open
-        onClose={() => setMinedProfile(null)}
+        onClose={() => !savingProfile && setMinedProfile(null)}
         title={`高绩效标杆反推 · ${formatMoldName(activeMold.moldName)}`}
-        subtitle={`高绩样本：${minedProfile.starNames.join('、')} · 辅助建议（人工采纳后更新模具）`}
+        subtitle={`${activePortraitTrack} · ${minedProfile.starNames.length} 位标杆员工`}
         tone="emerald"
         widthClass="max-w-2xl"
         allowFullscreen={!isMobile}
@@ -1742,6 +1771,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
             <div className="ml-auto flex items-center gap-2">
               <button
                 type="button"
+                disabled={savingProfile}
                 onClick={() => setMinedProfile(null)}
                 className="oa-btn-ghost h-9 text-xs sm:h-8"
               >
@@ -1749,19 +1779,21 @@ export const TalentReviewPortraitPage: React.FC = () => {
               </button>
               <button
                 type="button"
+                disabled={savingProfile}
                 onClick={async () => {
+                  setSavingProfile(true);
                   const ok = await updatePortraitMold(activePortraitTrack, {
                     benchmarkScores: minedProfile.recommendedScores,
                     coreVendors: Array.from(
                       new Set([...activeMold.coreVendors, ...minedProfile.newVendorsToInclude])
                     ),
-                  });
+                  }).finally(() => setSavingProfile(false));
                   if (ok) setMinedProfile(null);
                 }}
                 className="oa-btn-brand h-9 text-xs sm:h-8"
               >
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                采纳并更新模具
+                {savingProfile ? '保存中…' : '采纳并更新画像'}
               </button>
             </div>
           </div>
@@ -1783,7 +1815,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
           />
 
           <DrawerSection
-            title="标杆群体实测均值 vs 现行模具基准"
+            title="标杆均值与当前基准"
             icon={<Compass className="h-3.5 w-3.5" />}
           >
             <DualPortraitRadar

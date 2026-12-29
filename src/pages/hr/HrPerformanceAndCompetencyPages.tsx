@@ -103,7 +103,7 @@ const GRADES: HrPerformanceGrade[] = ['S', 'A', 'B+', 'B', 'C'];
 export const HrPerformancePage: React.FC = () => {
   const navigate = useNavigate();
   const { isMobile } = useViewport();
-  const { isFeatureEnabled } = useOAStore();
+  const { isFeatureEnabled, pushToast } = useOAStore();
   const channelEnabled = isFeatureEnabled('basics.channel');
   const formatEvidenceSummary = useCallback(
     (text: string) => {
@@ -234,6 +234,20 @@ export const HrPerformancePage: React.FC = () => {
 
   const cellPy = rowPadY(density);
 
+  const [archiving, setArchiving] = useState(false);
+  const [calibrating, setCalibrating] = useState(false);
+  const archivePerformance = async () => {
+    if (archiving) return;
+    setArchiving(true);
+    try {
+      await archiveCyclePerfToFiles();
+    } catch {
+      pushToast('归档失败，请重试', 'error');
+    } finally {
+      setArchiving(false);
+    }
+  };
+
   const openCalibrate = (emp: HrEmployeeArchive) => {
     setCalibEmp(emp);
     setDraftGrade(emp.currentPerfGrade);
@@ -242,10 +256,16 @@ export const HrPerformancePage: React.FC = () => {
   };
 
   const handleSaveCalibrate = async () => {
-    if (!calibEmp) return;
-    const ok = await calibrateEmployeePerf(calibEmp.id, draftGrade, draftScore, draftNote);
-    if (!ok) return;
-    setCalibEmp(null);
+    if (!calibEmp || calibrating) return;
+    setCalibrating(true);
+    try {
+      const ok = await calibrateEmployeePerf(calibEmp.id, draftGrade, draftScore, draftNote);
+      if (ok) setCalibEmp(null);
+    } catch {
+      pushToast('绩效核定失败，请重试', 'error');
+    } finally {
+      setCalibrating(false);
+    }
   };
 
   return (
@@ -268,11 +288,12 @@ export const HrPerformancePage: React.FC = () => {
           />
           <button
             type="button"
-            onClick={archiveCyclePerfToFiles}
+            disabled={archiving}
+            onClick={archivePerformance}
             className="oa-btn-approve h-9 shrink-0 whitespace-nowrap px-2.5 text-xs"
           >
             <DuoApproveSealIcon className="h-3.5 w-3.5 shrink-0" />
-            归档
+            {archiving ? '归档中…' : '归档'}
           </button>
         </div>
 
@@ -379,11 +400,12 @@ export const HrPerformancePage: React.FC = () => {
           )}
           <button
             type="button"
-            onClick={archiveCyclePerfToFiles}
+            disabled={archiving}
+            onClick={archivePerformance}
             className="oa-btn-approve h-8 whitespace-nowrap px-2.5 text-xs"
           >
             <DuoApproveSealIcon className="h-3.5 w-3.5 shrink-0" />
-            归档绩效
+            {archiving ? '归档中…' : '归档绩效'}
           </button>
         </div>
       </FilterToolbar>
@@ -484,6 +506,7 @@ export const HrPerformancePage: React.FC = () => {
                 <button
                   key={item.grade}
                   type="button"
+                  aria-pressed={gradeFilter === item.key}
                   onClick={() => setGradeFilter((p) => (p === item.key ? '全部' : item.key))}
                   className={`px-3 py-1.5 text-left transition active:scale-[0.985] ${
                     active
@@ -736,7 +759,7 @@ export const HrPerformancePage: React.FC = () => {
                       className="oa-row cursor-pointer"
                     >
                       <td className={`whitespace-nowrap pl-4 pr-2 xl:pl-5 xl:pr-3 ${cellPy}`}>
-                        <AvatarChip name={emp.name} showName />
+                        <button type="button" className="rounded-md text-left focus-visible:ring-2 focus-visible:ring-brand-500" aria-haspopup="dialog"><AvatarChip name={emp.name} showName /></button>
                       </td>
                       <td className={`px-2 xl:px-3 ${cellPy}`}>
                         <div className="max-w-[120px] truncate font-semibold text-slate-800 lg:max-w-[164px]" title={emp.title}>
@@ -830,19 +853,18 @@ export const HrPerformancePage: React.FC = () => {
 
       <Modal
         open={Boolean(calibEmp)}
-        onClose={() => setCalibEmp(null)}
+        onClose={() => !calibrating && setCalibEmp(null)}
         title={calibEmp ? `${calibEmp.name} · 年度绩效等级校准` : ''}
         icon={<Sliders className="h-4 w-4" />}
         tone="brand"
         maxWidthClass="max-w-xl"
-        footerLeft="核定后同步更新员工历年绩效与九宫格横轴位置"
         footer={
           <>
-            <button type="button" onClick={() => setCalibEmp(null)} className="oa-btn-ghost text-xs">
+            <button type="button" disabled={calibrating} onClick={() => setCalibEmp(null)} className="oa-btn-ghost text-xs">
               取消
             </button>
-            <button type="button" onClick={handleSaveCalibrate} className="oa-btn-brand text-xs">
-              确认核定
+            <button type="button" disabled={calibrating} onClick={handleSaveCalibrate} className="oa-btn-brand text-xs">
+              {calibrating ? '核定中…' : '确认核定'}
             </button>
           </>
         }
@@ -986,7 +1008,7 @@ export const HrPerformancePage: React.FC = () => {
                 </div>
 
                 <FormField label="年度考核校准评语">
-                  <textarea
+                  <textarea aria-label="年度考核校准评语"
                     rows={3}
                     value={draftNote}
                     onChange={(e) => setDraftNote(e.target.value)}
@@ -1357,6 +1379,8 @@ export const CompetencyAssessPage: React.FC = () => {
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [density, setDensity] = useState<TableDensity>('comfortable');
   const [discoverOpen, setDiscoverOpen] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [savingScores, setSavingScores] = useState(false);
   const [discoverTrack, setDiscoverTrack] = useState<'全部' | HrRoleTrack>('全部');
 
   const activeList = useMemo(
@@ -1395,8 +1419,8 @@ export const CompetencyAssessPage: React.FC = () => {
 
   const [selectedId, setSelectedId] = useState<string>(activeList[0]?.id || 'emp-01');
   const selectedEmp = useMemo(
-    () => filtered.find((e) => e.id === selectedId) || filtered[0] || activeList[0],
-    [filtered, selectedId, activeList]
+    () => filtered.find((e) => e.id === selectedId) || filtered[0],
+    [filtered, selectedId]
   );
 
   const [draftScores, setDraftScores] = useState<CompetencyFiveScores>(
@@ -1535,6 +1559,7 @@ export const CompetencyAssessPage: React.FC = () => {
           </button>
           <button
             type="button"
+            disabled={!selectedEmp}
             onClick={openContribModal}
             className="oa-btn-create h-9 shrink-0 whitespace-nowrap text-xs"
           >
@@ -1823,6 +1848,16 @@ export const CompetencyAssessPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
+                {!filtered.length && (
+                  <TableEmptyState
+                    colSpan={5}
+                    title="当前筛选下暂无员工"
+                    onReset={keyword.trim() || trackTab !== '全部序列' ? () => {
+                      setTrackTab('全部序列');
+                      setKeyword('');
+                    } : undefined}
+                  />
+                )}
                 {filtered.map((emp) => {
                   const active = selectedEmp?.id === emp.id;
                   const live = getLiveOaMetrics(emp);
@@ -1864,7 +1899,7 @@ export const CompetencyAssessPage: React.FC = () => {
                           <AvatarChip name={emp.name} size="md" />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-slate-900">{emp.name}</span>
+                              <button type="button" aria-pressed={active} className="rounded font-semibold text-slate-900 hover:text-brand-500 focus-visible:ring-2 focus-visible:ring-brand-500">{emp.name}</button>
                               <TrackLevelChip track={emp.track} compact />
                             </div>
                             <div className="mt-0.5 truncate text-[11px] text-slate-400">
@@ -1968,7 +2003,7 @@ export const CompetencyAssessPage: React.FC = () => {
                     setDraftAction(rec.suggestedAction);
                     setDraftNote(rec.draftNote);
                     setAnchoredAdvisory(true);
-                    pushToast(`已填入 ${selectedEmp.name} 的实绩锚定建议，复核后点击保存生效`, 'info');
+                    pushToast('已填入建议，请核对后保存', 'info');
                   }}
                   title="按 OA 实绩与在档认证锚定参考分（辅助建议）"
                   className="oa-btn-ghost h-8 shrink-0 whitespace-nowrap px-2.5 text-xs sm:h-7 sm:px-2"
@@ -1978,19 +2013,22 @@ export const CompetencyAssessPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  disabled={savingScores}
                   onClick={async () => {
+                    if (savingScores) return;
+                    setSavingScores(true);
                     const ok = await saveCompetencyAssessment(
                       selectedEmp.id,
                       draftScores,
                       draftNote,
                       draftAction
-                    );
+                    ).finally(() => setSavingScores(false));
                     if (ok) setAnchoredAdvisory(false);
                   }}
                   className="oa-btn-brand h-8 shrink-0 whitespace-nowrap px-3 text-xs sm:h-7 sm:px-2.5"
                 >
                   <Save className="h-3.5 w-3.5 shrink-0" />
-                  保存
+                  {savingScores ? '保存中…' : '保存'}
                 </button>
               </div>
             }
@@ -2005,6 +2043,7 @@ export const CompetencyAssessPage: React.FC = () => {
                       <button
                         key={emp.id}
                         type="button"
+                        aria-pressed={isCur}
                         onClick={() => setSelectedId(emp.id)}
                         className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-xs font-medium transition ${
                           isCur
@@ -2100,6 +2139,7 @@ export const CompetencyAssessPage: React.FC = () => {
                         <button
                           type="button"
                           aria-label={`减少${dimName}分值`}
+                          disabled={val <= 50 || savingScores}
                           onClick={() =>
                             setDraftScores((prev) => ({
                               ...prev,
@@ -2116,6 +2156,7 @@ export const CompetencyAssessPage: React.FC = () => {
                         <button
                           type="button"
                           aria-label={`增加${dimName}分值`}
+                          disabled={val >= 100 || savingScores}
                           onClick={() =>
                             setDraftScores((prev) => ({
                               ...prev,
@@ -2161,7 +2202,7 @@ export const CompetencyAssessPage: React.FC = () => {
                   />
                 </FormField>
                 <FormField label="年度能力与价值评语">
-                  <textarea
+                  <textarea aria-label="年度能力与价值评语"
                     rows={2}
                     value={draftNote}
                     onChange={(e) => setDraftNote(e.target.value)}
@@ -2185,7 +2226,7 @@ export const CompetencyAssessPage: React.FC = () => {
                 </div>
                 {annualContributions.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-[#DCE3EE] py-4 text-center text-[11.5px] text-slate-400">
-                    暂未登记专项贡献，点击右上角新增
+                    暂无专项贡献
                   </div>
                 ) : (
                   <div className="divide-y divide-[#EDF2F7]">
@@ -2228,7 +2269,6 @@ export const CompetencyAssessPage: React.FC = () => {
         icon={<Sparkles className="h-4 w-4" />}
         tone="emerald"
         maxWidthClass="max-w-xl"
-        footerLeft="保存后同步累计个人贡献值并提升综合能力评估分"
         footer={
           <>
             <button type="button" disabled={savingContribution} onClick={() => setContribOpen(false)} className="oa-btn-ghost text-xs">
@@ -2304,7 +2344,7 @@ export const CompetencyAssessPage: React.FC = () => {
                 </FormField>
 
                 <FormField label="具体贡献事项" required>
-                  <input
+                  <input aria-label="具体贡献事项"
                     value={cTitle}
                     onChange={(e) => setCTitle(e.target.value)}
                     placeholder={
@@ -2317,7 +2357,7 @@ export const CompetencyAssessPage: React.FC = () => {
                 </FormField>
 
                 <FormField label="量化成效说明">
-                  <input
+                  <input aria-label="量化成效说明"
                     value={cMetric}
                     onChange={(e) => setCMetric(e.target.value)}
                     placeholder="如：带来联合立项 350 万 / 复用赢单 6 个项目"
@@ -2331,7 +2371,7 @@ export const CompetencyAssessPage: React.FC = () => {
 
       <Drawer
         open={discoverOpen}
-        onClose={() => setDiscoverOpen(false)}
+        onClose={() => !verifying && setDiscoverOpen(false)}
         title="待认领实绩贡献"
         subtitle={`待核验 ${discoveredContribs.length} 项 · 合计可计入 +${discoveredContribs.reduce(
           (s, i) => s + i.points,
@@ -2355,6 +2395,7 @@ export const CompetencyAssessPage: React.FC = () => {
               <div className="ml-auto flex items-center gap-2">
                 <button
                   type="button"
+                  disabled={verifying}
                   onClick={() => setDiscoverOpen(false)}
                   className="oa-btn-ghost h-9 px-3 text-xs sm:h-8"
                 >
@@ -2363,24 +2404,33 @@ export const CompetencyAssessPage: React.FC = () => {
                 {visibleItems.length > 0 && (
                   <button
                     type="button"
+                    disabled={verifying}
                     onClick={async () => {
-                      for (const item of visibleItems) {
-                        await addContributionItem(
-                          item.empId,
-                          {
-                            dimension: item.dimension,
-                            title: item.title,
-                            metricText: item.metricText,
-                            points: item.points,
-                          },
-                          item.key
-                        );
+                      if (verifying) return;
+                      setVerifying(true);
+                      try {
+                        for (const item of visibleItems) {
+                          await addContributionItem(
+                            item.empId,
+                            {
+                              dimension: item.dimension,
+                              title: item.title,
+                              metricText: item.metricText,
+                              points: item.points,
+                            },
+                            item.key
+                          );
+                        }
+                      } catch {
+                        pushToast('核验中断，请核对待认领记录', 'error');
+                      } finally {
+                        setVerifying(false);
                       }
                     }}
                     className="oa-btn-brand h-9 px-3 text-xs sm:h-8"
                   >
                     <CheckCheck className="h-3.5 w-3.5 shrink-0" />
-                    全部核验 ({visibleItems.length})
+                    {verifying ? '核验中…' : `全部核验 (${visibleItems.length})`}
                   </button>
                 )}
               </div>
@@ -2487,7 +2537,10 @@ export const CompetencyAssessPage: React.FC = () => {
                             <div className="flex shrink-0 items-center gap-1.5">
                               <ActionPill
                                 className={`!h-9 !px-3 sm:!h-7 sm:!px-2.5 ${HR_PILL_INLINE_CLS}`}
-                                onClick={() =>
+                                disabled={verifying}
+                                onClick={() => {
+                                  if (verifying) return;
+                                  setVerifying(true);
                                   addContributionItem(
                                     item.empId,
                                     {
@@ -2497,8 +2550,8 @@ export const CompetencyAssessPage: React.FC = () => {
                                       points: item.points,
                                     },
                                     item.key
-                                  )
-                                }
+                                  ).finally(() => setVerifying(false));
+                                  }}
                               >
                                 <Check className="h-3 w-3 shrink-0" />
                                 核验入账
@@ -2506,6 +2559,7 @@ export const CompetencyAssessPage: React.FC = () => {
                               <ActionPill
                                 variant="neutral"
                                 className={`!h-9 !px-3 sm:!h-7 sm:!px-2.5 ${HR_PILL_INLINE_CLS}`}
+                                disabled={verifying}
                                 onClick={() => dismissAutoContrib(item.key)}
                               >
                                 <X className="h-3 w-3 shrink-0" />
